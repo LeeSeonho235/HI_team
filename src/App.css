@@ -1,0 +1,98 @@
+.app {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 16px;
+}
+
+.app-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.project-name {
+  font-size: 1.1rem;
+  font-weight: 600;
+  border: 1px solid #ccd;
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+.status {
+  color: #2a6;
+}
+
+.error {
+  color: #c33;
+}
+
+.chat-box,
+.request-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.chat-box input[type='text'],
+.request-row input[type='text'] {
+  flex: 1;
+  padding: 10px;
+  border: 1px solid #ccd;
+  border-radius: 6px;
+}
+
+.attach-button {
+  padding: 8px 14px;
+  border: 1px solid #ccd;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.preview-main {
+  display: flex;
+  gap: 12px;
+}
+
+.slide {
+  flex: 2;
+  min-height: 240px;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  background: #fff;
+  border: 1px solid #ccd;
+  border-radius: 8px;
+}
+
+.script {
+  flex: 1;
+}
+
+.script textarea {
+  width: 100%;
+  min-height: 200px;
+  padding: 8px;
+}
+
+.slide-nav,
+.final-actions {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.primary {
+  margin-top: 12px;
+  padding: 10px 20px;
+}
+
+.video-box {
+  display: grid;
+  place-content: center;
+  min-height: 300px;
+  background: #222;
+  color: #fff;
+  border-radius: 8px;
+}
