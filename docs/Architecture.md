@@ -57,6 +57,8 @@ server/.venv/bin/python -m pipeline.scene samples/scene_example.json --out tmp/s
 
 ### 알려진 한계 (코드에 남아 있는 것)
 
+- 모델이 마커 직후 공백을 빠뜨리는 경우가 있어(예: "통하려면{{e3}}프로토콜") 자막 단계에서 `clean_text` 공백 정리가 필요함 (TTS에 보내는 `clean_text` 자체는 글자 위치 때문에 정리하지 않음, 5-1장)
+- 마커 위치(해당 글머리를 처음 말하는 구절 바로 앞)는 코드로 검증하지 못해 사람이 검토해야 하므로, 검토 화면에서 마커 앞뒤 문맥을 보여 줘야 함 (11-3 한계 참고)
 - `cues.py`의 `warnings`와 `reason`은 `result.json`에만 기록됨 → 점검 보고서(ISSUE)로 연결 필요
 - 글머리 입장 애니메이션(20·35·50프레임)과 큐 시각이 독립적이라 어긋날 수 있음 (큐는 음성 타이밍으로 계산되므로 지금은 그대로 둠)
 - 렌더러 글머리는 3개로 고정, `action`은 `highlight`만 지원
@@ -425,6 +427,79 @@ edu-studio/
 ├─ docker-compose.yml        # postgres redis api worker renderer web
 └─ .env.example
 ```
+
+### 11-2. Claude LLM (공식 문서 확인 2026-10-17, `server/providers/llm/claude.py`)
+
+- 확인한 페이지: platform.claude.com/docs 의 `api/messages`, `api/errors`, `api/versioning`, `about-claude/models/overview` (docs.claude.com 은 여기로 리다이렉트됨)
+- 엔드포인트: `POST https://api.anthropic.com/v1/messages`
+- 헤더: `x-api-key`, `anthropic-version: 2023-06-01`(문서상 최신 값), `content-type: application/json`. 키는 환경변수 `ANTHROPIC_API_KEY` 또는 루트 `.env` (`Settings.anthropic_api_key`, `SecretStr`). 환경변수가 우선.
+- 요청 본문: `model`, `max_tokens`(필수), 최상위 `system`, `messages:[{role:"user", content}]`, `thinking`
+- 응답: `content` 블록 배열(`type:"text"`의 `text`, `type:"thinking"` 블록이 섞일 수 있음 → text 블록만 이어 붙임), `usage.input_tokens`/`output_tokens`(캐시 관련 필드는 null일 수 있음, 쓰지 않음), `stop_reason`(`end_turn`, `max_tokens`, `refusal` 등)
+- 에러 본문: `{"type":"error","error":{"type","message"},"request_id"}`. 400 `invalid_request_error`(지출 한도 도달도 400), 401 `authentication_error`, 402 `billing_error`, 403 `permission_error`, 404 `not_found_error`, 413 `request_too_large`, 429 `rate_limit_error`, 500 `api_error`, 504 `timeout_error`, 529 `overloaded_error`. 우리는 상태 코드와 `error.type`, 키를 지운 메시지 앞 200자만 예외에 담는다.
+  - **오류 메시지 형식 (2026-10-17 보강)**: `Claude 응답 오류 <상태코드> <error.type>: <message 앞 200자>`. `sk-ant-...` 형태 문자열(실제 키 포함)은 `sk-ant-***`로 가린다. 예외는 `status`, `error_type`, `request_id` 속성을 가진다. 대본 생성기가 예외를 감싸도 `__cause__`로 남고, CLI는 원인 줄(`error: Claude 응답 오류 …`)을 먼저 출력한다.
+  - 파일(`cost_log.jsonl`, `errors.json`)에는 `error_type`과 `request_id`만 쓴다(안전한 형태일 때만: type은 소문자·`_`, request_id는 `req_`+영숫자). `error.message` 원문은 파일에 쓰지 않는다.
+- **thinking**: thinking 토큰은 출력 토큰으로 과금되고 `max_tokens`에 포함된다. `thinking`을 생략하면 adaptive. 끄는 방법은 모델마다 다르다.
+  - Haiku 5.5: `{"type":"disabled"}` 가능 / Sonnet 5.5: `disabled`는 400, `{"type":"between_tools"}` 사용 / Opus 5.5·Fable 5.1: 끌 수 없음
+  - Haiku·Sonnet 5.5는 `xhigh`·`max` effort와 함께 쓰면 400 (우리는 effort를 보내지 않음)
+  - 코드의 `THINKING_BY_MODEL` 표가 이 규칙을 담는다. **표에 없는 모델(Opus, Fable, 미등록)은 호출하지 않고 `LLMConfigError`** (지원 모델 `claude-haiku-5-5`, `claude-sonnet-5-5`를 메시지로 안내). `max_tokens`를 자동으로 올리지 않는다.
+- 모델·요금(USD/백만 토큰, 입력/출력): Haiku 5.5 `claude-haiku-5-5` **From** 0.10/0.50, Sonnet 5.5 `claude-sonnet-5-5` 2/10, (Opus 5.5 4/20, Fable 5.1 10/50 은 지원하지 않음). Haiku의 "From"은 최저가일 수 있어 비용은 항상 **추정**이다 (`cost_usd_estimate`, `estimated:true`, Haiku 줄에 `price_note: "from-price, lower bound"`). 기본 모델은 `LLM_MODEL=claude-haiku-5-5`.
+- 못 확인한 것: 구조화 출력(`output_config.format`)의 상세 스키마(사용하지 않음, JSON은 프롬프트로 요청하고 직접 검증), 한국어 글자당 토큰 수, Haiku "From" 가격의 적용 조건(pricing 페이지 미확인), 실제 응답의 블록 모양(문서 기준으로 구현, 첫 실호출에서 확인 필요)
+- 안전장치: `PROVIDER_MODE=real`에서만 factory가 ClaudeLLM을 줌(기본 mock) / `max_tokens` 상한 `LLM_MAX_TOKENS`(기본 600) / 입력(system+prompt) 글자 수 상한 `LLM_MAX_INPUT_CHARS`(기본 4000, 초과 시 호출 없이 `LLMLimitError`) / 디스크 캐시 `tmp/llm_cache/`(키 = 모델+thinking+max_tokens+system+prompt+스키마 이름, 스키마 검증을 통과한 응답만 저장) / 잘림(`stop_reason=max_tokens`)은 `LLMTruncatedError`, 다시 호출하지 않음 / 호출마다 `tmp/cost_log.jsonl` 한 줄 (`ts, provider, model, input_tokens, output_tokens, cached, status, cost_usd_estimate, estimated, price_note`, 실패 시 `error_type`, `request_id`; 본문·키·`error.message`는 기록 안 함, 캐시 히트는 토큰 0)
+- 첫 실호출 확인(2026-10-17): `claude-haiku-5-5`에 `thinking:{"type":"disabled"}` 포함 요청이 status 200으로 성공했고, 씬 1개 호출의 출력 토큰은 약 250이었다(`max_tokens` 600 안에 들어옴). 한국어 200자 안팎 대본이 출력 약 250토큰이다.
+- 캐시는 JSON·스키마(`{script: str}`) 검증만 통과하면 저장한다. 대본 규칙(분량 등) 위반 응답도 캐시되므로, 같은 요청은 다시 호출하지 않고 검증만 다시 돌릴 수 있다 (`--replay`, 11-3).
+- 재시도·재요청은 `ClaudeLLM`에 없다. 대본 생성기(`pipeline.script_gen`)만 규칙 위반 시 1회 재요청.
+
+### 11-3. 대본 생성기 (`server/pipeline/script_gen.py`, `server/prompts/script.md`)
+
+- 입력 `{"scenes":[{section, title, bullets(정확히 3개, 각 15자 이내), source_text?, role?(intro|body|outro), target_chars?(70)}]}` → `<out>/scenes.json`(`pipeline.lecture` 입력 형식, `voice_id:"mock"`), `result.json`, 실패 시 `errors.json`
+- 검증(코드): 마커 형식·개수·순서(e1→e2→e3 각 한 번), 문장 50자 이내, 분량 `target_chars` ±10% (마커 제거 후). 실패 시 위반 내용을 알려 1회 재요청, 또 실패하면 `errors.json` 기록 후 중단(`scenes.json`은 쓰지 않음). 잘림·호출 상한·API 오류는 재요청 없이 바로 중단.
+- `errors.json`에는 위반 종류, 씬 인덱스, 시도 횟수, 분량 숫자만 기록한다 (대본·원문·모델 응답·키 없음).
+- **한계: 코드로 검증하지 못하고 프롬프트에만 의존하는 것** — (1) 원문에 없는 사실·숫자·용어를 만들지 않기, (2) 마커가 해당 글머리를 처음 말하는 구절 바로 앞에 오기. 사람이 검토해야 하며 `result.json`의 `notes`에도 적는다.
+- real 모드 안전장치: 씬 최대 10개(`--max-scenes`), 시작 전 "씬 N개, 모델 X, 예상 호출 N회" 출력, 호출마다 비용 로그. mock은 `--llm mock`(기본)으로 외부 호출 없이 결정적 템플릿 대본을 만든다.
+- **분량 위반 상세 (2026-10-17)**: `length_out_of_range`에 `direction`(`over`/`under`), `diff_chars`(허용 범위 가장자리까지), `diff_from_target`(목표까지)을 넣는다. `errors.json`에도 기록된다(숫자뿐). 재요청 프롬프트는 "약 N자 줄이세요 / 늘리세요, 목표는 T자, 허용 A~B자"처럼 구체적인 숫자로 안내한다. 실패 시 터미널에 시도별 위반 요약(글자 수, 허용 범위, 초과·부족, 목표 대비 배율)을 출력한다. 본문은 출력하지 않는다.
+- **`--debug-save-raw` (기본 꺼짐)**: 실패한 씬의 모델 응답 대본만 `<out>/debug_raw.txt`에 시도별로 저장한다. 프롬프트·원문·키는 넣지 않으며 `errors.json`·`cost_log`에는 여전히 본문이 없다. 성공하거나 API 오류로 끝나면 만들지 않고, 실행을 시작할 때 이전 파일은 지운다.
+- **`--replay` (캐시 전용 검증)**: `http_post`가 항상 예외를 내므로 네트워크가 구조적으로 불가능하고, API 키가 없어도 동작하며, 비용 로그를 건드리지 않는다. 캐시 키(모델, system·user 프롬프트, `max_tokens`, thinking 설정)가 처음 호출 때와 다르면 "캐시 없음"으로 중단한다. **`target_chars`를 바꾸면 프롬프트가 달라져 캐시가 맞지 않는다.** 재요청 프롬프트 문구를 바꾼 경우도 마찬가지로 재요청 캐시는 맞지 않는다.
+- **분량 목표를 키운 이유 (2026-10-17)**: 첫 실호출에서 intro 목표 80자에 모델이 206자와 213자(재요청 포함)를 써서 `length_out_of_range`로 중단됐다. 마커·구어체·문장 길이는 모두 정상이었다. 훅 1문장 + 설명 + 키워드 3개 언급을 80자(약 11초)에 담기는 어렵다고 보고, 샘플 `target_chars`를 intro 160, body 140, outro 170(약 22초, 19초, 23초, 0.135초/자 기준)으로 올렸다. ±10% 규칙은 그대로이며, 이 값은 다음 실호출 결과를 보고 조정한다.
+
+#### 11-3-1. `target_chars` 의 의미와 문장 수 환산 (2026-10-17)
+
+**`target_chars`(목표 분량)는 프롬프트에서 문장 수로 환산해 지시한다. 모델이 글자 수를 직접 세지 못하기 때문이다.** 합격 판정은 여전히 마커를 뺀 글자 수 ±10% 규칙이다.
+
+측정 근거 (실호출, `claude-haiku-5-5`, intro 씬, 글자 수로만 지시했을 때):
+
+| 목표(target_chars) | 응답 글자 수 (1차 / 재요청) | 문장 수 (1차 / 재요청) | 문장당 평균 |
+|---|---|---|---|
+| 80 | 206 / 213 | 5 / 5 | 41.2 / 42.6 |
+| 160 | 239 / 227 | 7 / 7 | 34.1 / 32.4 |
+| 230 | 351 / 290 | 9 / 9 | 39.0 / 32.2 |
+
+- 목표를 올려도 응답이 비례해서 올라갔다. 모델은 글자 수가 아니라 문장 수를 정하고 있었다. 문장은 5, 7, 9개로 늘었다.
+- 재요청에서 "N자 줄이세요"를 받아도 **문장 수는 바뀌지 않고** 문장만 짧아졌다 (5→5, 7→7, 9→9. 글자 수는 351→290처럼 일부만 줄었다).
+- 6개 응답 42문장의 문장당 길이: 평균 35.5자, 중앙값 36.5자, 최소 15자, 최대 60자 (50자 초과 1개). 훅·키워드 3개 언급 등 구조상 intro는 목표 80자에서도 5문장이 나왔다.
+- 마커 개수·순서, 구어체는 정상이었고 위반은 분량(과 한 번의 60자 문장)뿐이었다. 그래서 문장 수를 기준으로 지시하도록 바꿨다.
+
+계산식 (`server/pipeline/script_gen.py` 의 `sentence_plan(role, target_chars)` 한 함수. **프롬프트, 검증(soft), 문서가 모두 이 함수를 쓴다**):
+
+```
+N = max(role별 최소 문장 수, round(target_chars / 40))     # 반올림은 .5 를 올림
+c = target_chars / N
+c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지지 않게)
+문장당 글자 범위 = (c - 8) ~ (c + 8), 15자 이상 50자 이하로 자름
+role별 최소 문장 수: intro 4 (훅 + 키워드 3개), body 3 (키워드 3개), outro 5 (키워드 3개 + 요약 + 예고)
+```
+
+- 평균 40자는 관측 평균(35.5자)보다 약간 높고 50자 상한 안에 남는 값이다. 45자로 잡으면 50자를 넘는 문장이 늘 가능성이 커서 쓰지 않았다.
+- 샘플 값(`samples/slides_example.json`): intro 230 → 6문장(문장당 30~46자), body 200 → 5문장(32~48자), outro 230 → 6문장(30~46자).
+- 프롬프트(`server/prompts/script.md` 5번)에는 "정확히 N문장, 각 문장 lo~hi자(평균 약 c자)", **"문장 수를 지키는 것이 글자 수를 맞추는 것보다 우선"**, 그리고 결과로 나올 글자 수 범위(±10%)를 함께 적는다.
+- 재요청 안내는 문장 수를 맨 앞에 둔다: "현재 M문장입니다. 정확히 N문장으로 줄이세요/늘리세요." 그 아래에 글자 수 안내("약 K자 줄이세요, 목표는 T자")가 따른다.
+- 목표가 role 최소 문장 수에 비해 너무 작아 문장당 평균이 15자 미만이면 실행 시작 때 경고를 출력한다 (예: outro 50자 → 5문장, 평균 10자).
+
+검증 (soft = 기록만, 합격/불합격에 영향 없음):
+
+- 합격 조건(hard)은 그대로다: 마커 형식·개수·순서, 문장 50자 이내, 분량 ±10%.
+- `sentence_count`(문장 수가 `sentence_plan` 과 다름: `found`, `expected`, `direction`, `diff_sentences`)와 `sentence_too_short`(15자 미만 문장)는 soft 로 `soft: true` 를 붙여 기록한다. hard 위반이 있어 실패했을 때 `errors.json` 과 터미널 요약("[참고] 문장 수 9개 (기대 6개, 3개 초과)")에 숫자로 나오고, 성공한 씬은 `result.json` 의 `soft` 에 남는다 (`sentences`, `sentences_planned` 포함). 본문은 기록하지 않는다.
+- soft 위반만 있는 대본은 합격하고 재요청하지 않는다 (분량이 범위 안이면 6문장이든 7문장이든 쓸 만하다고 본다).
+- 실호출 결과: 문장 수 지시로 바꾼 뒤 씬 3개가 재요청 없이 통과(intro 6/6문장, body 5/5문장, outro 8/6문장[soft]), 호출 3회, 약 $0.0008. 같은 대본이 진짜 음성으로 84초(글자당 약 0.135초).
 
 ---
 
