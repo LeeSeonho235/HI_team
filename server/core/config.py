@@ -16,9 +16,14 @@ class Settings(BaseSettings):
     provider_mode: Literal["mock", "real"] = "mock"
     database_url: str = "sqlite:///./storage/dev.db"
 
-    # 실제 모드에서만 사용. .env 또는 환경변수 ELEVENLABS_API_KEY.
-    anthropic_api_key: str | None = None
+    # 실제 모드에서만 사용. .env 또는 환경변수 ANTHROPIC_API_KEY / ELEVENLABS_API_KEY.
+    anthropic_api_key: SecretStr | None = None
     elevenlabs_api_key: SecretStr | None = None
+
+    # LLM 안전장치: 모델(개발용 저렴한 모델), 출력 토큰 상한, 한 번 호출의 입력 글자 수 상한
+    llm_model: str = "claude-haiku-5-5"
+    llm_max_tokens: int = 600
+    llm_max_input_chars: int = 4000
 
     # TTS 안전장치: 한 번 호출의 글자 수 상한 (넘으면 호출하지 않고 에러)
     tts_max_chars: int = 500
