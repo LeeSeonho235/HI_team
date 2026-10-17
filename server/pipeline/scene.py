@@ -1,6 +1,6 @@
 """씬 1개 -> 클립: python -m pipeline.scene <input.json> --out <dir>
 
-입력(title, bullets 3개, script, voice_id) -> MockTTS -> 큐 계산 -> Remotion 렌더.
+입력(title, bullets 3개, script, voice_id) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
 출력: <out>/clip.mp4, props.json, result.json (+ 렌더용 public/ 디렉터리)
 """
 
@@ -11,14 +11,19 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from core.config import get_settings
 from media.cues import compute_cues, parse_markers
-from providers.base import TTSProvider
+from providers.base import CharTimestamp, TTSProvider
+from providers.factory import get_tts
+from providers.tts.elevenlabs import TTSError
 from providers.tts.mock import MockTTS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RENDERER_DIR = REPO_ROOT / "renderer"
 COMPOSITION_ID = "TitleBullets"
-AUDIO_REL = "audio/scene.wav"  # public/ 기준 상대 경로 (renderer 의 staticFile 규칙)
+# 오디오는 public/audio/scene.<wav|mp3> (renderer 의 staticFile 규칙, 확장자는 audio_ext 로 결정)
+CONTEXT_CHARS = 5  # 큐 어긋남 진단에 남기는 앞뒤 글자 수
+# 한계: 글자 수가 같으면서 내용이 다른 경우(타임스탬프의 글자 != clean_text)는 감지하지 못한다.
 PADDING_SEC = 0.8
 BULLET_COUNT = 3  # 렌더러(title_bullets) 제한
 
@@ -48,10 +53,18 @@ def validate_input(data: dict) -> None:
         raise SceneInputError("bullets 의 각 항목은 비어 있지 않은 문자열이어야 합니다")
 
 
-def prepare_public_dir(public_dir: Path, wav_bytes: bytes) -> Path:
-    """렌더용 public/ 구성: audio/scene.wav + fonts 링크. renderer/ 는 건드리지 않는다."""
+def audio_ext(audio: bytes) -> str:
+    """바이트 시그니처로 오디오 확장자 결정: wav | mp3."""
+    if audio[:4] == b"RIFF":
+        return "wav"
+    if audio[:3] == b"ID3" or (len(audio) > 1 and audio[0] == 0xFF and audio[1] & 0xE0 == 0xE0):
+        return "mp3"
+    raise RenderError("알 수 없는 오디오 형식 (wav, mp3만 지원)")
+
+
+def prepare_public_dir(public_dir: Path, audio_bytes: bytes) -> Path:
+    """렌더용 public/ 구성: audio/scene.<wav|mp3> + fonts 링크. renderer/ 는 건드리지 않는다."""
     (public_dir / "audio").mkdir(parents=True, exist_ok=True)
-    (public_dir / AUDIO_REL).write_bytes(wav_bytes)
 
     fonts_src = RENDERER_DIR / "public" / "fonts"
     if not fonts_src.is_dir():
@@ -65,6 +78,7 @@ def prepare_public_dir(public_dir: Path, wav_bytes: bytes) -> Path:
         f = link / name
         if not f.is_file():
             raise RenderError(f"폰트 파일을 찾을 수 없음: {f} (링크 대상: {fonts_src})")
+    (public_dir / f"audio/scene.{audio_ext(audio_bytes)}").write_bytes(audio_bytes)
     return public_dir
 
 
@@ -83,24 +97,64 @@ def remotion_render(props_path: Path, public_dir: Path, out_mp4: Path) -> None:
         )
 
 
+def diagnose_mismatch(clean_text: str, stamps: list[CharTimestamp]) -> str | None:
+    """타임스탬프 글자 수가 clean_text 와 다를 때만 어긋난 위치와 앞뒤 글자를 돌려준다."""
+    if len(stamps) == len(clean_text):
+        return None
+    ts_text = "".join(s.char for s in stamps)
+    i = 0
+    n = min(len(clean_text), len(ts_text))
+    while i < n and clean_text[i] == ts_text[i]:
+        i += 1
+    lo, hi = max(0, i - CONTEXT_CHARS), i + CONTEXT_CHARS
+    return (
+        f"글자 수 불일치(텍스트 {len(clean_text)}, 타임스탬프 {len(ts_text)}), 처음 어긋난 위치 {i}: "
+        f"텍스트 {clean_text[lo:hi]!r} / 타임스탬프 {ts_text[lo:hi]!r}"
+    )
+
+
 def run_scene(
     input_path: Path,
     out_dir: Path,
     tts: TTSProvider | None = None,
     render: Renderer = remotion_render,
+    tts_mode: str = "mock",
+    voice_id: str | None = None,
 ) -> dict:
     data = json.loads(Path(input_path).read_text(encoding="utf-8"))
     validate_input(data)
-    tts = tts or MockTTS()
+    voice = voice_id or data.get("voice_id", "mock")  # --voice 가 입력 JSON 보다 우선
+    if tts_mode == "real" and (not isinstance(voice, str) or voice.strip() in ("", "mock")):
+        raise SceneInputError("real 모드에서는 --voice로 실제 보이스 ID를 지정하세요")
+    if tts is None:
+        if tts_mode == "real":
+            tts = get_tts(get_settings().model_copy(update={"provider_mode": "real"}))
+        else:
+            tts = MockTTS()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     parsed = parse_markers(data["script"])
-    tts_result = tts.synthesize(parsed.clean_text, data.get("voice_id", "mock"), {})  # 마커 제거본만
+    tts_result = tts.synthesize(parsed.clean_text, voice, {})  # 마커 제거본만
     cue_result = compute_cues(parsed, tts_result.char_timestamps)
+
+    ext = audio_ext(tts_result.audio_bytes)
+    audio_rel = f"audio/scene.{ext}"
+    if tts_mode == "mock":
+        source = "mock"
+    elif tts_result.char_timestamps is None or getattr(tts, "last_duration_estimated", False):
+        source = "estimated"
+    else:
+        source = "measured"
 
     duration = round(tts_result.duration_sec + PADDING_SEC, 3)
     warnings = list(cue_result.warnings)
+    if source == "estimated":
+        warnings.append("음성 길이가 타임스탬프 없는 추정값이라 영상 끝이 실제 음성과 어긋날 수 있음")
+    if tts_result.char_timestamps:
+        mismatch = diagnose_mismatch(parsed.clean_text, tts_result.char_timestamps)
+        if mismatch:
+            warnings.append(mismatch)
     cues = []
     for c in cue_result.cues:
         if c["t"] < duration:
@@ -111,7 +165,7 @@ def run_scene(
     props = {
         "title": data["title"],
         "bullets": data["bullets"],
-        "audioSrc": AUDIO_REL,
+        "audioSrc": audio_rel,
         "durationInSeconds": duration,
         "cues": cues,
     }
@@ -125,6 +179,12 @@ def run_scene(
         "cues": cues,
         "warnings": warnings,
         "reason": cue_result.reason,
+        "tts_mode": tts_mode,
+        "cache_hit": bool(getattr(tts, "last_cached", False)),
+        "char_count": len(parsed.clean_text),
+        "audio_file": audio_rel,
+        "audio_duration_source": source,  # measured | estimated | mock
+        "note": "글자 수가 같아도 내용이 다른 경우는 감지하지 못한다",
     }
     (out_dir / "result.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -139,10 +199,12 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="pipeline.scene", description="씬 JSON -> clip.mp4")
     ap.add_argument("input", type=Path)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--tts", choices=["mock", "real"], default="mock", help="real 은 실제 API 호출(비용)")
+    ap.add_argument("--voice", help="보이스 ID (입력 JSON의 voice_id보다 우선). real 모드에서는 필수")
     args = ap.parse_args(argv)
     try:
-        result = run_scene(args.input, args.out)
-    except (SceneInputError, RenderError) as e:
+        result = run_scene(args.input, args.out, tts_mode=args.tts, voice_id=args.voice)
+    except (SceneInputError, RenderError, TTSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     print(f"wrote {args.out / 'clip.mp4'} ({result['duration_sec']}s, cues={len(result['cues'])})")
