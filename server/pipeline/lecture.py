@@ -1,0 +1,446 @@
+"""씬 여러 개 -> 강의 mp4: python -m pipeline.lecture <input.json> --out <dir>
+
+입력 {"scenes": [{section, title, bullets, script, voice_id}, ...]} -> 씬별 run_scene 렌더
+-> 상한 길이 안에서 section 단위로 묶기 -> lecture_N.mp4 (concat, 가능하면 -c copy) + lectures.json
+
+묶는 규칙 (늘리지 않는다):
+- 3~4분은 강의 길이의 '상한'이다. 전체가 상한 이하면 짧은 채로 강의 1개. 하한은 없다.
+- section(입력 순서상 연속된 같은 값)은 쪼개지 않는 덩어리다. 한 section이 max 보다 길 때만 씬 경계에서 나눈다.
+- 한 강의에는 section 여러 개를 합친 길이가 max 이하일 때만 같이 담는다. 씬 중간에서는 자르지 않고 순서를 유지한다.
+- 마지막 강의가 min 보다 짧으면: (1) 앞 강의의 section 을 통째로 옮겨 균형 (앞 강의도 min 이상, 합쳐진 쪽은 max 이하)
+  -> (2) 앞 강의에 합치기 (합친 길이 <= max 의 125%) -> (3) 그대로 둔다.
+"""
+
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+from providers.base import TTSProvider
+from providers.tts.elevenlabs import TTSError
+
+from pipeline.scene import (
+    RENDERER_DIR,
+    Renderer,
+    RenderError,
+    SceneInputError,
+    remotion_render,
+    run_scene,
+    validate_input,
+)
+
+DEFAULT_MAX_SECONDS = 240.0
+DEFAULT_MIN_SECONDS = 45.0
+MERGE_LIMIT_RATIO = 1.25
+EPS = 1e-6
+SYNC_TOLERANCE_SEC = 0.1  # 이어 붙인 결과의 영상/오디오 길이 허용 차이
+
+
+class LectureParamError(ValueError):
+    """--max-seconds / --min-seconds 가 규칙에 맞지 않음."""
+
+
+class ConcatError(RuntimeError):
+    """ffmpeg / ffprobe 실행 실패 (원문 출력 포함)."""
+
+
+# ---------------------------------------------------------------- 묶기 (순수 함수)
+
+
+def check_params(max_s: float, min_s: float) -> None:
+    if max_s <= 0:
+        raise LectureParamError(f"max-seconds 는 0보다 커야 합니다 (현재: {max_s})")
+    if min_s < 0:
+        raise LectureParamError(f"min-seconds 는 0 이상이어야 합니다 (현재: {min_s})")
+    if min_s >= max_s:
+        raise LectureParamError(f"min-seconds({min_s}) 는 max-seconds({max_s}) 보다 작아야 합니다")
+
+
+def _dur(chunks: list[dict]) -> float:
+    return sum(c["dur"] for c in chunks)
+
+
+def _ids(chunks: list[dict]) -> list[int]:
+    return [i for c in chunks for i in c["idxs"]]
+
+
+def plan_lectures(scenes: list[dict], max_s: float, min_s: float) -> dict:
+    """scenes: [{"section": str, "duration": float}] (입력 순서).
+
+    반환: {"lectures": [{"scenes": [0-based 인덱스], "sections": [...], "duration": float, "warnings": [...]}],
+           "rules": [{"rule": ..., ...}], "warnings": [...]}
+    """
+    check_params(max_s, min_s)
+    rules: list[dict] = []
+    warnings: list[str] = []
+    if not scenes:
+        return {"lectures": [], "rules": rules, "warnings": warnings}
+
+    # 1) section 덩어리 (입력 순서상 연속된 같은 section)
+    runs: list[dict] = []
+    for i, s in enumerate(scenes):
+        if runs and runs[-1]["section"] == s["section"]:
+            runs[-1]["idxs"].append(i)
+        else:
+            runs.append({"section": s["section"], "idxs": [i]})
+
+    chunks: list[dict] = []  # {section, idxs, dur, piece}
+    split_sections: list[dict] = []
+    for run in runs:
+        total = sum(scenes[i]["duration"] for i in run["idxs"])
+        if total <= max_s + EPS:
+            chunks.append({"section": run["section"], "idxs": run["idxs"], "dur": total, "piece": False})
+            continue
+        # section 이 max 보다 길 때만 씬 경계로 나눈다 (앞에서부터 가능한 만큼)
+        pieces: list[list[int]] = []
+        cur: list[int] = []
+        cur_d = 0.0
+        for i in run["idxs"]:
+            d = scenes[i]["duration"]
+            if cur and cur_d + d > max_s + EPS:
+                pieces.append(cur)
+                cur, cur_d = [], 0.0
+            cur.append(i)
+            cur_d += d
+        pieces.append(cur)
+        for p in pieces:
+            chunks.append(
+                {"section": run["section"], "idxs": p, "piece": True,
+                 "dur": sum(scenes[i]["duration"] for i in p)}
+            )  # fmt: skip
+        rules.append(
+            {"rule": "section_split", "section": run["section"], "pieces": len(pieces),
+             "reason": f"section 이 max 보다 김 ({round(total, 3)}s > {max_s}s)"}
+        )  # fmt: skip
+        split_sections.append({"section": run["section"], "total": total})
+    for c in chunks:
+        if c["dur"] > max_s + EPS and len(c["idxs"]) == 1:
+            i = c["idxs"][0]
+            rules.append({"rule": "oversize_scene", "scene": i + 1, "duration": round(c["dur"], 3)})
+            warnings.append(
+                f"씬 {i + 1} 하나({round(c['dur'], 3)}s)가 max({max_s}s)보다 길어 단독 강의로 둠 (씬 중간에서 자르지 않음)"
+            )
+
+    # 2) 덩어리를 앞에서부터 상한 안에서 채움
+    groups: list[list[dict]] = []
+    cur_g: list[dict] = []
+    for c in chunks:
+        if cur_g and _dur(cur_g) + c["dur"] > max_s + EPS:
+            groups.append(cur_g)
+            cur_g = []
+        cur_g.append(c)
+    groups.append(cur_g)
+    if len(groups) == 1:
+        rules.append({"rule": "single_lecture", "reason": "전체가 max 이하라 강의 1개 (길이를 늘리지 않음)"})
+    else:
+        rules.append({"rule": "section_packing", "lectures": len(groups)})
+
+    # 3) 마지막 강의가 min 보다 짧을 때
+    lecture_warnings: dict[int, list[str]] = {}  # groups 인덱스 -> 경고
+    if len(groups) >= 2 and _dur(groups[-1]) < min_s - EPS:
+        prev, last = groups[-2], groups[-1]
+        done = False
+        for k in range(1, len(prev)):  # 앞 강의에 최소 1개 section 은 남긴다
+            moved = prev[-k:]
+            if any(c["piece"] for c in moved):  # 이미 쪼개진 section 은 더 건드리지 않는다
+                break
+            rest, new_last = prev[:-k], moved + last
+            if _dur(rest) >= min_s - EPS and min_s - EPS <= _dur(new_last) <= max_s + EPS:
+                groups[-2], groups[-1] = rest, new_last
+                rules.append(
+                    {"rule": "balance", "moved_sections": [c["section"] for c in moved],
+                     "reason": f"마지막 강의가 min({min_s}s)보다 짧아 section 통째로 옮김"}
+                )  # fmt: skip
+                done = True
+                break
+        if not done:
+            merged = _dur(prev) + _dur(last)
+            if merged <= max_s * MERGE_LIMIT_RATIO + EPS:
+                groups[-2] = prev + last
+                groups.pop()
+                rules.append(
+                    {"rule": "merge", "merged_duration": round(merged, 3),
+                     "reason": f"마지막 강의가 min({min_s}s)보다 짧아 앞 강의에 합침 (<= max의 125%)"}
+                )  # fmt: skip
+                if merged > max_s + EPS:
+                    msg = f"합쳐진 강의 {len(groups)}가 {round(merged, 3)}s로 max({max_s}s)를 넘음 (허용 한도 {round(max_s * MERGE_LIMIT_RATIO, 3)}s)"
+                    lecture_warnings.setdefault(len(groups) - 1, []).append(msg)
+                    warnings.append(msg)
+            else:
+                rules.append(
+                    {"rule": "left_short", "duration": round(_dur(last), 3),
+                     "reason": "균형(section 통째로)도 합치기(max의 125% 이하)도 불가능해 그대로 둠"}
+                )  # fmt: skip
+                msg = f"마지막 강의 {len(groups)}가 {round(_dur(last), 3)}s로 min({min_s}s)보다 짧음"
+                lecture_warnings.setdefault(len(groups) - 1, []).append(msg)
+                warnings.append(msg)
+
+    lectures = []
+    for gi, g in enumerate(groups):
+        sections: list[str] = []
+        for c in g:
+            if c["section"] not in sections:
+                sections.append(c["section"])
+        lectures.append(
+            {"scenes": _ids(g), "sections": sections, "duration": round(_dur(g), 3),
+             "warnings": lecture_warnings.get(gi, [])}
+        )  # fmt: skip
+
+    # section 이 쪼개진 강의가 있으면 이유와 함께 경고
+    for s in split_sections:
+        where = [n + 1 for n, lec in enumerate(lectures) if s["section"] in lec["sections"]]
+        warnings.append(
+            f"section '{s['section']}' 이 강의 {where} 로 쪼개짐: section 이 max 보다 김 "
+            f"({round(s['total'], 3)}s > {max_s}s)"
+        )
+    return {"lectures": lectures, "rules": rules, "warnings": warnings}
+
+
+def scene_boundaries(durations: list[float], titles: list[str], idxs: list[int]) -> list[dict]:
+    """강의 안 씬별 시작/끝 시각 (누적 길이). scene 은 1-based (scenes/NN 폴더와 같은 번호)."""
+    out, t = [], 0.0
+    for i in idxs:
+        out.append({"scene": i + 1, "title": titles[i], "start": round(t, 3), "end": round(t + durations[i], 3)})
+        t += durations[i]
+    return out
+
+
+# ---------------------------------------------------------------- ffprobe / ffmpeg
+
+
+def _remotion(tool: str, args: list[str]) -> subprocess.CompletedProcess:
+    cmd = ["npx", "remotion", tool, *args]
+    proc = subprocess.run(cmd, cwd=RENDERER_DIR, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise ConcatError(
+            f"{tool} 실패 (exit {proc.returncode}): {' '.join(cmd)}\n"
+            f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}"
+        )
+    return proc
+
+
+def probe_media(path: Path) -> dict:
+    """{"video": {codec,width,height,fps,duration}|None, "audio": {codec,sample_rate,channels,duration}|None, "duration"}"""
+    proc = _remotion("ffprobe", ["-v", "error", "-of", "json", "-show_streams", "-show_format", str(Path(path).resolve())])
+    info = json.loads(proc.stdout)
+    fmt_dur = float(info.get("format", {}).get("duration", 0) or 0)
+    out: dict = {"video": None, "audio": None, "duration": fmt_dur}
+    for s in info.get("streams", []):
+        d = float(s.get("duration") or fmt_dur)
+        if s.get("codec_type") == "video" and out["video"] is None:
+            out["video"] = {"codec": s.get("codec_name"), "width": s.get("width"), "height": s.get("height"),
+                            "fps": s.get("r_frame_rate"), "duration": d}  # fmt: skip
+        elif s.get("codec_type") == "audio" and out["audio"] is None:
+            out["audio"] = {"codec": s.get("codec_name"), "sample_rate": s.get("sample_rate"),
+                            "channels": s.get("channels"), "duration": d}  # fmt: skip
+    return out
+
+
+def stream_signature(info: dict) -> tuple:
+    v, a = info.get("video") or {}, info.get("audio") or {}
+    return (v.get("codec"), v.get("width"), v.get("height"), v.get("fps"),
+            a.get("codec"), a.get("sample_rate"), a.get("channels"))  # fmt: skip
+
+
+Concat = Callable[[list[tuple[Path, float]], Path, Path, bool], None]  # (clips+영상길이, list파일, 출력, 재인코딩)
+
+
+def ffmpeg_concat(clips: list[tuple[Path, float]], list_path: Path, out_path: Path, reencode: bool) -> None:
+    """concat demuxer. 각 파일의 `duration` 을 영상 길이로 고정해, AAC 패딩(오디오가 영상보다 약 15ms 긴 것)이 쌓이지 않게 한다."""
+    lines = []
+    for p, d in clips:
+        lines.append("file '" + str(Path(p).resolve()).replace("'", "'\\''") + "'")
+        lines.append(f"duration {d:.6f}")
+    list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    codec = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"] if reencode else ["-c", "copy"]
+    _remotion("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", str(list_path.resolve()), *codec,
+                         str(Path(out_path).resolve())])  # fmt: skip
+
+
+# ---------------------------------------------------------------- 렌더 캐시
+
+
+def _renderer_source_hash() -> str:
+    h = hashlib.sha256()
+    src = RENDERER_DIR / "src"
+    if src.is_dir():
+        for f in sorted(p for p in src.rglob("*") if p.is_file()):
+            h.update(str(f.relative_to(src)).encode())
+            h.update(f.read_bytes())
+    return h.hexdigest()
+
+
+def cached_renderer(render: Renderer) -> tuple[Renderer, dict]:
+    """props.json + 오디오 + 렌더러 소스가 같고 clip.mp4 가 있으면 렌더를 건너뛴다. (래퍼, {out_mp4: 캐시 여부})"""
+    hits: dict[Path, bool] = {}
+    src_hash = _renderer_source_hash()
+
+    def wrapper(props_path: Path, public_dir: Path, out_mp4: Path) -> None:
+        h = hashlib.sha256(src_hash.encode())
+        h.update(Path(props_path).read_bytes())
+        for f in sorted((Path(public_dir) / "audio").glob("scene.*")):
+            h.update(f.read_bytes())
+        fp = h.hexdigest()
+        fp_path = Path(out_mp4).with_suffix(".fingerprint")
+        if Path(out_mp4).is_file() and fp_path.is_file() and fp_path.read_text() == fp:
+            hits[Path(out_mp4)] = True
+            return
+        if fp_path.exists():
+            fp_path.unlink()  # 렌더 도중 실패하면 낡은 지문이 남지 않게
+        render(props_path, public_dir, out_mp4)
+        fp_path.write_text(fp)
+        hits[Path(out_mp4)] = False
+
+    return wrapper, hits
+
+
+# ---------------------------------------------------------------- 실행
+
+
+def validate_lecture_input(data: dict) -> list[dict]:
+    if not isinstance(data, dict) or not isinstance(data.get("scenes"), list):
+        raise SceneInputError("입력은 {\"scenes\": [...]} 형식이어야 합니다")
+    scenes = data["scenes"]
+    if not scenes:
+        raise SceneInputError("scenes 가 비어 있습니다 (씬이 1개 이상 필요)")
+    for n, s in enumerate(scenes, 1):
+        try:
+            validate_input(s)
+            if not isinstance(s.get("section"), str) or not s["section"].strip():
+                raise SceneInputError("'section' 은 비어 있지 않은 문자열이어야 합니다")
+        except SceneInputError as e:
+            raise SceneInputError(f"씬 {n}: {e}") from e
+    return scenes
+
+
+def run_lecture(
+    input_path: Path,
+    out_dir: Path,
+    max_seconds: float = DEFAULT_MAX_SECONDS,
+    min_seconds: float = DEFAULT_MIN_SECONDS,
+    tts_mode: str = "mock",
+    voice_id: str | None = None,
+    tts: TTSProvider | None = None,
+    render: Renderer = remotion_render,
+    probe: Callable[[Path], dict] = probe_media,
+    concat: Concat = ffmpeg_concat,
+) -> dict:
+    check_params(max_seconds, min_seconds)  # 렌더 전에
+    data = json.loads(Path(input_path).read_text(encoding="utf-8"))
+    scenes = validate_lecture_input(data)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cached_render, hits = cached_renderer(render)
+
+    # 1) 씬별 렌더 (캐시: TTS 는 provider 캐시, 클립은 지문)
+    scene_infos: list[dict] = []
+    for n, s in enumerate(scenes, 1):
+        sdir = out_dir / "scenes" / f"{n:02d}"
+        sdir.mkdir(parents=True, exist_ok=True)
+        in_path = sdir / "in.json"
+        in_path.write_text(json.dumps(s, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        res = run_scene(in_path, sdir, tts=tts, render=cached_render, tts_mode=tts_mode, voice_id=voice_id)
+        clip = sdir / "clip.mp4"
+        info = probe(clip)
+        vdur = round((info.get("video") or {}).get("duration") or res["duration_sec"], 3)
+        scene_infos.append({"n": n, "clip": clip, "probe": info, "duration": vdur, "result": res})
+        print(f"scene {n:02d}: {vdur}s tts_cache={res['cache_hit']} render_cache={hits.get(clip)}", flush=True)
+
+    # 2) 묶기
+    durations = [si["duration"] for si in scene_infos]
+    titles = [s["title"] for s in scenes]
+    plan = plan_lectures(
+        [{"section": s["section"], "duration": d} for s, d in zip(scenes, durations)], max_seconds, min_seconds
+    )
+    warnings = list(plan["warnings"])
+    for si in scene_infos:
+        warnings += [f"씬 {si['n']}: {w}" for w in si["result"]["warnings"]]
+
+    # 3) 이어 붙이기
+    lectures_out = []
+    for li, lec in enumerate(plan["lectures"], 1):
+        idxs = lec["scenes"]
+        out_mp4 = out_dir / f"lecture_{li}.mp4"
+        clips = [(scene_infos[i]["clip"], durations[i]) for i in idxs]
+        sigs = {stream_signature(scene_infos[i]["probe"]) for i in idxs}
+        lec_warnings = list(lec["warnings"])
+        method = "copy"
+        if len(idxs) == 1:
+            shutil.copyfile(clips[0][0], out_mp4)
+            method = "single_copy"
+        else:
+            reencode = len(sigs) > 1
+            if reencode:
+                method = "reencode"
+                msg = f"강의 {li}: 씬 mp4 인코딩 설정이 서로 달라 재인코딩함 ({sorted(map(str, sigs))})"
+                lec_warnings.append(msg)
+                warnings.append(msg)
+            concat(clips, out_dir / f"lecture_{li}.concat.txt", out_mp4, reencode)
+        planned = round(sum(durations[i] for i in idxs), 3)
+        info = probe(out_mp4)
+        v = (info.get("video") or {}).get("duration")
+        a = (info.get("audio") or {}).get("duration")
+        measured = {"video_sec": v, "audio_sec": a, "planned_sec": planned,
+                    "video_minus_planned": None if v is None else round(v - planned, 3),
+                    "audio_minus_video": None if v is None or a is None else round(a - v, 3),
+                    "has_audio": info.get("audio") is not None}  # fmt: skip
+        if info.get("audio") is None:
+            lec_warnings.append(f"강의 {li}: 오디오 스트림이 없음")
+        if v is not None and abs(v - planned) > SYNC_TOLERANCE_SEC:
+            lec_warnings.append(f"강의 {li}: 영상 길이 {v}s 가 씬 합 {planned}s 와 {SYNC_TOLERANCE_SEC}s 넘게 다름")
+        if v is not None and a is not None and abs(a - v) > SYNC_TOLERANCE_SEC:
+            lec_warnings.append(f"강의 {li}: 오디오 {a}s 와 영상 {v}s 길이가 {SYNC_TOLERANCE_SEC}s 넘게 다름")
+        warnings += [w for w in lec_warnings if w not in lec["warnings"]]
+        lectures_out.append({
+            "file": out_mp4.name,
+            "duration_sec": planned,
+            "scenes": [{"scene": i + 1, "title": titles[i], "section": scenes[i]["section"],
+                        "dir": f"scenes/{i + 1:02d}", "duration_sec": durations[i]} for i in idxs],
+            "scene_boundaries": scene_boundaries(durations, titles, idxs),
+            "sections": lec["sections"],
+            "concat_method": method,
+            "measured": measured,
+            "warnings": lec_warnings,
+        })  # fmt: skip
+
+    result = {
+        "input": str(input_path),
+        "tts_mode": tts_mode,
+        "params": {"max_seconds": max_seconds, "min_seconds": min_seconds,
+                   "merge_limit_seconds": round(max_seconds * MERGE_LIMIT_RATIO, 3)},  # fmt: skip
+        "total_scene_seconds": round(sum(durations), 3),
+        "lectures": lectures_out,
+        "rules": plan["rules"],
+        "warnings": warnings,
+    }
+    (out_dir / "lectures.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="pipeline.lecture", description="씬 여러 개 JSON -> lecture_N.mp4 + lectures.json")
+    ap.add_argument("input", type=Path)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--tts", choices=["mock", "real"], default="mock", help="real 은 실제 API 호출(비용)")
+    ap.add_argument("--voice", help="보이스 ID (씬 JSON의 voice_id보다 우선). real 모드에서는 필수")
+    ap.add_argument("--max-seconds", type=float, default=DEFAULT_MAX_SECONDS, help="한 강의의 상한(목표 아님)")
+    ap.add_argument("--min-seconds", type=float, default=DEFAULT_MIN_SECONDS, help="마지막 강의가 이보다 짧을 때만 조정")
+    args = ap.parse_args(argv)
+    try:
+        check_params(args.max_seconds, args.min_seconds)
+        result = run_lecture(args.input, args.out, args.max_seconds, args.min_seconds, args.tts, args.voice)
+    except (LectureParamError, SceneInputError, RenderError, ConcatError, TTSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    for lec in result["lectures"]:
+        print(f"{lec['file']}: {lec['duration_sec']}s sections={lec['sections']} scenes={[s['scene'] for s in lec['scenes']]}")
+    print(f"wrote {args.out / 'lectures.json'} (rules={[r['rule'] for r in result['rules']]}, warnings={len(result['warnings'])})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
