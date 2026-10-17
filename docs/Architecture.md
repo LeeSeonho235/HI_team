@@ -1,7 +1,68 @@
 # Architecture.md — 시스템 아키텍처
 
 > v0.3 · 관련: [PRD.md](./PRD.md), [Wireframe.md](./Wireframe.md), [CLAUDE.md](./CLAUDE.md)
+> **v0.4 (2026-10-17)**: 구현 현황(0장) 추가, 실제 코드와 다른 이름·규칙 반영(5·7·12장). 아래 본문의 설계 중 아직 구현되지 않은 부분은 0장 표에서 "예정"으로 구분한다.
 > v0.3 변경: PPT 입력 메인 경로, **분석(ANALYZE) 단계** 추가, 렌더링 **Remotion**, **강조 큐(cue) 시스템**, 오디오 믹싱, 아바타 제거.
+
+---
+
+## 0. 구현 현황 (2026-10-17, PR #3~#8 기준)
+
+| 설계(본문) | 상태 | 실제 파일 |
+|-----------|------|-----------|
+| 서버 뼈대, DB 모델 7개 | 완료 (#3) | `server/core/`, `server/api/main.py` (라우트 없음) |
+| Provider 인터페이스 + Mock | 완료 (#3) | `server/providers/` (LLM·TTS Mock만, `real` 모드는 NotImplementedError) |
+| IMPORT: PPTX → 요소 JSON | 완료 (#4) | `server/media/pptx_parse.py`, `server/pipeline/import_.py` |
+| IMPORT: PPTX → PDF → PNG | **미구현** | 서버에 LibreOffice·poppler 없음 (관리자 설치 요청 중) |
+| 렌더러 (Remotion), 템플릿 1개 | 완료 (#5) | `renderer/` (`title_bullets`만) |
+| 강조 큐 렌더링 (`highlight`) | 완료 (#6) | `renderer/src/layouts/TitleBullets.tsx` |
+| 큐 마커 파싱·시각 계산·해시 | 완료 (#7) | `server/media/cues.py` |
+| 대본 → 큐 → 영상 연결 (씬 1개) | 완료 (#8) | `server/pipeline/scene.py`, `samples/scene_example.json` |
+| ANALYZE (유형 판별, 글 과다, 점검 보고서) | **예정** | – |
+| SCRIPT (LLM 대본 생성) | **예정** | Claude Provider 없음 |
+| TTS (ElevenLabs) | **예정** | MockTTS(무음)만 있음 |
+| 강의 조립, 부분 수정, 자르기 | **예정** | – |
+| 작업 큐(Redis/RQ), API 라우터, 웹 UI | **예정** | – |
+| 자막, 배경음악, 효과음 | **예정** | – |
+
+현재 한 줄로 돌아가는 것:
+
+```bash
+# 저장소 루트에서
+server/.venv/bin/python -m pipeline.import_ samples/bad_deck.pptx --out tmp/import     # PPTX → slides.json
+server/.venv/bin/python -m pipeline.scene samples/scene_example.json --out tmp/scene   # 대본 → 강조 영상
+```
+
+### 서버 환경 제약 (dev-server-01)
+
+| 항목 | 상태 | 대처 |
+|------|------|------|
+| Python 3.12, Node 22, npm, pnpm(corepack) | 있음 | – |
+| `uv` | 없음 | `python3 -m venv server/.venv` + pip 사용 |
+| `ffmpeg`, `ffprobe` | 없음 | Remotion 내장 도구 사용: `npx remotion ffprobe`, `npx remotion ffmpeg` |
+| LibreOffice, `pdftoppm`, `fontconfig` | 없음 | 관리자 설치 필요. 그 전까지 PNG 변환(IMPORT 2단계) 불가 |
+| Chrome Headless Shell | Remotion이 자동으로 내려받아 사용 가능 (확인됨) | – |
+| 한글 폰트 | 시스템엔 없음 | `renderer/public/fonts`의 Pretendard를 렌더러가 직접 로드 |
+
+### 설계 본문과 실제 코드의 차이
+
+| 본문 | 실제 | 비고 |
+|------|------|------|
+| `elements.json` | `slides.json` (`--out` 폴더 안) | 이미지는 `media/`에 원본 그대로 저장 |
+| 요소 좌표 `bbox` | `box` (1920×1080 기준 픽셀) | 이미지의 `display_size_emu`에만 EMU 원본 |
+| `stats` 필드 | `char_count`, `paragraph_count`, `bullet_count`, `min_font_pt`, `table_count`, `image_count`, `empty_shape_count` | 판정(`too_much_text` 등)은 ANALYZE에서 |
+| 글자 크기 상속 | 슬라이드에 직접 적힌 값만 읽고, 없으면 `null` | 추정해서 채우지 않음 |
+| 패키지 관리 `uv` | venv + pip | `server/pyproject.toml` |
+| 프론트 Next.js | 아직 없음 (루트에는 초기 Vite 프로토타입 `src/`가 있음) | 팀에서 방향 결정 필요 |
+
+### 알려진 한계 (코드에 남아 있는 것)
+
+- `cues.py`의 `warnings`와 `reason`은 `result.json`에만 기록됨 → 점검 보고서(ISSUE)로 연결 필요
+- 글머리 입장 애니메이션(20·35·50프레임)과 큐 시각이 독립적이라 어긋날 수 있음 (큐는 음성 타이밍으로 계산되므로 지금은 그대로 둠)
+- 렌더러 글머리는 3개로 고정, `action`은 `highlight`만 지원
+- 그룹 도형 처리는 구현했지만 샘플에 그룹이 없어 실제 파일로 검증 못 함
+- 샘플 대본 `clean_text`가 허용 범위(55~75자)의 상한 75자 → 고칠 때 한두 글자 줄일 것
+- Remotion 라이선스: 개인·직원 3명 이하 영리 조직·비영리·평가 목적은 무료, 그 외 조직은 유료(Company License). 학생 팀의 정확한 범주와 가격은 **미확인**(FAQ 확인 필요)
 
 ---
 
@@ -141,6 +202,34 @@ action 종류: `appear`, `highlight`, `zoom`, `dim_others`, `chart_grow`
 
 ---
 
+### 5-1. 구현된 규칙 (`server/media/cues.py`, 렌더러 `TitleBullets.tsx`)
+
+**서버 쪽**
+- 마커는 `{{e숫자}}` 형식만 인정한다. `{{ e1 }}`, `{{E1}}`, `{{x}}`, `{{}}`, 짝이 안 맞는 `{{` `}}`는 `CueMarkerError`.
+- `clean_text`는 마커만 지우고 공백을 정리하지 않는다. TTS에는 이 텍스트만 보낸다 (정리하면 글자 위치가 어긋남).
+- 마커의 `char_index` = 마커 제거 후 텍스트에서의 글자 위치(0부터). 시각 `t` = 그 위치 글자의 `start`.
+- 마커가 맨 끝이면 마지막 글자의 `end`를 `t`로 쓴다. `t`는 소수 셋째 자리로 반올림, `t` 오름차순.
+- 같은 id가 중복되면 첫 번째만 쓰고 경고. 타임스탬프가 `None`이거나 글자 수와 개수가 다르면 큐를 만들지 않고 `reason`을 돌려준다 (틀린 시각으로 강조하느니 강조를 안 함).
+- `script_hash` = `clean_text`의 sha256. 마커 위치만 바뀌면 같은 해시.
+- 경고는 반환값의 `warnings`에만 담는다 (logging 사용 안 함).
+
+**렌더러 쪽**
+- 입력: `cues: [{ "t": 초, "target": "e1", "action": "highlight" }]`. 글머리 i의 id는 `e{i+1}`.
+- 없는 id, 음수·범위 밖 `t`, 지원하지 않는 action은 조용히 버린다. `cues`가 없으면 기존과 동일하게 렌더.
+- 전환 약 0.3초(9프레임), 모든 움직임은 `useCurrentFrame` 기반. 강조 = 색(버건디) + 크기 1.08배(왼쪽 기준), 나머지는 불투명도 0.35.
+
+### 5-2. 씬 파이프라인 (`server/pipeline/scene.py`)
+
+```
+대본 → parse_markers → MockTTS(clean_text) → compute_cues
+     → 영상 길이 = 음성 길이 + 0.8초 → props.json → npx remotion render → clip.mp4
+```
+
+- 영상 길이를 넘는 큐는 버리고 `warnings`에 기록. 큐 계산이 실패해도 강조 없이 영상은 만든다.
+- 오디오는 `renderer/public`이 아니라 `tmp/scene/public/audio/scene.wav`에 두고 `--public-dir`로 전달 (`renderer/` 안 건드림). 폰트는 `tmp/scene/public/fonts` → `renderer/public/fonts` 심볼릭 링크, 생성 후 실제로 열리는지 검증.
+- `tts`와 `render`를 인자로 받아 테스트에서 가짜로 바꿔 끼운다. 렌더 실패 시 `RenderError`에 stdout·stderr 원문 포함.
+- 결과: `tmp/scene/clip.mp4`, `props.json`, `result.json`(clean_text, 큐, warnings, reason, 영상 길이)
+
 ## 6. 데이터 모델
 
 ```mermaid
@@ -176,6 +265,9 @@ erDiagram
 ---
 
 ## 7. Remotion 렌더러
+
+> **구현 현황 (#5, #6)**: Remotion 4.0.536 + React 19.0.0 (버전 고정), 패키지 관리는 `pnpm`(`renderer/package.json`). 컴포지션 `TitleBullets` 1개(1920×1080, 30fps), 폰트는 `@remotion/fonts`의 `loadFont`로 `public/fonts`의 Pretendard(woff2)를 로드. 렌더: `cd renderer && pnpm make-wav && pnpm render`. 프레임 정확성 검증은 mp4 바이트 비교가 아니라 **프레임 PNG의 sha256 비교** (인코더 정보 때문에 mp4 바이트는 매번 달라질 수 있음). `pnpm`이 esbuild 빌드 스크립트를 막는 `ERR_PNPM_IGNORED_BUILDS` 경고가 나오지만 렌더에는 영향 없고 `approve-builds`는 승인하지 않았다.
+
 
 ```
 renderer/                      # Node + Remotion
@@ -273,6 +365,33 @@ class TTSProvider(Protocol):
 ---
 
 ## 12. 디렉터리 구조
+
+**현재 (실제 저장소)**
+
+```
+Team-project/
+├─ docs/                      # 이 문서들 + Workflow.png/svg
+├─ assets/LICENSES.md         # 폰트 등 에셋 출처·라이선스
+├─ samples/                   # good_deck.pptx, bad_deck.pptx, scene_example.json
+├─ server/
+│  ├─ api/main.py             # 빈 FastAPI 앱 (라우트 없음)
+│  ├─ core/                   # config.py, db.py, models.py (7개 테이블)
+│  ├─ providers/              # base.py, factory.py, llm/mock.py, tts/mock.py
+│  ├─ media/                  # pptx_parse.py, cues.py
+│  ├─ pipeline/               # import_.py, scene.py
+│  ├─ tests/                  # 57개 (실제 API 호출 없음)
+│  └─ pyproject.toml
+├─ renderer/                  # Remotion (pnpm)
+│  ├─ src/{index.ts, Root.tsx, layouts/TitleBullets.tsx, theme/{tokens,fonts}.ts}
+│  ├─ public/fonts/           # Pretendard Regular·Bold (woff2) + OFL 라이선스
+│  ├─ scripts/make-test-wav.mjs
+│  └─ props.example.json
+├─ src/, index.html, vite.config.js, package.json   # 초기 Vite 프로토타입 (미정리)
+├─ tmp/                       # 실행 결과 (git 제외)
+└─ .env.example
+```
+
+**목표 (예정 항목 포함)**
 
 ```
 edu-studio/
