@@ -1,0 +1,22 @@
+{
+  "name": "renderer",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "remotion studio src/index.ts",
+    "make-wav": "node scripts/make-test-wav.mjs",
+    "render": "remotion render src/index.ts TitleBullets --props=props.example.json --output=../tmp/clip.mp4",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.536",
+    "@remotion/fonts": "4.0.536",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "remotion": "4.0.536"
+  },
+  "devDependencies": {
+    "@types/react": "19.0.0",
+    "typescript": "5.8.3"
+  }
+}
