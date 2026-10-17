@@ -1,0 +1,642 @@
+"""슬라이드 -> 씬 입력 변환: python -m pipeline.slides_to_scenes <slides.json> --out <dir>
+
+입력: pipeline.import_ 가 만든 slides.json
+출력: <out>/scenes_input.json (pipeline.script_gen 입력 형식) + <out>/plan.json (슬라이드별 처리 기록, 슬라이드 본문 없음)
+
+규칙 기반이 기본이다 (외부 호출 0회). --llm real 은 "후보 번호 고르기"에만 쓴다:
+키워드 후보(원문의 부분 문자열)를 규칙이 만들고, 후보가 필요한 개수보다 많은 경우에만 LLM 이 번호를 고른다.
+LLM 은 문장을 쓰지 않으므로 원문에 없는 말이 섞일 수 없다.
+
+코드로 강제하는 것:
+  - 모든 키워드는 슬라이드 텍스트나 발표자 노트의 부분 문자열이다 (공백 정규화 후). 어기면 그 슬라이드를 건너뛴다.
+  - 씬은 script_gen.validate_slides 를 통과해야 한다 (bullets 3개, 각 15자 이내). 어기면 그 슬라이드를 건너뛴다.
+"""
+
+import argparse
+import json
+import re
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from core.config import get_settings
+from pipeline.script_gen import (
+    BULLET_COUNT,
+    DEFAULT_MAX_SCENES,
+    MAX_BULLET_CHARS,
+    ScriptInputError,
+    split_sentences,
+    validate_slides,
+)
+from providers.base import LLMProvider
+from providers.factory import get_llm
+from providers.llm.claude import LLMError, LLMResponseError
+
+PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "keywords.md"
+
+# 도형(내용 없는 shape)이 이 개수 이상이면 복잡한 도형 슬라이드로 보고 건너뛴다.
+# 주의: 샘플 두 개에 맞춘 약한 신호다 (good_deck 정상 슬라이드 최대 8개, bad_deck 5번 11개). 실제 PPT 로 다시 맞출 것.
+SKIP_EMPTY_SHAPE_THRESHOLD = 10
+
+TARGET_CHARS = {"intro": 230, "body": 200, "outro": 230}
+COVER_MAX_ELEMENTS = 3
+COVER_MAX_CHARS = 120
+MAX_TITLE_CHARS = 80
+LLM_CANDIDATE_LIMIT = 12
+
+# 보조 항목 접두어. 해당 항목이 키워드가 되면 plan.json 에 경고(개수)만 남기고 제외하지는 않는다.
+AUX_PREFIXES = ("참고:", "참고)", "※", "예:", "예)", "예시:", "예시)", "주의:", "주:", "Tip:", "Note:", "NOTE:", "cf.")
+
+# 마지막 인사 문장 (짧은 문장만 대상). 해당 문장은 source_text 에서 뺀다.
+GREETING_RE = re.compile(r"감사합니다|고맙습니다|질문 ?(있|받)|경청")
+GREETING_MAX_CHARS = 30
+
+_LABEL_RE = re.compile(r"^\s*SECTION\s*\d+\s*(?:[·•:\-–—.]\s*(.*))?$", re.IGNORECASE)
+_LEADING_NUMBER = re.compile(r"^\d+\s+")
+_SEG_SPLIT = re.compile(r"[:：(（\[,，;；.。!?！？]")
+_PREDICATE_END = ("다", "요", "함", "음", "임", "됨", "죠")
+_PARTICLES = ("으로써", "으로", "에서", "에게", "까지", "부터", "보다", "처럼", "마다")
+_PLACEHOLDER = re.compile(r"\{\{([A-Z0-9]+)\}\}")
+
+
+class SlidesInputError(ValueError):
+    """입력 JSON 이 slides.json 형식이 아님, 또는 변환된 씬이 없음."""
+
+
+class SlidesLimitError(ValueError):
+    """LLM 호출 상한 초과. 호출하지 않았다."""
+
+
+class PicksOut(BaseModel):
+    picks: list[int]
+
+
+# ---------------------------------------------------------------- 텍스트 도구
+
+
+def norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def split_aux(text: str) -> tuple[bool, str]:
+    """(보조 항목 여부, 접두어를 뗀 나머지)."""
+    t = norm(text).replace("：", ":")
+    for p in AUX_PREFIXES:
+        if t.startswith(p):
+            return True, t[len(p) :].strip()
+    return False, norm(text)
+
+
+def shorten(text: str, limit: int = MAX_BULLET_CHARS) -> tuple[str, str]:
+    """(키워드, 방법). 키워드는 항상 정규화한 원문의 연속 부분 문자열이다.
+
+    방법: as_is | before_punct | tail_window | hard_cut
+    """
+    t = norm(text)
+    if len(t) <= limit:
+        return t, "as_is"
+    segs = [s.strip() for s in _SEG_SPLIT.split(t)]
+    seg = next((s for s in segs if len(s) >= 2), t)
+    if len(seg) <= limit:
+        return seg, "before_punct"
+    words = seg.split(" ")
+    if len(words) > 1 and words[-1].endswith(_PREDICATE_END):
+        words = words[:-1]
+    last = words[-1]
+    for p in _PARTICLES:
+        if last.endswith(p) and len(last) - len(p) >= 2:
+            words[-1] = last[: -len(p)]
+            break
+    acc: list[str] = []
+    for w in reversed(words):
+        if len(" ".join([w, *acc])) > limit:
+            break
+        acc.insert(0, w)
+    out = " ".join(acc)
+    if len(out) >= 2:
+        return out, "tail_window"
+    return words[-1][:limit] if len(words[-1]) >= 2 else t[:limit], "hard_cut"
+
+
+def sentence_phrase(sentence: str) -> tuple[str, str]:
+    return shorten(sentence.strip().rstrip(".!?。！？ "))
+
+
+def strip_greetings(text: str) -> tuple[str, int]:
+    """짧은 인사 문장을 뺀 텍스트와 뺀 문장 수."""
+    kept, removed = [], 0
+    for s in split_sentences(norm(text)):
+        if len(s) <= GREETING_MAX_CHARS and GREETING_RE.search(s):
+            removed += 1
+        else:
+            kept.append(s)
+    return " ".join(kept), removed
+
+
+def pick_even(n_pool: int, need: int) -> list[int]:
+    if n_pool <= need:
+        return list(range(n_pool))
+    if need == 1:
+        return [0]
+    return [round(i * (n_pool - 1) / (need - 1)) for i in range(need)]
+
+
+def _cluster(values: list[float], tol: float) -> list[int]:
+    """값마다 군집 번호를 돌려준다 (정렬 기준 간격이 tol 을 넘으면 새 군집)."""
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    ids = [0] * len(values)
+    cid = 0
+    for k, i in enumerate(order):
+        if k and values[i] - values[order[k - 1]] > tol:
+            cid += 1
+        ids[i] = cid
+    return ids
+
+
+# ---------------------------------------------------------------- 프롬프트, LLM 후보 고르기
+
+
+def _load_sections() -> dict[str, str]:
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in PROMPT_PATH.read_text(encoding="utf-8").splitlines():
+        m = re.fullmatch(r"<!-- (\S+) -->", line.strip())
+        if m:
+            current = m.group(1)
+            sections[current] = []
+        elif current is not None:
+            sections[current].append(line)
+    return {k: "\n".join(v).strip() for k, v in sections.items()}
+
+
+def _fill(template: str, values: dict[str, str]) -> str:
+    return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
+
+
+def build_prompts(title: str, phrases: list[str], need: int) -> tuple[str, str]:
+    sec = _load_sections()
+    vals = {
+        "NEED": str(need),
+        "COUNT": str(len(phrases)),
+        "TITLE": title,
+        "CANDIDATES": "\n".join(f"{i}. {p}" for i, p in enumerate(phrases, start=1)),
+    }
+    return "\n\n".join([sec["system"], _fill(sec["rules"], vals)]), _fill(sec["user"], vals)
+
+
+class Chooser:
+    """후보 어구에서 need 개를 고른다. 규칙(고르게 간격)이 기본, LLM 이 있으면 번호만 고른다.
+
+    후보가 need 개 이하면 고를 것이 없으므로 호출하지 않는다 (eligible 로 세지 않는다).
+    dry=True 이면 호출 없이 eligible 만 센다 (호출 상한 검사용).
+    """
+
+    def __init__(self, llm: LLMProvider | None = None, dry: bool = False) -> None:
+        self.llm, self.dry = llm, dry
+        self.eligible = 0
+        self.calls = 0
+
+    def choose(self, title: str, phrases: list[str], need: int) -> tuple[list[int], str]:
+        rule = pick_even(len(phrases), need)
+        if len(phrases) <= need:
+            return rule, "rule"
+        self.eligible += 1
+        if self.llm is None or self.dry:
+            return rule, "rule"
+        cands = phrases[:LLM_CANDIDATE_LIMIT]
+        system, user = build_prompts(title, cands, need)
+        self.calls += 1
+        try:
+            picks = self.llm.generate_json(system, user, PicksOut).picks
+        except LLMResponseError:
+            return rule, "llm_fallback"
+        idx = [p - 1 for p in picks]
+        if len(idx) != need or len(set(idx)) != need or any(not 0 <= i < len(cands) for i in idx):
+            return rule, "llm_fallback"
+        return sorted(idx), "llm"
+
+
+# ---------------------------------------------------------------- 슬라이드 분석
+
+
+@dataclass
+class Item:
+    kw_source: str  # 키워드를 뽑을 원문
+    parts: list[str]  # source_text 에 들어갈 원문 조각 (요소·문단 단위, 서로 이어 붙이지 않고 따로 검사한다)
+
+    @property
+    def detail(self) -> str:
+        return " ".join(self.parts)
+
+
+@dataclass
+class SlideOutcome:
+    index: int
+    action: str = "converted"  # converted | skipped | merged_into_intro
+    reason: str | None = None
+    scenes: list[dict] = field(default_factory=list)  # section,title,bullets,source_text
+    warnings: list[dict] = field(default_factory=list)
+    shortened: list[dict] = field(default_factory=list)
+    notes_used: bool = False
+    cover_text: str = ""
+
+    def skip(self, reason: str, **warn: int) -> "SlideOutcome":
+        self.action, self.reason, self.scenes = "skipped", reason, []
+        if warn:
+            self.warnings.append({"code": reason, **warn})
+        return self
+
+
+@dataclass
+class _Para:
+    text: str
+    bullet: bool
+    level: int
+
+
+@dataclass
+class _El:
+    x: float
+    y: float
+    paras: list[_Para]
+
+    @property
+    def text(self) -> str:
+        return norm(" ".join(p.text for p in self.paras))
+
+
+def _paragraphs(e: dict) -> list[_Para]:
+    out = []
+    for p in e.get("paragraphs") or []:
+        t = norm(p.get("text", ""))
+        if t:
+            out.append(_Para(t, bool(p.get("bullet")), int(p.get("level") or 0)))
+    if not out and norm(e.get("text", "")):
+        out.append(_Para(norm(e["text"]), False, 0))
+    return out
+
+
+def _extract_items(body: list[_El]) -> tuple[list[Item], list[str], bool]:
+    """(항목, 항목이 아닌 문장들, 문단형 여부)."""
+    if any(p.bullet for el in body for p in el.paras):
+        items: list[Item] = []
+        extras: list[str] = []
+        for el in body:
+            for p in el.paras:
+                if p.bullet and p.level == 0 or (p.bullet and not items):
+                    items.append(Item(p.text, [p.text]))
+                elif p.bullet:
+                    items[-1].parts.append(p.text)
+                else:
+                    extras.append(p.text)
+        return items, extras, False
+    if len(body) == 1:
+        paras = body[0].paras
+        if len(paras) >= 2:
+            return [Item(p.text, [p.text]) for p in paras], [], False
+        text = paras[0].text
+        if len(split_sentences(text)) >= 2:
+            return [Item(text, [text])], [], True
+        return [Item(text, [text])], [], False
+    xs = _cluster([el.x for el in body], 30)
+    if len(set(xs)) >= 3:  # 카드(열) 배치: 열마다 항목 하나, 첫 줄이 제목
+        cols: dict[int, list[_El]] = {}
+        for el, c in zip(body, xs, strict=True):
+            cols.setdefault(c, []).append(el)
+        items = []
+        for c in sorted(cols, key=lambda c: min(e.x for e in cols[c])):
+            els = sorted(cols[c], key=lambda e: e.y)
+            items.append(Item(els[0].text, [e.text for e in els]))
+        return items, [], False
+    ys = _cluster([el.y for el in body], 25)  # 행 배치: 행마다 항목 하나, 왼쪽 요소가 제목
+    rows: dict[int, list[_El]] = {}
+    for el, r in zip(body, ys, strict=True):
+        rows.setdefault(r, []).append(el)
+    items = []
+    for r in sorted(rows, key=lambda r: min(e.y for e in rows[r])):
+        els = sorted(rows[r], key=lambda e: e.x)
+        head = next((h for h in (_LEADING_NUMBER.sub("", e.text) for e in els) if h), els[0].text)
+        items.append(Item(head, [e.text for e in els]))
+    return items, [], False
+
+
+def analyze_slide(
+    slide: dict, *, is_first: bool, chooser: Chooser
+) -> SlideOutcome:
+    out = SlideOutcome(index=int(slide["index"]))
+    stats = slide.get("stats") or {}
+    elements = slide.get("elements") or []
+    empty_shapes = int(stats.get("empty_shape_count", 0))
+    tables = sum(1 for e in elements if e.get("type") == "table") or int(stats.get("table_count", 0))
+    images = sum(1 for e in elements if e.get("type") == "image") or int(stats.get("image_count", 0))
+    if empty_shapes >= SKIP_EMPTY_SHAPE_THRESHOLD:
+        return out.skip("complex_shapes", empty_shape_count=empty_shapes, threshold=SKIP_EMPTY_SHAPE_THRESHOLD)
+    if tables:
+        return out.skip("table_slide")
+
+    texts = sorted(
+        (e for e in elements if e.get("type") == "text" and norm(e.get("text", ""))),
+        key=lambda e: (e["box"][1], e["box"][0]),
+    )
+    label_name: str | None = None
+    rest = []
+    for e in texts:
+        m = _LABEL_RE.match(norm(e["text"])) if label_name is None else None
+        if m and len(_paragraphs(e)) == 1:
+            label_name = (m.group(1) or "").strip()
+        else:
+            rest.append(e)
+
+    # 표지: 첫 슬라이드, 글머리 없고 짧은 텍스트 1~3개 -> 첫 본문 씬의 source_text 앞에 합친다
+    all_paras = [p for e in rest for p in _paragraphs(e)]
+    if (
+        is_first
+        and not images
+        and 1 <= len(rest) <= COVER_MAX_ELEMENTS
+        and not any(p.bullet for p in all_paras)
+        and sum(len(p.text) for p in all_paras) <= COVER_MAX_CHARS
+    ):
+        parts = [p.text if p.text[-1] in ".!?。！？" else p.text + "." for p in all_paras]
+        out.action, out.reason, out.cover_text = "merged_into_intro", "cover", " ".join(parts)
+        return out
+
+    title_el = rest[0] if rest else None
+    title_paras = _paragraphs(title_el) if title_el else []
+    if title_el is None or len(title_paras) != 1 or title_paras[0].bullet or len(title_paras[0].text) > MAX_TITLE_CHARS:
+        return out.skip("no_title" if rest else "title_only")
+    title = title_paras[0].text
+
+    # 본문: 인사 문장 제거, 장식(2자 이하) 제거
+    greetings = 0
+    body: list[_El] = []
+    for e in rest[1:]:
+        paras: list[_Para] = []
+        for p in _paragraphs(e):
+            if p.bullet:
+                if len(p.text) <= GREETING_MAX_CHARS and GREETING_RE.search(p.text):
+                    greetings += 1
+                    continue
+                paras.append(p)
+            else:
+                cleaned, n = strip_greetings(p.text)
+                greetings += n
+                if cleaned:
+                    paras.append(_Para(cleaned, False, p.level))
+        el = _El(e["box"][0], e["box"][1], paras)
+        if paras and len(el.text) > 2:
+            body.append(el)
+    if greetings:
+        out.warnings.append({"code": "greeting_removed", "count": greetings})
+    if not body:
+        return out.skip("greeting_only" if greetings else "title_only")
+    if images and sum(len(e.paras) for e in body) < BULLET_COUNT:
+        return out.skip("image_slide")
+
+    items, extras, prose = _extract_items(body)
+
+    # 노트: 발표자 노트는 source_text 에 우선 반영 (분할된 씬에는 문장 단위로 순서대로 나눈다)
+    notes_clean, n_removed = strip_greetings(slide.get("notes") or "")
+    if n_removed:
+        out.warnings.append({"code": "greeting_removed_notes", "count": n_removed})
+    notes_sents = split_sentences(notes_clean)
+
+    # 씬 묶음: 문단형은 한 씬, 그 외는 3개씩
+    if prose:
+        groups: list[list[Item]] = [[]]
+        sent_source = split_sentences(items[0].parts[0])
+    else:
+        groups = [items[i : i + BULLET_COUNT] for i in range(0, len(items), BULLET_COUNT)]
+        sent_source = []
+    n = len(groups)
+
+    section = (label_name or "").strip() or title  # 제목만 있는 슬라이드는 구분 슬라이드로 쓰지 않는다
+    corpus = [norm(e.get("text", "")) for e in elements if e.get("type") == "text"] + [norm(slide.get("notes") or "")]
+    aux_count = filled = overlaps = 0
+    selected_by: set[str] = set()
+    prev_kws: list[str] = []
+    for gi, group in enumerate(groups):
+        chunk = notes_sents[gi * len(notes_sents) // n : (gi + 1) * len(notes_sents) // n]
+        kws: list[str] = []
+        for it in group:
+            is_aux, base = split_aux(it.kw_source)
+            kw, method = shorten(base or it.kw_source)
+            if is_aux:
+                aux_count += 1
+                method = "prefix_removed" if method == "as_is" else method
+            kws.append(kw)
+            if method != "as_is":
+                out.shortened.append(
+                    {"scene": len(out.scenes), "bullet": len(kws) - 1, "from_chars": len(norm(it.kw_source)),
+                     "to_chars": len(kw), "method": method}
+                )
+        need = BULLET_COUNT - len(kws)
+        if need:
+            detail_sents = sent_source or [s for it in group for part in it.parts if _LEADING_NUMBER.sub("", part) != it.kw_source for s in split_sentences(part)]
+            pool: list[tuple[str, str, int]] = []  # (어구, 방법, 원문 글자 수)
+            for s in [*detail_sents, *chunk]:
+                ph, m = sentence_phrase(s)
+                if len(ph) >= 2 and ph not in kws and all(ph != q[0] for q in pool):
+                    pool.append((ph, m, len(s.strip().rstrip(".!?。！？ "))))
+            if len(pool) >= need:
+                idx, how = chooser.choose(title, [q[0] for q in pool], need)
+                selected_by.add(how)
+                filled += need
+                for i in idx:
+                    kws.append(pool[i][0])
+                    if pool[i][1] != "as_is":
+                        out.shortened.append(
+                            {"scene": len(out.scenes), "bullet": len(kws) - 1, "from_chars": pool[i][2],
+                             "to_chars": len(pool[i][0]), "method": pool[i][1]}
+                        )
+            elif gi > 0 and len([k for k in prev_kws if k not in kws]) >= need:
+                kws = [*[k for k in prev_kws if k not in kws][-need:], *kws]
+                overlaps += need
+            else:
+                return out.skip("too_few_items")
+        prev_kws = kws
+        details = " ".join([items[0].detail] if prose else [it.detail for it in group])
+        if gi == 0 and extras:
+            details = " ".join([*extras, details]).strip()
+        source = " ".join(p for p in (" ".join(chunk), details) if p)
+        out.scenes.append({"section": section, "title": title, "bullets": kws, "source_text": source})
+    out.notes_used = bool(notes_sents)
+    if aux_count:
+        out.warnings.append({"code": "aux_item_keywords", "count": aux_count})
+    if filled:
+        out.warnings.append({"code": "keywords_filled_from_sentences", "count": filled,
+                             "selected_by": "+".join(sorted(selected_by))})
+    if overlaps:
+        out.warnings.append({"code": "overlap", "count": overlaps})
+    if len(groups) > 1:
+        out.warnings.append({"code": "split_scenes", "count": len(groups)})
+
+    # 코드로 강제: 키워드는 원문 부분 문자열, 씬은 script_gen 입력 검증 통과
+    for sc in out.scenes:
+        for kw in sc["bullets"]:
+            if not any(norm(kw) in c for c in corpus):
+                return out.skip("keyword_not_in_source")
+    try:
+        validate_slides({"scenes": out.scenes})
+    except ScriptInputError:
+        return out.skip("validation_failed")
+    return out
+
+
+# ---------------------------------------------------------------- 덱 변환
+
+
+def convert_deck(data: object, chooser: Chooser) -> tuple[list[SlideOutcome], list[dict]]:
+    """(슬라이드별 결과, 역할·분량이 채워진 씬 목록)."""
+    if not isinstance(data, dict) or not isinstance(data.get("slides"), list) or not data["slides"]:
+        raise SlidesInputError("입력은 비어 있지 않은 'slides' 배열을 가진 slides.json 이어야 합니다")
+    outcomes: list[SlideOutcome] = []
+    for k, slide in enumerate(data["slides"]):
+        outcomes.append(analyze_slide(slide, is_first=k == 0, chooser=chooser))
+
+    scenes: list[dict] = []
+    first_scene_slide = None
+    for oc in outcomes:
+        if oc.scenes and first_scene_slide is None:
+            first_scene_slide = oc
+        scenes.extend(dict(s) for s in oc.scenes)
+    for oc in outcomes:
+        if oc.cover_text:
+            if scenes:
+                scenes[0]["source_text"] = " ".join([oc.cover_text, scenes[0]["source_text"]]).strip()
+            else:
+                oc.action, oc.reason = "skipped", "cover_only"
+    for i, sc in enumerate(scenes):
+        role = "intro" if i == 0 else "outro" if i == len(scenes) - 1 else "body"
+        sc["role"], sc["target_chars"] = role, TARGET_CHARS[role]
+    return outcomes, scenes
+
+
+def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict) -> dict:
+    slides = []
+    cursor = 0
+    for oc in outcomes:
+        n = len(oc.scenes)
+        idxs = list(range(cursor, cursor + n))
+        cursor += n
+        entry: dict = {"index": oc.index, "action": oc.action}
+        if oc.reason:
+            entry["reason"] = oc.reason
+        entry["scenes"] = n
+        if idxs:
+            entry["scene_indexes"] = idxs
+            entry["roles"] = [scenes[i]["role"] for i in idxs]
+            entry["notes_used"] = oc.notes_used
+        entry["warnings"] = oc.warnings
+        entry["shortened_keywords"] = oc.shortened
+        slides.append(entry)
+    warnings = []
+    if len(scenes) > DEFAULT_MAX_SCENES:
+        warnings.append({"code": "exceeds_script_gen_default_max", "scenes": len(scenes), "max": DEFAULT_MAX_SCENES})
+    if len(scenes) == 1:
+        warnings.append({"code": "single_scene_is_intro_only"})
+    return {
+        "constants": {
+            "skip_empty_shape_threshold": SKIP_EMPTY_SHAPE_THRESHOLD,
+            "bullets_per_scene": BULLET_COUNT,
+            "max_keyword_chars": MAX_BULLET_CHARS,
+            "target_chars": TARGET_CHARS,
+            "aux_prefix_count": len(AUX_PREFIXES),
+        },
+        "llm": llm_info,
+        "summary": {
+            "slides": len(outcomes),
+            "converted": sum(1 for o in outcomes if o.action == "converted"),
+            "merged": sum(1 for o in outcomes if o.action == "merged_into_intro"),
+            "skipped": sum(1 for o in outcomes if o.action == "skipped"),
+            "scenes": len(scenes),
+        },
+        "warnings": warnings,
+        "slides": slides,
+    }
+
+
+def run_slides_to_scenes(
+    input_path: Path,
+    out_dir: Path,
+    *,
+    llm: LLMProvider | None,
+    model_label: str,
+    max_calls: int | None = DEFAULT_MAX_SCENES,
+    say: Callable[[str], None] = print,
+) -> dict:
+    """llm=None 이면 규칙 기반만 (외부 호출 0회). max_calls: LLM 후보 고르기 호출 상한 (슬라이드 수 기준)."""
+    try:
+        data = json.loads(Path(input_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise SlidesInputError(f"입력 파일을 읽을 수 없습니다: {type(e).__name__}") from None
+
+    dry = Chooser(dry=True)
+    convert_deck(data, dry)  # 호출 없이 LLM 이 필요한 슬라이드 수만 센다
+    n_slides = len(data["slides"])
+    if llm is None:
+        say(f"슬라이드 {n_slides}장, 모델 mock(규칙 기반), 외부 호출 0회")
+    else:
+        if max_calls is not None and dry.eligible > max_calls:
+            raise SlidesLimitError(
+                f"LLM 후보 고르기 {dry.eligible}회가 상한 {max_calls}회를 넘어 호출하지 않았습니다 (--max-scenes로 변경)"
+            )
+        say(f"슬라이드 {n_slides}장, 모델 {model_label}, 후보 고르기 예상 호출 {dry.eligible}회")
+
+    chooser = Chooser(llm)
+    outcomes, scenes = convert_deck(data, chooser)
+    for oc in outcomes:
+        extra = ""
+        if oc.reason == "complex_shapes":
+            w = oc.warnings[0]
+            extra = f" (경고: 도형 {w['empty_shape_count']}개 >= 기준 {w['threshold']}개)"
+        if oc.action == "skipped":
+            say(f"슬라이드 {oc.index} 건너뜀: {oc.reason}{extra}")
+        elif oc.action == "merged_into_intro":
+            say(f"슬라이드 {oc.index}: 표지, 첫 씬 source_text 에 합침")
+        elif oc.warnings:
+            say(f"슬라이드 {oc.index} 경고: " + ", ".join(w["code"] for w in oc.warnings))
+    if not scenes:
+        raise SlidesInputError("변환된 씬이 없습니다 (모든 슬라이드를 건너뜀)")
+
+    plan = build_plan(outcomes, scenes, {"model": model_label, "calls": chooser.calls, "eligible": chooser.eligible})
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "scenes_input.json").write_text(
+        json.dumps({"scenes": scenes}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    (out_dir / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    validate_slides({"scenes": scenes})  # script_gen 입력 검증 (실패하면 예외)
+    return plan
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="pipeline.slides_to_scenes", description="slides.json -> scenes_input.json")
+    ap.add_argument("input", type=Path)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--llm", choices=["mock", "real"], default="mock", help="real 은 실제 API 호출(비용)")
+    ap.add_argument("--model", help="모델 ID (기본: 설정 LLM_MODEL)")
+    ap.add_argument(
+        "--max-scenes", type=int, default=DEFAULT_MAX_SCENES, help="real 모드 LLM 후보 고르기 호출 상한 (기본 10)"
+    )
+    args = ap.parse_args(argv)
+    try:
+        if args.llm == "real":
+            settings = get_settings().model_copy(update={"provider_mode": "real"})
+            if args.model:
+                settings = settings.model_copy(update={"llm_model": args.model})
+            llm: LLMProvider | None = get_llm(settings)
+            label, limit = settings.llm_model, args.max_scenes
+        else:
+            llm, label, limit = None, "mock", None
+        run_slides_to_scenes(args.input, args.out, llm=llm, model_label=label, max_calls=limit)
+    except (SlidesInputError, SlidesLimitError, ScriptInputError, LLMError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"wrote {args.out / 'scenes_input.json'}, {args.out / 'plan.json'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
