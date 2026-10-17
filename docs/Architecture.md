@@ -6,33 +6,39 @@
 
 ---
 
-## 0. 구현 현황 (2026-10-17, PR #3~#8 기준)
+## 0. 구현 현황 (2026-10-17, 테스트 435개 통과)
 
 | 설계(본문) | 상태 | 실제 파일 |
 |-----------|------|-----------|
-| 서버 뼈대, DB 모델 7개 | 완료 (#3) | `server/core/`, `server/api/main.py` (라우트 없음) |
-| Provider 인터페이스 + Mock | 완료 (#3) | `server/providers/` (LLM·TTS Mock만, `real` 모드는 NotImplementedError) |
-| IMPORT: PPTX → 요소 JSON | 완료 (#4) | `server/media/pptx_parse.py`, `server/pipeline/import_.py` |
-| IMPORT: PPTX → PDF → PNG | **미구현** | 서버에 LibreOffice·poppler 없음 (관리자 설치 요청 중) |
-| 렌더러 (Remotion), 템플릿 1개 | 완료 (#5) | `renderer/` (`title_bullets`만) |
-| 강조 큐 렌더링 (`highlight`) | 완료 (#6) | `renderer/src/layouts/TitleBullets.tsx` |
-| 큐 마커 파싱·시각 계산·해시 | 완료 (#7) | `server/media/cues.py` |
-| 대본 → 큐 → 영상 연결 (씬 1개) | 완료 (#8) | `server/pipeline/scene.py`, `samples/scene_example.json` |
-| ANALYZE 일부: slides.json → 씬 입력 변환 (글머리 분할, 키워드 15자 축약, 건너뛰기 판정) | 완료 (규칙 기반, 11-4) | `server/pipeline/slides_to_scenes.py` |
-| ANALYZE (유형 판별, 글 과다 판정 보고서, 점검 보고서 ISSUE 연결) | **예정** | – |
-| SCRIPT (LLM 대본 생성) | **예정** | Claude Provider 없음 |
-| TTS (ElevenLabs) | **예정** | MockTTS(무음)만 있음 |
-| 강의 조립, 부분 수정, 자르기 | **예정** | – |
-| 작업 큐(Redis/RQ), API 라우터, 웹 UI | **예정** | – |
-| 자막, 배경음악, 효과음 | **예정** | – |
+| 서버 뼈대, DB 모델 7개 | 완료 (API 라우트 없음) | `server/core/`, `server/api/main.py` |
+| Provider 인터페이스 + Mock | 완료 | `server/providers/` |
+| ClaudeLLM Provider | 완료 (11-2) | `server/providers/llm/claude.py` |
+| ElevenLabsTTS Provider | 완료 (11-1) | `server/providers/tts/elevenlabs.py` |
+| IMPORT: PPTX → JSON | 완료 | `server/media/pptx_parse.py`, `server/pipeline/import_.py` |
+| IMPORT: PPTX → PNG | **미구현** (서버에 LibreOffice·poppler 없음, 관리자 설치 요청 중) | – |
+| 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
+| 대본 생성 (SCRIPT) | 완료 (문장 수 기반 분량 지시, 11-3) | `server/pipeline/script_gen.py`, `server/prompts/script.md` |
+| 큐 계산 (마커 파싱·시각 계산·해시) | 완료 (5-1) | `server/media/cues.py` |
+| 씬 렌더 (Remotion 템플릿 `title_bullets` 1개, 강조 큐 `highlight`) | 완료 (5-2) | `server/pipeline/scene.py`, `renderer/` |
+| 강의 조립 (섹션 우선, 상한 240초) | 완료 | `server/pipeline/lecture.py` |
+| 한 줄 명령 `deck_to_video` | 예정 | – |
+| ANALYZE 고도화 (유형 판별, 점검 보고서) | 일부 (건너뛰기 판정만) | `slides_to_scenes.py`의 `plan.json` |
+| 부분 수정, 자르기 | 예정 (씬 경계 시각은 `lectures.json`에 있음) | – |
+| 자막, 배경음악 | 예정 | – |
+| API 라우트, 작업 큐(Redis/RQ), 웹 화면 | 예정 | – |
 
-현재 한 줄로 돌아가는 것:
+현재 PPT 한 개를 영상으로 만드는 4단계 (각 단계는 따로 실행, 기본 mock):
 
 ```bash
 # 저장소 루트에서
-server/.venv/bin/python -m pipeline.import_ samples/bad_deck.pptx --out tmp/import     # PPTX → slides.json
-server/.venv/bin/python -m pipeline.scene samples/scene_example.json --out tmp/scene   # 대본 → 강조 영상
+server/.venv/bin/python -m pipeline.import_ samples/good_deck.pptx --out tmp/deck/import                                # PPTX → slides.json
+server/.venv/bin/python -m pipeline.slides_to_scenes tmp/deck/import/slides.json --out tmp/deck/scenes_in             # → scenes_input.json, plan.json
+server/.venv/bin/python -m pipeline.script_gen tmp/deck/scenes_in/scenes_input.json --out tmp/deck/script              # → scenes.json (대본)
+server/.venv/bin/python -m pipeline.lecture tmp/deck/script/scenes.json --out tmp/deck/lecture                         # → lecture_N.mp4, lectures.json
+# 씬 1개만: server/.venv/bin/python -m pipeline.scene samples/scene_example.json --out tmp/scene
 ```
+
+`slides_to_scenes`, `script_gen`은 `--llm mock|real`, `lecture`, `scene`은 `--tts mock|real`(`--voice`)을 받는다. real은 실제 API 비용이 든다.
 
 ### 서버 환경 제약 (dev-server-01)
 
@@ -58,8 +64,7 @@ server/.venv/bin/python -m pipeline.scene samples/scene_example.json --out tmp/s
 
 ### 알려진 한계 (코드에 남아 있는 것)
 
-- 모델이 마커 직후 공백을 빠뜨리는 경우가 있어(예: "통하려면{{e3}}프로토콜") 자막 단계에서 `clean_text` 공백 정리가 필요함 (TTS에 보내는 `clean_text` 자체는 글자 위치 때문에 정리하지 않음, 5-1장)
-- 마커 위치(해당 글머리를 처음 말하는 구절 바로 앞)는 코드로 검증하지 못해 사람이 검토해야 하므로, 검토 화면에서 마커 앞뒤 문맥을 보여 줘야 함 (11-3 한계 참고)
+- 모델이 마커 직후 공백을 빠뜨리는 경우가 있어(예: "통하려면{{e3}}프로토콜") 자막 단계에서 `clean_text` 공백 정리가 필요함 (TTS에 보내는 `clean_text` 자체는 글자 위치 때문에 정리하지 않음, 5-1장). 마커 위치(해당 글머리를 처음 말하는 구절 바로 앞)는 코드로 검증하지 못하므로 검토 화면에서 마커 앞뒤 문맥을 보여 줘야 함 (11-3)
 - `cues.py`의 `warnings`와 `reason`은 `result.json`에만 기록됨 → 점검 보고서(ISSUE)로 연결 필요
 - 글머리 입장 애니메이션(20·35·50프레임)과 큐 시각이 독립적이라 어긋날 수 있음 (큐는 음성 타이밍으로 계산되므로 지금은 그대로 둠)
 - 렌더러 글머리는 3개로 고정, `action`은 `highlight`만 지원
