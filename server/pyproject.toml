@@ -8,6 +8,7 @@ dependencies = [
     "sqlalchemy>=2.0",
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
+    "python-pptx>=1.0",
 ]
 
 [project.optional-dependencies]
@@ -18,4 +19,4 @@ testpaths = ["tests"]
 pythonpath = ["."]
 
 [tool.setuptools]
-packages = []
+packages = ["api", "core", "media", "pipeline", "providers"]
