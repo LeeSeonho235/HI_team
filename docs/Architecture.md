@@ -362,6 +362,20 @@ class TTSProvider(Protocol):
 
 > 외부 API 스펙·요금은 공식 문서 확인 후 구현, 이 장에 날짜와 함께 기록.
 
+### 11-1. ElevenLabs TTS (공식 문서 확인 2026-10-17, `server/providers/tts/elevenlabs.py`)
+
+- 엔드포인트: `POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps`
+- 인증: 헤더 `xi-api-key`. 키는 환경변수 `ELEVENLABS_API_KEY` 또는 저장소 루트 `.env` (`Settings.elevenlabs_api_key`, `SecretStr`). 환경변수가 우선.
+- 쿼리: `output_format` (기본 `mp3_44100_128`, 형식 `코덱_샘플레이트_비트레이트`. 일부 고음질 형식은 유료 티어)
+- 본문(JSON): `text`(필수), `model_id`(기본 `eleven_multilingual_v2`), `voice_settings`(`stability`, `similarity_boost`, `style`, `speed`, `use_speaker_boost`), `seed`, `apply_text_normalization`(`auto`/`on`/`off`) 등
+- 응답: `audio_base64`, `alignment`, `normalized_alignment`. 둘 다 `characters`, `character_start_times_seconds`, `character_end_times_seconds`를 가지며 null일 수 있음.
+  - **원문 기준 `alignment`만 사용.** null이면 `char_timestamps=None`(큐 없이 렌더). `normalized_alignment`는 글자 수가 달라질 수 있어 쓰지 않는다.
+  - 글자 수가 보낸 텍스트와 다르면 `compute_cues`가 큐를 만들지 않는다 (5장). `server/scripts/try_tts.py`로 실제 응답에서 확인.
+- 요금(API, 1K자당 USD): `eleven_multilingual_v2` 0.08, `eleven_v3` 0.08, `eleven_flash_v2_5` 0.04. 모델 ID와의 대응은 상품명으로 짝지은 것이라 문서에 명시되지 않음. 비용은 항상 **추정**.
+- 모델별 글자 수 제한은 확인한 페이지에 없음 → 우리 쪽 상한만 적용.
+- 안전장치: `PROVIDER_MODE=real`에서만 factory가 ElevenLabsTTS를 줌 / 한 번 호출 상한 `TTS_MAX_CHARS`(기본 500, 초과 시 호출 없이 `TTSLimitError`) / 디스크 캐시 `tmp/tts_cache/`(키 = 텍스트+보이스+모델+설정+출력형식) / 호출마다 `tmp/cost_log.jsonl` 한 줄 (`ts, provider, chars, cached, status, cost_usd_estimate, estimated=true`; 텍스트·키는 기록 안 함)
+- 수동 확인: `server/.venv/bin/python server/scripts/try_tts.py "텍스트"` (실제 1회 호출)
+
 ---
 
 ## 12. 디렉터리 구조
