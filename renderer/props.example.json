@@ -1,6 +1,27 @@
 {
   "title": "머신러닝이란 무엇일까요?",
-  "bullets": ["데이터에서 규칙을 학습", "지도 · 비지도 · 강화 학습", "예측과 분류에 활용"],
+  "bullets": [
+    "데이터에서 규칙을 학습",
+    "지도 · 비지도 · 강화 학습",
+    "예측과 분류에 활용"
+  ],
   "audioSrc": "audio/test.wav",
-  "durationInSeconds": 3
+  "durationInSeconds": 3,
+  "cues": [
+    {
+      "t": 0.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 2.0,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
 }
