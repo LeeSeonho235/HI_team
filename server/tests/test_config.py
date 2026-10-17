@@ -3,6 +3,7 @@ import pytest
 from core.config import Settings
 from providers.factory import get_llm, get_tts
 from providers.llm.mock import MockLLM
+from providers.tts.elevenlabs import TTSConfigError
 from providers.tts.mock import MockTTS
 
 
@@ -17,9 +18,14 @@ def test_factory_returns_mocks():
     assert isinstance(get_tts(s), MockTTS)
 
 
-def test_real_mode_not_implemented():
+def test_real_llm_not_implemented():
     s = Settings(_env_file=None, provider_mode="real")
     with pytest.raises(NotImplementedError):
         get_llm(s)
-    with pytest.raises(NotImplementedError):
+
+
+def test_real_tts_without_key_is_config_error(monkeypatch):
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+    s = Settings(_env_file=None, provider_mode="real")
+    with pytest.raises(TTSConfigError):
         get_tts(s)
