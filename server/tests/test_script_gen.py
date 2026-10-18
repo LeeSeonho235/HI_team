@@ -846,3 +846,186 @@ def test_run_script_gen_passes_template_and_n_markers(tmp_path):
     out = json.loads((tmp_path / "out" / "scenes.json").read_text())["scenes"][0]
     assert out["template"] == "title_bullets" and out["bullets"] == ["하나", "둘"]
     assert result["scenes"][0]["markers"] == ["e1", "e2"]
+
+
+# ---- --allow-length-warning (기본 꺼짐) ---------------------------------------------
+
+SWAPPED = GOOD.replace("{{e1}}", "{{e9}}").replace("{{e2}}", "{{e1}}").replace("{{e9}}", "{{e2}}")
+LONG_SENTENCE = "{{e1}}" + "가" * 54 + ". 이어서 {{e2}}둘을 볼게요. 마지막은 {{e3}}셋이에요."  # 분량 범위 안(목표=실제), 문장만 55자
+LONG_SENTENCE_TARGET = len(sg.parse_markers(LONG_SENTENCE).clean_text)
+
+
+def run_flag(tmp_path, scenes, llm, say=lambda s: None, **kw):
+    return sg.run_script_gen(
+        write_input(tmp_path, scenes), tmp_path / "out", llm=llm, model_label="claude-haiku-5-5", say=say, **kw
+    )
+
+
+def result_json(tmp_path):
+    return json.loads((tmp_path / "out" / "result.json").read_text(encoding="utf-8"))
+
+
+def test_flag_length_only_passes_with_numbers(tmp_path):
+    llm = FakeLLM(LONG, LONG)
+    result = run_flag(tmp_path, [scene()], llm, allow_length_warning=True)
+    assert len(llm.calls) == 2
+    assert (tmp_path / "out" / "scenes.json").exists() and not (tmp_path / "out" / "errors.json").exists()
+    st = result["scenes"][0]
+    assert st["llm_calls"] == 2
+    [w] = st["length_warnings"]
+    n = len(sg.parse_markers(LONG).clean_text)
+    assert w["kind"] == "length_out_of_range" and w["chars"] == n and w["target"] == 70
+    assert (w["min"], w["max"], w["direction"]) == (63.0, 77.0, "over")
+    assert result["allow_length_warning"] is True and result["length_warning_scenes"] == [0]
+    assert sg.LENGTH_WARNING_NOTE in result["notes"]
+    assert result_json(tmp_path) == result
+
+
+def test_flag_sentence_too_long_only_passes(tmp_path):
+    sc = scene(target_chars=LONG_SENTENCE_TARGET)
+    assert [v.kind for v in sg.validate_script(LONG_SENTENCE, LONG_SENTENCE_TARGET)] == ["sentence_too_long"]
+    llm = FakeLLM(LONG_SENTENCE, LONG_SENTENCE)
+    result = run_flag(tmp_path, [sc], llm, allow_length_warning=True)
+    [w] = result["scenes"][0]["length_warnings"]
+    assert w == {"kind": "sentence_too_long", "sentence": 1, "chars": 55, "max": 50}
+
+
+def test_flag_both_length_and_sentence_pass(tmp_path):
+    bad = GOOD + " " + "가" * 55 + "."
+    result = run_flag(tmp_path, [scene()], FakeLLM(bad, bad), allow_length_warning=True)
+    assert {w["kind"] for w in result["scenes"][0]["length_warnings"]} == {"length_out_of_range", "sentence_too_long"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        GOOD.replace("{{e1}}", "{{ e1 }}") + " " + "가" * 55 + ".",  # marker_format
+        GOOD.replace("{{e3}}", "") + " " + "가" * 55 + ".",  # marker_set
+        SWAPPED + " " + "가" * 55 + ".",  # marker_order
+        GOOD + "{{e1}} " + "가" * 55 + ".",  # marker_duplicate
+        "가" * 100 + ".",  # 마커 0개 + 분량
+        "",  # empty_script
+    ],
+)
+def test_flag_marker_and_empty_violations_still_abort(tmp_path, bad):
+    llm = FakeLLM(bad, bad)
+    with pytest.raises(sg.ScriptGenError):
+        run_flag(tmp_path, [scene()], llm, allow_length_warning=True)
+    assert len(llm.calls) == 2
+    assert not (tmp_path / "out" / "scenes.json").exists()
+    err = json.loads((tmp_path / "out" / "errors.json").read_text())["errors"][0]
+    assert err["attempts"] == 2
+
+
+def test_flag_invalid_json_on_second_attempt_aborts_even_if_first_was_length_only(tmp_path):
+    llm = FakeLLM(LONG, LLMResponseError("bad"))
+    with pytest.raises(sg.ScriptGenError):
+        run_flag(tmp_path, [scene()], llm, allow_length_warning=True)
+    err = json.loads((tmp_path / "out" / "errors.json").read_text())["errors"][0]
+    assert [v["kind"] for v in err["violations"]] == ["invalid_json"]
+
+
+def test_flag_api_errors_still_abort_without_retry(tmp_path):
+    llm = FakeLLM(LLMTruncatedError("cut"), GOOD)
+    with pytest.raises(sg.ScriptGenError):
+        run_flag(tmp_path, [scene()], llm, allow_length_warning=True)
+    assert len(llm.calls) == 1
+
+
+def test_flag_no_warning_when_first_attempt_passes(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    off = run_flag(tmp_path / "a", [scene()], FakeLLM(GOOD), allow_length_warning=False)
+    llm = FakeLLM(GOOD)
+    on = run_flag(tmp_path / "b", [scene()], llm, allow_length_warning=True)
+    assert len(llm.calls) == 1
+    assert "length_warnings" not in on["scenes"][0] and on["length_warning_scenes"] == []
+    assert sg.LENGTH_WARNING_NOTE not in on["notes"]
+    assert off["scenes"] == on["scenes"] and off["notes"] == on["notes"]
+    assert (tmp_path / "a" / "out" / "scenes.json").read_bytes() == (tmp_path / "b" / "out" / "scenes.json").read_bytes()
+
+
+def test_flag_retry_success_is_not_a_warning(tmp_path):
+    result = run_flag(tmp_path, [scene()], FakeLLM(LONG, GOOD), allow_length_warning=True)
+    assert result["scenes"][0]["llm_calls"] == 2 and "length_warnings" not in result["scenes"][0]
+
+
+def test_flag_warned_scene_does_not_stop_next_scenes(tmp_path):
+    llm = FakeLLM(LONG, LONG, GOOD)
+    result = run_flag(tmp_path, [scene(), scene()], llm, allow_length_warning=True)
+    assert len(llm.calls) == 3 and result["length_warning_scenes"] == [0]
+    assert [s["scene_index"] for s in result["scenes"]] == [0, 1]
+    assert len(json.loads((tmp_path / "out" / "scenes.json").read_text())["scenes"]) == 2
+
+
+def test_flag_terminal_output_has_scene_number_and_numbers_but_no_body(tmp_path):
+    secret = GOOD + " 비밀본문" + "가" * 46 + "."
+    out: list[str] = []
+    run_flag(tmp_path, [scene(), scene(source_text="비밀원문")], FakeLLM(GOOD, secret, secret), say=out.append, allow_length_warning=True)
+    text = "\n".join(out)
+    assert out[1].startswith("길이 경고 허용: 켜짐")
+    assert "⚠ 경고 통과: 씬 1 — 분량 초과:" in text and "허용 63~77자" in text
+    assert "⚠ 길이 경고로 통과한 씬 1개: [1]" in text
+    assert "비밀본문" not in text and "비밀원문" not in text and "씬 0 —" not in text
+    blob = (tmp_path / "out" / "result.json").read_text(encoding="utf-8")
+    assert "비밀본문" not in blob and "비밀원문" not in blob
+
+
+def test_flag_off_aborts_exactly_as_before(tmp_path):
+    outs = {}
+    for name, kw in (("omitted", {}), ("false", {"allow_length_warning": False})):
+        root = tmp_path / name
+        root.mkdir()
+        events: list[str] = []
+        llm = FakeLLM(LONG, LONG)
+        with pytest.raises(sg.ScriptGenError) as ei:
+            run_flag(root, [scene()], llm, say=events.append, **kw)
+        outs[name] = (str(ei.value).replace(str(root), ""), len(llm.calls), events, (root / "out" / "errors.json").read_text(),
+                      (root / "out" / "scenes.json").exists())
+    assert outs["omitted"] == outs["false"]
+    assert outs["omitted"][1] == 2 and outs["omitted"][4] is False
+    assert not any("길이 경고" in e or "⚠" in e for e in outs["omitted"][2])
+
+
+def test_flag_off_result_json_has_no_new_keys(tmp_path):
+    result = run_flag(tmp_path, [scene()], FakeLLM(GOOD))
+    assert set(result) == {"model", "scene_count", "notes", "scenes"}
+    assert "length_warnings" not in result["scenes"][0]
+
+
+def test_flag_mock_path_off_aborts_on_length(tmp_path):
+    sc = scene(target_chars=20)
+    assert [v.kind for v in sg.validate_script(sg.template_script(sc), 20) if v.kind != "sentence_count"] == ["length_out_of_range"]
+    with pytest.raises(sg.ScriptGenError):
+        run_flag(tmp_path, [sc], None)
+
+
+def test_flag_mock_path_passes_with_warning(tmp_path):
+    events: list[str] = []
+    result = run_flag(tmp_path, [scene(target_chars=20)], None, say=events.append, allow_length_warning=True)
+    [w] = result["scenes"][0]["length_warnings"]
+    assert w["kind"] == "length_out_of_range" and result["scenes"][0]["llm_calls"] == 0
+    assert any(e.startswith("⚠ 경고 통과: 씬 0") for e in events)
+
+
+def test_cli_allow_length_warning_flag(tmp_path, capsys):
+    data = tmp_path / "in.json"
+    data.write_text(json.dumps({"scenes": [scene(target_chars=20)]}, ensure_ascii=False), encoding="utf-8")
+    assert sg.main([str(data), "--out", str(tmp_path / "off")]) == 1
+    capsys.readouterr()
+    assert sg.main([str(data), "--out", str(tmp_path / "on"), "--allow-length-warning"]) == 0
+    out = capsys.readouterr().out
+    assert "길이 경고 허용: 켜짐" in out and "⚠ 길이 경고로 통과한 씬 1개: [0]" in out
+    assert (tmp_path / "on" / "scenes.json").exists() and not (tmp_path / "on" / "errors.json").exists()
+
+
+def test_length_tolerance_is_single_constant():
+    assert sg.LENGTH_TOLERANCE == 0.10
+    assert sg.length_range(230) == sg.length_range(230, sg.LENGTH_TOLERANCE)
+    assert sg.length_range(230, 0.15) == pytest.approx((195.5, 264.5))
+    assert f"±{sg.LENGTH_TOLERANCE:.0%}" in sg.LIMITATION_NOTES[0]
+
+
+def test_prompt_tolerance_text_matches_constant():
+    # script.md 의 허용 폭 문구가 상수와 어긋나면 실패한다 (상수를 바꾸면 프롬프트도 같이 고친다)
+    assert f"±{sg.LENGTH_TOLERANCE:.0%}" in sg.PROMPT_PATH.read_text(encoding="utf-8")
