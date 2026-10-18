@@ -5,6 +5,8 @@
 
 검증 (validate_script): 마커 형식·개수·순서(e1->...->eN 각 한 번, N=항목 수, 0개도 허용), 문장 50자 이내, 분량 target_chars ±10%.
 실패하면 위반 내용을 알려 1회만 다시 요청하고, 그래도 실패하면 그 씬을 errors.json 에 기록하고 중단한다.
+--allow-length-warning (기본 끔): 마지막 시도에 남은 위반이 분량(length_out_of_range)과 문장 50자(sentence_too_long)뿐이면
+경고와 함께 통과시킨다 (result.json 에 위반 숫자 기록). 마커 위반, 빈 대본, JSON 오류는 그대로 중단한다.
 잘림(max_tokens)·호출 상한·API 오류는 재요청 없이 바로 중단한다 (계속 호출해서 돈을 쓰지 않는다).
 
 한계 (코드로 검증하지 못함, 프롬프트(server/prompts/script.md)에만 의존한다):
@@ -38,7 +40,9 @@ PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "script.md"
 DEFAULT_ITEMS = 3  # 항목 수를 따로 주지 않을 때(하위 호환) 쓰는 값. 실제 호출은 씬의 항목 수를 넘긴다
 MAX_BULLET_CHARS = 15
 MAX_SENTENCE_CHARS = 50
-LENGTH_TOLERANCE = 0.10
+LENGTH_TOLERANCE = 0.10  # 분량 합격 폭 (± 비율). 합격 판정과 안내 문구가 모두 이 값을 쓴다 (script.md 의 "±10%" 문구는 별도)
+# --allow-length-warning 으로 경고 통과시킬 수 있는 위반. 마커·빈 대본·JSON 오류는 포함하지 않는다.
+WARNABLE_KINDS = frozenset({"length_out_of_range", "sentence_too_long"})
 DEFAULT_TARGET_CHARS = 70
 DEFAULT_MAX_SCENES = 10
 ROLES = ("intro", "body", "outro")
@@ -53,12 +57,17 @@ MIN_SENTENCE_CHARS = 15  # 이보다 짧은 문장은 soft 기록
 BASE_SENTENCES = {"intro": 1, "body": 0, "outro": 2}
 
 LIMITATION_NOTES = [
-    "코드가 검증하는 것: 마커 형식·개수·순서(e1->...->eN 각 한 번, N=항목 수), 문장 50자 이내, 분량 target_chars ±10%.",
+    f"코드가 검증하는 것: 마커 형식·개수·순서(e1->...->eN 각 한 번, N=항목 수), 문장 50자 이내, 분량 target_chars ±{LENGTH_TOLERANCE:.0%}.",
     "참고(soft)로만 기록: 문장 수가 sentence_plan 과 다른 것, 15자 미만 문장. 합격/불합격에 영향 없음.",
     "코드로 검증하지 못하는 것: (1) 원문(bullets, source_text)에 없는 사실·숫자·용어 추가 여부, "
     "(2) 마커가 해당 글머리를 처음 말하는 구절 바로 앞에 있는지. 이 둘은 프롬프트(server/prompts/script.md)에만 "
     "의존하므로 사람이 검토해야 한다.",
 ]
+
+LENGTH_WARNING_NOTE = (
+    "길이 경고로 통과한 씬이 있다 (--allow-length-warning): 분량 또는 문장 50자 규칙을 어긴 채 통과했다. "
+    "scenes[].length_warnings 의 숫자를 보고 사람이 확인해야 한다."
+)
 
 IMAGE_NOTE = (
     "그림이 있는 씬: LLM 도 코드도 그림의 내용을 보지 못한다. 대본이 그림 내용을 설명했는지는 확인되지 않으므로 "
@@ -189,8 +198,14 @@ def validate_slides(data: object) -> list[dict]:
 # ---------------------------------------------------------------- 검증
 
 
-def length_range(target_chars: int) -> tuple[float, float]:
-    return target_chars * (1 - LENGTH_TOLERANCE), target_chars * (1 + LENGTH_TOLERANCE)
+def length_range(target_chars: int, tolerance: float = LENGTH_TOLERANCE) -> tuple[float, float]:
+    return target_chars * (1 - tolerance), target_chars * (1 + tolerance)
+
+
+def is_length_warnable(violations: list[Violation]) -> bool:
+    """남은 hard 위반이 있고 전부 WARNABLE_KINDS 이면 True (soft 는 보지 않는다)."""
+    hard = [v for v in violations if not v.soft]
+    return bool(hard) and all(v.kind in WARNABLE_KINDS for v in hard)
 
 
 def split_sentences(text: str) -> list[str]:
@@ -569,11 +584,13 @@ def run_script_gen(
     say: Callable[[str], None] = print,
     replay: bool = False,
     debug_save_raw: bool = False,
+    allow_length_warning: bool = False,
 ) -> dict:
     """llm=None 이면 mock 템플릿. max_scenes=None 이면 씬 수 상한 없음 (mock 전용).
 
     replay: llm 이 캐시만 쓰는 LLM 임을 알리는 표시 (안내 문구용, 호출 0회).
     debug_save_raw: 실패한 씬의 모델 응답 대본을 <out>/debug_raw.txt 에 저장 (기본 꺼짐).
+    allow_length_warning: 마지막 시도에 분량·문장 50자 위반만 남으면 경고와 함께 통과 (기본 꺼짐, mock 포함).
     """
     try:
         data = json.loads(Path(input_path).read_text(encoding="utf-8"))
@@ -600,6 +617,9 @@ def run_script_gen(
     else:
         say(f"씬 {n}개, 모델 {model_label}, 예상 호출 {n}회 (재요청 포함 최대 {2 * n}회)")
 
+    if allow_length_warning:
+        say("길이 경고 허용: 켜짐 (분량·문장 50자 위반만 남으면 경고하고 통과, 마커 위반은 중단)")
+
     for i, scene in enumerate(scenes):
         plan = sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene)))
         if plan.too_small:
@@ -613,6 +633,7 @@ def run_script_gen(
     (out_dir / "debug_raw.txt").unlink(missing_ok=True)  # 이전 실행의 흔적이 남아 헷갈리지 않게
     out_scenes: list[dict] = []
     stats: list[dict] = []
+    warned_scenes: list[int] = []
     for i, scene in enumerate(scenes):
         cause: LLMError | None = None
         history: list[tuple[str, list[Violation]]] = []
@@ -629,7 +650,8 @@ def run_script_gen(
             except LLMError as e:
                 script, attempts, violations, error = "", 0, [], type(e).__name__
                 cause = e
-        if error or violations:
+        warned = bool(violations) and allow_length_warning and error is None and is_length_warnable(violations)
+        if error or (violations and not warned):
             entry = {
                 "scene_index": i,
                 "error": error,
@@ -665,6 +687,12 @@ def run_script_gen(
         if scene.get("image"):  # 그림은 이 단계의 <out>/media/ 로 복사하고 JSON 에는 상대경로만 둔다
             out_scene["image"] = copy_into(base_dir, scene["image"], out_dir)
         out_scenes.append(out_scene)
+        length_warnings = [v.as_dict() for v in violations if not v.soft] if warned else []
+        if warned:  # 숫자와 종류만 (본문 없음)
+            warned_scenes.append(i)
+            for v in violations:
+                if not v.soft:
+                    say(f"⚠ 경고 통과: 씬 {i} — {describe_numbers(v)}")
         stats.append(
             {
                 "scene_index": i,
@@ -676,6 +704,7 @@ def run_script_gen(
                 "sentences": len(split_sentences(parsed.clean_text)),
                 "sentences_planned": sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene))).sentences,
                 **({"image": True} if scene.get("image") else {}),
+                **({"length_warnings": length_warnings} if warned else {}),
                 # 참고 항목 (합격/불합격에 영향 없음)
                 "soft": [
                     v.as_dict()
@@ -687,13 +716,20 @@ def run_script_gen(
     (out_dir / "scenes.json").write_text(
         json.dumps({"scenes": out_scenes}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    notes = LIMITATION_NOTES + ([IMAGE_NOTE] if any(sc.get("image") for sc in scenes) else [])
+    notes = (
+        LIMITATION_NOTES
+        + ([LENGTH_WARNING_NOTE] if warned_scenes else [])
+        + ([IMAGE_NOTE] if any(sc.get("image") for sc in scenes) else [])
+    )
     result = {
         "model": model_label,
         "scene_count": n,
         "notes": notes,
         "scenes": stats,
+        **({"allow_length_warning": True, "length_warning_scenes": warned_scenes} if allow_length_warning else {}),
     }
+    if warned_scenes:
+        say(f"⚠ 길이 경고로 통과한 씬 {len(warned_scenes)}개: {warned_scenes} (result.json 의 length_warnings 확인)")
     (out_dir / "result.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -727,6 +763,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="실패한 씬의 모델 응답 대본을 <out>/debug_raw.txt 에 저장 (기본 꺼짐)",
     )
+    ap.add_argument(
+        "--allow-length-warning",
+        action="store_true",
+        help="마지막 시도에 분량·문장 50자 위반만 남으면 경고와 함께 통과 (기본 꺼짐, 마커 위반은 계속 중단)",
+    )
     args = ap.parse_args(argv)
     try:
         if args.replay:
@@ -757,6 +798,7 @@ def main(argv: list[str] | None = None) -> int:
             max_scenes=limit,
             replay=args.replay,
             debug_save_raw=args.debug_save_raw,
+            allow_length_warning=args.allow_length_warning,
         )
     except (ScriptInputError, ScriptLimitError, ScriptGenError, LLMError) as e:
         # 원인(API 오류 상태코드·type·message)이 감싸져 사라지지 않게 먼저 출력한다.
