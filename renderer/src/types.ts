@@ -1,0 +1,32 @@
+// 서버(server/pipeline/scene.py)가 렌더러에 넘기는 props 의 계약. 항목 수 범위는 server/media/templates.py 와 같아야 한다.
+//
+// 강조 대상 id 는 e1..eN (N = 강조할 항목 수). 큐의 target 이 이 id 와 맞으면 강조하고, 모르는 id 는 무시한다.
+//   - title_bullets: 글머리 i 의 id 는 e{i+1}
+//   - image_focus  : 그림이 e1, 캡션이 e2.. (구현 예정)
+//   - steps, cards : 항목 i 의 id 는 e{i+1} (구현 예정)
+//   - section_title: 강조 항목 없음, cues 는 비어 있다 (구현 예정)
+
+export type Cue = { t: number; target: string; action: "highlight" };
+
+export type TemplateName = "title_bullets" | "image_focus" | "steps" | "cards" | "section_title";
+
+export type SceneImage = { src: string; width: number; height: number };
+
+export type SceneBaseProps = {
+  title: string;
+  audioSrc: string;
+  durationInSeconds: number;
+  cues?: Cue[];
+};
+
+// 구현됨
+export type TitleBulletsProps = SceneBaseProps & {
+  template?: "title_bullets"; // 생략하면 title_bullets
+  bullets: string[]; // 1~4개
+};
+
+// 계약만 정해 둔 것 (렌더러 구현 전)
+export type ImageFocusProps = SceneBaseProps & { template: "image_focus"; image: SceneImage; bullets: string[] }; // 캡션 0~3개
+export type StepsProps = SceneBaseProps & { template: "steps"; bullets: string[] }; // 2~4개
+export type CardsProps = SceneBaseProps & { template: "cards"; bullets: string[] }; // 2~4개
+export type SectionTitleProps = SceneBaseProps & { template: "section_title"; label?: string; bullets: [] };

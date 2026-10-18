@@ -333,3 +333,14 @@ def test_cli_param_error_exit_code(tmp_path, capsys):
     assert rc == 1
     assert "min-seconds" in capsys.readouterr().err
     assert not (tmp_path / "o").exists()
+
+
+def test_lecture_input_accepts_one_to_four_bullets_and_rejects_others():
+    from pipeline.lecture import validate_lecture_input
+
+    base = {"section": "s", "title": "t", "script": "x"}
+    ok = [{**base, "bullets": list("abcd")[:n]} for n in (1, 2, 3, 4)]
+    assert len(validate_lecture_input({"scenes": ok})) == 4
+    for bullets in ([], list("abcde")):
+        with pytest.raises(SceneInputError, match="씬 1: .*1~4개"):
+            validate_lecture_input({"scenes": [{**base, "bullets": bullets}]})

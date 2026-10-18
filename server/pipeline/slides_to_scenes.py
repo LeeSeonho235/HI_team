@@ -9,7 +9,10 @@ LLM 은 문장을 쓰지 않으므로 원문에 없는 말이 섞일 수 없다.
 
 코드로 강제하는 것:
   - 모든 키워드는 슬라이드 텍스트나 발표자 노트의 부분 문자열이다 (공백 정규화 후). 어기면 그 슬라이드를 건너뛴다.
-  - 씬은 script_gen.validate_slides 를 통과해야 한다 (bullets 3개, 각 15자 이내). 어기면 그 슬라이드를 건너뛴다.
+  - 씬은 script_gen.validate_slides 를 통과해야 한다 (bullets 1~4개, 각 15자 이내). 어기면 그 슬라이드를 건너뛴다.
+
+글머리는 있는 만큼 쓴다 (한 씬 최대 4개, 5개 이상이면 균형 있게 나눈다). 개수를 맞추려고 문장에서 채우거나
+앞 씬의 항목을 되풀이하지 않는다. 문단형 슬라이드(글머리가 없는 한 문단)만 문장에서 최대 3개를 고른다.
 """
 
 import argparse
@@ -23,8 +26,8 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from core.config import get_settings
+from media.templates import DEFAULT_TEMPLATE, MAX_ITEMS
 from pipeline.script_gen import (
-    BULLET_COUNT,
     DEFAULT_MAX_SCENES,
     MAX_BULLET_CHARS,
     ScriptInputError,
@@ -40,6 +43,16 @@ PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "keywords.md"
 # 도형(내용 없는 shape)이 이 개수 이상이면 복잡한 도형 슬라이드로 보고 건너뛴다.
 # 주의: 샘플 두 개에 맞춘 약한 신호다 (good_deck 정상 슬라이드 최대 8개, bad_deck 5번 11개). 실제 PPT 로 다시 맞출 것.
 SKIP_EMPTY_SHAPE_THRESHOLD = 10
+
+# 문단형 슬라이드(글머리 없는 한 문단)에서 문장 후보로 만드는 글머리의 최대 개수
+PROSE_MAX_ITEMS = 3
+# 그림이 있고 본문 문단이 이보다 적은 슬라이드는 건너뛴다 (image_focus 템플릿이 생기면 대체된다)
+IMAGE_SLIDE_MIN_PARAS = 3
+
+# 임시 휴리스틱(PR E 의 code 템플릿이 생기면 대체): 코드로 보이는 문단이 많은 슬라이드는 키워드로 줄이면 뜻이 깨지므로 건너뛴다.
+# 샘플 PPT 에 코드 슬라이드가 없어 합성 슬라이드로만 검증했다. 기준값은 보수적으로(오탐보다 미탐을 택함) 잡았다.
+CODE_MIN_UNITS = 3  # 코드 단위가 이 개수 이상이고
+CODE_MIN_RATIO = 0.5  # 본문 전체 단위 중 비율이 이 이상이면 code_slide
 
 TARGET_CHARS = {"intro": 230, "body": 200, "outro": 230}
 COVER_MAX_ELEMENTS = 3
@@ -60,6 +73,8 @@ _SEG_SPLIT = re.compile(r"[:：(（\[,，;；.。!?！？]")
 _PREDICATE_END = ("다", "요", "함", "음", "임", "됨", "죠")
 _PARTICLES = ("으로써", "으로", "에서", "에게", "까지", "부터", "보다", "처럼", "마다")
 _PLACEHOLDER = re.compile(r"\{\{([A-Z0-9]+)\}\}")
+_CODE_PREFIX = ("#include", "#define", "#ifdef", "#ifndef", "#pragma")
+_CODE_CALL = re.compile(r"[A-Za-z_]\w*\s*\([^)]*\)\s*[;{]\s*$")  # 함수 호출·정의 모양: name(...) 뒤에 ; 또는 {
 
 
 class SlidesInputError(ValueError):
@@ -323,6 +338,32 @@ def _extract_items(body: list[_El]) -> tuple[list[Item], list[str], bool]:
     return items, [], False
 
 
+def balanced_sizes(n: int, limit: int = MAX_ITEMS) -> list[int]:
+    """n개를 씬당 limit 개 이하로, 크기가 고르게 나눈다 (큰 묶음이 앞). 5 -> [3, 2], 7 -> [4, 3], 9 -> [3, 3, 3]."""
+    groups = -(-n // limit)
+    base, extra = divmod(n, groups)
+    return [base + 1 if i < extra else base for i in range(groups)]
+
+
+def code_units(text: str) -> int:
+    """문단 하나가 코드로 보이는 정도: 0 이면 일반 문장. 줄바꿈이 사라져 한 문단에 합쳐진 코드는 ';' 개수만큼 센다."""
+    t = text.strip()
+    if t.count(";") >= 2:
+        return t.count(";")
+    if t.startswith(_CODE_PREFIX) or t.endswith((";", "{", "}")) or t.startswith("}") or _CODE_CALL.search(t):
+        return 1
+    return 1 if "{" in t and "}" in t else 0
+
+
+def looks_like_code(paras: list[_Para]) -> tuple[bool, int, int]:
+    """(코드 슬라이드로 볼지, 코드 단위 수, 일반 문단 수)."""
+    units = [code_units(p.text) for p in paras]
+    code = sum(units)
+    other = sum(1 for u in units if u == 0)
+    total = code + other
+    return code >= CODE_MIN_UNITS and total > 0 and code / total >= CODE_MIN_RATIO, code, other
+
+
 def analyze_slide(
     slide: dict, *, is_first: bool, chooser: Chooser
 ) -> SlideOutcome:
@@ -392,7 +433,10 @@ def analyze_slide(
         out.warnings.append({"code": "greeting_removed", "count": greetings})
     if not body:
         return out.skip("greeting_only" if greetings else "title_only")
-    if images and sum(len(e.paras) for e in body) < BULLET_COUNT:
+    is_code, code_n, other_n = looks_like_code([p for e in body for p in e.paras])
+    if is_code:
+        return out.skip("code_slide", code_units=code_n, other_paragraphs=other_n)
+    if images and sum(len(e.paras) for e in body) < IMAGE_SLIDE_MIN_PARAS:
         return out.skip("image_slide")
 
     items, extras, prose = _extract_items(body)
@@ -403,20 +447,22 @@ def analyze_slide(
         out.warnings.append({"code": "greeting_removed_notes", "count": n_removed})
     notes_sents = split_sentences(notes_clean)
 
-    # 씬 묶음: 문단형은 한 씬, 그 외는 3개씩
+    # 씬 묶음: 문단형은 한 씬, 그 외는 항목 수만큼 (씬당 최대 4개, 넘으면 균형 있게 나눈다)
     if prose:
         groups: list[list[Item]] = [[]]
         sent_source = split_sentences(items[0].parts[0])
     else:
-        groups = [items[i : i + BULLET_COUNT] for i in range(0, len(items), BULLET_COUNT)]
+        groups, pos = [], 0
+        for size in balanced_sizes(len(items)):
+            groups.append(items[pos : pos + size])
+            pos += size
         sent_source = []
     n = len(groups)
 
     section = (label_name or "").strip() or title  # 제목만 있는 슬라이드는 구분 슬라이드로 쓰지 않는다
     corpus = [norm(e.get("text", "")) for e in elements if e.get("type") == "text"] + [norm(slide.get("notes") or "")]
-    aux_count = filled = overlaps = 0
+    aux_count = from_sentences = 0
     selected_by: set[str] = set()
-    prev_kws: list[str] = []
     for gi, group in enumerate(groups):
         chunk = notes_sents[gi * len(notes_sents) // n : (gi + 1) * len(notes_sents) // n]
         kws: list[str] = []
@@ -432,18 +478,17 @@ def analyze_slide(
                     {"scene": len(out.scenes), "bullet": len(kws) - 1, "from_chars": len(norm(it.kw_source)),
                      "to_chars": len(kw), "method": method}
                 )
-        need = BULLET_COUNT - len(kws)
-        if need:
-            detail_sents = sent_source or [s for it in group for part in it.parts if _LEADING_NUMBER.sub("", part) != it.kw_source for s in split_sentences(part)]
+        if prose:  # 글머리가 없는 한 문단: 문장 후보에서 최대 3개를 고른다 (규칙, 또는 LLM 이 번호만 고름)
             pool: list[tuple[str, str, int]] = []  # (어구, 방법, 원문 글자 수)
-            for s in [*detail_sents, *chunk]:
-                ph, m = sentence_phrase(s)
-                if len(ph) >= 2 and ph not in kws and all(ph != q[0] for q in pool):
-                    pool.append((ph, m, len(s.strip().rstrip(".!?。！？ "))))
-            if len(pool) >= need:
+            for sent in [*sent_source, *chunk]:
+                ph, m = sentence_phrase(sent)
+                if len(ph) >= 2 and all(ph != q[0] for q in pool):
+                    pool.append((ph, m, len(sent.strip().rstrip(".!?。！？ "))))
+            if pool:
+                need = min(PROSE_MAX_ITEMS, len(pool))
                 idx, how = chooser.choose(title, [q[0] for q in pool], need)
                 selected_by.add(how)
-                filled += need
+                from_sentences += need
                 for i in idx:
                     kws.append(pool[i][0])
                     if pool[i][1] != "as_is":
@@ -451,25 +496,27 @@ def analyze_slide(
                             {"scene": len(out.scenes), "bullet": len(kws) - 1, "from_chars": pool[i][2],
                              "to_chars": len(pool[i][0]), "method": pool[i][1]}
                         )
-            elif gi > 0 and len([k for k in prev_kws if k not in kws]) >= need:
-                kws = [*[k for k in prev_kws if k not in kws][-need:], *kws]
-                overlaps += need
-            else:
-                return out.skip("too_few_items")
-        prev_kws = kws
+            else:  # 쓸 만한 문장 어구가 없으면 문단 전체를 줄여 항목 1개로
+                kw, method = shorten(items[0].kw_source)
+                kws.append(kw)
+                if method != "as_is":
+                    out.shortened.append(
+                        {"scene": len(out.scenes), "bullet": 0, "from_chars": len(norm(items[0].kw_source)),
+                         "to_chars": len(kw), "method": method}
+                    )
         details = " ".join([items[0].detail] if prose else [it.detail for it in group])
         if gi == 0 and extras:
             details = " ".join([*extras, details]).strip()
         source = " ".join(p for p in (" ".join(chunk), details) if p)
-        out.scenes.append({"section": section, "title": title, "bullets": kws, "source_text": source})
+        out.scenes.append(
+            {"section": section, "title": title, "template": DEFAULT_TEMPLATE, "bullets": kws, "source_text": source}
+        )
     out.notes_used = bool(notes_sents)
     if aux_count:
         out.warnings.append({"code": "aux_item_keywords", "count": aux_count})
-    if filled:
-        out.warnings.append({"code": "keywords_filled_from_sentences", "count": filled,
+    if from_sentences:
+        out.warnings.append({"code": "keywords_from_sentences", "count": from_sentences,
                              "selected_by": "+".join(sorted(selected_by))})
-    if overlaps:
-        out.warnings.append({"code": "overlap", "count": overlaps})
     if len(groups) > 1:
         out.warnings.append({"code": "split_scenes", "count": len(groups)})
 
@@ -540,7 +587,9 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
     return {
         "constants": {
             "skip_empty_shape_threshold": SKIP_EMPTY_SHAPE_THRESHOLD,
-            "bullets_per_scene": BULLET_COUNT,
+            "max_bullets_per_scene": MAX_ITEMS,
+            "max_prose_bullets": PROSE_MAX_ITEMS,
+            "code_slide": {"min_units": CODE_MIN_UNITS, "min_ratio": CODE_MIN_RATIO, "temporary": True},
             "max_keyword_chars": MAX_BULLET_CHARS,
             "target_chars": TARGET_CHARS,
             "aux_prefix_count": len(AUX_PREFIXES),

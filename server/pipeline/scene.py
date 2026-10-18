@@ -1,6 +1,6 @@
 """씬 1개 -> 클립: python -m pipeline.scene <input.json> --out <dir>
 
-입력(title, bullets 3개, script, voice_id) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
+입력(title, bullets 1~4개(템플릿별 범위), template?, script, voice_id) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
 출력: <out>/clip.mp4, props.json, result.json (+ 렌더용 public/ 디렉터리)
 """
 
@@ -13,6 +13,7 @@ from pathlib import Path
 
 from core.config import get_settings
 from media.cues import compute_cues, parse_markers
+from media.templates import DEFAULT_TEMPLATE, RENDERABLE, TEMPLATES, check_shape
 from providers.base import CharTimestamp, TTSProvider
 from providers.factory import get_tts
 from providers.tts.elevenlabs import TTSError
@@ -25,7 +26,6 @@ COMPOSITION_ID = "TitleBullets"
 CONTEXT_CHARS = 5  # 큐 어긋남 진단에 남기는 앞뒤 글자 수
 # 한계: 글자 수가 같으면서 내용이 다른 경우(타임스탬프의 글자 != clean_text)는 감지하지 못한다.
 PADDING_SEC = 0.8
-BULLET_COUNT = 3  # 렌더러(title_bullets) 제한
 
 
 class SceneInputError(ValueError):
@@ -45,10 +45,19 @@ def validate_input(data: dict) -> None:
     for key in ("title", "script"):
         if not isinstance(data.get(key), str) or not data[key].strip():
             raise SceneInputError(f"'{key}' 는 비어 있지 않은 문자열이어야 합니다")
+    template = data.get("template", DEFAULT_TEMPLATE)
+    if template not in TEMPLATES:
+        raise SceneInputError(f"template 은 {'|'.join(TEMPLATES)} 중 하나여야 합니다 (현재: {template!r})")
+    if template not in RENDERABLE:
+        raise SceneInputError(f"{template} 템플릿은 아직 렌더러에 구현되지 않았습니다 (구현됨: {', '.join(sorted(RENDERABLE))})")
+    if data.get("image") is not None:
+        raise SceneInputError("image 는 아직 지원하지 않습니다")
     bullets = data.get("bullets")
-    if not isinstance(bullets, list) or len(bullets) != BULLET_COUNT:
-        got = len(bullets) if isinstance(bullets, list) else type(bullets).__name__
-        raise SceneInputError(f"bullets 는 정확히 {BULLET_COUNT}개여야 합니다 (현재: {got})")
+    if not isinstance(bullets, list):
+        raise SceneInputError(f"bullets 는 목록이어야 합니다 (현재: {type(bullets).__name__})")
+    shape_error = check_shape(template, len(bullets), False)
+    if shape_error:
+        raise SceneInputError(shape_error)
     if not all(isinstance(b, str) and b.strip() for b in bullets):
         raise SceneInputError("bullets 의 각 항목은 비어 있지 않은 문자열이어야 합니다")
 
@@ -163,6 +172,7 @@ def run_scene(
             warnings.append(f"큐 {c['target']} 의 t={c['t']} 가 영상 길이({duration}) 밖이라 제외")
 
     props = {
+        "template": data.get("template", DEFAULT_TEMPLATE),
         "title": data["title"],
         "bullets": data["bullets"],
         "audioSrc": audio_rel,

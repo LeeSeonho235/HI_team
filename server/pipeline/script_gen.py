@@ -1,9 +1,9 @@
 """슬라이드 내용 -> 씬 대본(마커 포함): python -m pipeline.script_gen <slides.json> --out <dir>
 
-입력 {"scenes": [{section, title, bullets(정확히 3개, 각 15자 이내), source_text?, role?, target_chars?}]}
+입력 {"scenes": [{section, title, bullets(템플릿별 1~4개 등, 각 15자 이내), template?, source_text?, role?, target_chars?}]}
 출력 <out>/scenes.json (pipeline.lecture 입력 형식: 각 씬에 script, voice_id="mock") + result.json
 
-검증 (validate_script): 마커 형식·개수·순서(e1->e2->e3 각 한 번), 문장 50자 이내, 분량 target_chars ±10%.
+검증 (validate_script): 마커 형식·개수·순서(e1->...->eN 각 한 번, N=항목 수, 0개도 허용), 문장 50자 이내, 분량 target_chars ±10%.
 실패하면 위반 내용을 알려 1회만 다시 요청하고, 그래도 실패하면 그 씬을 errors.json 에 기록하고 중단한다.
 잘림(max_tokens)·호출 상한·API 오류는 재요청 없이 바로 중단한다 (계속 호출해서 돈을 쓰지 않는다).
 
@@ -27,30 +27,32 @@ from pydantic import BaseModel
 
 from core.config import get_settings
 from media.cues import CueMarkerError, parse_markers
+from media.templates import DEFAULT_TEMPLATE, TEMPLATES, check_shape, expected_markers
 from providers.base import LLMProvider
 from providers.factory import get_llm
 from providers.llm.claude import ClaudeLLM, LLMError, LLMResponseError
 
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "script.md"
 
-BULLET_COUNT = 3
+DEFAULT_ITEMS = 3  # 항목 수를 따로 주지 않을 때(하위 호환) 쓰는 값. 실제 호출은 씬의 항목 수를 넘긴다
 MAX_BULLET_CHARS = 15
 MAX_SENTENCE_CHARS = 50
 LENGTH_TOLERANCE = 0.10
 DEFAULT_TARGET_CHARS = 70
 DEFAULT_MAX_SCENES = 10
 ROLES = ("intro", "body", "outro")
-EXPECTED_MARKERS = ["e1", "e2", "e3"]
 
 # 분량은 문장 수로 지시한다 (모델이 글자 수를 직접 세지 못함. Architecture.md 11-3 측정 근거).
 AVG_SENTENCE_CHARS = 40
 MAX_AVG_SENTENCE_CHARS = 44  # 이를 넘으면 문장 수를 하나 늘린다 (평균이 50자 상한에 가까워지므로)
 SENTENCE_BAND = 8  # 문장당 글자 범위 = 평균 ± 8 (15~50 안으로 자름)
 MIN_SENTENCE_CHARS = 15  # 이보다 짧은 문장은 soft 기록
-MIN_SENTENCES = {"intro": 4, "body": 3, "outro": 5}  # intro: 훅+키워드3, body: 키워드3, outro: 키워드3+요약+예고
+# 최소 문장 수 = max(1, BASE_SENTENCES[role] + 항목 수). 항목마다 한 문장 + role 고정 문장(intro 훅 1, outro 요약·예고 2).
+# 항목 3개면 intro 4 / body 3 / outro 5 (기존 값과 같다). 항목 0개면 intro 1 / body 1 / outro 2.
+BASE_SENTENCES = {"intro": 1, "body": 0, "outro": 2}
 
 LIMITATION_NOTES = [
-    "코드가 검증하는 것: 마커 형식·개수·순서(e1->e2->e3 각 한 번), 문장 50자 이내, 분량 target_chars ±10%.",
+    "코드가 검증하는 것: 마커 형식·개수·순서(e1->...->eN 각 한 번, N=항목 수), 문장 50자 이내, 분량 target_chars ±10%.",
     "참고(soft)로만 기록: 문장 수가 sentence_plan 과 다른 것, 15자 미만 문장. 합격/불합격에 영향 없음.",
     "코드로 검증하지 못하는 것: (1) 원문(bullets, source_text)에 없는 사실·숫자·용어 추가 여부, "
     "(2) 마커가 해당 글머리를 처음 말하는 구절 바로 앞에 있는지. 이 둘은 프롬프트(server/prompts/script.md)에만 "
@@ -58,7 +60,7 @@ LIMITATION_NOTES = [
 ]
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.?!。！？])\s*")
-_PLACEHOLDER = re.compile(r"\{\{([A-Z0-9]+)\}\}")
+_PLACEHOLDER = re.compile(r"\{\{([A-Z0-9_]+)\}\}")
 
 
 class ScriptInputError(ValueError):
@@ -96,13 +98,17 @@ class SentencePlan:
     too_small: bool  # 목표가 role 최소 문장 수에 비해 작아 문장당 평균이 15자 미만
 
 
-def sentence_plan(role: str, target_chars: int) -> SentencePlan:
+def min_sentences(role: str, n_items: int) -> int:
+    return max(1, BASE_SENTENCES[role] + n_items)
+
+
+def sentence_plan(role: str, target_chars: int, n_items: int = DEFAULT_ITEMS) -> SentencePlan:
     """target_chars 를 문장 수 N 으로 환산한다. 프롬프트, 검증(soft), 문서가 모두 이 함수를 쓴다.
 
-    N = max(role별 최소 문장 수, round(target / 40))  (반올림은 .5 를 올림)
+    N = max(min_sentences(role, 항목 수), round(target / 40))  (반올림은 .5 를 올림)
     c = target / N 이 44 를 넘으면 N 을 하나씩 늘린다. 문장당 범위는 c ± 8 을 15~50 안으로 자른다.
     """
-    n = max(MIN_SENTENCES[role], math.floor(target_chars / AVG_SENTENCE_CHARS + 0.5))
+    n = max(min_sentences(role, n_items), math.floor(target_chars / AVG_SENTENCE_CHARS + 0.5))
     while target_chars / n > MAX_AVG_SENTENCE_CHARS:
         n += 1
     c = target_chars / n
@@ -126,10 +132,17 @@ def validate_slides(data: object) -> list[dict]:
         for key in ("section", "title"):
             if not isinstance(raw.get(key), str) or not raw[key].strip():
                 raise ScriptInputError(f"{where}: '{key}' 는 비어 있지 않은 문자열이어야 합니다")
+        template = raw.get("template", DEFAULT_TEMPLATE)
+        if template not in TEMPLATES:
+            raise ScriptInputError(f"{where}: template 은 {'|'.join(TEMPLATES)} 중 하나여야 합니다 (현재: {template!r})")
+        if raw.get("image") is not None:
+            raise ScriptInputError(f"{where}: image 는 아직 지원하지 않습니다")
         bullets = raw.get("bullets")
-        if not isinstance(bullets, list) or len(bullets) != BULLET_COUNT:
-            got = len(bullets) if isinstance(bullets, list) else type(bullets).__name__
-            raise ScriptInputError(f"{where}: bullets 는 정확히 {BULLET_COUNT}개여야 합니다 (현재: {got})")
+        if not isinstance(bullets, list):
+            raise ScriptInputError(f"{where}: bullets 는 목록이어야 합니다 (현재: {type(bullets).__name__})")
+        shape_error = check_shape(template, len(bullets), False)
+        if shape_error:
+            raise ScriptInputError(f"{where}: {shape_error}")
         for j, b in enumerate(bullets):
             if not isinstance(b, str) or not b.strip():
                 raise ScriptInputError(f"{where}: bullets[{j}] 는 비어 있지 않은 문자열이어야 합니다")
@@ -153,6 +166,7 @@ def validate_slides(data: object) -> list[dict]:
                 "section": raw["section"].strip(),
                 "title": raw["title"].strip(),
                 "bullets": [b.strip() for b in bullets],
+                "template": template,
                 "source_text": source.strip(),
                 "role": role,
                 "target_chars": target,
@@ -172,8 +186,8 @@ def split_sentences(text: str) -> list[str]:
     return [s for s in _SENTENCE_SPLIT.split(text.strip()) if s]
 
 
-def validate_script(script: str, target_chars: int) -> list[Violation]:
-    """위반 목록 (빈 목록이면 통과). 상세에는 숫자만 담는다."""
+def validate_script(script: str, target_chars: int, n_markers: int = DEFAULT_ITEMS) -> list[Violation]:
+    """위반 목록 (빈 목록이면 통과). 상세에는 숫자만 담는다. n_markers: 대본에 한 번씩 있어야 할 마커 수(0 허용)."""
     if not script.strip():
         return [Violation("empty_script")]
     try:
@@ -185,9 +199,10 @@ def validate_script(script: str, target_chars: int) -> list[Violation]:
     if parsed.warnings:
         out.append(Violation("marker_duplicate", {"count": len(parsed.warnings)}))
     ids = [m.id for m in parsed.markers]
-    if sorted(ids) != EXPECTED_MARKERS:
-        out.append(Violation("marker_set", {"found": len(ids), "expected": len(EXPECTED_MARKERS)}))
-    elif ids != EXPECTED_MARKERS:
+    expected = expected_markers(n_markers)
+    if sorted(ids) != expected:
+        out.append(Violation("marker_set", {"found": len(ids), "expected": len(expected)}))
+    elif ids != expected:
         out.append(Violation("marker_order"))
 
     for n, sentence in enumerate(split_sentences(parsed.clean_text), start=1):
@@ -221,7 +236,7 @@ def validate_script(script: str, target_chars: int) -> list[Violation]:
     return out
 
 
-def soft_violations(script: str, role: str, target_chars: int) -> list[Violation]:
+def soft_violations(script: str, role: str, target_chars: int, n_items: int = DEFAULT_ITEMS) -> list[Violation]:
     """기록만 하는 참고 항목 (합격/불합격에 영향 없음): 문장 수 불일치, 15자 미만 문장."""
     try:
         clean = parse_markers(script).clean_text
@@ -231,7 +246,7 @@ def soft_violations(script: str, role: str, target_chars: int) -> list[Violation
     if not sentences:
         return []
     out: list[Violation] = []
-    expected = sentence_plan(role, target_chars).sentences
+    expected = sentence_plan(role, target_chars, n_items).sentences
     if len(sentences) != expected:
         out.append(
             Violation(
@@ -274,20 +289,26 @@ def describe_numbers(v: Violation) -> str:
     if v.kind == "sentence_too_short":
         return f"[참고] {d['sentence']}번째 문장 {d['chars']}자 ({d['min']}자 미만)"
     if v.kind == "marker_set":
-        return f"마커 {d['found']}개 (e1,e2,e3 각 한 번이어야 함)"
+        return f"마커 {d['found']}개 (기대 {d['expected']}개, 각 한 번)"
     return v.kind
 
 
-def _describe(v: Violation) -> str:
+def _marker_names(n: int) -> str:
+    return ", ".join(f"{{{{e{i}}}}}" for i in range(1, n + 1))
+
+
+def _describe(v: Violation, n_markers: int = DEFAULT_ITEMS) -> str:
     d = v.detail
     if v.kind == "marker_format":
         return "마커 형식이 틀렸습니다. {{e1}} 처럼 띄어쓰기 없이, 짝이 맞게 쓰세요."
     if v.kind == "marker_duplicate":
         return "같은 마커가 중복됐습니다. 각 마커는 정확히 한 번씩만 쓰세요."
     if v.kind == "marker_set":
-        return f"마커가 {d['found']}개입니다. {{{{e1}}}}, {{{{e2}}}}, {{{{e3}}}}를 각각 정확히 한 번씩 넣으세요."
+        if n_markers == 0:
+            return f"마커가 {d['found']}개입니다. 이 씬에는 강조할 항목이 없으므로 마커를 쓰지 마세요."
+        return f"마커가 {d['found']}개입니다. {_marker_names(n_markers)}를 각각 정확히 한 번씩 넣으세요."
     if v.kind == "marker_order":
-        return "마커 순서가 틀렸습니다. e1 → e2 → e3 순서로 넣으세요."
+        return f"마커 순서가 틀렸습니다. {' → '.join(f'e{i}' for i in range(1, n_markers + 1))} 순서로 넣으세요."
     if v.kind == "sentence_too_long":
         return f"{d['sentence']}번째 문장이 {d['chars']}자입니다. 한 문장은 {d['max']}자 이내로 나누세요."
     if v.kind == "length_out_of_range":
@@ -329,14 +350,28 @@ def _fill(template: str, values: dict[str, str]) -> str:
     return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
 
 
+def scene_markers(scene: dict) -> list[str]:
+    return expected_markers(len(scene["bullets"]), bool(scene.get("image")))
+
+
 def build_prompts(scene: dict, violations: list[Violation] | None = None, previous: str = "") -> tuple[str, str]:
     """(system, user) 프롬프트. violations 가 있으면 재요청용 지시를 덧붙인다."""
     sec = _load_prompt_sections()
     lo, hi = length_range(scene["target_chars"])
-    plan = sentence_plan(scene["role"], scene["target_chars"])
+    markers = scene_markers(scene)
+    n = len(markers)
+    plan = sentence_plan(scene["role"], scene["target_chars"], n)
+    kind = "items" if n else "none"  # 강조할 항목이 있는 씬 / 없는 씬(section_title 등)
+    count_values = {
+        "COUNT": str(n),
+        "MARKER_LIST": _marker_names(n),
+        "MARKER_ORDER": " → ".join(markers),
+        "LAST": markers[-1] if markers else "",
+    }
     rules = _fill(
         sec["rules"],
         {
+            "MARKER_RULES": _fill(sec[f"markers:{kind}"], count_values),
             "TARGET": str(scene["target_chars"]),
             "MIN": f"{lo:.0f}",
             "MAX": f"{hi:.0f}",
@@ -346,17 +381,17 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
             "SHI": str(plan.max_chars),
         },
     )
-    system = "\n\n".join([sec["system"], rules, sec[f"role:{scene['role']}"]])
-    b1, b2, b3 = scene["bullets"]
+    system = "\n\n".join(
+        [_fill(sec["system"], {"SCREEN": _fill(sec[f"screen:{kind}"], count_values)}), rules, sec[f"role:{scene['role']}"]]
+    )
+    items = "\n".join(f"{mid}: {b}" for mid, b in zip(markers, scene["bullets"], strict=True)) if n else sec["items:none"]
     user = _fill(
         sec["user"],
         {
             "SECTION": scene["section"],
             "TITLE": scene["title"],
-            "B1": b1,
-            "B2": b2,
-            "B3": b3,
-            "SOURCE": scene["source_text"] or "(없음: 제목과 키워드 범위 안에서만 쓰세요)",
+            "ITEMS": items,
+            "SOURCE": scene["source_text"] or sec[f"source:empty_{kind}"],
         },
     )
     if violations:
@@ -364,7 +399,7 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
             sec["retry"],
             {
                 "VIOLATIONS": "\n".join(
-                    f"- {_describe(v)}" for v in sorted(violations, key=lambda v: v.kind != "sentence_count")
+                    f"- {_describe(v, n)}" for v in sorted(violations, key=lambda v: v.kind != "sentence_count")
                 ),
                 "PREVIOUS": previous,
             },
@@ -403,18 +438,29 @@ def _ieyo(word: str) -> str:
 def template_script(scene: dict) -> str:
     """외부 호출 없는 결정적 템플릿 대본. 길이가 맞지 않으면 그대로 반환하고 검증이 거른다."""
     title = scene["title"]
-    b1, b2, b3 = scene["bullets"]
+    bullets = scene["bullets"]
+    n = len(bullets)
     head = [f"{title}, 어렵게 느껴진 적 있지 않으세요?"] if scene["role"] == "intro" else []
-    core = [
-        f"{{{{e1}}}}{b1}부터 볼게요.",
-        f"이어서 {{{{e2}}}}{b2}{_eul(b2)} 볼게요.",
-        f"마지막은 {{{{e3}}}}{b3}{_ieyo(b3)}.",
-    ]
-    tail = (
-        [f"정리하면 {b1}, {b2}, {b3} 순서예요.", "다음 강의에서 이어서 만나요."]
-        if scene["role"] == "outro"
-        else []
-    )
+    if n == 0:
+        core = [f"이번에는 {title}{_eul(title)} 짚어 볼게요."]
+    else:
+        core = []
+        for i, b in enumerate(bullets):
+            if i == 0:
+                core.append(f"{{{{e1}}}}{b}부터 볼게요.")
+            elif i == n - 1:
+                core.append(f"마지막은 {{{{e{i + 1}}}}}{b}{_ieyo(b)}.")
+            else:
+                core.append(f"이어서 {{{{e{i + 1}}}}}{b}{_eul(b)} 볼게요.")
+    tail: list[str] = []
+    if scene["role"] == "outro":
+        if n == 0:
+            summary = "여기까지 정리해 볼게요."
+        else:
+            summary = f"정리하면 {', '.join(bullets)} 순서예요." if n > 1 else f"정리하면 {bullets[0]}{_ieyo(bullets[0])}."
+            if len(summary) > MAX_SENTENCE_CHARS:  # 키워드가 길면 나열하지 않는다 (문장 50자 제한)
+                summary = f"정리하면 {n}가지를 짚었어요."
+        tail = [summary, "다음 강의에서 이어서 만나요."]
 
     def join(parts: list[str]) -> str:
         return " ".join(parts)
@@ -461,9 +507,10 @@ def _generate_with_llm(
             script, violations = "", [Violation("invalid_json")]
             history.append((script, violations))
             continue
-        hard = validate_script(script, scene["target_chars"])
+        hard = validate_script(script, scene["target_chars"], len(scene_markers(scene)))
         # 하드 위반이 있을 때만 참고(soft) 항목을 함께 보고하고 재요청 안내에 쓴다 (문장 수가 앞).
-        violations = [*soft_violations(script, scene["role"], scene["target_chars"]), *hard] if hard else []
+        soft = soft_violations(script, scene["role"], scene["target_chars"], len(scene_markers(scene)))
+        violations = [*soft, *hard] if hard else []
         history.append((script, violations))
         if not hard:
             return script, attempt, []
@@ -524,7 +571,7 @@ def run_script_gen(
         say(f"씬 {n}개, 모델 {model_label}, 예상 호출 {n}회 (재요청 포함 최대 {2 * n}회)")
 
     for i, scene in enumerate(scenes):
-        plan = sentence_plan(scene["role"], scene["target_chars"])
+        plan = sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene)))
         if plan.too_small:
             say(
                 f"경고: 씬 {i} 목표 {scene['target_chars']}자는 {scene['role']} 최소 {plan.sentences}문장에 비해 "
@@ -541,8 +588,9 @@ def run_script_gen(
         history: list[tuple[str, list[Violation]]] = []
         if llm is None:
             script = template_script(scene)
-            hard = validate_script(script, scene["target_chars"])
-            soft = soft_violations(script, scene["role"], scene["target_chars"]) if hard else []
+            n_markers = len(scene_markers(scene))
+            hard = validate_script(script, scene["target_chars"], n_markers)
+            soft = soft_violations(script, scene["role"], scene["target_chars"], n_markers) if hard else []
             attempts, violations, error = 0, [*soft, *hard], None
         else:
             try:
@@ -581,6 +629,7 @@ def run_script_gen(
                 "section": scene["section"],
                 "title": scene["title"],
                 "bullets": scene["bullets"],
+                "template": scene["template"],
                 "script": script,
                 "voice_id": "mock",
             }
@@ -594,9 +643,12 @@ def run_script_gen(
                 "markers": [m.id for m in parsed.markers],
                 "llm_calls": attempts,
                 "sentences": len(split_sentences(parsed.clean_text)),
-                "sentences_planned": sentence_plan(scene["role"], scene["target_chars"]).sentences,
+                "sentences_planned": sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene))).sentences,
                 # 참고 항목 (합격/불합격에 영향 없음)
-                "soft": [v.as_dict() for v in soft_violations(script, scene["role"], scene["target_chars"])],
+                "soft": [
+                    v.as_dict()
+                    for v in soft_violations(script, scene["role"], scene["target_chars"], len(scene_markers(scene)))
+                ],
             }
         )
 

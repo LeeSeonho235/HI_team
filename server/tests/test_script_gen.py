@@ -120,8 +120,13 @@ def test_input_defaults():
 @pytest.mark.parametrize(
     ("patch", "needle"),
     [
-        ({"bullets": ["a", "b"]}, "정확히 3개"),
-        ({"bullets": ["a", "b", "c", "d"]}, "정확히 3개"),
+        ({"bullets": []}, "1~4개"),
+        ({"bullets": ["a", "b", "c", "d", "e"]}, "1~4개"),
+        ({"bullets": "abc"}, "목록"),
+        ({"template": "poster"}, "template"),
+        ({"template": "steps", "bullets": ["a"]}, "steps"),
+        ({"template": "section_title"}, "section_title"),
+        ({"image": {"path": "media/a.png"}}, "image"),
         ({"bullets": ["a", "b", "가" * 16]}, "16자"),
         ({"bullets": ["a", "", "c"]}, r"bullets\[1\]"),
         ({"role": "middle"}, "role"),
@@ -208,7 +213,7 @@ def test_mock_run_outputs_lecture_format(tmp_path):
     assert len(data["scenes"]) == 3
     for s in data["scenes"]:
         validate_scene(s)  # pipeline.scene 입력 형식
-        assert s["voice_id"] == "mock" and set(s) == {"section", "title", "bullets", "script", "voice_id"}
+        assert s["voice_id"] == "mock" and set(s) == {"section", "title", "bullets", "template", "script", "voice_id"}
     assert result["notes"] and "프롬프트" in " ".join(result["notes"])
     assert all(x["llm_calls"] == 0 for x in result["scenes"])
 
@@ -323,7 +328,7 @@ def test_plan_printed_before_first_call(tmp_path):
 def test_invalid_input_makes_no_calls(tmp_path):
     llm = FakeLLM(GOOD)
     bad = copy.deepcopy(scene())
-    bad["bullets"] = ["a", "b"]
+    bad["bullets"] = ["a", "b", "c", "d", "e"]
     with pytest.raises(sg.ScriptInputError):
         run(tmp_path, [bad], llm)
     assert llm.calls == []
@@ -580,14 +585,36 @@ def test_sentence_plan_n(role, target, n):
 @pytest.mark.parametrize("target", range(30, 700, 13))
 def test_sentence_plan_invariants(role, target):
     p = sg.sentence_plan(role, target)
-    assert p.sentences >= sg.MIN_SENTENCES[role]
+    assert p.sentences >= sg.min_sentences(role, sg.DEFAULT_ITEMS)
     assert p.avg_chars <= sg.MAX_AVG_SENTENCE_CHARS
     assert 15 <= p.min_chars <= p.max_chars <= 50
 
 
 def test_sentence_plan_min_sentences_by_role():
-    assert sg.MIN_SENTENCES == {"intro": 4, "body": 3, "outro": 5}
+    # 항목 3개: 기존 값(intro 4 / body 3 / outro 5)과 같다
+    assert {r: sg.min_sentences(r, 3) for r in sg.ROLES} == {"intro": 4, "body": 3, "outro": 5}
+    assert sg.BASE_SENTENCES == {"intro": 1, "body": 0, "outro": 2}
 
+
+@pytest.mark.parametrize(
+    ("role", "n", "expected"),
+    [("intro", 0, 1), ("body", 0, 1), ("outro", 0, 2), ("intro", 1, 2), ("body", 1, 1), ("outro", 1, 3),
+     ("intro", 4, 5), ("body", 4, 4), ("outro", 4, 6)],
+)
+def test_min_sentences_formula(role, n, expected):
+    assert sg.min_sentences(role, n) == expected  # max(1, 기본(role) + 항목 수)
+    assert sg.sentence_plan(role, 1, n).sentences >= expected
+
+
+@pytest.mark.parametrize("role", ["intro", "body", "outro"])
+@pytest.mark.parametrize("target", [60, 80, 100])
+def test_zero_item_scene_length_rules_are_consistent(role, target):
+    # 항목 0개(section_title)에 짧은 목표(60~100자)를 줘도 문장 수·문장 길이·분량 범위가 서로 맞는다
+    p = sg.sentence_plan(role, target, 0)
+    assert p.sentences >= sg.min_sentences(role, 0)
+    assert p.sentences == {60: 2, 80: 2, 100: 3}[target]  # round(target/40), .5 는 올림
+    assert not p.too_small and p.avg_chars <= sg.MAX_AVG_SENTENCE_CHARS
+    assert 15 <= p.min_chars <= p.max_chars <= 50
 
 def test_sentence_plan_increases_n_when_avg_too_long():
     # round(300/40)=8 -> c=37.5 (그대로), 만약 round 가 7 이면 c=42.9. 극단값으로 c>44 증가 규칙 확인.
@@ -678,3 +705,144 @@ def test_errors_json_soft_flagged_numbers_only(tmp_path):
     sc = next(v for v in vs if v["kind"] == "sentence_count")
     assert sc["soft"] is True and sc["found"] == 6 and sc["expected"] == 3
     assert "가가가" not in raw
+
+
+# ---- 항목 수 일반화 (1~4개, 0개) -----------------------------------------------------
+
+
+def _script_with(n):
+    return " ".join(f"{{{{e{i}}}}}항목을 봅니다." for i in range(1, n + 1))
+
+
+@pytest.mark.parametrize("n", [0, 1, 2, 3, 4])
+def test_validate_script_marker_count_follows_n(n):
+    ok = _script_with(n) or "마커 없이 제목만 풀어 줍니다."
+    target = len(sg.parse_markers(ok).clean_text)
+    assert not [v for v in sg.validate_script(ok, target, n) if v.kind.startswith("marker")]
+    wrong = sg.validate_script(ok, target, n + 1)
+    assert [v.kind for v in wrong if v.kind.startswith("marker")] == ["marker_set"]
+
+
+def test_zero_markers_rejects_any_marker_and_four_checks_order():
+    s = "{{e1}}하나를 봅니다."
+    assert any(v.kind == "marker_set" for v in sg.validate_script(s, 10, 0))
+    four = "{{e1}}가. {{e2}}나. {{e4}}라. {{e3}}다."
+    assert any(v.kind == "marker_order" for v in sg.validate_script(four, 10, 4))
+
+
+def test_validate_script_default_is_three_markers():
+    assert sg.validate_script(GOOD, 70) == sg.validate_script(GOOD, 70, 3) == []
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 4])
+@pytest.mark.parametrize("role", ["intro", "body", "outro"])
+def test_mock_script_valid_for_n_items(role, n):
+    sc = scene(role=role, target_chars=230 if role != "body" else 200, bullets=["키워드%d" % i for i in range(n)])
+    script = sg.template_script(sc)
+    assert sg.validate_script(script, sc["target_chars"], n) == []
+    assert [m.id for m in sg.parse_markers(script).markers] == [f"e{i}" for i in range(1, n + 1)]
+
+
+@pytest.mark.parametrize("role", ["intro", "body", "outro"])
+def test_mock_script_zero_items_has_no_marker(role):
+    sc = scene(role=role, target_chars=80, bullets=[], template="section_title", title="OSI 7계층")
+    script = sg.template_script(sc)
+    assert sg.parse_markers(script).markers == []
+    assert sg.validate_script(script, 80, 0) == []
+
+
+def test_mock_outro_summary_never_exceeds_sentence_limit():
+    # 키워드가 길어 요약 문장이 50자를 넘던 경우(bad_deck 마지막 씬): 나열하지 않고 짧은 문장으로 바꾼다
+    sc = scene(role="outro", target_chars=230, bullets=["가" * 15, "나" * 15, "다" * 15])
+    script = sg.template_script(sc)
+    assert sg.validate_script(script, 230, 3) == []
+    assert all(len(x) <= 50 for x in sg.split_sentences(sg.parse_markers(script).clean_text))
+
+
+GOLDEN = json.loads((Path(__file__).parent / "golden" / "script_gen_3items_before.json").read_text(encoding="utf-8"))
+
+
+def test_three_item_sentence_plan_unchanged():
+    for g in GOLDEN["sentence_plan"]:
+        p = sg.sentence_plan(g["role"], g["target"])
+        assert list(vars(p).values()) == g["plan"], g
+        assert vars(sg.sentence_plan(g["role"], g["target"], 3)) == vars(p)
+
+
+def test_three_item_mock_script_unchanged_except_over_long_sentences():
+    changed = 0
+    for g in GOLDEN["template_script"]:
+        sc = {**g["scene"], "template": "title_bullets"}
+        new = sg.template_script(sc)
+        if new == g["script"]:
+            continue
+        # 달라도 되는 경우: 예전 대본에 50자 초과 문장이 있어 mock 이 실패하던 때뿐
+        old_kinds = [v.kind for v in sg.validate_script(g["script"], sc["target_chars"])]
+        assert "sentence_too_long" in old_kinds and sc["role"] == "outro", g["scene"]
+        assert all(len(x) <= 50 for x in sg.split_sentences(sg.parse_markers(new).clean_text))
+        changed += 1
+    assert changed == 6  # 15자 키워드 3개짜리 outro 를 6가지 목표로 만든 경우뿐
+
+
+# 3개짜리 씬의 프롬프트에 기존 규칙이 전부 남아 있다 (script.md 를 N개로 일반화한 뒤에도)
+RULE_PHRASES = {
+    "구어체": "구어체로 씁니다",
+    "한 문장 50자": "한 문장은 50자 이내입니다",
+    "화면 글 그대로 읽지 않기": "그대로 읽지 마세요",
+    "마커 각 한 번": "각각 정확히 한 번씩",
+    "마커 순서": "순서는 e1 → e2 → e3입니다",
+    "마커 위치": "처음 말하는 구절 바로 앞",
+    "마커 번호와 키워드 대응": "같은 번호(eN)의 키워드",
+    "마커 형식": "{{e숫자}} 형식 외의 중괄호는 쓰지 않습니다",
+    "문장 수 우선": "문장 수를 지키는 것이 글자 수를 맞추는 것보다 우선",
+    "분량 범위": "63자 이상 77자 이하",
+    "문장 늘리거나 줄이지 않기": "문장을 더 만들거나 줄이지 말고",
+    "원문 충실": "새로 만들지 마세요",
+    "원문 없는 예시 금지": "원문에 없는 예시, 통계, 연도, 고유명사, 약어 풀이를 추가하면 안 됩니다",
+    "JSON 출력": '{"script": "<대본>"}',
+}
+
+
+@pytest.mark.parametrize("role", ["intro", "body", "outro"])
+def test_three_item_prompt_keeps_every_rule(role):
+    system, user = sg.build_prompts(scene(role=role, target_chars=70))
+    for name, phrase in RULE_PHRASES.items():
+        assert phrase in system, name
+    assert f"정확히 {sg.sentence_plan(role, 70, 3).sentences}문장" in system
+    assert "키워드 3개" in system and "{{MARKER" not in system and "{{COUNT" not in system
+    assert "e1: 하나\ne2: 둘\ne3: 셋" in user and "원문 설명입니다." in user
+
+
+@pytest.mark.parametrize("n", [1, 2, 4])
+def test_prompt_follows_item_count(n):
+    sc = scene(bullets=[f"항목{i}" for i in range(n)])
+    system, user = sg.build_prompts(sc)
+    assert f"키워드 {n}개" in system and f"e{n}: 항목{n - 1}" in user and f"e{n + 1}:" not in user
+    assert f"순서는 {' → '.join(f'e{i}' for i in range(1, n + 1))}" in system
+    assert f"{{{{e{n + 1}}}}}" not in system.split("예:")[0]  # 없는 번호의 마커를 요구하지 않는다
+
+
+def test_prompt_zero_items_forbids_markers_and_stays_in_title():
+    system, user = sg.build_prompts(scene(bullets=[], template="section_title", source_text=""))
+    assert "마커 {{e숫자}}를 하나도 쓰지 않고" in system and "제목 범위 안에서만" in system
+    assert "e1:" not in user and "제목 범위 안에서만 쓰세요" in user
+    assert "처음 말하는 구절 바로 앞" not in system  # 마커 규칙은 빠지고 나머지 규칙은 남는다
+    assert "새로 만들지 마세요" in system and "정확히" in system
+
+
+def test_retry_guidance_names_expected_markers():
+    vs = [sg.Violation("marker_set", {"found": 1, "expected": 4})]
+    assert "{{e1}}, {{e2}}, {{e3}}, {{e4}}" in sg.build_prompts(scene(bullets=list("abcd")), vs, "x")[1]
+    zero = sg.build_prompts(scene(bullets=[], template="section_title"), vs, "x")[1]
+    assert "마커를 쓰지 마세요" in zero
+
+
+def test_run_script_gen_passes_template_and_n_markers(tmp_path):
+    sc = scene(bullets=["하나", "둘"], target_chars=70)
+    valid = sg.template_script({**sc, "template": "title_bullets"})
+    assert sg.validate_script(valid, 70, 2) == []
+    llm = FakeLLM(valid)
+    result = run(tmp_path, [sc], llm)
+    out = json.loads((tmp_path / "out" / "scenes.json").read_text())["scenes"][0]
+    assert out["template"] == "title_bullets" and out["bullets"] == ["하나", "둘"]
+    assert result["scenes"][0]["markers"] == ["e1", "e2"]

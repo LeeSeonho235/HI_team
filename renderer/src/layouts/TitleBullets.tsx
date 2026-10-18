@@ -2,15 +2,9 @@ import { AbsoluteFill, Audio, interpolate, interpolateColors, staticFile, useCur
 import { COLORS, FPS } from "../theme/tokens";
 import { FONT_FAMILY } from "../theme/fonts";
 
-export type Cue = { t: number; target: string; action: "highlight" };
+import type { Cue, TitleBulletsProps } from "../types";
 
-export type TitleBulletsProps = {
-  title: string;
-  bullets: [string, string, string];
-  audioSrc: string;
-  durationInSeconds: number;
-  cues?: Cue[];
-};
+export type { Cue, TitleBulletsProps };
 
 const resolveAudio = (src: string) => (/^https?:\/\//.test(src) ? src : staticFile(src));
 
