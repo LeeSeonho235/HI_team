@@ -94,3 +94,13 @@ def test_length_mismatch_gives_empty_cues():
     p = parse_markers(SCRIPT)
     r = compute_cues(p, synth("짧은글").char_timestamps)
     assert r.cues == [] and r.reason and r.warnings
+
+
+def test_markers_up_to_e4_and_e10_work_with_any_count():
+    p = parse_markers("{{e1}}가 {{e2}}나 {{e3}}다 {{e4}}라")
+    assert [m.id for m in p.markers] == ["e1", "e2", "e3", "e4"]
+    r = compute_cues(p, synth(p.clean_text).char_timestamps)
+    assert [c["target"] for c in r.cues] == ["e1", "e2", "e3", "e4"] and r.reason is None
+    assert [m.id for m in parse_markers("{{e10}}가").markers] == ["e10"]  # 형식은 e숫자 하나면 된다
+    assert parse_markers("마커 없는 대본이에요.").markers == []
+    assert compute_cues(parse_markers("마커 없는 대본이에요."), synth("마커 없는 대본이에요.").char_timestamps).cues == []

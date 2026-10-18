@@ -70,7 +70,8 @@ def test_props_built_from_script(tmp_path):
 
     assert "{{" not in tts.texts[0] and tts.texts == [result["clean_text"]]
     props = render.calls[0]["props"]
-    assert set(props) == {"title", "bullets", "audioSrc", "durationInSeconds", "cues"}
+    assert set(props) == {"template", "title", "bullets", "audioSrc", "durationInSeconds", "cues"}
+    assert props["template"] == "title_bullets"
     assert props["audioSrc"] == "audio/scene.wav"
     assert (render.calls[0]["public"] / props["audioSrc"]).is_file()
     assert props["durationInSeconds"] == pytest.approx(len(result["clean_text"]) * SEC_PER_CHAR + 0.8)
@@ -112,11 +113,28 @@ def test_cue_beyond_duration_dropped(tmp_path):
     assert any("영상 길이" in w for w in result["warnings"])
 
 
-@pytest.mark.parametrize("bullets", [["a", "b"], ["a", "b", "c", "d"], []])
-def test_bullets_must_be_three(tmp_path, bullets):
+@pytest.mark.parametrize("bullets", [["a"], ["a", "b"], ["a", "b", "c"], ["a", "b", "c", "d"]])
+def test_one_to_four_bullets_render(tmp_path, bullets):
     render = FakeRender()
-    with pytest.raises(SceneInputError, match="3개"):
-        run_scene(_write(tmp_path, bullets=bullets), tmp_path / "out", render=render)
+    run_scene(_write(tmp_path, bullets=bullets), tmp_path / "out", render=render)
+    assert render.calls[0]["props"]["bullets"] == bullets
+
+
+@pytest.mark.parametrize(
+    ("overrides", "needle"),
+    [
+        ({"bullets": []}, "1~4개"),
+        ({"bullets": list("abcde")}, "1~4개"),
+        ({"bullets": "abc"}, "목록"),
+        ({"template": "poster"}, "template"),
+        ({"template": "steps", "bullets": ["a", "b"]}, "아직 렌더러에 구현되지 않았습니다"),
+        ({"image": {"path": "media/a.png"}}, "image"),
+    ],
+)
+def test_invalid_scene_shape_never_renders(tmp_path, overrides, needle):
+    render = FakeRender()
+    with pytest.raises(SceneInputError, match=needle):
+        run_scene(_write(tmp_path, **overrides), tmp_path / "out", render=render)
     assert render.calls == []
 
 
