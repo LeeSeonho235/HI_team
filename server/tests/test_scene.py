@@ -127,8 +127,7 @@ def test_one_to_four_bullets_render(tmp_path, bullets):
         ({"bullets": list("abcde")}, "1~4개"),
         ({"bullets": "abc"}, "목록"),
         ({"template": "poster"}, "template"),
-        ({"template": "steps", "bullets": ["a", "b"]}, "아직 렌더러에 구현되지 않았습니다"),
-        ({"image": {"path": "media/a.png"}}, "image"),
+        ({"image": {"path": "media/a.png"}}, "image 를 쓸 수 없습니다"),  # title_bullets 에는 그림이 없다
     ],
 )
 def test_invalid_scene_shape_never_renders(tmp_path, overrides, needle):

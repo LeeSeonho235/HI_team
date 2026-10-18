@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "remotion studio src/index.ts",
     "make-wav": "node scripts/make-test-wav.mjs",
+    "make-images": "node scripts/make-test-images.mjs",
     "render": "remotion render src/index.ts TitleBullets --props=props.example.json --output=../tmp/clip.mp4",
     "typecheck": "tsc"
   },

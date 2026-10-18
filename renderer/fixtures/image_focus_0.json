@@ -1,0 +1,19 @@
+{
+  "template": "image_focus",
+  "title": "그림으로 보는 구조",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 3,
+  "image": {
+    "src": "images/fixture_landscape.png",
+    "width": 1200,
+    "height": 800
+  },
+  "bullets": [],
+  "cues": [
+    {
+      "t": 0.5,
+      "target": "e1",
+      "action": "highlight"
+    }
+  ]
+}

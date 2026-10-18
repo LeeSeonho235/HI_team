@@ -1,0 +1,38 @@
+{
+  "template": "image_focus",
+  "title": "그림으로 보는 구조",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 3,
+  "image": {
+    "src": "images/fixture_landscape.png",
+    "width": 1200,
+    "height": 800
+  },
+  "bullets": [
+    "첫째 캡션",
+    "둘째 캡션",
+    "셋째 캡션"
+  ],
+  "cues": [
+    {
+      "t": 0.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 1.9,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5999999999999996,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

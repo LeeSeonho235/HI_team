@@ -16,6 +16,7 @@ LLM 은 문장을 쓰지 않으므로 원문에 없는 말이 섞일 수 없다.
 """
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -26,6 +27,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from core.config import get_settings
+from media.images import ALLOWED_EXTS, ImageRefError, copy_into, resolve_in
 from media.templates import DEFAULT_TEMPLATE, MAX_ITEMS
 from pipeline.script_gen import (
     DEFAULT_MAX_SCENES,
@@ -46,8 +48,15 @@ SKIP_EMPTY_SHAPE_THRESHOLD = 10
 
 # 문단형 슬라이드(글머리 없는 한 문단)에서 문장 후보로 만드는 글머리의 최대 개수
 PROSE_MAX_ITEMS = 3
-# 그림이 있고 본문 문단이 이보다 적은 슬라이드는 건너뛴다 (image_focus 템플릿이 생기면 대체된다)
-IMAGE_SLIDE_MIN_PARAS = 3
+# 쓸 만한 그림의 기준. 주의: 샘플 한 개(ch8)에 맞춘 약한 신호다. 실제 PPT 로 다시 맞출 것.
+IMAGE_MIN_SHORT_PX = 120  # 짧은 변이 이보다 작으면 image_too_small_side (가로로 긴 다이어그램을 버리지 않도록 낮춤)
+IMAGE_MIN_AREA_RATIO = 0.08  # 슬라이드 면적 대비 표시 면적이 이보다 작으면 image_too_small_area
+IMAGE_LOGO_MIN_SLIDES = 3  # 같은 바이트가 이 장수 이상에 나오면 로고로 보고 제외
+IMAGE_MAX_CAPTIONS = 3  # image_focus 캡션 최대 개수 (항목이 더 많으면 pick_even 으로 고름)
+# 본문·노트가 없는 그림만 있는 씬의 분량 (실호출 결과로 조정할 것)
+IMAGE_ONLY_TARGET_CHARS = {"intro": 100, "body": 60, "outro": 100}
+IMAGE_TEMPLATE = "image_focus"
+CANVAS = (1920, 1080)
 
 # 임시 휴리스틱(PR E 의 code 템플릿이 생기면 대체): 코드로 보이는 문단이 많은 슬라이드는 키워드로 줄이면 뜻이 깨지므로 건너뛴다.
 # 샘플 PPT 에 코드 슬라이드가 없어 합성 슬라이드로만 검증했다. 기준값은 보수적으로(오탐보다 미탐을 택함) 잡았다.
@@ -257,6 +266,7 @@ class SlideOutcome:
     shortened: list[dict] = field(default_factory=list)
     notes_used: bool = False
     cover_text: str = ""
+    image: dict | None = None  # 그림 분류 개수 (plan.json 용, 숫자만)
 
     def skip(self, reason: str, **warn: int) -> "SlideOutcome":
         self.action, self.reason, self.scenes = "skipped", reason, []
@@ -338,6 +348,104 @@ def _extract_items(body: list[_El]) -> tuple[list[Item], list[str], bool]:
     return items, [], False
 
 
+@dataclass
+class PictureReport:
+    """슬라이드 그림 분류 결과. 개수만 plan.json 에 남는다."""
+
+    total: int = 0
+    unsupported: int = 0  # 허용 형식(png/jpg/jpeg/gif/webp) 밖: emf, wmf, bmp, tiff, svg ...
+    missing: int = 0  # 파일이 없거나 크기 정보가 없음
+    logo: int = 0  # 같은 바이트가 IMAGE_LOGO_MIN_SLIDES 장 이상에 반복
+    small_side: int = 0
+    small_area: int = 0
+    candidates: list[dict] = field(default_factory=list)  # 쓸 만한 그림: path, area, pixels, order
+
+    @property
+    def not_usable(self) -> int:
+        return self.missing + self.logo + self.small_side + self.small_area
+
+    @property
+    def chosen(self) -> dict | None:
+        if not self.candidates:
+            return None
+        return max(self.candidates, key=lambda c: (c["area"], c["pixels"], -c["order"]))
+
+    def counts(self) -> dict:
+        return {
+            "pictures": self.total,
+            "usable": len(self.candidates),
+            "unsupported_image_format": self.unsupported,
+            "image_file_missing": self.missing,
+            "image_repeated_logo": self.logo,
+            "image_too_small_side": self.small_side,
+            "image_too_small_area": self.small_area,
+        }
+
+
+def _file_sha(base_dir: Path | None, path: str) -> str | None:
+    if base_dir is None:
+        return None
+    try:
+        return hashlib.sha256(resolve_in(base_dir, {"path": path}).read_bytes()).hexdigest()
+    except (ImageRefError, OSError):
+        return None
+
+
+def _display_ratio(e: dict, slide_size: dict | None) -> float | None:
+    """슬라이드 면적 대비 그림 표시 면적. box(1920x1080 기준)가 없으면 display_size_emu 로 대신한다."""
+    ss = slide_size or {}
+    cw, ch = (ss.get("canvas") or CANVAS)[:2]
+    box = e.get("box")
+    if isinstance(box, list) and len(box) == 4:
+        return max(box[2], 0) * max(box[3], 0) / (cw * ch)
+    disp, w, h = e.get("display_size_emu"), ss.get("width_emu"), ss.get("height_emu")
+    if isinstance(disp, list) and len(disp) == 2 and w and h:
+        return disp[0] * disp[1] / (w * h)
+    return None
+
+
+def classify_pictures(
+    elements: list[dict], *, base_dir: Path | None, repeated: frozenset[str] | set[str], slide_size: dict | None
+) -> PictureReport:
+    """그림을 쓸 만한 것과 아닌 것으로 나눈다. 사유는 한 그림에 하나만 센다: 형식 -> 파일 -> 로고 -> 짧은 변 -> 면적."""
+    rep = PictureReport()
+    for order, e in enumerate(el for el in elements if el.get("type") == "image"):
+        rep.total += 1
+        path = str(e.get("path") or "")
+        if Path(path).suffix[1:].lower() not in ALLOWED_EXTS:
+            rep.unsupported += 1
+            continue
+        digest = _file_sha(base_dir, path)
+        px = e.get("pixel_size")
+        if digest is None or not (isinstance(px, list) and len(px) == 2 and all(isinstance(v, int) and v > 0 for v in px)):
+            rep.missing += 1
+            continue
+        if digest in repeated:
+            rep.logo += 1
+            continue
+        if min(px) < IMAGE_MIN_SHORT_PX:
+            rep.small_side += 1
+            continue
+        area = _display_ratio(e, slide_size)
+        if area is None or area < IMAGE_MIN_AREA_RATIO:
+            rep.small_area += 1
+            continue
+        rep.candidates.append({"path": path, "area": area, "pixels": px[0] * px[1], "order": order})
+    return rep
+
+
+def repeated_hashes(data: dict, base_dir: Path | None) -> set[str]:
+    """같은 바이트가 IMAGE_LOGO_MIN_SLIDES 장 이상의 슬라이드에 나오는 그림의 해시 (로고)."""
+    seen: dict[str, set[int]] = {}
+    for slide in data.get("slides") or []:
+        for e in slide.get("elements") or []:
+            if e.get("type") == "image":
+                digest = _file_sha(base_dir, str(e.get("path") or ""))
+                if digest:
+                    seen.setdefault(digest, set()).add(int(slide.get("index", 0)))
+    return {h for h, slides in seen.items() if len(slides) >= IMAGE_LOGO_MIN_SLIDES}
+
+
 def balanced_sizes(n: int, limit: int = MAX_ITEMS) -> list[int]:
     """n개를 씬당 limit 개 이하로, 크기가 고르게 나눈다 (큰 묶음이 앞). 5 -> [3, 2], 7 -> [4, 3], 9 -> [3, 3, 3]."""
     groups = -(-n // limit)
@@ -365,7 +473,13 @@ def looks_like_code(paras: list[_Para]) -> tuple[bool, int, int]:
 
 
 def analyze_slide(
-    slide: dict, *, is_first: bool, chooser: Chooser
+    slide: dict,
+    *,
+    is_first: bool,
+    chooser: Chooser,
+    base_dir: Path | None = None,
+    repeated: frozenset[str] | set[str] = frozenset(),
+    slide_size: dict | None = None,
 ) -> SlideOutcome:
     out = SlideOutcome(index=int(slide["index"]))
     stats = slide.get("stats") or {}
@@ -395,14 +509,26 @@ def analyze_slide(
     all_paras = [p for e in rest for p in _paragraphs(e)]
     if (
         is_first
-        and not images
         and 1 <= len(rest) <= COVER_MAX_ELEMENTS
         and not any(p.bullet for p in all_paras)
         and sum(len(p.text) for p in all_paras) <= COVER_MAX_CHARS
     ):
         parts = [p.text if p.text[-1] in ".!?。！？" else p.text + "." for p in all_paras]
         out.action, out.reason, out.cover_text = "merged_into_intro", "cover", " ".join(parts)
+        if images:  # 표지는 그림을 무시한다 (표지 그림은 쓰지 않고 개수만 남김)
+            out.warnings.append({"code": "cover_image_ignored", "count": images})
         return out
+
+    # 그림 분류: 쓸 만한 그림이 있으면 image_focus 씬이 된다
+    pics = classify_pictures(elements, base_dir=base_dir, repeated=repeated, slide_size=slide_size)
+    if pics.total:
+        out.image = pics.counts()
+        if pics.unsupported:
+            out.warnings.append({"code": "unsupported_image_format", "count": pics.unsupported})
+        if pics.not_usable:
+            out.warnings.append({"code": "image_not_usable", "count": pics.not_usable})
+        if len(pics.candidates) > 1:
+            out.warnings.append({"code": "extra_images_dropped", "count": len(pics.candidates) - 1})
 
     title_el = rest[0] if rest else None
     title_paras = _paragraphs(title_el) if title_el else []
@@ -431,21 +557,27 @@ def analyze_slide(
             body.append(el)
     if greetings:
         out.warnings.append({"code": "greeting_removed", "count": greetings})
-    if not body:
+    if not body and pics.chosen is None:
         return out.skip("greeting_only" if greetings else "title_only")
     is_code, code_n, other_n = looks_like_code([p for e in body for p in e.paras])
     if is_code:
         return out.skip("code_slide", code_units=code_n, other_paragraphs=other_n)
-    if images and sum(len(e.paras) for e in body) < IMAGE_SLIDE_MIN_PARAS:
-        return out.skip("image_slide")
 
-    items, extras, prose = _extract_items(body)
+    items, extras, prose = _extract_items(body) if body else ([], [], False)
 
     # 노트: 발표자 노트는 source_text 에 우선 반영 (분할된 씬에는 문장 단위로 순서대로 나눈다)
     notes_clean, n_removed = strip_greetings(slide.get("notes") or "")
     if n_removed:
         out.warnings.append({"code": "greeting_removed_notes", "count": n_removed})
     notes_sents = split_sentences(notes_clean)
+
+    section = (label_name or "").strip() or title  # 제목만 있는 슬라이드는 구분 슬라이드로 쓰지 않는다
+    corpus = [norm(e.get("text", "")) for e in elements if e.get("type") == "text"] + [norm(slide.get("notes") or "")]
+    if pics.chosen is not None:
+        return _image_scene(
+            out, pics.chosen, title=title, section=section, items=items, extras=extras, prose=prose,
+            notes_sents=notes_sents, corpus=corpus,
+        )  # fmt: skip
 
     # 씬 묶음: 문단형은 한 씬, 그 외는 항목 수만큼 (씬당 최대 4개, 넘으면 균형 있게 나눈다)
     if prose:
@@ -459,8 +591,6 @@ def analyze_slide(
         sent_source = []
     n = len(groups)
 
-    section = (label_name or "").strip() or title  # 제목만 있는 슬라이드는 구분 슬라이드로 쓰지 않는다
-    corpus = [norm(e.get("text", "")) for e in elements if e.get("type") == "text"] + [norm(slide.get("notes") or "")]
     aux_count = from_sentences = 0
     selected_by: set[str] = set()
     for gi, group in enumerate(groups):
@@ -520,7 +650,11 @@ def analyze_slide(
     if len(groups) > 1:
         out.warnings.append({"code": "split_scenes", "count": len(groups)})
 
-    # 코드로 강제: 키워드는 원문 부분 문자열, 씬은 script_gen 입력 검증 통과
+    return _enforce(out, corpus)
+
+
+def _enforce(out: SlideOutcome, corpus: list[str]) -> SlideOutcome:
+    """코드로 강제: 키워드는 원문 부분 문자열, 씬은 script_gen 입력 검증 통과."""
     for sc in out.scenes:
         for kw in sc["bullets"]:
             if not any(norm(kw) in c for c in corpus):
@@ -532,16 +666,74 @@ def analyze_slide(
     return out
 
 
+def _image_scene(
+    out: SlideOutcome,
+    chosen: dict,
+    *,
+    title: str,
+    section: str,
+    items: list[Item],
+    extras: list[str],
+    prose: bool,
+    notes_sents: list[str],
+    corpus: list[str],
+) -> SlideOutcome:
+    """그림이 있는 슬라이드 -> image_focus 씬 1개. e1 = 그림, e2.. = 캡션(0~3개, 원문 부분 문자열).
+
+    항목이 4개 이상이면 pick_even 으로 3개만 캡션으로 쓰고 나머지는 source_text 에만 남긴다 (LLM 사용 없음).
+    문단형은 캡션 0개 (문단은 source_text 로). 그림만 있으면 bullets [] 이다.
+    """
+    captions: list[str] = []
+    if items and not prose:
+        picked = pick_even(len(items), IMAGE_MAX_CAPTIONS)
+        aux_count = 0
+        for i in picked:
+            it = items[i]
+            is_aux, base = split_aux(it.kw_source)
+            kw, method = shorten(base or it.kw_source)
+            if is_aux:
+                aux_count += 1
+                method = "prefix_removed" if method == "as_is" else method
+            captions.append(kw)
+            if method != "as_is":
+                out.shortened.append(
+                    {"scene": 0, "bullet": len(captions) - 1, "from_chars": len(norm(it.kw_source)),
+                     "to_chars": len(kw), "method": method}
+                )  # fmt: skip
+        if aux_count:
+            out.warnings.append({"code": "aux_item_keywords", "count": aux_count})
+        if len(items) > len(picked):
+            out.warnings.append({"code": "captions_trimmed", "count": len(items) - len(picked)})
+    details = " ".join(p for p in [*extras, *(it.detail for it in items)] if p)
+    source = " ".join(p for p in (" ".join(notes_sents), details) if p)
+    if not items and not notes_sents:
+        out.warnings.append({"code": "image_without_text"})
+    out.notes_used = bool(notes_sents)
+    out.scenes.append(
+        {"section": section, "title": title, "template": IMAGE_TEMPLATE, "bullets": captions,
+         "image": {"path": chosen["path"]}, "source_text": source}
+    )  # fmt: skip
+    return _enforce(out, corpus)
+
+
 # ---------------------------------------------------------------- 덱 변환
 
 
-def convert_deck(data: object, chooser: Chooser) -> tuple[list[SlideOutcome], list[dict]]:
+def convert_deck(
+    data: object, chooser: Chooser, base_dir: Path | None = None
+) -> tuple[list[SlideOutcome], list[dict]]:
     """(슬라이드별 결과, 역할·분량이 채워진 씬 목록)."""
     if not isinstance(data, dict) or not isinstance(data.get("slides"), list) or not data["slides"]:
         raise SlidesInputError("입력은 비어 있지 않은 'slides' 배열을 가진 slides.json 이어야 합니다")
     outcomes: list[SlideOutcome] = []
+    repeated = repeated_hashes(data, base_dir)
+    slide_size = data.get("slide_size") if isinstance(data.get("slide_size"), dict) else None
     for k, slide in enumerate(data["slides"]):
-        outcomes.append(analyze_slide(slide, is_first=k == 0, chooser=chooser))
+        outcomes.append(
+            analyze_slide(
+                slide, is_first=k == 0, chooser=chooser, base_dir=base_dir, repeated=repeated, slide_size=slide_size
+            )
+        )
 
     scenes: list[dict] = []
     first_scene_slide = None
@@ -557,7 +749,8 @@ def convert_deck(data: object, chooser: Chooser) -> tuple[list[SlideOutcome], li
                 oc.action, oc.reason = "skipped", "cover_only"
     for i, sc in enumerate(scenes):
         role = "intro" if i == 0 else "outro" if i == len(scenes) - 1 else "body"
-        sc["role"], sc["target_chars"] = role, TARGET_CHARS[role]
+        no_text = sc.get("image") and not sc["bullets"] and not sc["source_text"].strip()  # 표지가 합쳐진 뒤 기준
+        sc["role"], sc["target_chars"] = role, (IMAGE_ONLY_TARGET_CHARS if no_text else TARGET_CHARS)[role]
     return outcomes, scenes
 
 
@@ -576,6 +769,8 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
             entry["scene_indexes"] = idxs
             entry["roles"] = [scenes[i]["role"] for i in idxs]
             entry["notes_used"] = oc.notes_used
+        if oc.image:
+            entry["image"] = oc.image
         entry["warnings"] = oc.warnings
         entry["shortened_keywords"] = oc.shortened
         slides.append(entry)
@@ -590,6 +785,14 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
             "max_bullets_per_scene": MAX_ITEMS,
             "max_prose_bullets": PROSE_MAX_ITEMS,
             "code_slide": {"min_units": CODE_MIN_UNITS, "min_ratio": CODE_MIN_RATIO, "temporary": True},
+            "image": {
+                "min_short_px": IMAGE_MIN_SHORT_PX,
+                "min_area_ratio": IMAGE_MIN_AREA_RATIO,
+                "logo_min_slides": IMAGE_LOGO_MIN_SLIDES,
+                "max_captions": IMAGE_MAX_CAPTIONS,
+                "image_only_target_chars": IMAGE_ONLY_TARGET_CHARS,
+                "weak_criteria": True,  # 샘플 한 개에 맞춘 약한 기준
+            },
             "max_keyword_chars": MAX_BULLET_CHARS,
             "target_chars": TARGET_CHARS,
             "aux_prefix_count": len(AUX_PREFIXES),
@@ -601,6 +804,7 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
             "merged": sum(1 for o in outcomes if o.action == "merged_into_intro"),
             "skipped": sum(1 for o in outcomes if o.action == "skipped"),
             "scenes": len(scenes),
+            "image_scenes": sum(1 for s in scenes if s.get("image")),
         },
         "warnings": warnings,
         "slides": slides,
@@ -622,8 +826,9 @@ def run_slides_to_scenes(
     except (OSError, ValueError) as e:
         raise SlidesInputError(f"입력 파일을 읽을 수 없습니다: {type(e).__name__}") from None
 
+    base_dir = Path(input_path).parent  # 그림(media/...)은 slides.json 옆에 있다
     dry = Chooser(dry=True)
-    convert_deck(data, dry)  # 호출 없이 LLM 이 필요한 슬라이드 수만 센다
+    convert_deck(data, dry, base_dir)  # 호출 없이 LLM 이 필요한 슬라이드 수만 센다
     n_slides = len(data["slides"])
     if llm is None:
         say(f"슬라이드 {n_slides}장, 모델 mock(규칙 기반), 외부 호출 0회")
@@ -635,7 +840,7 @@ def run_slides_to_scenes(
         say(f"슬라이드 {n_slides}장, 모델 {model_label}, 후보 고르기 예상 호출 {dry.eligible}회")
 
     chooser = Chooser(llm)
-    outcomes, scenes = convert_deck(data, chooser)
+    outcomes, scenes = convert_deck(data, chooser, base_dir)
     for oc in outcomes:
         extra = ""
         if oc.reason == "complex_shapes":
@@ -652,6 +857,9 @@ def run_slides_to_scenes(
 
     plan = build_plan(outcomes, scenes, {"model": model_label, "calls": chooser.calls, "eligible": chooser.eligible})
     out_dir.mkdir(parents=True, exist_ok=True)
+    for sc in scenes:  # 그림은 이 단계의 <out>/media/ 로 복사하고 JSON 에는 상대경로만 둔다
+        if sc.get("image"):
+            sc["image"] = copy_into(base_dir, sc["image"], out_dir)
     (out_dir / "scenes_input.json").write_text(
         json.dumps({"scenes": scenes}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )

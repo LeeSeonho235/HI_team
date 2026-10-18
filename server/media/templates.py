@@ -29,7 +29,7 @@ TEMPLATES: dict[str, TemplateSpec] = {
 }
 
 # 렌더러(renderer/src)에 실제로 구현된 템플릿. 렌더러 PR 이 머지되면 여기에 추가한다.
-RENDERABLE = frozenset({"title_bullets"})
+RENDERABLE = frozenset({"title_bullets", "image_focus"})
 
 MAX_ITEMS = max(s.max_items for s in TEMPLATES.values())
 

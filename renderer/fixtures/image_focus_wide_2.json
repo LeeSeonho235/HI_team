@@ -1,0 +1,32 @@
+{
+  "template": "image_focus",
+  "title": "가로로 긴 그림",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 3,
+  "image": {
+    "src": "images/fixture_wide.png",
+    "width": 1716,
+    "height": 362
+  },
+  "bullets": [
+    "첫째 캡션",
+    "둘째 캡션"
+  ],
+  "cues": [
+    {
+      "t": 0.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 1.9,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}
