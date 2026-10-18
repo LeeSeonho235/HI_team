@@ -20,6 +20,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from media.images import ImageRefError, copy_into, resolve_in
+from media.templates import DEFAULT_TEMPLATE
 from providers.base import TTSProvider
 from providers.tts.elevenlabs import TTSError
 
@@ -28,6 +30,7 @@ from pipeline.scene import (
     Renderer,
     RenderError,
     SceneInputError,
+    check_renderable,
     remotion_render,
     run_scene,
     validate_input,
@@ -284,6 +287,9 @@ def cached_renderer(render: Renderer) -> tuple[Renderer, dict]:
         h.update(Path(props_path).read_bytes())
         for f in sorted((Path(public_dir) / "audio").glob("scene.*")):
             h.update(f.read_bytes())
+        for f in sorted((Path(public_dir) / "images").glob("*")):  # 그림 바이트 (그림이 없으면 지문이 예전과 같다)
+            h.update(f.name.encode())
+            h.update(f.read_bytes())
         fp = h.hexdigest()
         fp_path = Path(out_mp4).with_suffix(".fingerprint")
         if Path(out_mp4).is_file() and fp_path.is_file() and fp_path.read_text() == fp:
@@ -295,6 +301,7 @@ def cached_renderer(render: Renderer) -> tuple[Renderer, dict]:
         fp_path.write_text(fp)
         hits[Path(out_mp4)] = False
 
+    wrapper.supports = getattr(render, "supports", None)  # 지원 템플릿 선언을 그대로 전달
     return wrapper, hits
 
 
@@ -336,12 +343,27 @@ def run_lecture(
     out_dir.mkdir(parents=True, exist_ok=True)
     cached_render, hits = cached_renderer(render)
 
+    # 렌더·TTS 전에 한 번에 확인한다: 렌더러가 못 그리는 템플릿, 없는 그림 파일 (중간에 실패해 비용을 쓰지 않게)
+    base_dir = Path(input_path).parent
+    for n, s in enumerate(scenes, 1):
+        try:
+            check_renderable(cached_render, s.get("template", DEFAULT_TEMPLATE))
+        except RenderError as e:
+            raise RenderError(f"씬 {n}: {e}") from None
+        if s.get("image") is not None:
+            try:
+                resolve_in(base_dir, s["image"])
+            except ImageRefError as e:
+                raise SceneInputError(f"씬 {n}: {e}") from None
+
     # 1) 씬별 렌더 (캐시: TTS 는 provider 캐시, 클립은 지문)
     scene_infos: list[dict] = []
     for n, s in enumerate(scenes, 1):
         sdir = out_dir / "scenes" / f"{n:02d}"
         sdir.mkdir(parents=True, exist_ok=True)
         in_path = sdir / "in.json"
+        if s.get("image") is not None:  # 그림은 씬 폴더의 media/ 로 복사해 in.json 기준 상대경로로 둔다
+            s = {**s, "image": copy_into(base_dir, s["image"], sdir)}
         in_path.write_text(json.dumps(s, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         res = run_scene(in_path, sdir, tts=tts, render=cached_render, tts_mode=tts_mode, voice_id=voice_id)
         clip = sdir / "clip.mp4"

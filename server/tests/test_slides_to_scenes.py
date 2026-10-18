@@ -25,12 +25,23 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", boom)
 
 
+_MEDIA: dict[str, dict[str, bytes]] = {}  # deck 파일명 -> {상대경로: 바이트} (import_ 가 slides.json 옆에 쓰는 그림)
+
+
 @pytest.fixture(scope="module")
 def decks():
-    return {"good": parse_pptx(GOOD).data, "bad": parse_pptx(BAD).data}
+    out = {}
+    for key, path in (("good", GOOD), ("bad", BAD)):
+        deck = parse_pptx(path)
+        _MEDIA[deck.data["source"]] = deck.media
+        out[key] = deck.data
+    return out
 
 
-def run(data, tmp_path, name="o", llm=None, max_calls=10):
+def run(data, tmp_path, name="o", llm=None, max_calls=10, media=None):
+    for rel, blob in (media if media is not None else _MEDIA.get(data.get("source"), {})).items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(blob)
     src = tmp_path / f"{name}.json"
     src.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     out = tmp_path / name
@@ -71,15 +82,30 @@ def test_bad_deck_actions(decks, tmp_path):
     assert s[5]["warnings"] == [
         {"code": "complex_shapes", "empty_shape_count": 11, "threshold": s2s.SKIP_EMPTY_SHAPE_THRESHOLD}
     ]
-    assert s[4]["reason"] == "image_slide" and s[6]["reason"] == "table_slide"
+    assert s[6]["reason"] == "table_slide"
+    # 4번의 그림(60x40 png)은 쓸 만하지 않다: image_slide 로 건너뛰지 않고 텍스트 경로로 가서 씬 1개가 된다
+    assert s[4]["action"] == "converted" and s[4]["scenes"] == 1
+    assert s[4]["image"] == {
+        "pictures": 1, "usable": 0, "unsupported_image_format": 0, "image_file_missing": 0,
+        "image_repeated_logo": 0, "image_too_small_side": 1, "image_too_small_area": 0,
+    }  # fmt: skip
+    assert s[4]["warnings"] == [{"code": "image_not_usable", "count": 1}]
+    assert [s[i]["action"] for i in (1, 2, 3, 4, 5, 6, 7, 8)] == [
+        "merged_into_intro", "converted", "converted", "converted", "skipped", "skipped", "skipped", "converted",
+    ]  # fmt: skip
+    assert [s[i]["scenes"] for i in (1, 2, 3, 4, 5, 6, 7, 8)] == [0, 1, 3, 1, 0, 0, 0, 1]
     assert plan["constants"]["skip_empty_shape_threshold"] == 10
-    assert len(scenes) == 5
+    assert len(scenes) == 6
+    assert plan["summary"] == {"slides": 8, "converted": 4, "merged": 1, "skipped": 3, "scenes": 6, "image_scenes": 0}
 
 
 def test_bad_deck_roles_and_targets(decks, tmp_path):
     _, scenes, _ = run(decks["bad"], tmp_path)
-    assert [s["role"] for s in scenes] == ["intro", "body", "body", "body", "outro"]
-    assert [s["target_chars"] for s in scenes] == [230, 200, 200, 200, 230]
+    assert [s["role"] for s in scenes] == ["intro", "body", "body", "body", "body", "outro"]
+    assert [s["target_chars"] for s in scenes] == [230, 200, 200, 200, 200, 230]
+    assert [len(s["bullets"]) for s in scenes] == [3, 3, 3, 3, 2, 3]
+    assert scenes[4]["section"] == "구조도"  # 4번 슬라이드(작은 그림 무시)의 씬
+    assert all(s["template"] == "title_bullets" and "image" not in s for s in scenes)
 
 
 def test_title_only_slide_is_not_a_section_divider(decks, tmp_path):
@@ -113,10 +139,17 @@ def test_good_deck(decks, tmp_path):
     plan, scenes, _ = run(decks["good"], tmp_path)
     s = by_index(plan)
     assert s[1]["action"] == "merged_into_intro"
-    assert s[5]["reason"] == "table_slide" and s[6]["reason"] == "image_slide"
+    assert s[5]["reason"] == "table_slide"
+    # 6번의 그림(1200x700 png, 면적 30%)은 쓸 만하다: image_slide 로 건너뛰지 않고 image_focus 씬이 된다
+    assert s[6]["action"] == "converted" and s[6]["scenes"] == 1 and s[6]["scene_indexes"] == [4]
+    assert s[6]["image"]["usable"] == 1 and s[6]["warnings"] == []
     # 글머리를 3개로 채우지 않는다: 슬라이드 3은 7개 -> 4+3, 슬라이드 4는 4개 -> 한 씬
     assert s[2]["scenes"] == 1 and s[3]["scenes"] == 2 and s[4]["scenes"] == 1 and s[7]["scenes"] == 1
-    assert [len(sc["bullets"]) for sc in scenes] == [3, 4, 3, 4, 3]
+    assert [len(sc["bullets"]) for sc in scenes] == [3, 4, 3, 4, 2, 3]
+    assert [sc["template"] for sc in scenes] == ["title_bullets"] * 4 + ["image_focus", "title_bullets"]
+    assert [sc["role"] for sc in scenes] == ["intro", "body", "body", "body", "body", "outro"]
+    assert scenes[4]["image"] == {"path": "media/slide06_img1.png"} and scenes[4]["section"] == "예시"
+    assert plan["summary"] == {"slides": 7, "converted": 5, "merged": 1, "skipped": 1, "scenes": 6, "image_scenes": 1}
     assert scenes[0]["section"] == "왜 계층일까"  # SECTION n · 이름 라벨의 이름
     assert scenes[0]["bullets"] == ["역할 분담", "부분 교체", "쉬운 문제 추적"]
     assert s[2]["notes_used"] is True
@@ -138,8 +171,11 @@ def test_all_scenes_valid_and_keywords_verbatim(decks, tmp_path, deck):
     plan, scenes, _ = run(decks[deck], tmp_path)
     assert sg.validate_slides({"scenes": scenes})  # script_gen 입력 검증 통과
     for sc in scenes:
-        assert 1 <= len(sc["bullets"]) <= 4 and all(0 < len(b) <= 15 for b in sc["bullets"])
-        assert sc["template"] == "title_bullets"
+        assert all(0 < len(b) <= 15 for b in sc["bullets"])
+        if sc["template"] == "image_focus":  # 그림 씬: 캡션 0~3개, 그림 필수
+            assert len(sc["bullets"]) <= 3 and sc["image"]["path"].startswith("media/")
+        else:
+            assert sc["template"] == "title_bullets" and 1 <= len(sc["bullets"]) <= 4 and "image" not in sc
     corpus = [s2s.norm(e["text"]) for sl in decks[deck]["slides"] for e in sl["elements"] if e["type"] == "text"]
     corpus += [s2s.norm(sl["notes"]) for sl in decks[deck]["slides"]]
     for sc in scenes:
@@ -399,3 +435,278 @@ def test_cli_bad_input(tmp_path, capsys):
     src = tmp_path / "x.json"
     src.write_text("{}", encoding="utf-8")
     assert s2s.main([str(src), "--out", str(tmp_path / "o")]) == 1
+
+
+# ---------------------------------------------------------------- 그림 (image_focus)
+# 합성 슬라이드와 우리가 생성한 단색 png 만 쓴다 (실제 PPT 그림 없음).
+
+
+def _png(path, w, h, color):
+    from PIL import Image
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (w, h), color).save(path)
+
+
+def img(tmp_path, name, w=800, h=600, color=(1, 2, 3), box=(0, 500, 1000, 500), write=True):
+    """그림 요소. 기본 box 는 슬라이드 면적의 약 24%. 확장자가 png 가 아니면 바이트만 쓴다."""
+    if write:
+        if name.endswith(".png"):
+            _png(tmp_path / "media" / name, w, h, color)
+        else:
+            (tmp_path / "media").mkdir(exist_ok=True)
+            (tmp_path / "media" / name).write_bytes(b"x" + name.encode())
+    return {"type": "image", "name": name, "box": list(box), "path": f"media/{name}", "pixel_size": [w, h],
+            "display_size_emu": [1, 1]}  # fmt: skip
+
+
+def tx(paras, y, bullet=False, x=100):
+    paras = [paras] if isinstance(paras, str) else paras
+    return {
+        "type": "text", "name": "t", "box": [x, y, 800, 100], "text": "\n".join(paras), "min_font_pt": None,
+        "paragraphs": [{"text": p, "level": 0, "bullet": bullet, "font_pt": None} for p in paras],
+    }  # fmt: skip
+
+
+def content(n, title, bullets, *pics, notes=""):
+    return slide(n, [tx(title, 60), tx(bullets, 300, bullet=True), *pics], notes)
+
+
+def slide(n, elements, notes="", empty=0):
+    return {"index": n, "notes": notes, "elements": elements,
+            "stats": {"empty_shape_count": empty, "image_count": sum(e["type"] == "image" for e in elements)}}  # fmt: skip
+
+
+def deck(*slides):
+    return {"source": "synthetic.pptx", "slide_size": {"width_emu": 12192000, "height_emu": 6858000,
+            "canvas": [1920, 1080]}, "slides": list(slides)}  # fmt: skip
+
+
+PLAIN = ["첫째 항목", "둘째 항목"]
+
+
+def plain(n):
+    return content(n, f"본문 {n}", PLAIN)
+
+
+@pytest.mark.parametrize(("short", "usable"), [(119, False), (120, True)])
+def test_short_side_boundary(tmp_path, short, usable):
+    d = deck(plain(1), content(2, "그림", PLAIN, img(tmp_path, "a.png", w=800, h=short)), plain(3))
+    plan, scenes, _ = run(d, tmp_path)
+    im = by_index(plan)[2]["image"]
+    assert im["usable"] == int(usable) and im["image_too_small_side"] == int(not usable)
+    assert im["image_too_small_area"] == 0
+    assert (scenes[1]["template"] == "image_focus") is usable
+
+
+@pytest.mark.parametrize(("box", "usable"), [((0, 0, 408, 406), False), ((0, 0, 408, 407), True)])
+def test_area_boundary(tmp_path, box, usable):
+    # 408*406 / (1920*1080) = 7.99%, 408*407 / (1920*1080) = 8.01%
+    d = deck(plain(1), content(2, "그림", PLAIN, img(tmp_path, "a.png", box=box)), plain(3))
+    plan, scenes, _ = run(d, tmp_path)
+    im = by_index(plan)[2]["image"]
+    assert im["usable"] == int(usable) and im["image_too_small_area"] == int(not usable)
+    assert im["image_too_small_side"] == 0
+    assert (scenes[1]["template"] == "image_focus") is usable
+
+
+def test_area_falls_back_to_emu_when_box_missing(tmp_path):
+    el = img(tmp_path, "a.png")
+    el["box"] = None
+    el["display_size_emu"] = [6096000, 3429000]  # 슬라이드의 25%
+    plan, scenes, _ = run(deck(plain(1), content(2, "그림", PLAIN, el), plain(3)), tmp_path)
+    assert by_index(plan)[2]["image"]["usable"] == 1 and scenes[1]["template"] == "image_focus"
+
+
+def test_reason_counts_are_split_and_counted_once(tmp_path):
+    pics = [
+        img(tmp_path, "ok.png"),
+        img(tmp_path, "thin.png", w=800, h=100),  # 짧은 변
+        img(tmp_path, "tiny.png", box=(0, 0, 100, 100)),  # 면적
+        img(tmp_path, "both.png", w=50, h=50, box=(0, 0, 10, 10)),  # 둘 다 걸리면 짧은 변으로만 센다
+        img(tmp_path, "gone.png", write=False),  # 파일 없음
+        img(tmp_path, "vec.emf"),
+        img(tmp_path, "bmp.bmp"),
+    ]
+    plan, _, _ = run(deck(plain(1), content(2, "그림", PLAIN, *pics), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert s["image"] == {
+        "pictures": 7, "usable": 1, "unsupported_image_format": 2, "image_file_missing": 1,
+        "image_repeated_logo": 0, "image_too_small_side": 2, "image_too_small_area": 1,
+    }  # fmt: skip
+    assert {w["code"]: w["count"] for w in s["warnings"]} == {"unsupported_image_format": 2, "image_not_usable": 4}
+
+
+@pytest.mark.parametrize(("slides", "logo"), [(2, False), (3, True)])
+def test_repeated_bytes_are_logo_from_three_slides(tmp_path, slides, logo):
+    body = [content(i, f"본문 {i}", PLAIN, img(tmp_path, f"logo{i}.png", color=(9, 9, 9))) for i in range(1, slides + 1)]
+    plan, scenes, _ = run(deck(*body, plain(slides + 1)), tmp_path)
+    for i in range(1, slides + 1):
+        im = by_index(plan)[i]["image"]
+        assert im["image_repeated_logo"] == int(logo) and im["usable"] == int(not logo)
+    assert sum(sc["template"] == "image_focus" for sc in scenes) == (0 if logo else slides)
+
+
+def test_logo_takes_precedence_over_size_reason(tmp_path):
+    body = [content(i, f"본문 {i}", PLAIN, img(tmp_path, f"l{i}.png", w=50, h=50, color=(5, 5, 5))) for i in (1, 2, 3)]
+    plan, _, _ = run(deck(*body), tmp_path)
+    im = by_index(plan)[1]["image"]
+    assert im["image_repeated_logo"] == 1 and im["image_too_small_side"] == 0
+
+
+def test_largest_picture_is_chosen_and_extras_counted(tmp_path):
+    pics = [
+        img(tmp_path, "small.png", color=(1, 1, 1), box=(0, 0, 500, 500)),
+        img(tmp_path, "big.png", color=(2, 2, 2), box=(0, 0, 900, 600)),
+        img(tmp_path, "mid.png", color=(3, 3, 3), box=(0, 0, 700, 600)),
+    ]
+    plan, scenes, out = run(deck(plain(1), content(2, "그림", PLAIN, *pics), plain(3)), tmp_path)
+    assert scenes[1]["image"] == {"path": "media/big.png"}
+    assert {"code": "extra_images_dropped", "count": 2} in by_index(plan)[2]["warnings"]
+    assert by_index(plan)[2]["image"]["usable"] == 3
+
+
+def test_tie_breaks_by_pixels_then_order(tmp_path):
+    a = img(tmp_path, "a.png", w=400, h=400, color=(1, 1, 1))
+    b = img(tmp_path, "b.png", w=900, h=900, color=(2, 2, 2))
+    c = img(tmp_path, "c.png", w=900, h=900, color=(3, 3, 3))
+    _, scenes, _ = run(deck(plain(1), content(2, "그림", PLAIN, a, b, c), plain(3)), tmp_path)
+    assert scenes[1]["image"] == {"path": "media/b.png"}  # 면적 같고 픽셀 같으면 먼저 나온 것
+
+
+def test_unsupported_format_alone_does_not_skip_slide(tmp_path):
+    d = deck(plain(1), content(2, "벡터", PLAIN, img(tmp_path, "v.emf"), img(tmp_path, "w.wmf")), plain(3))
+    plan, scenes, _ = run(d, tmp_path)
+    s = by_index(plan)[2]
+    assert s["action"] == "converted" and scenes[1]["template"] == "title_bullets" and "image" not in scenes[1]
+    assert s["warnings"] == [{"code": "unsupported_image_format", "count": 2}]
+    assert s["image"]["usable"] == 0 and s["image"]["pictures"] == 2
+
+
+def test_picture_only_slide_has_no_captions_and_low_target(tmp_path):
+    d = deck(plain(1), slide(2, [tx("그림 슬라이드", 60), img(tmp_path, "fig.png")]), plain(3))
+    plan, scenes, out = run(d, tmp_path)
+    sc = scenes[1]
+    assert sc["template"] == "image_focus" and sc["bullets"] == [] and sc["source_text"] == ""
+    assert sc["role"] == "body" and sc["target_chars"] == 60
+    assert {"code": "image_without_text"} in by_index(plan)[2]["warnings"]
+    assert [scenes[0]["target_chars"], scenes[2]["target_chars"]] == [230, 230]
+    assert (out / "media" / "fig.png").read_bytes() == (tmp_path / "media" / "fig.png").read_bytes()
+
+
+def test_picture_only_roles_use_low_targets(tmp_path):
+    pic = slide(9, [tx("그림 슬라이드", 60), img(tmp_path, "fig.png")])
+    table = slide(1, [tx("표", 60), {"type": "table", "box": [0, 0, 10, 10], "rows": [["a"]]}])
+    # 건너뛴 첫 슬라이드 뒤의 유일한 씬 = intro, 마지막 씬 = outro (첫 슬라이드가 그림+제목뿐이면 표지로 본다)
+    _, only, _ = run(deck(table, pic), tmp_path, name="i")
+    assert [(s["role"], s["target_chars"]) for s in only] == [("intro", 100)]
+    _, last, _ = run(deck(plain(1), plain(2), pic), tmp_path, name="o")
+    assert [(s["role"], s["target_chars"]) for s in last][-1] == ("outro", 100)
+
+
+def test_picture_only_with_notes_keeps_normal_target_and_no_warning(tmp_path):
+    d = deck(plain(1), slide(2, [tx("그림 슬라이드", 60), img(tmp_path, "fig.png")], notes="이 그림은 구조를 보여 줍니다."), plain(3))
+    plan, scenes, _ = run(d, tmp_path)
+    assert scenes[1]["target_chars"] == 200 and "구조를 보여 줍니다" in scenes[1]["source_text"]
+    assert by_index(plan)[2]["notes_used"] is True
+    assert all(w["code"] != "image_without_text" for w in by_index(plan)[2]["warnings"])
+
+
+def test_title_only_slide_with_picture_becomes_image_focus(tmp_path):
+    plan, scenes, _ = run(deck(plain(1), slide(2, [tx("제목뿐", 60), img(tmp_path, "fig.png")]), plain(3)), tmp_path)
+    assert by_index(plan)[2]["action"] == "converted" and scenes[1]["title"] == "제목뿐"
+
+
+def test_captions_are_at_most_three_verbatim_substrings(tmp_path):
+    five = ["첫째 항목", "둘째 항목", "셋째 항목", "넷째 항목", "다섯째 항목"]
+    d = deck(plain(1), content(2, "그림", five, img(tmp_path, "fig.png")), plain(3))
+    plan, scenes, _ = run(d, tmp_path)
+    sc = scenes[1]
+    assert sc["bullets"] == ["첫째 항목", "셋째 항목", "다섯째 항목"]  # pick_even(5, 3)
+    for b in sc["bullets"]:
+        assert len(b) <= 15 and b in sc["source_text"]
+    for b in five:  # 화면에 안 올린 항목도 대본 근거(source_text)에는 남는다
+        assert b in sc["source_text"]
+    assert {"code": "captions_trimmed", "count": 2} in by_index(plan)[2]["warnings"]
+    assert sg.validate_slides({"scenes": scenes})
+
+
+def test_one_to_three_items_all_become_captions(tmp_path):
+    for n in (1, 2, 3):
+        sub = tmp_path / f"n{n}"
+        sub.mkdir()
+        items = [f"항목 {i}번" for i in range(n)]
+        plan, scenes, _ = run(deck(plain(1), content(2, "그림", items, img(sub, "f.png")), plain(3)), sub)
+        assert scenes[1]["bullets"] == items
+        assert all(w["code"] != "captions_trimmed" for w in by_index(plan)[2]["warnings"])
+
+
+def test_prose_with_picture_has_no_captions(tmp_path):
+    prose = "첫 번째 문장입니다. 두 번째 문장입니다. 세 번째 문장입니다."
+    d = deck(plain(1), slide(2, [tx("그림", 60), tx(prose, 300), img(tmp_path, "fig.png")]), plain(3))
+    _, scenes, _ = run(d, tmp_path)
+    assert scenes[1]["template"] == "image_focus" and scenes[1]["bullets"] == []
+    assert "두 번째 문장입니다" in scenes[1]["source_text"]
+
+
+def test_long_caption_is_shortened_to_a_substring(tmp_path):
+    long = "데이터 링크 계층은 프레임 단위로 오류를 검출한다"
+    _, scenes, _ = run(deck(plain(1), content(2, "그림", [long], img(tmp_path, "f.png")), plain(3)), tmp_path)
+    cap = scenes[1]["bullets"][0]
+    assert 0 < len(cap) <= 15 and cap in long
+
+
+def test_cover_ignores_pictures(tmp_path):
+    first = slide(1, [tx("강의 제목", 400), img(tmp_path, "cover.png")])
+    plan, scenes, out = run(deck(first, plain(2), plain(3)), tmp_path)
+    s = by_index(plan)[1]
+    assert s["action"] == "merged_into_intro" and s["reason"] == "cover"
+    assert s["warnings"] == [{"code": "cover_image_ignored", "count": 1}]
+    assert all(sc["template"] == "title_bullets" for sc in scenes)
+    assert not (out / "media").exists()  # 표지 그림은 복사하지 않는다
+    assert "강의 제목" in scenes[0]["source_text"]
+
+
+def test_first_slide_with_bullets_and_picture_is_not_a_cover(tmp_path):
+    plan, scenes, _ = run(deck(content(1, "첫 슬라이드", PLAIN, img(tmp_path, "f.png")), plain(2)), tmp_path)
+    assert by_index(plan)[1]["action"] == "converted" and scenes[0]["template"] == "image_focus"
+    assert scenes[0]["role"] == "intro"
+
+
+@pytest.mark.parametrize("kind", ["complex", "table", "code"])
+def test_other_skip_rules_still_win_over_pictures(tmp_path, kind):
+    pic = img(tmp_path, "f.png")
+    if kind == "complex":
+        bad = slide(2, [tx("제목", 60), tx(PLAIN, 300, bullet=True), pic], empty=s2s.SKIP_EMPTY_SHAPE_THRESHOLD)
+        reason = "complex_shapes"
+    elif kind == "table":
+        bad = slide(2, [tx("제목", 60), {"type": "table", "box": [0, 0, 10, 10], "rows": [["a"]]}, pic])
+        reason = "table_slide"
+    else:
+        bad = slide(2, [tx("제목", 60), tx(["int a = 1;", "int b = 2;", "f(a);", "return 0;"], 300), pic])
+        reason = "code_slide"
+    plan, scenes, _ = run(deck(plain(1), bad, plain(3)), tmp_path)
+    assert by_index(plan)[2]["reason"] == reason and len(scenes) == 2
+
+
+def test_picture_slide_without_title_is_still_skipped(tmp_path):
+    plan, _, _ = run(deck(plain(1), slide(2, [img(tmp_path, "f.png")]), plain(3)), tmp_path)
+    assert by_index(plan)[2]["action"] == "skipped"
+
+
+def test_image_scene_media_and_plan_are_relative_and_text_free(tmp_path):
+    d = deck(plain(1), content(2, "그림", ["비밀 항목 문장"], img(tmp_path, "fig.png")), plain(3))
+    plan, scenes, out = run(d, tmp_path)
+    for raw in ((out / "scenes_input.json").read_text(encoding="utf-8"), (out / "plan.json").read_text(encoding="utf-8")):
+        assert str(tmp_path) not in raw and "/tmp/" not in raw
+    assert scenes[1]["image"]["path"] == "media/fig.png" and (out / scenes[1]["image"]["path"]).is_file()
+    assert "비밀 항목 문장" not in (out / "plan.json").read_text(encoding="utf-8")
+    assert plan["constants"]["image"]["min_short_px"] == 120 and plan["constants"]["image"]["min_area_ratio"] == 0.08
+    assert plan["summary"]["image_scenes"] == 1
+
+
+def test_image_deck_is_deterministic(tmp_path):
+    d = deck(plain(1), content(2, "그림", PLAIN, img(tmp_path, "fig.png")), plain(3))
+    _, a, out_a = run(d, tmp_path, name="a")
+    _, b, out_b = run(d, tmp_path, name="b")
+    assert a == b and (out_a / "plan.json").read_text() == (out_b / "plan.json").read_text()

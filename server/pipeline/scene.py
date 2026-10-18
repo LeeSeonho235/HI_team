@@ -1,11 +1,12 @@
 """씬 1개 -> 클립: python -m pipeline.scene <input.json> --out <dir>
 
-입력(title, bullets 1~4개(템플릿별 범위), template?, script, voice_id) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
-출력: <out>/clip.mp4, props.json, result.json (+ 렌더용 public/ 디렉터리)
+입력(title, bullets 0~4개(템플릿별 범위), template?, image?({"path": JSON 기준 상대경로}), script, voice_id) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
+출력: <out>/clip.mp4, props.json, result.json (+ 렌더용 public/ 디렉터리: audio/, fonts/, images/img_<sha8>.<ext>)
 """
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from core.config import get_settings
 from media.cues import compute_cues, parse_markers
+from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
 from media.templates import DEFAULT_TEMPLATE, RENDERABLE, TEMPLATES, check_shape
 from providers.base import CharTimestamp, TTSProvider
 from providers.factory import get_tts
@@ -21,7 +23,7 @@ from providers.tts.mock import MockTTS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RENDERER_DIR = REPO_ROOT / "renderer"
-COMPOSITION_ID = "TitleBullets"
+COMPOSITION_ID = "Scene"  # template 으로 레이아웃을 고르는 컴포지션 (기존 TitleBullets 컴포지션도 renderer 에 남아 있다)
 # 오디오는 public/audio/scene.<wav|mp3> (renderer 의 staticFile 규칙, 확장자는 audio_ext 로 결정)
 CONTEXT_CHARS = 5  # 큐 어긋남 진단에 남기는 앞뒤 글자 수
 # 한계: 글자 수가 같으면서 내용이 다른 경우(타임스탬프의 글자 != clean_text)는 감지하지 못한다.
@@ -48,18 +50,28 @@ def validate_input(data: dict) -> None:
     template = data.get("template", DEFAULT_TEMPLATE)
     if template not in TEMPLATES:
         raise SceneInputError(f"template 은 {'|'.join(TEMPLATES)} 중 하나여야 합니다 (현재: {template!r})")
-    if template not in RENDERABLE:
-        raise SceneInputError(f"{template} 템플릿은 아직 렌더러에 구현되지 않았습니다 (구현됨: {', '.join(sorted(RENDERABLE))})")
-    if data.get("image") is not None:
-        raise SceneInputError("image 는 아직 지원하지 않습니다")
+    # 렌더러가 그 템플릿을 구현했는지는 여기서 보지 않는다 (검증은 통과, 렌더 직전에 check_renderable 이 거른다)
+    image = data.get("image")
+    if image is not None:
+        try:
+            check_ref(image)
+        except ImageRefError as e:
+            raise SceneInputError(str(e)) from None
     bullets = data.get("bullets")
     if not isinstance(bullets, list):
         raise SceneInputError(f"bullets 는 목록이어야 합니다 (현재: {type(bullets).__name__})")
-    shape_error = check_shape(template, len(bullets), False)
+    shape_error = check_shape(template, len(bullets), image is not None)
     if shape_error:
         raise SceneInputError(shape_error)
     if not all(isinstance(b, str) and b.strip() for b in bullets):
         raise SceneInputError("bullets 의 각 항목은 비어 있지 않은 문자열이어야 합니다")
+
+
+def check_renderable(render: object, template: str) -> None:
+    """렌더러가 `supports`(지원 템플릿 집합)를 선언했고 그 템플릿이 없으면 RenderError. 선언이 없으면(가짜 렌더러) 통과."""
+    supports = getattr(render, "supports", None)
+    if supports is not None and template not in supports:
+        raise RenderError(f"{template} 템플릿은 아직 렌더러에 구현되지 않았습니다 (구현됨: {', '.join(sorted(supports))})")
 
 
 def audio_ext(audio: bytes) -> str:
@@ -71,9 +83,18 @@ def audio_ext(audio: bytes) -> str:
     raise RenderError("알 수 없는 오디오 형식 (wav, mp3만 지원)")
 
 
-def prepare_public_dir(public_dir: Path, audio_bytes: bytes) -> Path:
-    """렌더용 public/ 구성: audio/scene.<wav|mp3> + fonts 링크. renderer/ 는 건드리지 않는다."""
+def prepare_public_dir(public_dir: Path, audio_bytes: bytes, images: tuple[tuple[str, bytes], ...] = ()) -> Path:
+    """렌더용 public/ 구성: audio/scene.<wav|mp3> + fonts 링크 + images/(파일명, 바이트). renderer/ 는 건드리지 않는다.
+
+    images/ 는 매번 비우고 다시 쓴다 (이전 실행의 그림이 렌더 캐시 지문에 섞이지 않게).
+    """
     (public_dir / "audio").mkdir(parents=True, exist_ok=True)
+    if (public_dir / "images").exists():
+        shutil.rmtree(public_dir / "images")
+    if images:
+        (public_dir / "images").mkdir()
+        for name, blob in images:
+            (public_dir / "images" / name).write_bytes(blob)
 
     fonts_src = RENDERER_DIR / "public" / "fonts"
     if not fonts_src.is_dir():
@@ -106,6 +127,9 @@ def remotion_render(props_path: Path, public_dir: Path, out_mp4: Path) -> None:
         )
 
 
+remotion_render.supports = RENDERABLE  # 실제 렌더러가 지원하는 템플릿 (렌더러 PR 이 templates.RENDERABLE 을 늘린다)
+
+
 def diagnose_mismatch(clean_text: str, stamps: list[CharTimestamp]) -> str | None:
     """타임스탬프 글자 수가 clean_text 와 다를 때만 어긋난 위치와 앞뒤 글자를 돌려준다."""
     if len(stamps) == len(clean_text):
@@ -132,6 +156,20 @@ def run_scene(
 ) -> dict:
     data = json.loads(Path(input_path).read_text(encoding="utf-8"))
     validate_input(data)
+    template = data.get("template", DEFAULT_TEMPLATE)
+    check_renderable(render, template)  # TTS 호출(비용) 전에 렌더러가 못 그리는 템플릿을 거른다
+    images: tuple[tuple[str, bytes], ...] = ()
+    image_props = None
+    if data.get("image") is not None:  # 그림: JSON 기준 상대경로 검증 -> 바이트로 형식·크기 확인 -> public/images/img_<sha8>.<ext>
+        try:
+            src = resolve_in(Path(input_path).parent, data["image"])
+            width, height = sniff(src)
+        except ImageRefError as e:
+            raise SceneInputError(str(e)) from None
+        blob = src.read_bytes()
+        name = f"img_{sha8(blob)}{src.suffix}"
+        images = ((name, blob),)
+        image_props = {"src": f"images/{name}", "width": width, "height": height}
     voice = voice_id or data.get("voice_id", "mock")  # --voice 가 입력 JSON 보다 우선
     if tts_mode == "real" and (not isinstance(voice, str) or voice.strip() in ("", "mock")):
         raise SceneInputError("real 모드에서는 --voice로 실제 보이스 ID를 지정하세요")
@@ -172,9 +210,10 @@ def run_scene(
             warnings.append(f"큐 {c['target']} 의 t={c['t']} 가 영상 길이({duration}) 밖이라 제외")
 
     props = {
-        "template": data.get("template", DEFAULT_TEMPLATE),
+        "template": template,
         "title": data["title"],
         "bullets": data["bullets"],
+        **({"image": image_props} if image_props else {}),
         "audioSrc": audio_rel,
         "durationInSeconds": duration,
         "cues": cues,
@@ -193,6 +232,8 @@ def run_scene(
         "cache_hit": bool(getattr(tts, "last_cached", False)),
         "char_count": len(parsed.clean_text),
         "audio_file": audio_rel,
+        **({"image": {"file": image_props["src"], "width": image_props["width"], "height": image_props["height"]}}
+           if image_props else {}),
         "audio_duration_source": source,  # measured | estimated | mock
         "note": "글자 수가 같아도 내용이 다른 경우는 감지하지 못한다",
     }
@@ -200,7 +241,7 @@ def run_scene(
         json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
-    public_dir = prepare_public_dir(out_dir / "public", tts_result.audio_bytes)
+    public_dir = prepare_public_dir(out_dir / "public", tts_result.audio_bytes, images)
     render(props_path, public_dir, out_dir / "clip.mp4")
     return result
 

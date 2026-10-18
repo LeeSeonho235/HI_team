@@ -6,7 +6,7 @@
 
 ---
 
-## 0. 구현 현황 (2026-10-17, 테스트 435개 통과)
+## 0. 구현 현황 (2026-10-18, 테스트 699개 통과)
 
 | 설계(본문) | 상태 | 실제 파일 |
 |-----------|------|-----------|
@@ -16,10 +16,10 @@
 | ElevenLabsTTS Provider | 완료 (11-1) | `server/providers/tts/elevenlabs.py` |
 | IMPORT: PPTX → JSON | 완료 | `server/media/pptx_parse.py`, `server/pipeline/import_.py` |
 | IMPORT: PPTX → PNG | **미구현** (서버에 LibreOffice·poppler 없음, 관리자 설치 요청 중) | – |
-| 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
+| 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 쓸 만한 그림이 있으면 `image_focus` 씬, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
 | 대본 생성 (SCRIPT) | 완료 (문장 수 기반 분량 지시, 11-3) | `server/pipeline/script_gen.py`, `server/prompts/script.md` |
 | 큐 계산 (마커 파싱·시각 계산·해시) | 완료 (5-1) | `server/media/cues.py` |
-| 씬 렌더 (Remotion 템플릿 `title_bullets` 1개, 강조 큐 `highlight`) | 완료 (5-2) | `server/pipeline/scene.py`, `renderer/` |
+| 씬 렌더 (Remotion `Scene` 컴포지션: 템플릿 `title_bullets`, `image_focus`(최소 구현), 강조 큐 `highlight`) | 완료 (5-2, 7) | `server/pipeline/scene.py`, `renderer/` |
 | 강의 조립 (섹션 우선, 상한 240초) | 완료 | `server/pipeline/lecture.py` |
 | 한 줄 명령 `deck_to_video` | 예정 | – |
 | ANALYZE 고도화 (유형 판별, 점검 보고서) | 일부 (건너뛰기 판정만) | `slides_to_scenes.py`의 `plan.json` |
@@ -67,7 +67,9 @@ server/.venv/bin/python -m pipeline.lecture tmp/deck/script/scenes.json --out tm
 - 모델이 마커 직후 공백을 빠뜨리는 경우가 있어(예: "통하려면{{e3}}프로토콜") 자막 단계에서 `clean_text` 공백 정리가 필요함 (TTS에 보내는 `clean_text` 자체는 글자 위치 때문에 정리하지 않음, 5-1장). 마커 위치(해당 글머리를 처음 말하는 구절 바로 앞)는 코드로 검증하지 못하므로 검토 화면에서 마커 앞뒤 문맥을 보여 줘야 함 (11-3)
 - `cues.py`의 `warnings`와 `reason`은 `result.json`에만 기록됨 → 점검 보고서(ISSUE)로 연결 필요
 - 글머리 입장 애니메이션(20·35·50프레임)과 큐 시각이 독립적이라 어긋날 수 있음 (큐는 음성 타이밍으로 계산되므로 지금은 그대로 둠)
-- 렌더러 `title_bullets`의 글머리는 1~4개(`renderer/src/types.ts`), `action`은 `highlight`만 지원. `image_focus`, `steps`, `cards`, `section_title`은 계약(항목 수 범위, 강조 id)만 `server/media/templates.py`에 있고 렌더러 구현은 아직 없다 (`scene.py`가 `RENDERABLE`에 없는 템플릿은 렌더 전에 거절한다)
+- 렌더러 `title_bullets`의 글머리는 1~4개, `image_focus`는 그림 1장 + 캡션 0~3개(`renderer/src/types.ts`), `action`은 `highlight`만 지원. `steps`, `cards`, `section_title`은 계약(항목 수 범위, 강조 id)만 `server/media/templates.py`에 있고 렌더러 구현은 아직 없다. 렌더러가 지원하는 템플릿은 `remotion_render.supports`(= `RENDERABLE`)로 선언하고, `scene.py`와 `lecture.py`가 그 밖의 템플릿을 **TTS·렌더 전에** 거절한다 (검증 `validate_input`은 통과시킨다)
+- `image_focus`는 최소 구현이다 (제목, 그림 contain, 캡션 0~3개, cue 강조). 캡션 열이 있으면 가로로 매우 긴 그림(예: 858×181)이 작게 보인다. 레이아웃 다듬기는 이후 PR. 애니메이션 gif/webp는 확인하지 않았다
+- 그림 자격 기준(짧은 변 120px, 면적 8%, 로고 3장 반복)은 샘플 한 개(ch8)에 맞춘 약한 값이다. 코드도 LLM도 그림의 내용을 보지 못한다 (비전은 범위 밖, 11-3)
 - 그룹 도형 처리는 구현했지만 샘플에 그룹이 없어 실제 파일로 검증 못 함
 - 샘플 대본 `clean_text`가 허용 범위(55~75자)의 상한 75자 → 고칠 때 한두 글자 줄일 것
 - Remotion 라이선스: 개인·직원 3명 이하 영리 조직·비영리·평가 목적은 무료, 그 외 조직은 유료(Company License). 학생 팀의 정확한 범주와 가격은 **미확인**(FAQ 확인 필요)
@@ -235,6 +237,10 @@ action 종류: `appear`, `highlight`, `zoom`, `dim_others`, `chart_grow`
 ```
 
 - 영상 길이를 넘는 큐는 버리고 `warnings`에 기록. 큐 계산이 실패해도 강조 없이 영상은 만든다.
+- **그림 씬 (`template: image_focus`)**: 입력 `image: {"path": "media/<이름>.<ext>"}` (입력 JSON 기준 상대경로, png/jpg/jpeg/gif/webp 소문자). `media/images.py`가 절대경로·`..`·역슬래시·확장자·입력 폴더 밖 링크(`resolve()`)·크기(20MB)를 거절하고, Pillow로 실제 형식이 확장자와 같은지 확인하며 폭·높이를 **바이트에서** 읽는다 (입력 JSON의 값은 믿지 않는다). 그림은 `public/images/img_<sha8>.<ext>`에 복사하고 `props.image = {src: "images/img_<sha8>.<ext>", width, height}` (`--public-dir` 기준, 오디오와 같은 방식). `public/images`는 매 실행 비우고 다시 쓴다. 강조 id는 그림이 `e1`, 캡션이 `e2..`.
+- **렌더러 지원 게이트**: `remotion_render.supports`에 없는 템플릿(`steps`, `cards`, `section_title`)은 `run_scene`이 TTS 호출 전에, `run_lecture`가 첫 씬을 렌더하기 전에 `RenderError`로 거절한다. 주입한 가짜 렌더러는 `supports`가 없어 모든 템플릿을 받는다. 렌더러 PR 은 `templates.RENDERABLE` 만 늘리면 된다.
+- **렌더 캐시 지문**: `props.json` + `public/audio` + **`public/images`(파일명과 바이트)** + 렌더러 소스. 그림이 없는 씬의 지문은 변경 전과 같은 식이다. 다만 이 변경에서 `renderer/src`가 바뀌었으므로(`Scene` 컴포지션, `ImageFocus`) **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 다시 렌더된다** (의도된 동작, 오류 아님).
+- `lecture`: 씬마다 `scenes/NN/media/`로 그림을 복사하고 `in.json`에는 그 폴더 기준 상대경로를 쓴다 (`..` 없음). 렌더·TTS 전에 모든 씬의 템플릿 지원 여부와 그림 파일 존재를 한 번에 확인한다. 컴포지션 ID는 `Scene`(`COMPOSITION_ID`), 기존 `TitleBullets` 컴포지션도 renderer에 남아 있다.
 - 오디오는 `renderer/public`이 아니라 `tmp/scene/public/audio/scene.wav`에 두고 `--public-dir`로 전달 (`renderer/` 안 건드림). 폰트는 `tmp/scene/public/fonts` → `renderer/public/fonts` 심볼릭 링크, 생성 후 실제로 열리는지 검증.
 - `tts`와 `render`를 인자로 받아 테스트에서 가짜로 바꿔 끼운다. 렌더 실패 시 `RenderError`에 stdout·stderr 원문 포함.
 - 결과: `tmp/scene/clip.mp4`, `props.json`, `result.json`(clean_text, 큐, warnings, reason, 영상 길이)
@@ -278,6 +284,9 @@ erDiagram
 > **템플릿 계약 (항목 수 일반화)**: 렌더러에 넘기는 props 타입은 `renderer/src/types.ts`, 템플릿별 항목 수 범위와 강조 id 규칙은 `server/media/templates.py`(서버 쪽 검증)다. 서버 없이 템플릿을 만들 때 쓰는 예시 props는 `renderer/fixtures/`. `title_bullets`는 글머리 1~4개, 나머지 템플릿은 계약만 있고 구현 전이다.
 >
 > **구현 현황 (#5, #6)**: Remotion 4.0.536 + React 19.0.0 (버전 고정), 패키지 관리는 `pnpm`(`renderer/package.json`). 컴포지션 `TitleBullets` 1개(1920×1080, 30fps), 폰트는 `@remotion/fonts`의 `loadFont`로 `public/fonts`의 Pretendard(woff2)를 로드. 렌더: `cd renderer && pnpm make-wav && pnpm render`. 프레임 정확성 검증은 mp4 바이트 비교가 아니라 **프레임 PNG의 sha256 비교** (인코더 정보 때문에 mp4 바이트는 매번 달라질 수 있음). `pnpm`이 esbuild 빌드 스크립트를 막는 `ERR_PNPM_IGNORED_BUILDS` 경고가 나오지만 렌더에는 영향 없고 `approve-builds`는 승인하지 않았다.
+>
+> **구현 현황 (`image_focus`, 2026-10-18)**: 컴포지션이 둘이다. `Scene`(1920×1080, 30fps, `template`으로 `TitleBullets`/`ImageFocus` 선택, 그 밖의 템플릿은 예외로 렌더 실패)은 서버가 쓰고(`COMPOSITION_ID`), 기존 `TitleBullets`는 ID와 설정 그대로 유지한다. `ImageFocus`는 최소 구현: 제목, 그림(contain, 테두리가 그림에 붙도록 크기를 직접 계산), 캡션 0~3개(오른쪽 열), cue 강조(그림 `e1`, 캡션 `e2..`; 강조 색·크기·흐림은 `TitleBullets`와 같은 `cueState`를 쓴다). `TitleBullets.tsx`는 `export` 키워드만 추가했다 (본문 변경 없음). 시험용 그림은 우리가 생성한 단색 도형 png(`pnpm make-images` → `public/images/fixture_*.png`, git 제외)이고 fixture는 `renderer/fixtures/image_focus_*.json`.
+> **회귀 확인 (서버 Chrome, `remotion render --sequence`로 프레임 PNG 전체의 sha256)**: 편집 전 기준값 360프레임(`props.example.json`, `fixtures/title_bullets_1/3/4.json` 각 90프레임)은 두 번 렌더해 360/360 일치(결정적). 편집 후 `TitleBullets` ID 360/360, `Scene` ID 360/360이 기준값과 일치. `durationInFrames`는 두 ID가 같다(기본 90프레임 3.00초, `durationInSeconds` 4.5이면 135프레임). `pnpm typecheck` 통과.
 
 
 ```
@@ -460,10 +469,11 @@ edu-studio/
 
 ### 11-3. 대본 생성기 (`server/pipeline/script_gen.py`, `server/prompts/script.md`)
 
-- 입력 `{"scenes":[{section, title, bullets(템플릿별 1~4개 등, 각 15자 이내), template?(기본 title_bullets), source_text?, role?(intro|body|outro), target_chars?(70)}]}` → `<out>/scenes.json`(`pipeline.lecture` 입력 형식, `voice_id:"mock"`), `result.json`, 실패 시 `errors.json`
+- 입력 `{"scenes":[{section, title, bullets(템플릿별 1~4개 등, 각 15자 이내), template?(기본 title_bullets), image?({path}, `image_focus` 전용), source_text?, role?(intro|body|outro), target_chars?(70)}]}` → `<out>/scenes.json`(`pipeline.lecture` 입력 형식, `voice_id:"mock"`), `result.json`, 실패 시 `errors.json`
 - 검증(코드): 마커 형식·개수·순서(e1→…→eN 각 한 번, N=강조할 항목 수, 0개도 허용), 문장 50자 이내, 분량 `target_chars` ±10% (마커 제거 후). 실패 시 위반 내용을 알려 1회 재요청, 또 실패하면 `errors.json` 기록 후 중단(`scenes.json`은 쓰지 않음). 잘림·호출 상한·API 오류는 재요청 없이 바로 중단.
 - `errors.json`에는 위반 종류, 씬 인덱스, 시도 횟수, 분량 숫자만 기록한다 (대본·원문·모델 응답·키 없음).
 - **한계: 코드로 검증하지 못하고 프롬프트에만 의존하는 것** — (1) 원문에 없는 사실·숫자·용어를 만들지 않기, (2) 마커가 해당 글머리를 처음 말하는 구절 바로 앞에 오기. 사람이 검토해야 하며 `result.json`의 `notes`에도 적는다.
+- **한계: 그림 씬 프롬프트는 가짜 응답으로만 시험했다 (실호출 확인 필요, 2026-10-18)**: `image_focus` 씬의 프롬프트(`script.md`의 `screen:image_*`, `markers:image_*`, `items:image`, `source:empty_image_*`)와 mock 대본은 가짜 LLM 응답으로만 시험했고 실제 Claude 호출로는 확인하지 못했다. 코드가 확인하는 것은 마커 형식·개수(그림 e1 + 캡션 수)·순서와 분량뿐이다. 다음은 코드로 검증할 수 없고 프롬프트에만 의존하므로 실호출 결과를 사람이 확인해야 한다: (1) LLM 은 그림을 못 보므로 대본이 그림 내용을 지어내거나 설명하지 않는지("이 그림을 보면" 수준으로만 가리키는지), (2) `{{e1}}`이 그림을 처음 가리키는 구절 앞에 오는지, (3) 본문·노트가 없는 그림 씬의 낮은 목표(intro 100 / body 60 / outro 100자)를 ±10% 안에서 맞추는지. `result.json`의 `notes`에 그림 씬이 있을 때만 이 사실이 기록된다.
 - real 모드 안전장치: 씬 최대 10개(`--max-scenes`), 시작 전 "씬 N개, 모델 X, 예상 호출 N회" 출력, 호출마다 비용 로그. mock은 `--llm mock`(기본)으로 외부 호출 없이 결정적 템플릿 대본을 만든다.
 - **분량 위반 상세 (2026-10-17)**: `length_out_of_range`에 `direction`(`over`/`under`), `diff_chars`(허용 범위 가장자리까지), `diff_from_target`(목표까지)을 넣는다. `errors.json`에도 기록된다(숫자뿐). 재요청 프롬프트는 "약 N자 줄이세요 / 늘리세요, 목표는 T자, 허용 A~B자"처럼 구체적인 숫자로 안내한다. 실패 시 터미널에 시도별 위반 요약(글자 수, 허용 범위, 초과·부족, 목표 대비 배율)을 출력한다. 본문은 출력하지 않는다.
 - **`--debug-save-raw` (기본 꺼짐)**: 실패한 씬의 모델 응답 대본만 `<out>/debug_raw.txt`에 시도별로 저장한다. 프롬프트·원문·키는 넣지 않으며 `errors.json`·`cost_log`에는 여전히 본문이 없다. 성공하거나 API 오류로 끝나면 만들지 않고, 실행을 시작할 때 이전 파일은 지운다.
@@ -500,7 +510,7 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
 
 - 평균 40자는 관측 평균(35.5자)보다 약간 높고 50자 상한 안에 남는 값이다. 45자로 잡으면 50자를 넘는 문장이 늘 가능성이 커서 쓰지 않았다.
 - 샘플 값(`samples/slides_example.json`): intro 230 → 6문장(문장당 30~46자), body 200 → 5문장(32~48자), outro 230 → 6문장(30~46자).
-- 항목 수가 1~4개 또는 0개여도 같은 규칙이다. `script.md`의 화면 설명, 마커 규칙(4번), 키워드 목록, 원문 없음 문구는 N에 맞는 섹션(`screen:items|none`, `markers:items|none`, `items:none`, `source:empty_items|empty_none`)으로 채워진다. 마커가 0개인 씬(section_title)은 마커를 쓰지 않고 제목 범위 안에서만 말하게 한다. 3개짜리 씬의 프롬프트는 기존 규칙(원문 충실, 마커 순서·위치, 문장 수 우선, 분량)을 모두 담으며 `tests/test_script_gen.py`가 문구 단위로 확인한다. 문구를 일반화해서 3개짜리 프롬프트도 글자가 달라졌으므로 **이전 real 응답 캐시는 맞지 않는다** (`--replay`는 캐시 없음으로 중단).
+- 그림 씬(`image_focus`)은 N = 마커 수 = 캡션 수 + 1 이다 (그림이 `e1`). 프롬프트는 "e1은 그림입니다. 그림 내용을 설명하지 말고 원문 텍스트와 발표자 노트 범위 안에서만 말하며 '이 그림을 보면' 정도로 가리킵니다"를 담고, 키워드 목록은 `e1: (그림…)`, `e2: 캡션`… 순서다. 그림이 없는 씬의 프롬프트는 변경 전과 글자 단위로 같다 (30가지 경우의 해시를 `tests/test_script_gen_image.py`가 고정). 그 밖에는 항목 수가 1~4개 또는 0개여도 같은 규칙이다. `script.md`의 화면 설명, 마커 규칙(4번), 키워드 목록, 원문 없음 문구는 N에 맞는 섹션(`screen:items|none`, `markers:items|none`, `items:none`, `source:empty_items|empty_none`)으로 채워진다. 마커가 0개인 씬(section_title)은 마커를 쓰지 않고 제목 범위 안에서만 말하게 한다. 3개짜리 씬의 프롬프트는 기존 규칙(원문 충실, 마커 순서·위치, 문장 수 우선, 분량)을 모두 담으며 `tests/test_script_gen.py`가 문구 단위로 확인한다. 문구를 일반화해서 3개짜리 프롬프트도 글자가 달라졌으므로 **이전 real 응답 캐시는 맞지 않는다** (`--replay`는 캐시 없음으로 중단).
 - 프롬프트(`server/prompts/script.md` 5번)에는 "정확히 N문장, 각 문장 lo~hi자(평균 약 c자)", **"문장 수를 지키는 것이 글자 수를 맞추는 것보다 우선"**, 그리고 결과로 나올 글자 수 범위(±10%)를 함께 적는다.
 - 재요청 안내는 문장 수를 맨 앞에 둔다: "현재 M문장입니다. 정확히 N문장으로 줄이세요/늘리세요." 그 아래에 글자 수 안내("약 K자 줄이세요, 목표는 T자")가 따른다.
 - 목표가 role 최소 문장 수에 비해 너무 작아 문장당 평균이 15자 미만이면 실행 시작 때 경고를 출력한다 (예: outro 50자 → 5문장, 평균 10자).
@@ -517,34 +527,66 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
 `python -m pipeline.slides_to_scenes <slides.json> --out <dir> [--llm mock|real] [--max-scenes N]` → `<dir>/scenes_input.json`(11-3 입력 형식 그대로) + `<dir>/plan.json`(슬라이드별 처리 기록, **슬라이드 본문·키워드·노트 없음**, 숫자와 코드만).
 
 - **규칙 기반이 기본**이다 (`--llm mock`, 외부 호출 0회). `--llm real`은 "후보 번호 고르기"에만 쓴다: 규칙이 원문 부분 문자열 후보를 만들고, 후보가 필요한 개수보다 많을 때만 LLM이 `{"picks":[번호…]}`를 돌려준다. LLM이 문장을 쓰지 않으므로 원문에 없는 말이 섞일 수 없다. 번호가 잘못되면(중복, 개수, 범위) 규칙으로 되돌아가고 plan에 `selected_by: llm_fallback`을 남긴다. 기존 `ClaudeLLM`(캐시, 비용 로그)을 그대로 쓰고, `--max-scenes`는 이 단계에서는 **LLM 후보 고르기 호출 수 상한**(기본 10)이다. 상한을 넘으면 호출 전에 중단한다.
-- 건너뛰는 슬라이드 (`reason`): `title_only`, `greeting_only`, `table_slide`, `code_slide`(아래 임시 휴리스틱), `image_slide`(이미지가 있고 본문 문단 3개 미만, image_focus 템플릿이 생기면 대체), `complex_shapes`(`empty_shape_count` ≥ **10**, 경고 포함), `no_title`, `keyword_not_in_source`, `validation_failed`. (`too_few_items`는 없어졌다: 항목 수만큼 씬을 만든다.)
+- 건너뛰는 슬라이드 (`reason`): `title_only`, `greeting_only`, `table_slide`, `code_slide`(아래 임시 휴리스틱), `complex_shapes`(`empty_shape_count` ≥ **10**, 경고 포함), `no_title`, `keyword_not_in_source`, `validation_failed`. (`image_slide`는 폐지됐다: 쓸 만한 그림이 있으면 `image_focus` 씬이 된다. `too_few_items`는 없어졌다: 항목 수만큼 씬을 만든다.)
 - `code_slide` (**임시 휴리스틱**, code 템플릿이 생기면 대체): 본문 문단 중 코드로 보이는 것(`#include`·`#define` 시작, `;` `{` `}` 끝, `name(...)` 뒤 `;`·`{`, 한 문단에 `;` 2개 이상 등)의 단위 수가 3 이상이고 본문 전체 단위의 50% 이상이면 건너뛴다. 사유와 숫자(`code_units`, `other_paragraphs`)만 plan.json에 남긴다. 샘플 PPT와 ch8(12장)에 코드 슬라이드가 없어 **합성 슬라이드 단위 테스트로만 확인**했고, 일반 설명 슬라이드가 걸린 사례는 없었다(ch8 12장 전부 코드 단위 0). 사유는 plan.json과 터미널 한 줄에 남는다. 기준값 10은 **샘플 두 개에 맞춘 약한 신호**다(good_deck 정상 슬라이드는 최대 8개, bad_deck 5번이 11개). plan.json `constants`에 쓴 값을 기록한다.
 - 항목 추출: 글머리가 있으면 글머리 문단, 없으면 카드(x열 3개 이상, 열마다 항목, 첫 줄이 제목) 또는 행(왼쪽 요소가 제목, 앞의 번호는 뗌). 한 요소의 여러 문단은 문단마다 항목. 한 문단에 문장이 둘 이상이면 문단형으로 보고 씬 1개로 처리한다.
-- 분할: 항목 수만큼 글머리로 쓴다 (한 씬 최대 4개). 5개 이상이면 씬 수를 `ceil(n/4)`로 하고 크기를 고르게 나눈다 (5 → 3+2, 7 → 4+3, 9 → 3+3+3, 같은 section, 큰 묶음이 앞). **개수를 맞추려고 문장에서 채우거나 앞 씬 항목을 되풀이하지 않는다** (`keywords_filled_from_sentences`, `overlap`, `too_few_items` 폐지). 글머리가 없는 문단형 슬라이드만 문장 후보에서 최대 3개를 고르고(규칙, 또는 LLM 번호 선택) `keywords_from_sentences`(개수, `selected_by`)를 남긴다. 모든 씬에는 `template: "title_bullets"`가 기록된다 (템플릿 선택 규칙은 이후 PR).
+- 분할: 항목 수만큼 글머리로 쓴다 (한 씬 최대 4개). 5개 이상이면 씬 수를 `ceil(n/4)`로 하고 크기를 고르게 나눈다 (5 → 3+2, 7 → 4+3, 9 → 3+3+3, 같은 section, 큰 묶음이 앞). **개수를 맞추려고 문장에서 채우거나 앞 씬 항목을 되풀이하지 않는다** (`keywords_filled_from_sentences`, `overlap`, `too_few_items` 폐지). 글머리가 없는 문단형 슬라이드만 문장 후보에서 최대 3개를 고르고(규칙, 또는 LLM 번호 선택) `keywords_from_sentences`(개수, `selected_by`)를 남긴다. 씬에는 `template`이 기록된다: 쓸 만한 그림이 있는 슬라이드는 `image_focus`, 그 외는 `title_bullets` (그 밖의 템플릿 선택 규칙은 이후 PR).
 - 키워드 15자 이내: 원문의 **연속 부분 문자열**로만 줄인다 (콜론·괄호·쉼표 앞부분 `before_punct` → 서술어를 뗀 끝쪽 어절 `tail_window` → 최후 `hard_cut`). 줄인 사실은 `shortened_keywords`에 `{scene, bullet, from_chars, to_chars, method}`(숫자)로 기록한다. 한국어 조사·어미는 단순 규칙이라 어색한 어구가 나올 수 있다 (예: 끝이 "…과정을"로 끝남).
 - **코드로 강제하는 것**: (1) 모든 키워드가 슬라이드 텍스트나 노트의 부분 문자열(공백 정규화 후)이어야 하며 어기면 그 슬라이드를 건너뜀(`keyword_not_in_source`), (2) 씬이 `script_gen.validate_slides`를 통과해야 함(bullets 1~4개, 15자 이내, 어기면 `validation_failed`). 사람이 봐야 하는 것: 규칙이 고른 키워드가 슬라이드의 핵심인지.
 - 보조 항목 접두어(`AUX_PREFIXES`: "참고:", "※", "예:" 등)가 붙은 항목이 키워드가 되면 제외하지 않고 `aux_item_keywords`(개수) 경고만 남긴다.
 - role: 첫 씬 intro, 마지막 씬 outro, 나머지 body (씬이 1개면 intro). `target_chars`는 intro 230, body 200, outro 230.
-- 표지(첫 슬라이드, 글머리 없는 짧은 텍스트 1~3개)는 씬을 만들지 않고 텍스트를 첫 씬 `source_text` 앞에 합친다 (`merged_into_intro`). "감사합니다", "질문 있으신 분?" 같은 짧은 인사 문장은 source_text에서 뺀다 (`greeting_removed`, 개수).
+- 표지(첫 슬라이드, 글머리 없는 짧은 텍스트 1~3개, **그림이 있어도 표지로 본다**: 그림은 쓰지 않고 `cover_image_ignored`(개수)만 남긴다. PR D 에서 `section_title`로 바꿀 예정)는 씬을 만들지 않고 텍스트를 첫 씬 `source_text` 앞에 합친다 (`merged_into_intro`). "감사합니다", "질문 있으신 분?" 같은 짧은 인사 문장은 source_text에서 뺀다 (`greeting_removed`, 개수).
 - section: `SECTION n · 이름` 라벨의 이름, 라벨이 없으면 그 슬라이드 자신의 제목. 제목만 있는 슬라이드(`title_only`)는 구분 슬라이드로 쓰지 않는다 (건너뛸 뿐 뒤 슬라이드의 section에 영향 없음).
 - source_text: 발표자 노트를 먼저, 슬라이드 설명을 뒤에 둔다. 분할된 씬에는 노트를 문장 단위로 순서대로 나눠 넣는다 (전체를 중복하지 않음).
-- **실제 샘플 mock 실행 결과 (2026-10-17, 항목 수 일반화 전 기준은 아래 표 아래 메모)**
+- **실제 샘플 mock 실행 결과 (2026-10-18 그림 지원 후, 항목 수 일반화 전 기준은 아래 표 아래 메모)**
 
   | deck | 씬 | 건너뜀 | 주요 경고 |
   |------|----|--------|-----------|
-  | good_deck (7장) | 5개 (표지는 첫 씬에 합침, 글머리 수 3·4·3·4·3) | 5번 `table_slide`, 6번 `image_slide` | 3번(7항목)은 4+3 씬 2개, 4번(4항목)은 씬 1개. 채우기·`overlap` 없음 |
-  | bad_deck (8장) | 5개 (표지 합침, 3번은 글머리 9개 → 3+3+3) | 4번 `image_slide`, 5번 `complex_shapes`(11개, 경고), 6번 `table_slide`, 7번 `title_only` | 2번(문단)·8번(결론)은 문장 어구 3개 선택(`keywords_from_sentences`), 3번 `aux_item_keywords` 2개, 8번 인사 2문장 제거 |
+  | good_deck (7장) | 6개 (표지는 첫 씬에 합침; 씬별 글머리 수 3·4·3·4, `image_focus`(캡션 2), 3) | 5번 `table_slide` | 3번(7항목)은 4+3 씬 2개, 4번(4항목)은 씬 1개. 6번 그림(1200×700)은 쓸 만해서 `image_focus` 씬. 채우기·`overlap` 없음 |
+  | bad_deck (8장) | 6개 (표지 합침, 3번은 글머리 9개 → 3+3+3, 4번은 글머리 2개) | 5번 `complex_shapes`(11개, 경고), 6번 `table_slide`, 7번 `title_only` | 4번 그림(60×40)은 `image_too_small_side`(`image_not_usable` 1)라 건너뛰지 않고 텍스트 경로. 2번(문단)·8번(결론)은 문장 어구 3개 선택(`keywords_from_sentences`), 3번 `aux_item_keywords` 2개, 8번 인사 2문장 제거 |
 
   - 항목 수 일반화 전에는 good_deck 7씬(남는 항목을 문장 어구로 채움)이었고, ch8_12slides(로컬 전용)는 `overlap` 3건과 `too_few_items` 1건이 있었다. 지금은 모두 사라졌다.
 
   - 두 결과 모두 `script_gen` 입력 검증을 통과하고 `script_gen --llm mock`도 끝까지 성공한다. 예전에는 bad_deck의 마지막 씬(outro)에서 "정리하면 A, B, C 순서예요."가 50자를 넘어 mock이 실패했는데, 요약 문장이 50자를 넘으면 "정리하면 N가지를 짚었어요."로 바꾸도록 `template_script`를 고쳐 해결했다 (mock 한정, 진짜 LLM과 무관).
   - bad_deck 8번 결론 슬라이드의 section은 자기 제목 "결론"이다 (7번 "실제 사례"는 건너뛰기만 함).
 
+**그림 슬라이드 → `image_focus` 씬 (2026-10-18)**
+
+- 건너뛰기 판정(`complex_shapes`, `table_slide`, `code_slide`) 뒤에 그림을 분류한다. 그림이 있다고 건너뛰지 않고, **쓸 만한 그림 1장**이 있으면 `image_focus` 씬 1개를 만든다 (제목만 있고 본문이 없는 슬라이드도 그림이 있으면 씬이 된다). 제목이 없으면(`no_title`) 건너뛴다.
+- 쓸 만한 그림 (상수는 `plan.json`의 `constants.image`에 기록, `weak_criteria: true`): 허용 형식 png/jpg/jpeg/gif/webp, **짧은 변 ≥ 120px**(`IMAGE_MIN_SHORT_PX`), **슬라이드 면적 대비 표시 면적 ≥ 8%**(`IMAGE_MIN_AREA_RATIO`, `box`가 없으면 `display_size_emu`), 같은 바이트(sha256)가 **3장 이상의 슬라이드**에 나오면 로고로 보고 제외(`IMAGE_LOGO_MIN_SLIDES`). **이 값들은 샘플 한 개(ch8)에 맞춘 약한 기준이다** (짧은 변 기준을 200에서 120으로 낮춘 이유: 가로로 긴 다이어그램을 버리지 않기 위해).
+- 제외 사유는 한 그림에 하나만 센다 (순서: 형식 → 파일 → 로고 → 짧은 변 → 면적). `plan.json`의 슬라이드별 `image`에 개수만 남는다: `pictures`, `usable`, `unsupported_image_format`, `image_file_missing`, `image_repeated_logo`, `image_too_small_side`, `image_too_small_area`. emf, wmf, bmp, tiff, svg 등 허용 형식 밖은 그림 없음으로 보고 슬라이드를 건너뛰지 않는다.
+- 쓸 만한 그림이 여럿이면 표시 면적이 가장 큰 1장(동률이면 픽셀 수, 그다음 먼저 나온 것). 나머지는 `extra_images_dropped`(개수).
+- 화면 요소: `e1` = 그림, `e2..` = 캡션 0~3개 (원문의 15자 이내 부분 문자열). 글머리/카드 슬라이드의 항목이 4개 이상이면 `pick_even`으로 3개만 캡션이 되고 나머지는 `source_text`에만 남는다 (`captions_trimmed`). 문단형 슬라이드는 캡션 0개, 그림만 있는 씬은 `bullets: []`와 `e1`만. 이 단계에서 LLM 은 쓰지 않는다. `source_text`는 노트 전체 + 모든 항목의 원문 (분할하지 않는다).
+- 그림은 이 단계의 `<out>/media/`로 복사하고 `scenes_input.json`에는 `image: {"path": "media/<이름>"}` (JSON 기준 상대경로, 절대경로 없음)만 쓴다. 이후 단계도 같은 방식이다: `script_gen`은 `<out>/media/`, `lecture`는 `scenes/NN/media/`로 복사한다.
+- 본문과 노트가 모두 없는 그림 씬(제목 제외)은 `image_without_text` 경고를 남기고 `target_chars`를 intro 100 / body 60 / outro 100으로 낮춘다 (실호출 결과로 조정할 값). 표지가 첫 씬에 합쳐져 `source_text`가 생긴 첫 씬은 보통 값을 쓴다.
+
+**경고 코드 (슬라이드별 `warnings`, 개수와 코드만, 본문 없음)**
+
+| 코드 | 의미 |
+|------|------|
+| `complex_shapes` | 도형 수가 기준 이상이라 건너뜀 (`empty_shape_count`, `threshold`) |
+| `greeting_removed`, `greeting_removed_notes` | 인사 문장을 뺀 개수 (슬라이드, 노트) |
+| `aux_item_keywords` | 보조 항목 접두어가 붙은 항목이 키워드(캡션)가 된 개수 |
+| `keywords_from_sentences` | 문단형에서 문장 어구로 키워드를 만든 개수와 `selected_by` |
+| `split_scenes` | 항목이 5개 이상이라 씬을 나눈 씬 수 |
+| `cover_image_ignored` | 표지 슬라이드의 그림을 쓰지 않고 버린 개수 |
+| `unsupported_image_format` | 허용 형식 밖 그림(emf, wmf, bmp, tiff, svg 등)의 개수. 이것만으로 건너뛰지 않는다 |
+| `image_not_usable` | 파일 없음·로고·짧은 변·면적 사유로 쓰지 않은 그림의 합계 (사유별 개수는 `image`) |
+| `extra_images_dropped` | 쓸 만한 그림이 여럿일 때 버린 나머지 개수 |
+| `captions_trimmed` | 항목이 4개 이상이라 캡션 3개만 쓰고 화면에 올리지 않은 항목의 개수 (대본 근거 `source_text`에는 남는다) |
+| `image_without_text` | 본문과 노트가 모두 없는 그림 씬 (낮은 `target_chars`) |
+
+plan 전체 수준 경고: `exceeds_script_gen_default_max`, `single_scene_is_intro_only`.
+
+**ch8_12slides 로컬 확인 (mock, 숫자만, 출력은 `tmp/`)**: 슬라이드 12장 → 씬 11개 (`image_focus` 6개: 3·4·5·6·7·10번, `title_bullets` 5개). 1번은 표지(그림 2장 무시), 2번은 `complex_shapes`로 건너뜀, 9번은 `image_too_small_side`, 11번은 `image_too_small_area`로 그림 제외(둘 다 텍스트 경로, 11번은 씬 2개). `captions_trimmed`는 4번(1개)과 6번(2개)에서 발생 (캡션 수: 3번 1개, 4~7·10번 3개). `script_gen --llm mock`은 11씬 모두 통과.
+
 **알려진 한계 (11-4)**
 
 - (a) 문단형 슬라이드의 키워드는 규칙만으로는 문장 조각이 되어 어색하다 (예: 끝이 조사로 끝남). LLM 번호 고르기는 가짜 provider로만 시험했고 실제 호출로는 확인하지 않았다.
 - (b) 글머리가 1개뿐인 씬은 화면이 비어 보일 수 있다 (템플릿 디자인 몫). `code_slide` 기준은 임시값이다.
 - (c) skip 기준(`empty_shape_count` ≥ 10)은 샘플 두 개에 맞춘 값이라 실제 PPT로 확인이 필요하다.
+- (d) 그림 자격 기준(짧은 변 120px, 면적 8%, 로고 3장)은 샘플 한 개(ch8)에 맞춘 약한 값이다. 로고(반복) 규칙은 ch8에 반복 그림이 없어 합성 테스트로만 확인했다. 확대·잘림(crop)은 반영하지 않고 표시 크기만 쓴다.
+- (e) `image_focus` 씬에서 코드도 LLM 도 그림의 내용을 보지 못한다 (비전은 범위 밖). 캡션은 슬라이드 글에서만 뽑으므로 그림 속 글자나 도형은 화면 요소가 되지 못한다.
 
 ---
 

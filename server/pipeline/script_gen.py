@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 from core.config import get_settings
 from media.cues import CueMarkerError, parse_markers
+from media.images import ImageRefError, check_ref, copy_into, resolve_in
 from media.templates import DEFAULT_TEMPLATE, TEMPLATES, check_shape, expected_markers
 from providers.base import LLMProvider
 from providers.factory import get_llm
@@ -58,6 +59,11 @@ LIMITATION_NOTES = [
     "(2) 마커가 해당 글머리를 처음 말하는 구절 바로 앞에 있는지. 이 둘은 프롬프트(server/prompts/script.md)에만 "
     "의존하므로 사람이 검토해야 한다.",
 ]
+
+IMAGE_NOTE = (
+    "그림이 있는 씬: LLM 도 코드도 그림의 내용을 보지 못한다. 대본이 그림 내용을 설명했는지는 확인되지 않으므로 "
+    "사람이 검토해야 한다 (프롬프트는 원문 텍스트·노트 범위 안에서 '이 그림을 보면' 정도로만 가리키게 한다)."
+)
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.?!。！？])\s*")
 _PLACEHOLDER = re.compile(r"\{\{([A-Z0-9_]+)\}\}")
@@ -135,12 +141,16 @@ def validate_slides(data: object) -> list[dict]:
         template = raw.get("template", DEFAULT_TEMPLATE)
         if template not in TEMPLATES:
             raise ScriptInputError(f"{where}: template 은 {'|'.join(TEMPLATES)} 중 하나여야 합니다 (현재: {template!r})")
-        if raw.get("image") is not None:
-            raise ScriptInputError(f"{where}: image 는 아직 지원하지 않습니다")
+        image = raw.get("image")
+        if image is not None:
+            try:
+                image = {"path": check_ref(image)}
+            except ImageRefError as e:
+                raise ScriptInputError(f"{where}: {e}") from None
         bullets = raw.get("bullets")
         if not isinstance(bullets, list):
             raise ScriptInputError(f"{where}: bullets 는 목록이어야 합니다 (현재: {type(bullets).__name__})")
-        shape_error = check_shape(template, len(bullets), False)
+        shape_error = check_shape(template, len(bullets), image is not None)
         if shape_error:
             raise ScriptInputError(f"{where}: {shape_error}")
         for j, b in enumerate(bullets):
@@ -161,17 +171,18 @@ def validate_slides(data: object) -> list[dict]:
         target = raw.get("target_chars", DEFAULT_TARGET_CHARS)
         if isinstance(target, bool) or not isinstance(target, int) or target <= 0:
             raise ScriptInputError(f"{where}: target_chars 는 양의 정수여야 합니다 (현재: {target!r})")
-        scenes.append(
-            {
-                "section": raw["section"].strip(),
-                "title": raw["title"].strip(),
-                "bullets": [b.strip() for b in bullets],
-                "template": template,
-                "source_text": source.strip(),
-                "role": role,
-                "target_chars": target,
-            }
-        )
+        scene = {
+            "section": raw["section"].strip(),
+            "title": raw["title"].strip(),
+            "bullets": [b.strip() for b in bullets],
+            "template": template,
+            "source_text": source.strip(),
+            "role": role,
+            "target_chars": target,
+        }
+        if image is not None:
+            scene["image"] = image
+        scenes.append(scene)
     return scenes
 
 
@@ -361,9 +372,14 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
     markers = scene_markers(scene)
     n = len(markers)
     plan = sentence_plan(scene["role"], scene["target_chars"], n)
-    kind = "items" if n else "none"  # 강조할 항목이 있는 씬 / 없는 씬(section_title 등)
+    has_image = bool(scene.get("image"))
+    if has_image:  # 그림이 e1, 캡션이 e2.. (LLM 은 그림을 볼 수 없다)
+        kind = "image_items" if n > 1 else "image_only"
+    else:
+        kind = "items" if n else "none"  # 강조할 항목이 있는 씬 / 없는 씬(section_title 등)
     count_values = {
         "COUNT": str(n),
+        "CAPTIONS": str(n - 1),
         "MARKER_LIST": _marker_names(n),
         "MARKER_ORDER": " → ".join(markers),
         "LAST": markers[-1] if markers else "",
@@ -384,7 +400,11 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
     system = "\n\n".join(
         [_fill(sec["system"], {"SCREEN": _fill(sec[f"screen:{kind}"], count_values)}), rules, sec[f"role:{scene['role']}"]]
     )
-    items = "\n".join(f"{mid}: {b}" for mid, b in zip(markers, scene["bullets"], strict=True)) if n else sec["items:none"]
+    if has_image:
+        caps = "\n".join(f"{mid}: {b}" for mid, b in zip(markers[1:], scene["bullets"], strict=True))
+        items = "\n".join(x for x in (sec["items:image"], caps) if x)
+    else:
+        items = "\n".join(f"{mid}: {b}" for mid, b in zip(markers, scene["bullets"], strict=True)) if n else sec["items:none"]
     user = _fill(
         sec["user"],
         {
@@ -441,17 +461,20 @@ def template_script(scene: dict) -> str:
     bullets = scene["bullets"]
     n = len(bullets)
     head = [f"{title}, 어렵게 느껴진 적 있지 않으세요?"] if scene["role"] == "intro" else []
-    if n == 0:
+    has_image = bool(scene.get("image"))
+    off = int(has_image)  # 그림이 있으면 그림이 e1, 캡션은 e2부터
+    if n == 0 and not has_image:
         core = [f"이번에는 {title}{_eul(title)} 짚어 볼게요."]
     else:
-        core = []
+        core = ["먼저 {{e1}}이 그림을 같이 볼게요."] if has_image else []
         for i, b in enumerate(bullets):
-            if i == 0:
+            mid = i + 1 + off
+            if i == 0 and not has_image:
                 core.append(f"{{{{e1}}}}{b}부터 볼게요.")
             elif i == n - 1:
-                core.append(f"마지막은 {{{{e{i + 1}}}}}{b}{_ieyo(b)}.")
+                core.append(f"마지막은 {{{{e{mid}}}}}{b}{_ieyo(b)}.")
             else:
-                core.append(f"이어서 {{{{e{i + 1}}}}}{b}{_eul(b)} 볼게요.")
+                core.append(f"이어서 {{{{e{mid}}}}}{b}{_eul(b)} 볼게요.")
     tail: list[str] = []
     if scene["role"] == "outro":
         if n == 0:
@@ -557,6 +580,13 @@ def run_script_gen(
     except (OSError, ValueError) as e:
         raise ScriptInputError(f"입력 파일을 읽을 수 없습니다: {type(e).__name__}") from None
     scenes = validate_slides(data)
+    base_dir = Path(input_path).parent  # 그림(media/...)은 입력 JSON 옆에 있다
+    for i, scene in enumerate(scenes):  # 호출 전에 그림 파일이 있는지 확인한다
+        if scene.get("image"):
+            try:
+                resolve_in(base_dir, scene["image"])
+            except ImageRefError as e:
+                raise ScriptInputError(f"scenes[{i}]: {e}") from None
 
     if max_scenes is not None and len(scenes) > max_scenes:
         raise ScriptLimitError(
@@ -624,16 +654,17 @@ def run_script_gen(
                 f"{out_dir / 'errors.json'} 참고"
             ) from cause
         parsed = parse_markers(script)
-        out_scenes.append(
-            {
-                "section": scene["section"],
-                "title": scene["title"],
-                "bullets": scene["bullets"],
-                "template": scene["template"],
-                "script": script,
-                "voice_id": "mock",
-            }
-        )
+        out_scene = {
+            "section": scene["section"],
+            "title": scene["title"],
+            "bullets": scene["bullets"],
+            "template": scene["template"],
+            "script": script,
+            "voice_id": "mock",
+        }
+        if scene.get("image"):  # 그림은 이 단계의 <out>/media/ 로 복사하고 JSON 에는 상대경로만 둔다
+            out_scene["image"] = copy_into(base_dir, scene["image"], out_dir)
+        out_scenes.append(out_scene)
         stats.append(
             {
                 "scene_index": i,
@@ -644,6 +675,7 @@ def run_script_gen(
                 "llm_calls": attempts,
                 "sentences": len(split_sentences(parsed.clean_text)),
                 "sentences_planned": sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene))).sentences,
+                **({"image": True} if scene.get("image") else {}),
                 # 참고 항목 (합격/불합격에 영향 없음)
                 "soft": [
                     v.as_dict()
@@ -655,10 +687,11 @@ def run_script_gen(
     (out_dir / "scenes.json").write_text(
         json.dumps({"scenes": out_scenes}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+    notes = LIMITATION_NOTES + ([IMAGE_NOTE] if any(sc.get("image") for sc in scenes) else [])
     result = {
         "model": model_label,
         "scene_count": n,
-        "notes": LIMITATION_NOTES,
+        "notes": notes,
         "scenes": stats,
     }
     (out_dir / "result.json").write_text(

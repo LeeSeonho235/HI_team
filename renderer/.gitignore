@@ -2,3 +2,4 @@ node_modules
 out
 .remotion
 public/audio/*.wav
+public/images/fixture_*.png

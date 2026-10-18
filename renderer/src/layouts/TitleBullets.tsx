@@ -6,21 +6,21 @@ import type { Cue, TitleBulletsProps } from "../types";
 
 export type { Cue, TitleBulletsProps };
 
-const resolveAudio = (src: string) => (/^https?:\/\//.test(src) ? src : staticFile(src));
+export const resolveAudio = (src: string) => (/^https?:\/\//.test(src) ? src : staticFile(src));
 
-const fadeUp = (frame: number, start: number) => ({
+export const fadeUp = (frame: number, start: number) => ({
   opacity: interpolate(frame, [start, start + 15], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
   transform: `translateY(${interpolate(frame, [start, start + 15], [24, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })}px)`,
 });
 
-const CUE_TRANSITION_FRAMES = 9;
-const DIM_OPACITY = 0.35;
-const HIGHLIGHT_SCALE = 1.08;
+export const CUE_TRANSITION_FRAMES = 9;
+export const DIM_OPACITY = 0.35;
+export const HIGHLIGHT_SCALE = 1.08;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 // 유효한 cue만 남긴다: 알 수 없는 target, 영상 길이를 벗어난 t, 지원하지 않는 action은 무시.
-const validCues = (cues: Cue[] | undefined, count: number, durationInSeconds: number) =>
+export const validCues = (cues: Cue[] | undefined, count: number, durationInSeconds: number) =>
   (cues ?? [])
     .filter(
       (c) =>
@@ -36,7 +36,7 @@ const validCues = (cues: Cue[] | undefined, count: number, durationInSeconds: nu
     .sort((a, b) => a.t - b.t || a.order - b.order);
 
 // 글머리별 강조도 h(0~1)와 흐림 정도 dim(0~1)을 프레임에서 계산한다.
-const cueState = (frame: number, count: number, cues: ReturnType<typeof validCues>) => {
+export const cueState = (frame: number, count: number, cues: ReturnType<typeof validCues>) => {
   const started = cues.filter((c) => c.t * FPS <= frame);
   if (started.length === 0) return { highlight: Array(count).fill(0), dim: Array(count).fill(0) };
   const cur = started[started.length - 1];

@@ -10,4 +10,7 @@ npx remotion still src/index.ts TitleBullets out.png --props=fixtures/title_bull
 
 - 강조 대상 id 는 `e1..eN`. `cues` 의 `target` 이 이 id 와 같으면 그 항목을 강조한다.
 - 항목 수 범위는 `server/media/templates.py` 의 표가 기준이다: title_bullets 1~4, image_focus 0~3(+그림), steps 2~4, cards 2~4, section_title 0.
+- `image_focus_*.json` 은 시험용 그림을 `public/images/fixture_*.png` 에서 읽는다. 그림은 우리가 생성한 단색 도형 png 이고 git 에는 없으니 먼저 `pnpm make-images` 로 만든다 (외부 이미지·저작물은 쓰지 않는다).
+  `npx remotion still src/index.ts Scene out.png --props=fixtures/image_focus_3.json --frame=48` (컴포지션 `Scene` 은 `template` 으로 레이아웃을 고르고, `TitleBullets` 컴포지션도 그대로 있다).
+- `image_focus_0`(그림만), `image_focus_3`(캡션 3개), `image_focus_wide_2`(가로로 긴 그림), `image_focus_portrait_1`(세로로 긴 그림).
 - 새 템플릿의 fixture 는 그 템플릿을 구현하는 PR 에서 함께 추가한다.

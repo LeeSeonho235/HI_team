@@ -9,6 +9,7 @@ dependencies = [
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
     "python-pptx>=1.0",
+    "pillow>=10.0",
 ]
 
 [project.optional-dependencies]
