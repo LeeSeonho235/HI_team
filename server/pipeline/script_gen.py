@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from core.config import get_settings
 from media.cues import CueMarkerError, parse_markers
 from media.images import ImageRefError, check_ref, copy_into, resolve_in
-from media.templates import DEFAULT_TEMPLATE, TEMPLATES, check_shape, expected_markers
+from media.templates import DEFAULT_TEMPLATE, MAX_LABEL_CHARS, TEMPLATES, check_shape, expected_markers
 from providers.base import LLMProvider
 from providers.factory import get_llm
 from providers.llm.claude import ClaudeLLM, LLMError, LLMResponseError
@@ -180,6 +180,11 @@ def validate_slides(data: object) -> list[dict]:
         target = raw.get("target_chars", DEFAULT_TARGET_CHARS)
         if isinstance(target, bool) or not isinstance(target, int) or target <= 0:
             raise ScriptInputError(f"{where}: target_chars 는 양의 정수여야 합니다 (현재: {target!r})")
+        label, theme = raw.get("label"), raw.get("theme")
+        if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_CHARS):
+            raise ScriptInputError(f"{where}: label 은 비어 있지 않은 {MAX_LABEL_CHARS}자 이내 문자열이어야 합니다")
+        if theme is not None and (not isinstance(theme, str) or not theme.strip()):
+            raise ScriptInputError(f"{where}: theme 은 비어 있지 않은 문자열이어야 합니다")
         scene = {
             "section": raw["section"].strip(),
             "title": raw["title"].strip(),
@@ -191,6 +196,10 @@ def validate_slides(data: object) -> list[dict]:
         }
         if image is not None:
             scene["image"] = image
+        if label is not None:  # 렌더 입력으로 그대로 전달한다 (화면 표시와 팔레트 ID 는 scene 이 검증). 값이 없으면 키도 없다
+            scene["label"] = label.strip()
+        if theme is not None:
+            scene["theme"] = theme.strip()
         scenes.append(scene)
     return scenes
 
@@ -686,6 +695,9 @@ def run_script_gen(
         }
         if scene.get("image"):  # 그림은 이 단계의 <out>/media/ 로 복사하고 JSON 에는 상대경로만 둔다
             out_scene["image"] = copy_into(base_dir, scene["image"], out_dir)
+        for key in ("label", "theme"):
+            if key in scene:
+                out_scene[key] = scene[key]
         out_scenes.append(out_scene)
         length_warnings = [v.as_dict() for v in violations if not v.soft] if warned else []
         if warned:  # 숫자와 종류만 (본문 없음)

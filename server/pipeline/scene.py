@@ -15,7 +15,7 @@ from pathlib import Path
 from core.config import get_settings
 from media.cues import compute_cues, parse_markers
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
-from media.templates import DEFAULT_TEMPLATE, RENDERABLE, TEMPLATES, check_shape
+from media.templates import DEFAULT_TEMPLATE, MAX_LABEL_CHARS, RENDERABLE, TEMPLATES, check_shape
 from providers.base import CharTimestamp, TTSProvider
 from providers.factory import get_tts
 from providers.tts.elevenlabs import TTSError
@@ -28,7 +28,6 @@ COMPOSITION_ID = "Scene"  # template 으로 레이아웃을 고르는 컴포지�
 CONTEXT_CHARS = 5  # 큐 어긋남 진단에 남기는 앞뒤 글자 수
 # 한계: 글자 수가 같으면서 내용이 다른 경우(타임스탬프의 글자 != clean_text)는 감지하지 못한다.
 PADDING_SEC = 0.8
-MAX_LABEL_CHARS = 40
 
 
 class SceneInputError(ValueError):
