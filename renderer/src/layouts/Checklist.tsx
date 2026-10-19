@@ -1,0 +1,75 @@
+import { AbsoluteFill, Audio, interpolateColors, useCurrentFrame } from "remotion";
+import { FONT_FAMILY } from "../theme/fonts";
+import { FPS } from "../theme/tokens";
+import { useTheme } from "../theme/ThemeContext";
+import { CARD_DIM_OPACITY, CheckBox } from "../shapes";
+import { CUE_TRANSITION_FRAMES, cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
+
+import type { ChecklistProps } from "../types";
+
+export type { ChecklistProps };
+
+// 체크박스 줄 2~4개. 큐가 시작되면 그 줄의 칸이 채워지고 체크가 그려지며, 체크는 그 뒤로 유지된다 (지나간 항목).
+// 지금 강조 중인 줄은 글자가 악센트 색으로 커지고, 체크가 끝난 줄은 조금만(0.8), 아직 안 온 줄은 더(0.6) 흐려진다. 글자 크기는 글자 수 단계 함수다 (24자 이내 한 줄이 기준).
+const CONTENT_W = 1920 - 160 * 2;
+const BOX = 76;
+const GAP = 48;
+const ROW_H: Record<number, number> = { 2: 150, 3: 150, 4: 140 };
+const HIGHLIGHT_SCALE = 1.03;
+const DONE_DIM_OPACITY = 0.8; // 체크가 끝난 줄이 흐려졌을 때의 불투명도 바닥 (읽을 수 있어야 한다)
+export const itemFontSize = (chars: number) => (chars <= 12 ? 64 : chars <= 18 ? 60 : 56);
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+export const Checklist = ({ title, bullets, audioSrc, durationInSeconds, cues }: ChecklistProps) => {
+  const theme = useTheme();
+  const frame = useCurrentFrame();
+  const n = bullets.length;
+  const valid = validCues(cues, n, durationInSeconds);
+  const state = cueState(frame, n, valid);
+  return (
+    <AbsoluteFill style={{ backgroundColor: theme.bg, fontFamily: FONT_FAMILY, padding: "140px 160px" }}>
+      <Audio src={resolveAudio(audioSrc)} />
+      <div style={{ width: 120, height: 10, backgroundColor: theme.primary, marginBottom: 40 }} />
+      <h1 style={{ fontSize: 96, fontWeight: 700, color: theme.primary, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
+      <div style={{ marginTop: 60, width: CONTENT_W }}>
+        {bullets.map((text, i) => {
+          const enter = fadeUp(frame, 20 + i * 10);
+          const h = state.highlight[i];
+          const first = valid.find((c) => c.target === `e${i + 1}`); // 이 항목의 첫 큐 (시각순)
+          const tick = first ? clamp01((frame - first.t * FPS) / CUE_TRANSITION_FRAMES) : 0;
+          return (
+            <div
+              key={i}
+              style={{
+                boxSizing: "border-box",
+                height: ROW_H[n] ?? 140,
+                display: "flex",
+                alignItems: "center",
+                gap: GAP,
+                borderBottom: i < n - 1 ? `3px solid ${theme.border}` : "none",
+                opacity: enter.opacity * (1 - (1 - (tick > 0 ? DONE_DIM_OPACITY : CARD_DIM_OPACITY)) * state.dim[i]),
+                transform: enter.transform,
+              }}
+            >
+              <CheckBox progress={tick} size={BOX} />
+              <div
+                style={{
+                  minWidth: 0,
+                  fontSize: itemFontSize(text.length),
+                  lineHeight: 1.3,
+                  color: interpolateColors(h, [0, 1], [theme.text, theme.accent]),
+                  wordBreak: "keep-all",
+                  overflowWrap: "anywhere",
+                  transform: `scale(${1 + (HIGHLIGHT_SCALE - 1) * h})`,
+                  transformOrigin: "left center",
+                }}
+              >
+                {text}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </AbsoluteFill>
+  );
+};

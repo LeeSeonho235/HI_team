@@ -1,0 +1,28 @@
+{
+  "template": "checklist",
+  "title": "오늘의 핵심 요약",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "bullets": [
+    "역할별로 7개 계층",
+    "데이터를 실어 나르는 층",
+    "TCP는 정확하게"
+  ],
+  "cues": [
+    {
+      "t": 1.8,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.8,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.8,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

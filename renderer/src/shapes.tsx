@@ -1,3 +1,4 @@
+import { interpolateColors } from "remotion";
 import { useTheme } from "./theme/ThemeContext";
 
 // 카드형 템플릿(steps, cards) 공용 도형. 외부 에셋 없이 SVG·CSS 로만 그린다 (글리프에 기대지 않으므로 폰트와 무관하게 같은 결과).
@@ -65,6 +66,37 @@ export const IconSlot = ({ index, size = 72 }: { index: number; size?: number })
     >
       <svg width={size * 0.67} height={size * 0.67} viewBox="0 0 48 48" fill={theme.primary}>
         {shapes[index % shapes.length]}
+      </svg>
+    </div>
+  );
+};
+
+// 체크박스: progress(0~1)로 칸이 채워지고 체크 표시가 그려진다 (stroke-dashoffset). 시간 함수 없이 프레임에서 계산한 값만 받는다.
+const CHECK_PATH_LEN = 40; // M12 25L21 34L37 14 의 대략 길이
+export const CheckBox = ({ progress, size = 76 }: { progress: number; size?: number }) => {
+  const theme = useTheme();
+  return (
+    <div
+      style={{
+        boxSizing: "border-box",
+        width: size,
+        height: size,
+        borderRadius: 16,
+        border: `6px solid ${interpolateColors(progress, [0, 1], [theme.border, theme.primary])}`,
+        backgroundColor: interpolateColors(progress, [0, 1], [theme.bg, theme.primary]),
+        flexShrink: 0,
+      }}
+    >
+      <svg width="100%" height="100%" viewBox="0 0 48 48" fill="none">
+        <path
+          d="M12 25L21 34L37 14"
+          stroke={theme.bg}
+          strokeWidth="6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeDasharray={CHECK_PATH_LEN}
+          strokeDashoffset={CHECK_PATH_LEN * (1 - progress)}
+        />
       </svg>
     </div>
   );

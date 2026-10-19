@@ -1,0 +1,16 @@
+{
+  "template": "big_statement",
+  "title": "띄어쓰기 없는 40자 문장",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 4,
+  "bullets": [
+    "네트워크프로토콜계층구조분석방법론과데이터베이스인덱스최적화전략비교연구결과보고"
+  ],
+  "cues": [
+    {
+      "t": 1.6,
+      "target": "e1",
+      "action": "highlight"
+    }
+  ]
+}
