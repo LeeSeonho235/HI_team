@@ -43,6 +43,8 @@ const images = {
   "fixture_landscape.png": [1200, 800, (x, y) => (rect(x, y, 80, 80, 520, 420) ? BURGUNDY : disc(x, y, 840, 330, 200) ? BLUE : rect(x, y, 80, 560, 1120, 700) ? GREEN : BG)],
   // 가로로 긴 다이어그램 (약 4.7:1, ch8 6번 같은 모양)
   "fixture_wide.png": [1716, 362, (x, y) => (rect(x, y, 40, 60, 360, 300) ? BURGUNDY : rect(x, y, 700, 60, 1020, 300) ? BLUE : rect(x, y, 1360, 60, 1680, 300) ? GREEN : rect(x, y, 360, 170, 700, 190) || rect(x, y, 1020, 170, 1360, 190) ? GRAY : BG)],
+  // ch8 6번과 같은 크기(858x181)의 작은 가로 그림: 확대 상한(2배)에서 흐려지는지 눈으로 볼 때 쓴다
+  "fixture_wide_small.png": [858, 181, (x, y) => (rect(x, y, 20, 30, 180, 150) ? BURGUNDY : rect(x, y, 350, 30, 510, 150) ? BLUE : rect(x, y, 680, 30, 840, 150) ? GREEN : rect(x, y, 180, 85, 350, 95) || rect(x, y, 510, 85, 680, 95) ? GRAY : BG)],
   // 세로로 긴 그림 (2:3)
   "fixture_portrait.png": [600, 900, (x, y) => (disc(x, y, 300, 260, 180) ? BURGUNDY : rect(x, y, 120, 520, 480, 640) ? BLUE : rect(x, y, 120, 700, 480, 820) ? GREEN : BG)],
 };
