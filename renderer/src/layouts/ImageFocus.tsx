@@ -1,5 +1,5 @@
 import { AbsoluteFill, Audio, Img, interpolateColors, staticFile, useCurrentFrame } from "remotion";
-import { COLORS } from "../theme/tokens";
+import { useTheme } from "../theme/ThemeContext";
 import { FONT_FAMILY } from "../theme/fonts";
 import { cueTargetCount } from "../cueTargets";
 import { HIGHLIGHT_SCALE, cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
@@ -25,7 +25,6 @@ const STACK_WINS_RATIO = 1.25; // stack 의 그림 면적이 side 의 이 배수
 const MAX_UPSCALE = 2.0; // 작은 원본이 흐려지지 않게 확대 상한
 const CAPTION_DIM_OPACITY = 0.5;
 const IMAGE_HIGHLIGHT_SCALE = 1 + (HIGHLIGHT_SCALE - 1) * 0.3; // 약 1.024
-const BORDER_IDLE = "#D3D7DD";
 
 const resolveImage = (src: string) => (/^https?:\/\//.test(src) ? src : staticFile(src));
 
@@ -58,6 +57,7 @@ export const chooseLayout = (image: { width: number; height: number }, captions:
 
 export const ImageFocus = (props: ImageFocusProps) => {
   const { title, image, bullets, audioSrc, durationInSeconds, cues } = props;
+  const theme = useTheme();
   const frame = useCurrentFrame();
   const count = cueTargetCount(props); // e1 = 그림
   const state = cueState(frame, count, validCues(cues, count, durationInSeconds));
@@ -72,8 +72,8 @@ export const ImageFocus = (props: ImageFocusProps) => {
         boxSizing: "content-box",
         width: layout.size.width,
         height: layout.size.height,
-        border: `${BORDER}px solid ${interpolateColors(h0, [0, 1], [BORDER_IDLE, COLORS.accent])}`,
-        boxShadow: `0 ${Math.round(14 * h0)}px ${Math.round(36 * h0)}px rgba(128,0,32,${(0.35 * h0).toFixed(3)})`,
+        border: `${BORDER}px solid ${interpolateColors(h0, [0, 1], [theme.border, theme.accent])}`,
+        boxShadow: `0 ${Math.round(14 * h0)}px ${Math.round(36 * h0)}px rgba(${theme.shadowRgb},${(0.35 * h0).toFixed(3)})`,
         opacity: enter.opacity,
         transform: `${enter.transform} scale(${1 + (IMAGE_HIGHLIGHT_SCALE - 1) * h0})`,
       }}
@@ -91,7 +91,7 @@ export const ImageFocus = (props: ImageFocusProps) => {
         style={{
           fontSize: stacked ? 40 : 48,
           lineHeight: 1.3,
-          color: interpolateColors(h, [0, 1], [COLORS.text, COLORS.accent]),
+          color: interpolateColors(h, [0, 1], [theme.text, theme.accent]),
           marginBottom: stacked ? 0 : 40,
           flex: stacked ? 1 : undefined,
           opacity: capEnter.opacity * (1 - (1 - CAPTION_DIM_OPACITY) * state.dim[i + 1]),
@@ -99,17 +99,17 @@ export const ImageFocus = (props: ImageFocusProps) => {
           transformOrigin: "left center",
         }}
       >
-        <span style={{ color: COLORS.accent, marginRight: 20 }}>●</span>
+        <span style={{ color: theme.accent, marginRight: 20 }}>●</span>
         {text}
       </li>
     );
   });
 
   return (
-    <AbsoluteFill style={{ backgroundColor: COLORS.bg, fontFamily: FONT_FAMILY, padding: "140px 160px" }}>
+    <AbsoluteFill style={{ backgroundColor: theme.bg, fontFamily: FONT_FAMILY, padding: "140px 160px" }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <div style={{ width: 120, height: 10, backgroundColor: COLORS.accent, marginBottom: 40 }} />
-      <h1 style={{ fontSize: 96, fontWeight: 700, color: COLORS.accent, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
+      <div style={{ width: 120, height: 10, backgroundColor: theme.primary, marginBottom: 40 }} />
+      <h1 style={{ fontSize: 96, fontWeight: 700, color: theme.primary, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
       {stacked ? (
         <div style={{ marginTop: 40, height: CONTENT_H, display: "flex", flexDirection: "column", alignItems: "center" }}>
           <div style={{ height: CONTENT_H - STACK_CAPTION_H - STACK_GAP, display: "flex", alignItems: "center" }}>{picture}</div>

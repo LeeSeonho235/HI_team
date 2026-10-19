@@ -1,4 +1,4 @@
-"""scene.py 의 그림(image_focus) 처리 + 렌더러 미구현 템플릿 게이트. 실제 호출 없음 (가짜 렌더러·MockTTS, 생성한 단색 png 만 사용)."""
+"""scene.py 의 그림(image_focus) 처리 + 렌더러 지원 템플릿 게이트 + label. 실제 호출 없음 (가짜 렌더러·MockTTS, 생성한 단색 png 만 사용)."""
 
 import json
 import subprocess
@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 from media.images import sha8
-from media.templates import RENDERABLE
+from media.templates import RENDERABLE, TEMPLATES
 from pipeline import scene
 from pipeline.scene import RenderError, SceneInputError, check_renderable, run_scene
 from providers.tts.mock import MockTTS
@@ -170,10 +170,10 @@ def test_symlink_escape_is_rejected(tmp_path):
         run_scene(write_scene(base, with_file=False), base / "out", render=FakeRender())
 
 
-# ---------------------------------------------------------------- 렌더러 미구현 템플릿 게이트
+# ---------------------------------------------------------------- 렌더러 지원 템플릿 게이트 (RENDERABLE 은 5개 전부, 게이트 동작은 supports 를 좁혀서 확인)
 
 
-def test_validate_input_passes_templates_the_renderer_lacks():
+def test_validate_input_checks_contract_not_renderer_support():  # 렌더 가능 여부와 무관하게 계약만 본다
     scene.validate_input({"title": "t", "script": "s", "template": "steps", "bullets": ["a", "b"]})  # 검증은 통과
     scene.validate_input({"title": "t", "script": "s", "template": "section_title", "bullets": []})
 
@@ -205,8 +205,9 @@ def test_fake_renderer_without_supports_accepts_any_template(tmp_path):
     assert render.calls[0]["props"]["template"] == "steps"
 
 
-def test_real_renderer_declares_supported_templates_and_gates_before_tts(tmp_path, monkeypatch):
+def test_real_renderer_gates_before_tts_when_supports_is_narrowed(tmp_path, monkeypatch):
     assert scene.remotion_render.supports is RENDERABLE
+    monkeypatch.setattr(scene.remotion_render, "supports", frozenset({"title_bullets", "image_focus"}))  # 렌더러가 덜 구현된 상황
 
     def no_subprocess(*a, **k):
         raise AssertionError("렌더러를 실행하면 안 된다")
@@ -239,12 +240,49 @@ def test_remotion_render_passes_composition_id(tmp_path, monkeypatch):
     assert seen["cmd"][:5] == ["npx", "remotion", "render", "src/index.ts", "Scene"]
 
 
-def test_image_focus_is_renderable_now_and_unimplemented_templates_are_not():
-    assert RENDERABLE == frozenset({"title_bullets", "image_focus"})
+def test_every_contract_template_is_renderable():
+    assert RENDERABLE == set(TEMPLATES)
     assert scene.remotion_render.supports == RENDERABLE
-    for t in ("steps", "cards", "section_title"):
+    for t in TEMPLATES:
+        check_renderable(scene.remotion_render, t)  # 5개 모두 통과
+
+
+def test_narrowed_supports_blocks_the_rest(monkeypatch):
+    narrowed = frozenset({"title_bullets", "image_focus"})
+    monkeypatch.setattr(scene.remotion_render, "supports", narrowed)
+    for t in set(TEMPLATES) - narrowed:
         with pytest.raises(RenderError):
             check_renderable(scene.remotion_render, t)
+
+
+# ---------------------------------------------------------------- label
+
+
+def test_label_is_passed_to_props_after_title(tmp_path):
+    render = FakeRender()
+    p = write_scene(tmp_path, with_file=False, template="section_title", image=None, bullets=[], label="SECTION 2 · 하위 계층",
+                    script="이번에는 하위 계층 이야기를 해볼게요.")  # fmt: skip
+    run_scene(p, tmp_path / "out", render=render)
+    assert list(render.calls[0]["props"])[:3] == ["template", "title", "label"]
+    assert render.calls[0]["props"]["label"] == "SECTION 2 · 하위 계층"
+
+
+def test_no_label_means_no_label_key(tmp_path):
+    render = FakeRender()
+    run_scene(SAMPLE, tmp_path / "out", render=render)
+    assert "label" not in render.calls[0]["props"]
+    p = write_scene(tmp_path, with_file=False, template="section_title", image=None, bullets=[], label=None, script="제목을 볼게요 정말로요.")
+    run_scene(p, tmp_path / "out2", render=render)
+    assert "label" not in render.calls[1]["props"]  # null 은 없는 것과 같다
+
+
+@pytest.mark.parametrize("label", ["", "   ", 3, ["a"], "가" * 41])
+def test_invalid_label_is_rejected_before_tts(tmp_path, label):
+    render, tts = FakeRender(), SpyTTS()
+    p = write_scene(tmp_path, with_file=False, template="section_title", image=None, bullets=[], label=label, script="제목을 볼게요 정말로요.")
+    with pytest.raises(SceneInputError, match="label"):
+        run_scene(p, tmp_path / "out", tts=tts, render=render)
+    assert render.calls == [] and tts.texts == []
 
 
 # ---------------------------------------------------------------- prepare_public_dir

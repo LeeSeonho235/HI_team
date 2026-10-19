@@ -1,5 +1,6 @@
 // 시험용 그림(우리가 생성한 단색 도형 png)을 public/images/fixture_*.png 로 만든다. 외부 이미지·저작물은 쓰지 않는다.
-// 사용: pnpm make-images   (결과는 git 에서 제외: .gitignore)
+// 사용: pnpm make-images [출력 폴더]   (기본 public/images, 결과는 git 에서 제외: .gitignore)
+//       예) pnpm make-images ../samples/media   (samples/templates_example.json 이 읽는 그림)
 import { deflateSync } from "node:zlib";
 import { mkdirSync, writeFileSync } from "node:fs";
 
@@ -49,8 +50,9 @@ const images = {
   "fixture_portrait.png": [600, 900, (x, y) => (disc(x, y, 300, 260, 180) ? BURGUNDY : rect(x, y, 120, 520, 480, 640) ? BLUE : rect(x, y, 120, 700, 480, 820) ? GREEN : BG)],
 };
 
-mkdirSync("public/images", { recursive: true });
+const outDir = process.argv[2] ?? "public/images";
+mkdirSync(outDir, { recursive: true });
 for (const [name, [w, h, px]] of Object.entries(images)) {
-  writeFileSync(`public/images/${name}`, png(w, h, px));
-  console.log(`public/images/${name} (${w}x${h})`);
+  writeFileSync(`${outDir}/${name}`, png(w, h, px));
+  console.log(`${outDir}/${name} (${w}x${h})`);
 }

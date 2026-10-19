@@ -1,6 +1,6 @@
 """씬 1개 -> 클립: python -m pipeline.scene <input.json> --out <dir>
 
-입력(title, bullets 0~4개(템플릿별 범위), template?, image?({"path": JSON 기준 상대경로}), script, voice_id) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
+입력(title, bullets 0~4개(템플릿별 범위), template?, label?(문자열, section_title 에서 표시), image?({"path": JSON 기준 상대경로}), script, voice_id) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
 출력: <out>/clip.mp4, props.json, result.json (+ 렌더용 public/ 디렉터리: audio/, fonts/, images/img_<sha8>.<ext>)
 """
 
@@ -28,6 +28,7 @@ COMPOSITION_ID = "Scene"  # template 으로 레이아웃을 고르는 컴포지�
 CONTEXT_CHARS = 5  # 큐 어긋남 진단에 남기는 앞뒤 글자 수
 # 한계: 글자 수가 같으면서 내용이 다른 경우(타임스탬프의 글자 != clean_text)는 감지하지 못한다.
 PADDING_SEC = 0.8
+MAX_LABEL_CHARS = 40
 
 
 class SceneInputError(ValueError):
@@ -57,6 +58,9 @@ def validate_input(data: dict) -> None:
             check_ref(image)
         except ImageRefError as e:
             raise SceneInputError(str(e)) from None
+    label = data.get("label")
+    if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_CHARS):
+        raise SceneInputError(f"'label' 은 비어 있지 않은 {MAX_LABEL_CHARS}자 이내 문자열이어야 합니다")
     bullets = data.get("bullets")
     if not isinstance(bullets, list):
         raise SceneInputError(f"bullets 는 목록이어야 합니다 (현재: {type(bullets).__name__})")
@@ -127,7 +131,7 @@ def remotion_render(props_path: Path, public_dir: Path, out_mp4: Path) -> None:
         )
 
 
-remotion_render.supports = RENDERABLE  # 실제 렌더러가 지원하는 템플릿 (렌더러 PR 이 templates.RENDERABLE 을 늘린다)
+remotion_render.supports = RENDERABLE  # 실제 렌더러가 지원하는 템플릿 (templates.RENDERABLE)
 
 
 def diagnose_mismatch(clean_text: str, stamps: list[CharTimestamp]) -> str | None:
@@ -212,6 +216,7 @@ def run_scene(
     props = {
         "template": template,
         "title": data["title"],
+        **({"label": data["label"]} if data.get("label") is not None else {}),
         "bullets": data["bullets"],
         **({"image": image_props} if image_props else {}),
         "audioSrc": audio_rel,

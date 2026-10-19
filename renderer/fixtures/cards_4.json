@@ -1,0 +1,34 @@
+{
+  "template": "cards",
+  "title": "네 가지 최악의 줄바꿈",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 3,
+  "bullets": [
+    "네트워크프로토콜계층구조분석법",
+    "데이터베이스인덱스최적화방법론",
+    "운영체제 스케줄링 기법 비교",
+    "분산시스템 장애 복구 전략"
+  ],
+  "cues": [
+    {
+      "t": 0.4,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.0,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 1.6,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

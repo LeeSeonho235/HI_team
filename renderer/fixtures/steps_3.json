@@ -1,0 +1,28 @@
+{
+  "template": "steps",
+  "title": "세 단계로 나눠요",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 3,
+  "bullets": [
+    "자료 모으기",
+    "내용 정리하기",
+    "발표하기"
+  ],
+  "cues": [
+    {
+      "t": 0.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 2.0,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

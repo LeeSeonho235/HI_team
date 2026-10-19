@@ -1,0 +1,22 @@
+{
+  "template": "steps",
+  "title": "두 단계로 끝나요",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 3,
+  "bullets": [
+    "준비하기",
+    "실행하기"
+  ],
+  "cues": [
+    {
+      "t": 0.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.5,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}
