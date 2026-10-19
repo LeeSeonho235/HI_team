@@ -1,0 +1,28 @@
+{
+  "template": "cards",
+  "title": "세 가지 특징",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 3,
+  "bullets": [
+    "쉬운 사용법",
+    "빠른 속도",
+    "낮은 비용"
+  ],
+  "cues": [
+    {
+      "t": 0.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 2.0,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

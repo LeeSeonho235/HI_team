@@ -1,0 +1,22 @@
+{
+  "template": "cards",
+  "title": "두 가지를 비교해요",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 3,
+  "bullets": [
+    "빠르고 가벼운 방식",
+    "느리지만 안전한 방식"
+  ],
+  "cues": [
+    {
+      "t": 0.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.5,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

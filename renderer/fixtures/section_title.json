@@ -1,0 +1,9 @@
+{
+  "template": "section_title",
+  "title": "하위 계층 이야기",
+  "label": "SECTION 2 · 하위 계층",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 3,
+  "bullets": [],
+  "cues": []
+}
