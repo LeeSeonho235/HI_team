@@ -1,83 +1,130 @@
-import { AbsoluteFill, Audio, Img, interpolate, interpolateColors, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Audio, Img, interpolateColors, staticFile, useCurrentFrame } from "remotion";
 import { COLORS } from "../theme/tokens";
 import { FONT_FAMILY } from "../theme/fonts";
-import { DIM_OPACITY, HIGHLIGHT_SCALE, cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
+import { cueTargetCount } from "../cueTargets";
+import { HIGHLIGHT_SCALE, cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
 
 import type { ImageFocusProps } from "../types";
 
 export type { ImageFocusProps };
 
-// 최소 구현: 제목, 그림(contain), 캡션 0~3개, cue 강조. 다듬기는 이후 PR.
-// 강조 대상 id: 그림 e1, 캡션 e2.. (cue 의 target 이 맞으면 강조, 나머지는 흐리게)
-const IMAGE_BOX_H = 640;
-const CAPTION_COL_W = 620;
-const GAP = 80;
+// 강조 대상 id: 그림 e1, 캡션 e2.. (cue 의 target 이 맞으면 강조)
+// 레이아웃은 그림 비율로 고른다 (캡션이 있을 때만):
+//   side : 그림 왼쪽, 캡션 오른쪽 열 (일반·세로 그림)
+//   stack: 그림이 본문 폭까지 커지고 캡션은 그 아래 가로 한 줄 (가로로 매우 긴 그림)
+// 그림은 흐리게 하지 않는다 (내용이 담긴 요소). 강조는 테두리·그림자·살짝 확대로, 흐려지는 쪽은 다른 캡션이다.
+const CONTENT_H = 640;
 const CONTENT_W = 1920 - 160 * 2;
+const GAP = 80;
 const BORDER = 6;
+const CAPTION_COL_MIN = 620; // side 에서 캡션 열이 최소로 가질 폭 (그림 상자는 나머지)
+const CAPTION_COL_MAX = 800;
+const STACK_CAPTION_H = 120; // stack 에서 캡션 줄 높이 (40px 2줄)
+const STACK_GAP = 32;
+const STACK_WINS_RATIO = 1.25; // stack 의 그림 면적이 side 의 이 배수 이상일 때만 stack
+const MAX_UPSCALE = 2.0; // 작은 원본이 흐려지지 않게 확대 상한
+const CAPTION_DIM_OPACITY = 0.5;
+const IMAGE_HIGHLIGHT_SCALE = 1 + (HIGHLIGHT_SCALE - 1) * 0.3; // 약 1.024
+const BORDER_IDLE = "#D3D7DD";
 
 const resolveImage = (src: string) => (/^https?:\/\//.test(src) ? src : staticFile(src));
 
-// contain: 상자 안에 비율을 유지하며 들어가는 크기 (잘리지 않음). 테두리가 그림에 붙도록 크기를 직접 계산한다.
-const fit = (w: number, h: number, boxW: number, boxH: number) => {
-  const scale = Math.min(boxW / w, boxH / h);
+// contain: 상자 안에 비율을 유지하며 들어가는 크기 (잘리지 않음, 확대는 MAX_UPSCALE 까지). 테두리가 그림에 붙도록 크기를 직접 계산한다.
+export const fit = (w: number, h: number, boxW: number, boxH: number) => {
+  const scale = Math.min(boxW / w, boxH / h, MAX_UPSCALE);
   return { width: Math.round(w * scale), height: Math.round(h * scale) };
 };
 
-export const ImageFocus = ({ title, image, bullets, audioSrc, durationInSeconds, cues }: ImageFocusProps) => {
+export type ImageFocusLayout = {
+  mode: "side" | "stack";
+  size: { width: number; height: number };
+  captionW: number; // side: 캡션 열 폭
+};
+
+// 순수 함수: 그림 크기와 캡션 개수만으로 정한다 (같은 입력이면 같은 결과).
+export const chooseLayout = (image: { width: number; height: number }, captions: number): ImageFocusLayout => {
+  const inner = BORDER * 2;
+  if (captions === 0) {
+    return { mode: "side", size: fit(image.width, image.height, CONTENT_W - inner, CONTENT_H - inner), captionW: 0 };
+  }
+  const side = fit(image.width, image.height, CONTENT_W - CAPTION_COL_MIN - GAP - inner, CONTENT_H - inner);
+  const stack = fit(image.width, image.height, CONTENT_W - inner, CONTENT_H - STACK_CAPTION_H - STACK_GAP - inner);
+  if (stack.width * stack.height >= STACK_WINS_RATIO * side.width * side.height) {
+    return { mode: "stack", size: stack, captionW: 0 };
+  }
+  const captionW = Math.min(CAPTION_COL_MAX, CONTENT_W - GAP - (side.width + inner));
+  return { mode: "side", size: side, captionW };
+};
+
+export const ImageFocus = (props: ImageFocusProps) => {
+  const { title, image, bullets, audioSrc, durationInSeconds, cues } = props;
   const frame = useCurrentFrame();
-  const count = bullets.length + 1; // e1 = 그림
+  const count = cueTargetCount(props); // e1 = 그림
   const state = cueState(frame, count, validCues(cues, count, durationInSeconds));
-  const boxW = bullets.length > 0 ? CONTENT_W - CAPTION_COL_W - GAP : CONTENT_W;
-  const size = fit(image.width, image.height, boxW - BORDER * 2, IMAGE_BOX_H - BORDER * 2);
+  const layout = chooseLayout(image, bullets.length);
+  const stacked = layout.mode === "stack";
   const enter = fadeUp(frame, 15);
-  const imgOpacity = enter.opacity * (1 - (1 - DIM_OPACITY) * state.dim[0]);
-  const imgScale = 1 + (HIGHLIGHT_SCALE - 1) * 0.5 * state.highlight[0];
+  const h0 = state.highlight[0];
+
+  const picture = (
+    <div
+      style={{
+        boxSizing: "content-box",
+        width: layout.size.width,
+        height: layout.size.height,
+        border: `${BORDER}px solid ${interpolateColors(h0, [0, 1], [BORDER_IDLE, COLORS.accent])}`,
+        boxShadow: `0 ${Math.round(14 * h0)}px ${Math.round(36 * h0)}px rgba(128,0,32,${(0.35 * h0).toFixed(3)})`,
+        opacity: enter.opacity,
+        transform: `${enter.transform} scale(${1 + (IMAGE_HIGHLIGHT_SCALE - 1) * h0})`,
+      }}
+    >
+      <Img src={resolveImage(image.src)} style={{ width: layout.size.width, height: layout.size.height, display: "block" }} />
+    </div>
+  );
+
+  const captions = bullets.map((text, i) => {
+    const capEnter = fadeUp(frame, 35 + i * 15);
+    const h = state.highlight[i + 1];
+    return (
+      <li
+        key={i}
+        style={{
+          fontSize: stacked ? 40 : 48,
+          lineHeight: 1.3,
+          color: interpolateColors(h, [0, 1], [COLORS.text, COLORS.accent]),
+          marginBottom: stacked ? 0 : 40,
+          flex: stacked ? 1 : undefined,
+          opacity: capEnter.opacity * (1 - (1 - CAPTION_DIM_OPACITY) * state.dim[i + 1]),
+          transform: `${capEnter.transform} scale(${1 + (HIGHLIGHT_SCALE - 1) * h})`,
+          transformOrigin: "left center",
+        }}
+      >
+        <span style={{ color: COLORS.accent, marginRight: 20 }}>●</span>
+        {text}
+      </li>
+    );
+  });
+
   return (
     <AbsoluteFill style={{ backgroundColor: COLORS.bg, fontFamily: FONT_FAMILY, padding: "140px 160px" }}>
       <Audio src={resolveAudio(audioSrc)} />
       <div style={{ width: 120, height: 10, backgroundColor: COLORS.accent, marginBottom: 40 }} />
       <h1 style={{ fontSize: 96, fontWeight: 700, color: COLORS.accent, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
-      <div style={{ display: "flex", alignItems: "center", gap: GAP, marginTop: 40, height: IMAGE_BOX_H }}>
-        <div style={{ width: boxW, height: IMAGE_BOX_H, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <div
-            style={{
-              boxSizing: "content-box",
-              width: size.width,
-              height: size.height,
-              border: `${BORDER}px solid ${interpolateColors(state.highlight[0], [0, 1], ["rgba(128,0,32,0)", COLORS.accent])}`,
-              opacity: imgOpacity,
-              transform: `${enter.transform} scale(${imgScale})`,
-            }}
-          >
-            <Img src={resolveImage(image.src)} style={{ width: size.width, height: size.height, display: "block" }} />
-          </div>
-        </div>
-        {bullets.length > 0 ? (
-          <ul style={{ listStyle: "none", padding: 0, margin: 0, width: CAPTION_COL_W }}>
-            {bullets.map((text, i) => {
-              const capEnter = fadeUp(frame, 35 + i * 15);
-              const h = state.highlight[i + 1];
-              const opacity = capEnter.opacity * (1 - (1 - DIM_OPACITY) * state.dim[i + 1]);
-              return (
-                <li
-                  key={i}
-                  style={{
-                    fontSize: 48,
-                    color: interpolateColors(h, [0, 1], [COLORS.text, COLORS.accent]),
-                    marginBottom: 40,
-                    opacity,
-                    transform: `${capEnter.transform} scale(${1 + (HIGHLIGHT_SCALE - 1) * h})`,
-                    transformOrigin: "left center",
-                  }}
-                >
-                  <span style={{ color: COLORS.accent, marginRight: 20 }}>●</span>
-                  {text}
-                </li>
-              );
-            })}
+      {stacked ? (
+        <div style={{ marginTop: 40, height: CONTENT_H, display: "flex", flexDirection: "column", alignItems: "center" }}>
+          <div style={{ height: CONTENT_H - STACK_CAPTION_H - STACK_GAP, display: "flex", alignItems: "center" }}>{picture}</div>
+          <ul style={{ listStyle: "none", padding: 0, margin: `${STACK_GAP}px 0 0`, width: CONTENT_W, height: STACK_CAPTION_H, display: "flex", gap: 40 }}>
+            {captions}
           </ul>
-        ) : null}
-      </div>
+        </div>
+      ) : (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: GAP, marginTop: 40, height: CONTENT_H }}>
+          {picture}
+          {bullets.length > 0 ? (
+            <ul style={{ listStyle: "none", padding: 0, margin: 0, width: layout.captionW }}>{captions}</ul>
+          ) : null}
+        </div>
+      )}
     </AbsoluteFill>
   );
 };

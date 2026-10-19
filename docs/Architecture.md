@@ -19,7 +19,7 @@
 | 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 쓸 만한 그림이 있으면 `image_focus` 씬, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
 | 대본 생성 (SCRIPT) | 완료 (문장 수 기반 분량 지시, 11-3) | `server/pipeline/script_gen.py`, `server/prompts/script.md` |
 | 큐 계산 (마커 파싱·시각 계산·해시) | 완료 (5-1) | `server/media/cues.py` |
-| 씬 렌더 (Remotion `Scene` 컴포지션: 템플릿 `title_bullets`, `image_focus`(최소 구현), 강조 큐 `highlight`) | 완료 (5-2, 7) | `server/pipeline/scene.py`, `renderer/` |
+| 씬 렌더 (Remotion `Scene` 컴포지션: 템플릿 `title_bullets`, `image_focus`(그림 비율별 레이아웃), 씬 끝 페이드 아웃, 강조 큐 `highlight`) | 완료 (5-2, 7) | `server/pipeline/scene.py`, `renderer/` |
 | 강의 조립 (섹션 우선, 상한 240초) | 완료 | `server/pipeline/lecture.py` |
 | 한 줄 명령 `deck_to_video` | 예정 | – |
 | ANALYZE 고도화 (유형 판별, 점검 보고서) | 일부 (건너뛰기 판정만) | `slides_to_scenes.py`의 `plan.json` |
@@ -68,7 +68,7 @@ server/.venv/bin/python -m pipeline.lecture tmp/deck/script/scenes.json --out tm
 - `cues.py`의 `warnings`와 `reason`은 `result.json`에만 기록됨 → 점검 보고서(ISSUE)로 연결 필요
 - 글머리 입장 애니메이션(20·35·50프레임)과 큐 시각이 독립적이라 어긋날 수 있음 (큐는 음성 타이밍으로 계산되므로 지금은 그대로 둠)
 - 렌더러 `title_bullets`의 글머리는 1~4개, `image_focus`는 그림 1장 + 캡션 0~3개(`renderer/src/types.ts`), `action`은 `highlight`만 지원. `steps`, `cards`, `section_title`은 계약(항목 수 범위, 강조 id)만 `server/media/templates.py`에 있고 렌더러 구현은 아직 없다. 렌더러가 지원하는 템플릿은 `remotion_render.supports`(= `RENDERABLE`)로 선언하고, `scene.py`와 `lecture.py`가 그 밖의 템플릿을 **TTS·렌더 전에** 거절한다 (검증 `validate_input`은 통과시킨다)
-- `image_focus`는 최소 구현이다 (제목, 그림 contain, 캡션 0~3개, cue 강조). 캡션 열이 있으면 가로로 매우 긴 그림(예: 858×181)이 작게 보인다. 레이아웃 다듬기는 이후 PR. 애니메이션 gif/webp는 확인하지 않았다
+- `image_focus`는 그림 비율로 레이아웃을 고른다(7장). 확대 상한 2배의 흐림은 단색 도형 png로만 봤고(글자가 든 실제 그림으로는 못 봄) 흐리면 1.5배로 낮춘다. 애니메이션 gif/webp는 확인하지 않았다
 - 그림 자격 기준(짧은 변 120px, 면적 8%, 로고 3장 반복)은 샘플 한 개(ch8)에 맞춘 약한 값이다. 코드도 LLM도 그림의 내용을 보지 못한다 (비전은 범위 밖, 11-3)
 - 그룹 도형 처리는 구현했지만 샘플에 그룹이 없어 실제 파일로 검증 못 함
 - 샘플 대본 `clean_text`가 허용 범위(55~75자)의 상한 75자 → 고칠 때 한두 글자 줄일 것
@@ -239,7 +239,7 @@ action 종류: `appear`, `highlight`, `zoom`, `dim_others`, `chart_grow`
 - 영상 길이를 넘는 큐는 버리고 `warnings`에 기록. 큐 계산이 실패해도 강조 없이 영상은 만든다.
 - **그림 씬 (`template: image_focus`)**: 입력 `image: {"path": "media/<이름>.<ext>"}` (입력 JSON 기준 상대경로, png/jpg/jpeg/gif/webp 소문자). `media/images.py`가 절대경로·`..`·역슬래시·확장자·입력 폴더 밖 링크(`resolve()`)·크기(20MB)를 거절하고, Pillow로 실제 형식이 확장자와 같은지 확인하며 폭·높이를 **바이트에서** 읽는다 (입력 JSON의 값은 믿지 않는다). 그림은 `public/images/img_<sha8>.<ext>`에 복사하고 `props.image = {src: "images/img_<sha8>.<ext>", width, height}` (`--public-dir` 기준, 오디오와 같은 방식). `public/images`는 매 실행 비우고 다시 쓴다. 강조 id는 그림이 `e1`, 캡션이 `e2..`.
 - **렌더러 지원 게이트**: `remotion_render.supports`에 없는 템플릿(`steps`, `cards`, `section_title`)은 `run_scene`이 TTS 호출 전에, `run_lecture`가 첫 씬을 렌더하기 전에 `RenderError`로 거절한다. 주입한 가짜 렌더러는 `supports`가 없어 모든 템플릿을 받는다. 렌더러 PR 은 `templates.RENDERABLE` 만 늘리면 된다.
-- **렌더 캐시 지문**: `props.json` + `public/audio` + **`public/images`(파일명과 바이트)** + 렌더러 소스. 그림이 없는 씬의 지문은 변경 전과 같은 식이다. 다만 이 변경에서 `renderer/src`가 바뀌었으므로(`Scene` 컴포지션, `ImageFocus`) **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 다시 렌더된다** (의도된 동작, 오류 아님).
+- **렌더 캐시 지문**: `props.json` + `public/audio` + **`public/images`(파일명과 바이트)** + 렌더러 소스. 그림이 없는 씬의 지문은 변경 전과 같은 식이다. 다만 `renderer/src`가 바뀔 때마다(`Scene` 컴포지션, `ImageFocus`, 이후 씬 끝 페이드 아웃·`image_focus` 개선 PR) **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 다시 렌더된다** (의도된 동작, 오류 아님).
 - `lecture`: 씬마다 `scenes/NN/media/`로 그림을 복사하고 `in.json`에는 그 폴더 기준 상대경로를 쓴다 (`..` 없음). 렌더·TTS 전에 모든 씬의 템플릿 지원 여부와 그림 파일 존재를 한 번에 확인한다. 컴포지션 ID는 `Scene`(`COMPOSITION_ID`), 기존 `TitleBullets` 컴포지션도 renderer에 남아 있다.
 - 오디오는 `renderer/public`이 아니라 `tmp/scene/public/audio/scene.wav`에 두고 `--public-dir`로 전달 (`renderer/` 안 건드림). 폰트는 `tmp/scene/public/fonts` → `renderer/public/fonts` 심볼릭 링크, 생성 후 실제로 열리는지 검증.
 - `tts`와 `render`를 인자로 받아 테스트에서 가짜로 바꿔 끼운다. 렌더 실패 시 `RenderError`에 stdout·stderr 원문 포함.
@@ -287,6 +287,9 @@ erDiagram
 >
 > **구현 현황 (`image_focus`, 2026-10-18)**: 컴포지션이 둘이다. `Scene`(1920×1080, 30fps, `template`으로 `TitleBullets`/`ImageFocus` 선택, 그 밖의 템플릿은 예외로 렌더 실패)은 서버가 쓰고(`COMPOSITION_ID`), 기존 `TitleBullets`는 ID와 설정 그대로 유지한다. `ImageFocus`는 최소 구현: 제목, 그림(contain, 테두리가 그림에 붙도록 크기를 직접 계산), 캡션 0~3개(오른쪽 열), cue 강조(그림 `e1`, 캡션 `e2..`; 강조 색·크기·흐림은 `TitleBullets`와 같은 `cueState`를 쓴다). `TitleBullets.tsx`는 `export` 키워드만 추가했다 (본문 변경 없음). 시험용 그림은 우리가 생성한 단색 도형 png(`pnpm make-images` → `public/images/fixture_*.png`, git 제외)이고 fixture는 `renderer/fixtures/image_focus_*.json`.
 > **회귀 확인 (서버 Chrome, `remotion render --sequence`로 프레임 PNG 전체의 sha256)**: 편집 전 기준값 360프레임(`props.example.json`, `fixtures/title_bullets_1/3/4.json` 각 90프레임)은 두 번 렌더해 360/360 일치(결정적). 편집 후 `TitleBullets` ID 360/360, `Scene` ID 360/360이 기준값과 일치. `durationInFrames`는 두 ID가 같다(기본 90프레임 3.00초, `durationInSeconds` 4.5이면 135프레임). `pnpm typecheck` 통과.
+> **씬 전환 (Scene 래퍼) 와 image_focus 개선 (PR B1)**: `Scene.tsx`는 템플릿 이름 -> `{레이아웃, 배경색}` 표(`LAYOUTS`)로 분기하고(새 템플릿은 한 줄 추가, 표에 없으면 렌더 실패), 레이아웃 위에 **페이드 아웃 오버레이**를 얹는다: 마지막 8프레임(약 0.25초, 프레임 `N−7..N−1`)에서 그 템플릿 배경색이 0→1로 덮는다. 페이드 전 프레임에는 오버레이를 그리지 않아 앞부분은 이전과 픽셀까지 같고, 오디오는 건드리지 않는다(영상 끝 0.8초 무음 패딩 안). 씬 사이 전환은 크로스 디졸브(xfade)가 아니라 이 씬 안 효과다: 이어 붙이기가 `-c copy`(규칙 9)이고 이 FFmpeg 빌드에 xfade가 없다. 강조 대상 개수는 `src/cueTargets.ts`의 `cueTargetCount`가 한 곳에서 정한다(`templates.py`의 `expected_markers`와 같은 규칙).
+> `ImageFocus`: 캡션이 있을 때 그림 비율로 레이아웃을 고른다. `side`(그림 왼쪽, 캡션 오른쪽 열)와 `stack`(그림이 본문 폭 1600까지 커지고 캡션은 아래 가로 한 줄) 중 계산한 그림 면적이 stack 쪽이 1.25배 이상일 때만 stack(대략 가로세로비 2.4 이상, 예: 858×181). 확대는 최대 2배. 그림은 흐리게 하지 않고(opacity 항상 1) 평소 옅은 회색 테두리, e1 강조 때 악센트 테두리·그림자·약 1.024배 확대; 흐려지는 쪽은 다른 캡션(바닥 0.5)이다. `TitleBullets.tsx`와 `Root.tsx`는 바뀌지 않았다.
+> **회귀 확인 (B1, 같은 방식)**: 편집 전 기준값(TitleBullets 360 + Scene title_bullets 4종 360 + 4.5초 135 + image_focus 4종 360 = 1215프레임, `tmp/c_check/b_baseline_sha.txt`)은 두 번 렌더해 1215/1215 일치(결정적). 편집 후 `TitleBullets` ID 360/360 일치. `Scene` ID title_bullets 4종은 332/360 일치, 바뀐 28프레임은 각 fixture의 83~89번뿐; 4.5초(135프레임)는 128~134번 7프레임만 바뀌고 길이는 같다. 새 Scene 기준은 `tmp/c_check/b_after_sha.txt`. 클립 캐시는 `renderer/src`가 바뀌어 첫 실행에서 한 번 무효화된다.
 
 
 ```
