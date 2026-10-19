@@ -1,0 +1,22 @@
+{
+  "template": "checklist",
+  "title": "오늘 정리",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "bullets": [
+    "계층은 역할로 나눈다",
+    "TCP는 정확하고 UDP는 빠르다"
+  ],
+  "cues": [
+    {
+      "t": 1.8,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 3.0,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

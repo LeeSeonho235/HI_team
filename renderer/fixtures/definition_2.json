@@ -1,0 +1,22 @@
+{
+  "template": "definition",
+  "title": "네트워크 모델",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "bullets": [
+    "OSI 7계층",
+    "통신 과정을 7개 계층으로 나눈 모델"
+  ],
+  "cues": [
+    {
+      "t": 1.6,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.8,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

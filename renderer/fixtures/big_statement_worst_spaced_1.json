@@ -1,0 +1,16 @@
+{
+  "template": "big_statement",
+  "title": "띄어쓰기 있는 40자 문장",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 4,
+  "bullets": [
+    "데이터는 아래로 내려가며 헤더가 붙고, 도착하면 역순으로 하나씩 제거된다"
+  ],
+  "cues": [
+    {
+      "t": 1.6,
+      "target": "e1",
+      "action": "highlight"
+    }
+  ]
+}

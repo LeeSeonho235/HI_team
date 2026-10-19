@@ -1,0 +1,22 @@
+{
+  "template": "definition",
+  "title": "최악의 용어와 정의가 함께 들어간 제목",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "bullets": [
+    "프로토콜데이터단위캡슐화과정론",
+    "송신 측에서 각 계층이 헤더를 차례로 덧붙여, 아래 계층으로 넘기는 과정을 말한다"
+  ],
+  "cues": [
+    {
+      "t": 1.6,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.8,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

@@ -11,6 +11,7 @@ export type Theme = {
   border: string; // 평소 옅은 테두리
   shadowRgb: string; // 강조 그림자 색 "r,g,b"
   dark: { bg: string; text: string; accent: string }; // 어두운 배경(section_title)용
+  strong: { bg: string; text: string; accent: string }; // 주색 전면 배경(big_statement)용. 글자는 흰색, 악센트는 연한 색
 };
 
 // bg·text·accent 는 tokens.ts 의 COLORS 를 그대로 쓴다 (TitleBullets 는 COLORS 를 직접 읽으므로 값이 어긋나지 않게).
@@ -23,6 +24,7 @@ const BURGUNDY: Theme = {
   border: "#D3D7DD",
   shadowRgb: "128,0,32",
   dark: { bg: "#2A0810", text: "#FFFFFF", accent: "#E58AA0" },
+  strong: { bg: COLORS.accent, text: "#FFFFFF", accent: "#FFD6DE" },
 };
 
 export const DEFAULT_THEME_ID = "burgundy";

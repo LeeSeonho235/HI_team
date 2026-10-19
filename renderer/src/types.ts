@@ -5,10 +5,21 @@
 //   - image_focus  : 그림이 e1, 캡션이 e2.. (최소 구현: 제목, 그림 contain, 캡션 0~3, cue 강조)
 //   - steps, cards : 항목 i 의 id 는 e{i+1}
 //   - section_title: 강조 항목 없음, cues 는 비어 있다 (있어도 무시)
+//   - big_statement: 핵심 문장 1개 (e1). 한글 40자 이내를 기준으로 글자 크기를 길이 단계로 정한다
+//   - definition   : 용어(e1, 15자 이내)와 정의 문장(e2, 45자 이내)
+//   - checklist    : 체크 항목 2~4개 (각 24자 이내), 큐가 시작되면 칸에 체크가 그려지고 유지된다
 
 export type Cue = { t: number; target: string; action: "highlight" };
 
-export type TemplateName = "title_bullets" | "image_focus" | "steps" | "cards" | "section_title";
+export type TemplateName =
+  | "title_bullets"
+  | "image_focus"
+  | "steps"
+  | "cards"
+  | "section_title"
+  | "big_statement"
+  | "definition"
+  | "checklist";
 
 export type SceneImage = { src: string; width: number; height: number };
 
@@ -34,5 +45,18 @@ export type StepsProps = SceneBaseProps & { template: "steps"; bullets: string[]
 export type CardsProps = SceneBaseProps & { template: "cards"; bullets: string[] }; // 2~4개
 export type SectionTitleProps = SceneBaseProps & { template: "section_title"; label?: string; bullets: [] };
 
+// 구현됨 (R1, 렌더러만. 서버 계약 templates.py 에는 아직 없다: S1 에서 추가)
+export type BigStatementProps = SceneBaseProps & { template: "big_statement"; bullets: [string] }; // 1개
+export type DefinitionProps = SceneBaseProps & { template: "definition"; bullets: [string, string] }; // [용어, 정의]
+export type ChecklistProps = SceneBaseProps & { template: "checklist"; bullets: string[] }; // 2~4개
+
 // Scene 컴포지션이 받는 props. template 이 없으면 title_bullets.
-export type SceneProps = TitleBulletsProps | ImageFocusProps | StepsProps | CardsProps | SectionTitleProps;
+export type SceneProps =
+  | TitleBulletsProps
+  | ImageFocusProps
+  | StepsProps
+  | CardsProps
+  | SectionTitleProps
+  | BigStatementProps
+  | DefinitionProps
+  | ChecklistProps;
