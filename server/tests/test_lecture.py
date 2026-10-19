@@ -293,7 +293,7 @@ def test_run_reencodes_when_streams_differ(tmp_path):
 
     def probe(path):
         info = orig(path)
-        if "03" in str(path):
+        if Path(path).parent.name == "03":
             info["audio"]["sample_rate"] = "44100"
         return info
 
