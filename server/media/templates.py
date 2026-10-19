@@ -7,6 +7,7 @@ script_gen(입력 검증·마커), scene(렌더 입력 검증), slides_to_scenes
 from dataclasses import dataclass
 
 DEFAULT_TEMPLATE = "title_bullets"
+MAX_LABEL_CHARS = 40  # 씬 label(상단 작은 글자) 최대 글자 수. script_gen, scene 이 같은 값을 쓴다
 
 
 @dataclass(frozen=True)

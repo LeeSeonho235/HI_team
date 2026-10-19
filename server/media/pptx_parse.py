@@ -14,6 +14,7 @@ from pptx.util import Emu
 
 CANVAS_W, CANVAS_H = 1920, 1080
 _BULLET_TAGS = ("buChar", "buAutoNum", "buBlip")
+_BULLET_KINDS = {"buChar": "char", "buAutoNum": "autonum", "buBlip": "blip"}
 
 
 @dataclass
@@ -72,11 +73,15 @@ def _para_font_pt(para) -> float | None:
     return _pt(para.font.size) if para.font.size is not None else None
 
 
-def _has_bullet(para) -> bool:
+def _bullet_kind(para) -> str | None:
+    """글머리 종류: "char" | "autonum"(자동 번호) | "blip"(그림 글머리) | None(글머리 없음)."""
     ppr = para._p.pPr
     if ppr is None:
-        return False
-    return any(ppr.find(f"{{*}}{tag}") is not None for tag in _BULLET_TAGS)
+        return None
+    for tag in _BULLET_TAGS:
+        if ppr.find(f"{{*}}{tag}") is not None:
+            return _BULLET_KINDS[tag]
+    return None
 
 
 def _min(values):
@@ -90,11 +95,13 @@ def _text_element(shape, box):
         text = "".join(r.text for r in para.runs)
         if not text.strip():
             continue
+        kind = _bullet_kind(para)
         paragraphs.append(
             {
                 "text": text,
                 "level": para.level,
-                "bullet": _has_bullet(para),
+                "bullet": kind is not None,
+                "bullet_kind": kind,
                 "font_pt": _para_font_pt(para),
             }
         )

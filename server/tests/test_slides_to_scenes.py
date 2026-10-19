@@ -8,6 +8,7 @@ import pytest
 
 from core.config import REPO_ROOT
 from media.pptx_parse import parse_pptx
+from media.templates import TEMPLATES
 from pipeline import script_gen as sg
 from pipeline import slides_to_scenes as s2s
 from providers.llm.claude import LLMResponseError
@@ -105,7 +106,9 @@ def test_bad_deck_roles_and_targets(decks, tmp_path):
     assert [s["target_chars"] for s in scenes] == [230, 200, 200, 200, 200, 230]
     assert [len(s["bullets"]) for s in scenes] == [3, 3, 3, 3, 2, 3]
     assert scenes[4]["section"] == "구조도"  # 4번 슬라이드(작은 그림 무시)의 씬
-    assert all(s["template"] == "title_bullets" and "image" not in s for s in scenes)
+    # D1a: 템플릿은 내용에 따라 고르고(규칙은 test_template_select.py), 3연속 방지로 title_bullets 와 cards 가 섞인다
+    assert [s["template"] for s in scenes] == ["title_bullets", "title_bullets", "cards", "title_bullets", "title_bullets", "cards"]
+    assert all("image" not in s for s in scenes)
 
 
 def test_title_only_slide_is_not_a_section_divider(decks, tmp_path):
@@ -146,7 +149,8 @@ def test_good_deck(decks, tmp_path):
     # 글머리를 3개로 채우지 않는다: 슬라이드 3은 7개 -> 4+3, 슬라이드 4는 4개 -> 한 씬
     assert s[2]["scenes"] == 1 and s[3]["scenes"] == 2 and s[4]["scenes"] == 1 and s[7]["scenes"] == 1
     assert [len(sc["bullets"]) for sc in scenes] == [3, 4, 3, 4, 2, 3]
-    assert [sc["template"] for sc in scenes] == ["title_bullets"] * 4 + ["image_focus", "title_bullets"]
+    # 슬라이드 2, 4는 열 배치라 cards, 슬라이드 3은 둘로 나뉘어 번갈아 배정 (title_bullets, cards)
+    assert [sc["template"] for sc in scenes] == ["cards", "title_bullets", "cards", "cards", "image_focus", "title_bullets"]
     assert [sc["role"] for sc in scenes] == ["intro", "body", "body", "body", "body", "outro"]
     assert scenes[4]["image"] == {"path": "media/slide06_img1.png"} and scenes[4]["section"] == "예시"
     assert plan["summary"] == {"slides": 7, "converted": 5, "merged": 1, "skipped": 1, "scenes": 6, "image_scenes": 1}
@@ -175,7 +179,8 @@ def test_all_scenes_valid_and_keywords_verbatim(decks, tmp_path, deck):
         if sc["template"] == "image_focus":  # 그림 씬: 캡션 0~3개, 그림 필수
             assert len(sc["bullets"]) <= 3 and sc["image"]["path"].startswith("media/")
         else:
-            assert sc["template"] == "title_bullets" and 1 <= len(sc["bullets"]) <= 4 and "image" not in sc
+            assert sc["template"] in ("title_bullets", "cards", "steps") and "image" not in sc
+            assert TEMPLATES[sc["template"]].min_items <= len(sc["bullets"]) <= TEMPLATES[sc["template"]].max_items
     corpus = [s2s.norm(e["text"]) for sl in decks[deck]["slides"] for e in sl["elements"] if e["type"] == "text"]
     corpus += [s2s.norm(sl["notes"]) for sl in decks[deck]["slides"]]
     for sc in scenes:

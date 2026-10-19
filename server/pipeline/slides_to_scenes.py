@@ -28,7 +28,7 @@ from pydantic import BaseModel
 
 from core.config import get_settings
 from media.images import ALLOWED_EXTS, ImageRefError, copy_into, resolve_in
-from media.templates import DEFAULT_TEMPLATE, MAX_ITEMS
+from media.templates import DEFAULT_TEMPLATE, MAX_ITEMS, TEMPLATES
 from pipeline.script_gen import (
     DEFAULT_MAX_SCENES,
     MAX_BULLET_CHARS,
@@ -58,6 +58,14 @@ IMAGE_ONLY_TARGET_CHARS = {"intro": 100, "body": 60, "outro": 100}
 IMAGE_TEMPLATE = "image_focus"
 CANVAS = (1920, 1080)
 
+# 템플릿 선택 (결정적 규칙, LLM 없음). 우선순위: image_focus > steps > cards > title_bullets
+STEPS_TITLE_KEYWORDS = ("단계", "순서", "과정", "절차")  # 제목에 있으면 steps 후보 (오탐 가능: 교육과정, 과정 소개 등. 이유 코드로 분리 기록)
+CARDS_SHORT_MAX_CHARS = 10  # 줄이지 않은 원문이 이 이하이면 짧은 항목
+CARDS_SHORT_MIN_ITEMS = 3
+STEPS_MIN_ITEMS, STEPS_MAX_ITEMS = TEMPLATES["steps"].min_items, TEMPLATES["steps"].max_items
+SWAPPABLE = ("title_bullets", "cards")  # 연속 방지 후처리가 서로 바꿀 수 있는 템플릿
+RUN_LIMIT = 3  # 같은 템플릿이 이만큼 연달아 나오면 안 된다
+
 # 임시 휴리스틱(PR E 의 code 템플릿이 생기면 대체): 코드로 보이는 문단이 많은 슬라이드는 키워드로 줄이면 뜻이 깨지므로 건너뛴다.
 # 샘플 PPT 에 코드 슬라이드가 없어 합성 슬라이드로만 검증했다. 기준값은 보수적으로(오탐보다 미탐을 택함) 잡았다.
 CODE_MIN_UNITS = 3  # 코드 단위가 이 개수 이상이고
@@ -78,6 +86,8 @@ GREETING_MAX_CHARS = 30
 
 _LABEL_RE = re.compile(r"^\s*SECTION\s*\d+\s*(?:[·•:\-–—.]\s*(.*))?$", re.IGNORECASE)
 _LEADING_NUMBER = re.compile(r"^\d+\s+")
+# 번호 목록 접두어: "1." "1)" "①" "Step 1". 구분 기호가 없는 "2026 매출" 같은 숫자는 번호로 보지 않는다.
+_NUM_PREFIX = re.compile(r"^\s*(?:\d+\s*[.)]|[①-⑳]|step\s*\d+\s*[.:)]?)\s*", re.IGNORECASE)
 _SEG_SPLIT = re.compile(r"[:：(（\[,，;；.。!?！？]")
 _PREDICATE_END = ("다", "요", "함", "음", "임", "됨", "죠")
 _PARTICLES = ("으로써", "으로", "에서", "에게", "까지", "부터", "보다", "처럼", "마다")
@@ -250,6 +260,8 @@ class Chooser:
 class Item:
     kw_source: str  # 키워드를 뽑을 원문
     parts: list[str]  # source_text 에 들어갈 원문 조각 (요소·문단 단위, 서로 이어 붙이지 않고 따로 검사한다)
+    origin: str = "bullet"  # bullet | para | column | row | prose  (항목이 나온 배치. 템플릿 선택에 쓴다)
+    auto_num: bool = False  # PPT 자동 번호 글머리
 
     @property
     def detail(self) -> str:
@@ -262,6 +274,9 @@ class SlideOutcome:
     action: str = "converted"  # converted | skipped | merged_into_intro
     reason: str | None = None
     scenes: list[dict] = field(default_factory=list)  # section,title,bullets,source_text
+    reasons: list[str] = field(default_factory=list)  # 씬마다 템플릿 선택 이유 코드 (본문 없음)
+    adjust: list[str | None] = field(default_factory=list)  # 씬마다 후처리 조정: swap_run | split_alternate | None
+    ordered: bool = False  # 번호·순서 신호가 있는 슬라이드 (후처리가 cards 로 바꾸지 않는다)
     warnings: list[dict] = field(default_factory=list)
     shortened: list[dict] = field(default_factory=list)
     notes_used: bool = False
@@ -270,6 +285,7 @@ class SlideOutcome:
 
     def skip(self, reason: str, **warn: int) -> "SlideOutcome":
         self.action, self.reason, self.scenes = "skipped", reason, []
+        self.reasons, self.adjust = [], []
         if warn:
             self.warnings.append({"code": reason, **warn})
         return self
@@ -280,6 +296,7 @@ class _Para:
     text: str
     bullet: bool
     level: int
+    kind: str | None = None  # 글머리 종류: char | autonum | blip
 
 
 @dataclass
@@ -298,7 +315,7 @@ def _paragraphs(e: dict) -> list[_Para]:
     for p in e.get("paragraphs") or []:
         t = norm(p.get("text", ""))
         if t:
-            out.append(_Para(t, bool(p.get("bullet")), int(p.get("level") or 0)))
+            out.append(_Para(t, bool(p.get("bullet")), int(p.get("level") or 0), p.get("bullet_kind")))
     if not out and norm(e.get("text", "")):
         out.append(_Para(norm(e["text"]), False, 0))
     return out
@@ -312,7 +329,7 @@ def _extract_items(body: list[_El]) -> tuple[list[Item], list[str], bool]:
         for el in body:
             for p in el.paras:
                 if p.bullet and p.level == 0 or (p.bullet and not items):
-                    items.append(Item(p.text, [p.text]))
+                    items.append(Item(p.text, [p.text], "bullet", p.kind == "autonum"))
                 elif p.bullet:
                     items[-1].parts.append(p.text)
                 else:
@@ -321,11 +338,11 @@ def _extract_items(body: list[_El]) -> tuple[list[Item], list[str], bool]:
     if len(body) == 1:
         paras = body[0].paras
         if len(paras) >= 2:
-            return [Item(p.text, [p.text]) for p in paras], [], False
+            return [Item(p.text, [p.text], "para") for p in paras], [], False
         text = paras[0].text
         if len(split_sentences(text)) >= 2:
-            return [Item(text, [text])], [], True
-        return [Item(text, [text])], [], False
+            return [Item(text, [text], "prose")], [], True
+        return [Item(text, [text], "para")], [], False
     xs = _cluster([el.x for el in body], 30)
     if len(set(xs)) >= 3:  # 카드(열) 배치: 열마다 항목 하나, 첫 줄이 제목
         cols: dict[int, list[_El]] = {}
@@ -334,7 +351,7 @@ def _extract_items(body: list[_El]) -> tuple[list[Item], list[str], bool]:
         items = []
         for c in sorted(cols, key=lambda c: min(e.x for e in cols[c])):
             els = sorted(cols[c], key=lambda e: e.y)
-            items.append(Item(els[0].text, [e.text for e in els]))
+            items.append(Item(els[0].text, [e.text for e in els], "column"))
         return items, [], False
     ys = _cluster([el.y for el in body], 25)  # 행 배치: 행마다 항목 하나, 왼쪽 요소가 제목
     rows: dict[int, list[_El]] = {}
@@ -344,7 +361,7 @@ def _extract_items(body: list[_El]) -> tuple[list[Item], list[str], bool]:
     for r in sorted(rows, key=lambda r: min(e.y for e in rows[r])):
         els = sorted(rows[r], key=lambda e: e.x)
         head = next((h for h in (_LEADING_NUMBER.sub("", e.text) for e in els) if h), els[0].text)
-        items.append(Item(head, [e.text for e in els]))
+        items.append(Item(head, [e.text for e in els], "row"))
     return items, [], False
 
 
@@ -472,6 +489,39 @@ def looks_like_code(paras: list[_Para]) -> tuple[bool, int, int]:
     return code >= CODE_MIN_UNITS and total > 0 and code / total >= CODE_MIN_RATIO, code, other
 
 
+def strip_number_prefix(text: str) -> tuple[str, bool]:
+    """번호 접두어("1." "①" "Step 1")를 뗀다. 뗀 결과가 비면 원문 그대로. (결과, 뗐는지)"""
+    rest = _NUM_PREFIX.sub("", text, count=1).strip()
+    return (rest, True) if rest and rest != text.strip() else (text, False)
+
+
+def choose_template(title: str, items: list[Item], prose: bool) -> tuple[str, str, bool]:
+    """(템플릿, 이유 코드, 순서형 여부). 그림이 없는 슬라이드용 결정적 규칙. 우선순위: steps > cards > title_bullets.
+
+    이유 코드: numbered_auto | numbered_prefix | title_keyword (steps), columns | short_items (cards), default.
+    순서형(ordered): 번호·순서 신호가 하나라도 있으면 True. steps 가 되지 못한 순서형은 후처리가 cards 로 바꾸지 않는다.
+    """
+    n = len(items)
+    if prose or n == 0:
+        return DEFAULT_TEMPLATE, "default", False
+    auto = sum(it.auto_num for it in items) >= 2
+    prefix = sum(strip_number_prefix(norm(split_aux(it.kw_source)[1] or it.kw_source))[1] for it in items) >= 2
+    keyword = any(k in title for k in STEPS_TITLE_KEYWORDS)
+    ordered = auto or prefix or keyword
+    if STEPS_MIN_ITEMS <= n <= STEPS_MAX_ITEMS and ordered:
+        return "steps", "numbered_auto" if auto else "numbered_prefix" if prefix else "title_keyword", True
+    if ordered:
+        return DEFAULT_TEMPLATE, "default", True
+    if all(it.origin == "column" for it in items) and n >= 2:
+        return "cards", "columns", False
+    if (
+        CARDS_SHORT_MIN_ITEMS <= n <= TEMPLATES["cards"].max_items
+        and all(not split_aux(it.kw_source)[0] and len(norm(it.kw_source)) <= CARDS_SHORT_MAX_CHARS for it in items)
+    ):
+        return "cards", "short_items", False
+    return DEFAULT_TEMPLATE, "default", False
+
+
 def analyze_slide(
     slide: dict,
     *,
@@ -579,6 +629,8 @@ def analyze_slide(
             notes_sents=notes_sents, corpus=corpus,
         )  # fmt: skip
 
+    template, reason, out.ordered = choose_template(title, items, prose)
+
     # 씬 묶음: 문단형은 한 씬, 그 외는 항목 수만큼 (씬당 최대 4개, 넘으면 균형 있게 나눈다)
     if prose:
         groups: list[list[Item]] = [[]]
@@ -598,10 +650,16 @@ def analyze_slide(
         kws: list[str] = []
         for it in group:
             is_aux, base = split_aux(it.kw_source)
-            kw, method = shorten(base or it.kw_source)
+            base = base or it.kw_source
+            numbered = False
+            if template == "steps":  # 번호 원이 따로 있으므로 "1." 같은 접두어는 뗀다 (남은 글자는 원문의 부분 문자열)
+                base, numbered = strip_number_prefix(base)
+            kw, method = shorten(base)
             if is_aux:
                 aux_count += 1
                 method = "prefix_removed" if method == "as_is" else method
+            if numbered and method == "as_is":
+                method = "number_prefix_removed"
             kws.append(kw)
             if method != "as_is":
                 out.shortened.append(
@@ -639,8 +697,10 @@ def analyze_slide(
             details = " ".join([*extras, details]).strip()
         source = " ".join(p for p in (" ".join(chunk), details) if p)
         out.scenes.append(
-            {"section": section, "title": title, "template": DEFAULT_TEMPLATE, "bullets": kws, "source_text": source}
+            {"section": section, "title": title, "template": template, "bullets": kws, "source_text": source}
         )
+        out.reasons.append(reason)
+        out.adjust.append(None)
     out.notes_used = bool(notes_sents)
     if aux_count:
         out.warnings.append({"code": "aux_item_keywords", "count": aux_count})
@@ -713,7 +773,79 @@ def _image_scene(
         {"section": section, "title": title, "template": IMAGE_TEMPLATE, "bullets": captions,
          "image": {"path": chosen["path"]}, "source_text": source}
     )  # fmt: skip
+    out.reasons.append("image")
+    out.adjust.append(None)
     return _enforce(out, corpus)
+
+
+# ---------------------------------------------------------------- 템플릿 다양화 (연속 방지)
+
+
+def _other(template: str) -> str:
+    return "cards" if template == "title_bullets" else "title_bullets"
+
+
+def _can_be(scene: dict, template: str) -> bool:
+    spec = TEMPLATES[template]
+    return spec.min_items <= len(scene["bullets"]) <= spec.max_items
+
+
+def _makes_run(templates: list[str], i: int, value: str) -> bool:
+    """i 번째를 value 로 바꾸면 i 를 포함한 RUN_LIMIT 개 창이 모두 같아지는가."""
+    trial = [*templates[:i], value, *templates[i + 1 :]]
+    return any(
+        len(set(trial[s : s + RUN_LIMIT])) == 1 and len(trial[s : s + RUN_LIMIT]) == RUN_LIMIT
+        for s in range(max(0, i - RUN_LIMIT + 1), min(i, len(trial) - RUN_LIMIT) + 1)
+    )
+
+
+def diversify(outcomes: list["SlideOutcome"], scenes: list[dict], owner: list[tuple["SlideOutcome", int]]) -> None:
+    """같은 템플릿이 RUN_LIMIT 번 연속 나오지 않게 순서 없는 title_bullets 와 cards 만 서로 바꾼다 (결정적).
+
+    1) 한 슬라이드에서 나뉜 씬: 모두 바꿀 수 있으면 첫 씬을 기준으로 번갈아 배정 (split_alternate).
+    2) 왼쪽부터 훑어 RUN_LIMIT 연속이 생기면 그 마지막 씬, 안 되면 바로 앞 씬을 바꾼다 (swap_run). 새 연속이 생기면 바꾸지 않는다.
+    image_focus, steps, 순서형 슬라이드의 씬은 바꾸지 않는다. 바꿀 수 없으면 그대로 두고 build_plan 이 template_run 경고를 남긴다.
+    """
+
+    def swappable(i: int) -> bool:
+        oc, _ = owner[i]
+        return scenes[i]["template"] in SWAPPABLE and not oc.ordered and not scenes[i].get("image")
+
+    def apply(i: int, value: str, how: str) -> None:
+        scenes[i]["template"] = value
+        oc, j = owner[i]
+        oc.adjust[j] = how
+
+    for oc in outcomes:  # 1) 나뉜 씬 번갈아 배정
+        idxs = [i for i, (o, _) in enumerate(owner) if o is oc]
+        if len(idxs) < 2 or not all(swappable(i) for i in idxs):
+            continue
+        base = scenes[idxs[0]]["template"]
+        for k, i in enumerate(idxs):
+            want = base if k % 2 == 0 else _other(base)
+            if scenes[i]["template"] != want and _can_be(scenes[i], want):
+                apply(i, want, "split_alternate")
+
+    for i in range(RUN_LIMIT - 1, len(scenes)):  # 2) 연속 방지
+        templates = [s["template"] for s in scenes]
+        if len(set(templates[i - RUN_LIMIT + 1 : i + 1])) != 1:
+            continue
+        for c in (i, i - 1):
+            if swappable(c) and _can_be(scenes[c], _other(templates[c])) and not _makes_run(templates, c, _other(templates[c])):
+                apply(c, _other(templates[c]), "swap_run")
+                break
+
+
+def template_runs(scenes: list[dict]) -> list[dict]:
+    """RUN_LIMIT 개 이상 연속된 같은 템플릿 구간 (section_title 은 제외). 씬 번호는 0부터."""
+    out, start = [], 0
+    for i in range(1, len(scenes) + 1):
+        if i == len(scenes) or scenes[i]["template"] != scenes[start]["template"]:
+            if i - start >= RUN_LIMIT and scenes[start]["template"] != "section_title":
+                out.append({"code": "template_run", "template": scenes[start]["template"], "scenes": [start, i - 1],
+                            "count": i - start})
+            start = i
+    return out
 
 
 # ---------------------------------------------------------------- 덱 변환
@@ -736,11 +868,14 @@ def convert_deck(
         )
 
     scenes: list[dict] = []
+    owner: list[tuple[SlideOutcome, int]] = []  # 씬 -> (슬라이드 결과, 그 안의 순번)
     first_scene_slide = None
     for oc in outcomes:
         if oc.scenes and first_scene_slide is None:
             first_scene_slide = oc
         scenes.extend(dict(s) for s in oc.scenes)
+        owner.extend((oc, j) for j in range(len(oc.scenes)))
+    diversify(outcomes, scenes, owner)
     for oc in outcomes:
         if oc.cover_text:
             if scenes:
@@ -768,6 +903,9 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
         if idxs:
             entry["scene_indexes"] = idxs
             entry["roles"] = [scenes[i]["role"] for i in idxs]
+            entry["templates"] = [scenes[i]["template"] for i in idxs]
+            entry["template_reasons"] = oc.reasons
+            entry["template_adjust"] = oc.adjust
             entry["notes_used"] = oc.notes_used
         if oc.image:
             entry["image"] = oc.image
@@ -779,6 +917,7 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
         warnings.append({"code": "exceeds_script_gen_default_max", "scenes": len(scenes), "max": DEFAULT_MAX_SCENES})
     if len(scenes) == 1:
         warnings.append({"code": "single_scene_is_intro_only"})
+    warnings.extend(template_runs(scenes))
     return {
         "constants": {
             "skip_empty_shape_threshold": SKIP_EMPTY_SHAPE_THRESHOLD,
@@ -793,6 +932,12 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
                 "image_only_target_chars": IMAGE_ONLY_TARGET_CHARS,
                 "weak_criteria": True,  # 샘플 한 개에 맞춘 약한 기준
             },
+            "template_selection": {
+                "steps_title_keywords": len(STEPS_TITLE_KEYWORDS),
+                "cards_short_max_chars": CARDS_SHORT_MAX_CHARS,
+                "cards_short_min_items": CARDS_SHORT_MIN_ITEMS,
+                "run_limit": RUN_LIMIT,
+            },
             "max_keyword_chars": MAX_BULLET_CHARS,
             "target_chars": TARGET_CHARS,
             "aux_prefix_count": len(AUX_PREFIXES),
@@ -806,6 +951,8 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
             "scenes": len(scenes),
             "image_scenes": sum(1 for s in scenes if s.get("image")),
         },
+        "template_counts": {name: sum(1 for s in scenes if s["template"] == name) for name in TEMPLATES
+                            if any(s["template"] == name for s in scenes)},
         "warnings": warnings,
         "slides": slides,
     }
