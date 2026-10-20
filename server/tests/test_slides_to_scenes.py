@@ -715,3 +715,82 @@ def test_image_deck_is_deterministic(tmp_path):
     _, a, out_a = run(d, tmp_path, name="a")
     _, b, out_b = run(d, tmp_path, name="b")
     assert a == b and (out_a / "plan.json").read_text() == (out_b / "plan.json").read_text()
+
+
+# ---------------------------------------------------------------- 섹션 이름 정규화 (D1b-1)
+
+
+def _sections(tmp_path, *titles, name="o"):
+    plan, scenes, out = run(deck(*[plain_t(i + 1, t) for i, t in enumerate(titles)]), tmp_path, name=name)
+    return plan, [s["section"] for s in scenes], out
+
+
+def plain_t(n, title):
+    return content(n, title, PLAIN)
+
+
+def test_spacing_difference_is_one_section_with_first_spelling(tmp_path):
+    plan, secs, _ = _sections(tmp_path, "인수와 매개변수", "인수와 매개 변수", " 인수와  매개변수 ")
+    assert secs == ["인수와 매개변수"] * 3
+    assert plan["section_merged_count"] == 1  # 문자열이 바뀐 씬은 둘째뿐 (셋째는 norm 후 첫 철자와 같다)
+
+
+def test_first_spelling_wins_even_if_spaced(tmp_path):
+    _, secs, _ = _sections(tmp_path, "인수와 매개 변수", "인수와 매개변수")
+    assert secs == ["인수와 매개 변수"] * 2
+
+
+def test_case_difference_is_one_section(tmp_path):
+    plan, secs, _ = _sections(tmp_path, "OSI Model", "osi model", "Osi  MODEL")
+    assert secs == ["OSI Model"] * 3 and plan["section_merged_count"] == 2
+
+
+def test_same_name_returning_later_keeps_first_spelling(tmp_path):
+    plan, secs, _ = _sections(tmp_path, "첫째 장", "둘째 장", "첫째장")
+    assert secs == ["첫째 장", "둘째 장", "첫째 장"] and plan["section_merged_count"] == 1
+
+
+def test_different_names_are_not_merged(tmp_path):
+    plan, secs, _ = _sections(tmp_path, "계층 구조", "계층 구조도", "계층")
+    assert secs == ["계층 구조", "계층 구조도", "계층"] and plan["section_merged_count"] == 0
+
+
+def test_punctuation_still_distinguishes(tmp_path):
+    plan, secs, _ = _sections(tmp_path, "TCP/IP", "TCP-IP", "TCP/IP?", "TCP IP")
+    assert secs == ["TCP/IP", "TCP-IP", "TCP/IP?", "TCP IP"] and plan["section_merged_count"] == 0
+    assert s2s.section_key("TCP IP") == s2s.section_key("TCPIP")  # 공백만 다르면 같은 키
+
+
+def test_section_key_nfc_and_whitespace():
+    import unicodedata
+
+    assert s2s.section_key(unicodedata.normalize("NFD", "한글 제목")) == s2s.section_key("한글제목")
+    assert s2s.section_key("A\tB  c") == "abc"
+
+
+def test_normalization_changes_only_section_strings(tmp_path):
+    d = deck(plain_t(1, "A B"), plain_t(2, "AB"), plain_t(3, "다른 것"))
+    _, scenes, _ = run(d, tmp_path)
+    assert [s["title"] for s in scenes] == ["A B", "AB", "다른 것"]  # title 은 그대로
+    _, other, _ = run(deck(plain_t(1, "A B"), plain_t(2, "CD"), plain_t(3, "다른 것")), tmp_path, name="p")
+    assert [s["template"] for s in scenes] == [s["template"] for s in other] and len(scenes) == 3
+
+
+def test_label_section_names_are_normalized_too(tmp_path):
+    lab = lambda n, t: tx(f"SECTION 1 · {t}", 20)  # noqa: E731
+    a = slide(1, [lab(1, "인수와 매개변수"), tx("제목 하나", 60), tx(PLAIN, 300, bullet=True)])
+    b = slide(2, [lab(2, "인수와 매개 변수"), tx("제목 둘", 60), tx(PLAIN, 300, bullet=True)])
+    _, scenes, _ = run(deck(a, b), tmp_path)
+    assert [s["section"] for s in scenes] == ["인수와 매개변수"] * 2
+
+
+def test_hand_written_input_is_not_normalized(tmp_path):
+    src = {"scenes": [{"section": "A B", "title": "t1", "bullets": ["가"], "source_text": "x"},
+                      {"section": "AB", "title": "t2", "bullets": ["가"], "source_text": "x"}]}
+    assert [s["section"] for s in sg.validate_slides(src)] == ["A B", "AB"]
+
+
+def test_plan_has_no_section_names(tmp_path):
+    plan, _, out = _sections(tmp_path, "비밀섹션이름", "비밀 섹션 이름")
+    raw = (out / "plan.json").read_text(encoding="utf-8")
+    assert "비밀" not in raw and plan["section_merged_count"] == 1
