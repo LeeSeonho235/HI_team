@@ -21,3 +21,4 @@ npx remotion still src/index.ts TitleBullets out.png --props=fixtures/title_bull
 - `big_statement_1`(짧은 문장), `big_statement_worst_1`(띄어쓰기 없는 한글 40자), `big_statement_worst_spaced_1`(띄어쓰기 있는 40자): 큐 e1 하나.
 - `definition_2`(보통), `definition_worst_2`(용어 15자 + 정의 45자): 큐 e1 용어, e2 정의.
 - `checklist_2/3/4`, `checklist_worst_4`(24자 항목 4개): 큐가 시작되면 칸에 체크가 그려지고 유지된다. 이 세 템플릿의 글자 크기는 글자 수 단계 함수이고 한도는 big_statement 40, definition 용어 15·정의 45, checklist 24다 (최악 fixture PNG 로 확인한 시작값).
+- `title_bullets_2`(항목 2개), `title_bullets_worst_4`(15자 항목 4개): 세로 밀도 개선(D3) 측정용. `title_bullets` 의 `Scene` 경로는 `layouts/TitleBulletsV2.tsx`, `TitleBullets` 컴포지션 ID 는 기존 레이아웃을 쓴다.

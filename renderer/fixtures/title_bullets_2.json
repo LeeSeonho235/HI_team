@@ -1,0 +1,22 @@
+{
+  "template": "title_bullets",
+  "title": "머신러닝이란 무엇일까요?",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 3,
+  "bullets": [
+    "데이터에서 규칙을 학습",
+    "예측과 분류에 활용"
+  ],
+  "cues": [
+    {
+      "t": 0.8,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.8,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}
