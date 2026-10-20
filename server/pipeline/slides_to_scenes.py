@@ -20,6 +20,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -170,6 +171,24 @@ def strip_greetings(text: str) -> tuple[str, int]:
     return " ".join(kept), removed
 
 
+def section_key(name: str) -> str:
+    """섹션 이름 정규화 키: 모든 공백 제거 + NFC + 영문 소문자. 구두점은 지우지 않는다."""
+    return unicodedata.normalize("NFC", re.sub(r"\s+", "", name)).lower()
+
+
+def normalize_sections(scenes: list[dict], owner: list[tuple["SlideOutcome", int]]) -> None:
+    """키가 같은 section 은 그 키가 처음 나온 문자열로 통일한다 (convert_deck 이 전체를 분석한 뒤 한 번 호출).
+
+    직접 쓴 입력 JSON(script_gen, lecture)에는 적용하지 않는다. 바뀐 씬 수는 슬라이드 결과의 section_merged 에 센다.
+    """
+    shown: dict[str, str] = {}
+    for sc, (oc, _) in zip(scenes, owner, strict=True):
+        name = shown.setdefault(section_key(sc["section"]), sc["section"])
+        if name != sc["section"]:
+            sc["section"] = name
+            oc.section_merged += 1
+
+
 def pick_even(n_pool: int, need: int) -> list[int]:
     if n_pool <= need:
         return list(range(n_pool))
@@ -282,6 +301,7 @@ class SlideOutcome:
     notes_used: bool = False
     cover_text: str = ""
     image: dict | None = None  # 그림 분류 개수 (plan.json 용, 숫자만)
+    section_merged: int = 0  # 섹션 이름 정규화로 section 문자열이 바뀐 씬 수 (plan.json 용)
 
     def skip(self, reason: str, **warn: int) -> "SlideOutcome":
         self.action, self.reason, self.scenes = "skipped", reason, []
@@ -876,6 +896,7 @@ def convert_deck(
         scenes.extend(dict(s) for s in oc.scenes)
         owner.extend((oc, j) for j in range(len(oc.scenes)))
     diversify(outcomes, scenes, owner)
+    normalize_sections(scenes, owner)
     for oc in outcomes:
         if oc.cover_text:
             if scenes:
@@ -951,6 +972,7 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
             "scenes": len(scenes),
             "image_scenes": sum(1 for s in scenes if s.get("image")),
         },
+        "section_merged_count": sum(o.section_merged for o in outcomes),
         "template_counts": {name: sum(1 for s in scenes if s["template"] == name) for name in TEMPLATES
                             if any(s["template"] == name for s in scenes)},
         "warnings": warnings,
