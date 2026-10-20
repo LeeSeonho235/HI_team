@@ -11,6 +11,9 @@ from dataclasses import dataclass
 DEFAULT_TEMPLATE = "title_bullets"
 DEFAULT_ITEM_CHARS = 15  # 화면 글(글머리) 한 개의 기본 최대 글자 수
 MAX_LABEL_CHARS = 40  # 씬 label(상단 작은 글자) 최대 글자 수. script_gen, scene 이 같은 값을 쓴다
+# 허용 팔레트 ID (섹션 번호 n 에 PALETTE_IDS[(n-1) % 4] 를 배정하는 순환 순서). 색이 아니라 ID 만 다룬다.
+# renderer/src/theme/palettes.ts 의 PaletteId 와 같아야 한다 (테스트가 파일 텍스트로 확인).
+PALETTE_IDS = ("burgundy", "teal", "navy", "orange")
 
 
 @dataclass(frozen=True)

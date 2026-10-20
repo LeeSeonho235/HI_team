@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 from core.config import get_settings
 from media.images import ALLOWED_EXTS, ImageRefError, copy_into, resolve_in
-from media.templates import DEFAULT_TEMPLATE, MAX_ITEMS, MAX_LABEL_CHARS, TEMPLATES, max_item_chars
+from media.templates import DEFAULT_TEMPLATE, MAX_ITEMS, MAX_LABEL_CHARS, PALETTE_IDS, TEMPLATES, max_item_chars
 from pipeline.script_gen import (
     DEFAULT_MAX_SCENES,
     MAX_BULLET_CHARS,
@@ -62,6 +62,7 @@ DIVIDER_TEMPLATE = "section_title"
 COVER_TITLE_MAX_CHARS = 30  # 표지 title 이 이보다 길면 옛 동작(첫 본문 씬 source_text 에 합침)
 SECTION_TITLE_TARGET_CHARS = {"first": 100, "other": 60}  # 분량: 첫 씬이면 first, 아니면 other (실호출 결과로 조정할 값)
 SECTION_TITLE_SKIP_CODES = ("no_text", "greeting_only", "trailing_divider_skipped", "cover_only")
+COVER_THEME = PALETTE_IDS[0]  # 표지 씬의 팔레트 (burgundy)
 CANVAS = (1920, 1080)
 
 # 템플릿 선택 (결정적 규칙, LLM 없음).
@@ -365,13 +366,14 @@ class SlideOutcome:
     cover_text: str = ""
     image: dict | None = None  # 그림 분류 개수 (plan.json 용, 숫자만)
     section_merged: int = 0  # 섹션 이름 정규화로 section 문자열이 바뀐 씬 수 (plan.json 용)
+    section_nos: list[int | None] = field(default_factory=list)  # 씬마다 섹션 번호 n (표지는 None). plan.json 용, 이름 없음
     cover: bool = False  # 표지 section_title 씬 (섹션 정규화와 SECTION 번호에서 제외)
     section_deferred: bool = False  # title_only 구분 씬: section 을 다음 씬의 section 으로 채운다 (자기 제목은 section 이 아니다)
     meta: dict[int, SceneMeta] = field(default_factory=dict)  # 씬 순번 -> 템플릿 선택 기록 (없으면 후처리가 바꾸지 않는 씬)
 
     def skip(self, reason: str, **warn: int) -> "SlideOutcome":
         self.action, self.reason, self.scenes = "skipped", reason, []
-        self.reasons, self.adjust, self.meta = [], [], {}
+        self.reasons, self.adjust, self.meta, self.section_nos = [], [], {}, []
         if warn:
             self.warnings.append({"code": reason, **warn})
         return self
@@ -1239,6 +1241,7 @@ def convert_deck(
     diversify(outcomes, scenes, owner)
     normalize_sections(scenes, owner)
     label_dividers(scenes, owner)
+    assign_themes(scenes, owner)
     for oc in outcomes:
         if oc.cover_text:  # 표지 title 이 너무 길어 씬이 되지 못한 경우: 첫 씬 source_text 앞에 합친다
             if scenes:
@@ -1282,20 +1285,41 @@ def resolve_divider_sections(scenes: list[dict], owner: list[tuple[SlideOutcome,
             scenes[i]["section"] = scenes[i + 1]["section"]
 
 
+def section_numbers(scenes: list[dict], owner: list[tuple[SlideOutcome, int]]) -> list[int | None]:
+    """씬마다 섹션 번호 n: 정규화된 섹션 이름의 첫 등장 순번 (1부터, 떨어져서 다시 나와도 같은 n). 표지는 None."""
+    numbers: dict[str, int] = {}
+    out: list[int | None] = []
+    for sc, (oc, _) in zip(scenes, owner, strict=True):
+        if oc.cover:
+            out.append(None)
+            continue
+        out.append(numbers.setdefault(section_key(sc["section"]), len(numbers) + 1))
+    return out
+
+
 def label_dividers(scenes: list[dict], owner: list[tuple[SlideOutcome, int]]) -> None:
     """구분 씬에 label "SECTION n · 이름"을 붙인다 (표지는 label 이 없다).
 
-    n = 정규화된 섹션 이름의 첫 등장 순번 (1부터, 표지 제외, 떨어져서 다시 나와도 같은 n). 이름은 정규화 뒤의 section.
+    n = section_numbers (정규화된 섹션 이름의 첫 등장 순번). 이름은 정규화 뒤의 section.
     접두사까지 포함해 MAX_LABEL_CHARS 를 넘으면 "SECTION n" 만 쓴다.
     """
-    numbers: dict[str, int] = {}
-    for sc, (oc, _) in zip(scenes, owner, strict=True):
-        if oc.cover:
-            continue
-        n = numbers.setdefault(section_key(sc["section"]), len(numbers) + 1)
-        if sc["template"] == DIVIDER_TEMPLATE:
+    for sc, n in zip(scenes, section_numbers(scenes, owner), strict=True):
+        if n is not None and sc["template"] == DIVIDER_TEMPLATE:
             label = f"SECTION {n} · {sc['section']}"
             sc["label"] = label if len(label) <= MAX_LABEL_CHARS else f"SECTION {n}"
+
+
+def assign_themes(scenes: list[dict], owner: list[tuple[SlideOutcome, int]]) -> None:
+    """씬마다 팔레트 ID 를 배정한다: 섹션 번호 n 이면 PALETTE_IDS[(n-1) % 4], 표지는 burgundy.
+
+    같은 섹션의 씬은 모두 같은 theme 이고 (구분 씬은 자기 section = 다음 씬의 section 의 n), 떨어져서 다시 나오는 같은 이름도 같다.
+    burgundy 도 키를 명시한다. n 은 SlideOutcome.section_nos 에 남겨 plan.json 이 쓴다.
+    """
+    for oc in {id(o): o for o, _ in owner}.values():
+        oc.section_nos = [None] * len(oc.scenes)
+    for sc, (oc, j), n in zip(scenes, owner, section_numbers(scenes, owner), strict=True):
+        sc["theme"] = COVER_THEME if n is None else PALETTE_IDS[(n - 1) % len(PALETTE_IDS)]
+        oc.section_nos[j] = n
 
 
 def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict) -> dict:
@@ -1315,6 +1339,8 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
             entry["templates"] = [scenes[i]["template"] for i in idxs]
             entry["template_reasons"] = oc.reasons
             entry["template_adjust"] = oc.adjust
+            entry["section_numbers"] = oc.section_nos  # 섹션 번호 n (표지는 null). 섹션 이름은 넣지 않는다
+            entry["themes"] = [scenes[i]["theme"] for i in idxs]
             metas = [oc.meta.get(j) for j in range(n)]
             entry["template_rejects"] = [m.rejects if m else [] for m in metas]  # 신호는 있으나 자격 미달인 사유 (코드만)
             entry["template_candidates"] = [[c.template for c in m.cands] if m else [scenes[idxs[j]]["template"]]
@@ -1371,6 +1397,7 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
                 "families": {"dark": sorted(DARK_FAMILY), "card": sorted(CARD_FAMILY)},
                 "strong_reasons": list(STRONG_REASONS),
             },
+            "theme": {"palette_ids": list(PALETTE_IDS), "cover": COVER_THEME},  # 섹션 번호 n -> palette_ids[(n-1) % len]
             "section_title": {  # 표지와 title_only 구분 슬라이드. label 과 제목 글자는 plan 에 남기지 않는다
                 "cover_title_max_chars": COVER_TITLE_MAX_CHARS,
                 "label_max_chars": MAX_LABEL_CHARS,

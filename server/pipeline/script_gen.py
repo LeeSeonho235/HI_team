@@ -34,6 +34,7 @@ from media.templates import (
     DEFAULT_ITEM_CHARS,
     DEFAULT_TEMPLATE,
     MAX_LABEL_CHARS,
+    PALETTE_IDS,
     TEMPLATES,
     check_shape,
     expected_markers,
@@ -193,8 +194,8 @@ def validate_slides(data: object) -> list[dict]:
         label, theme = raw.get("label"), raw.get("theme")
         if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_CHARS):
             raise ScriptInputError(f"{where}: label 은 비어 있지 않은 {MAX_LABEL_CHARS}자 이내 문자열이어야 합니다")
-        if theme is not None and (not isinstance(theme, str) or not theme.strip()):
-            raise ScriptInputError(f"{where}: theme 은 비어 있지 않은 문자열이어야 합니다")
+        if theme is not None and (not isinstance(theme, str) or theme.strip() not in PALETTE_IDS):
+            raise ScriptInputError(f"{where}: theme 은 {'|'.join(PALETTE_IDS)} 중 하나여야 합니다")
         scene = {
             "section": raw["section"].strip(),
             "title": raw["title"].strip(),
