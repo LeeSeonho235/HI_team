@@ -8,7 +8,7 @@ import pytest
 
 from core.config import REPO_ROOT
 from media.pptx_parse import parse_pptx
-from media.templates import TEMPLATES
+from media.templates import TEMPLATES, max_item_chars
 from pipeline import script_gen as sg
 from pipeline import slides_to_scenes as s2s
 from providers.llm.claude import LLMResponseError
@@ -154,10 +154,15 @@ def test_good_deck(decks, tmp_path):
     # 글머리를 3개로 채우지 않는다: 슬라이드 3은 7개 -> 4+3, 슬라이드 4는 4개 -> 한 씬
     assert s[2]["scenes"] == 1 and s[3]["scenes"] == 2 and s[4]["scenes"] == 1 and s[7]["scenes"] == 1
     assert [len(sc["bullets"]) for sc in scenes] == [0, 3, 4, 3, 4, 2, 3]  # 첫 씬은 표지(section_title)
-    # 슬라이드 2, 4는 열 배치라 cards, 슬라이드 3은 둘로 나뉘어 번갈아 배정 (title_bullets, cards)
+    # 슬라이드 2는 열 배치라 cards, 슬라이드 3은 둘로 나뉘어 번갈아 배정 (title_bullets, cards),
+    # 슬라이드 4는 열 배치 + 화살표 3개라 steps (S2a: arrow_signal, 예전: cards)
     assert [sc["template"] for sc in scenes] == [
-        "section_title", "cards", "title_bullets", "cards", "cards", "image_focus", "title_bullets",
+        "section_title", "cards", "title_bullets", "cards", "steps", "image_focus", "checklist",
     ]  # fmt: skip
+    # S2b: 7번("오늘의 핵심 요약", 21자 이하 3항목)은 제목 키워드 때문에 checklist (예전: title_bullets)
+    assert s[4]["template_reasons"] == ["arrow_signal"] and s[7]["template_reasons"] == ["summary_title"]
+    assert scenes[-1]["bullets"] == ["네트워크는 역할별로 7개 계층으로 나눈다", "1~4계층은 데이터를 실어 나르는 층이다", "TCP는 정확하게, UDP는 빠르게 보낸다"]  # 줄이지 않는다
+    assert scenes[4]["bullets"] == ["포장", "주소 확인", "옆 터미널로", "트럭 운송"]  # 2글자 카드 제목("포장")이 장식으로 버려지지 않는다
     assert [sc["role"] for sc in scenes] == ["intro", "body", "body", "body", "body", "body", "outro"]
     assert scenes[5]["image"] == {"path": "media/slide06_img1.png"} and scenes[5]["section"] == "예시"
     assert plan["summary"] == {"slides": 7, "converted": 6, "merged": 0, "skipped": 1, "scenes": 7, "image_scenes": 1}
@@ -183,13 +188,13 @@ def test_all_scenes_valid_and_keywords_verbatim(decks, tmp_path, deck):
     plan, scenes, _ = run(decks[deck], tmp_path)
     assert sg.validate_slides({"scenes": scenes})  # script_gen 입력 검증 통과
     for sc in scenes:
-        assert all(0 < len(b) <= 15 for b in sc["bullets"])
+        assert all(0 < len(b) <= max_item_chars(sc["template"], i) for i, b in enumerate(sc["bullets"]))
         if sc["template"] == "image_focus":  # 그림 씬: 캡션 0~3개, 그림 필수
             assert len(sc["bullets"]) <= 3 and sc["image"]["path"].startswith("media/")
         elif sc["template"] == "section_title":  # 표지, 구분 씬: 항목 없음, 그림 없음
             assert sc["bullets"] == [] and "image" not in sc
         else:
-            assert sc["template"] in ("title_bullets", "cards", "steps") and "image" not in sc
+            assert sc["template"] in ("title_bullets", "cards", "steps", "checklist", "definition", "big_statement") and "image" not in sc
             assert TEMPLATES[sc["template"]].min_items <= len(sc["bullets"]) <= TEMPLATES[sc["template"]].max_items
     corpus = [s2s.norm(e["text"]) for sl in decks[deck]["slides"] for e in sl["elements"] if e["type"] == "text"]
     corpus += [s2s.norm(sl["notes"]) for sl in decks[deck]["slides"]]
@@ -677,7 +682,7 @@ def test_cover_ignores_pictures(tmp_path):
     s = by_index(plan)[1]
     assert s["action"] == "converted" and s["reason"] == "cover"  # 예전: merged_into_intro
     assert s["warnings"] == [{"code": "cover_image_ignored", "count": 1}]
-    assert [sc["template"] for sc in scenes] == ["section_title", "title_bullets", "title_bullets"]
+    assert [sc["template"] for sc in scenes] == ["section_title", "title_bullets", "checklist"]  # S2b: 마지막 씬은 짧은 항목이라 checklist
     assert "image" not in scenes[0]
     assert not (out / "media").exists()  # 표지 그림은 복사하지 않는다
     assert scenes[0]["title"] == "강의 제목"

@@ -260,7 +260,7 @@ def test_cover_only_deck_fails_the_run(tmp_path):
 
 def test_cover_with_a_divider_then_body_keeps_both():
     _, scenes = convert(cover(("제목", 40)), divider(2, "구분"), body(3, "본문"))
-    assert [s["template"] for s in scenes] == ["section_title", "section_title", "title_bullets"]
+    assert [s["template"] for s in scenes] == ["section_title", "section_title", "checklist"]  # S2b: 마지막 씬은 짧은 두 항목이라 checklist
     assert [s["role"] for s in scenes] == ["intro", "body", "outro"] and [s["target_chars"] for s in scenes] == [100, 60, 230]
 
 
@@ -296,14 +296,14 @@ def test_sample_decks_never_end_with_section_title(key, tmp_path):
 def test_section_titles_are_never_swapped_and_not_reported_as_runs():
     slides = [divider(i, f"구분 {i}") for i in range(1, 5)] + [body(5, "본문")]
     oc, scenes = convert(*slides)
-    assert [s["template"] for s in scenes] == ["section_title"] * 4 + ["title_bullets"]
+    assert [s["template"] for s in scenes] == ["section_title"] * 4 + ["checklist"]  # S2b: 마지막 씬은 checklist
     assert not [w for w in plan_of(oc, scenes)["warnings"] if w["code"] == "template_run"]
     assert s2s.template_runs(scenes) == []
 
 
 def test_section_title_breaks_a_title_bullets_run_without_swapping():
     _, scenes = convert(body(1, "a"), body(2, "b"), divider(3, "구분"), body(4, "c"), body(5, "d"))
-    assert [s["template"] for s in scenes] == ["title_bullets", "title_bullets", "section_title", "title_bullets", "title_bullets"]
+    assert [s["template"] for s in scenes] == ["title_bullets", "title_bullets", "section_title", "title_bullets", "checklist"]  # S2b: 마지막은 checklist
 
 
 def test_plan_has_constants_and_codes_but_no_labels_or_title_text():
