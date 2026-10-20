@@ -170,7 +170,7 @@ def test_symlink_escape_is_rejected(tmp_path):
         run_scene(write_scene(base, with_file=False), base / "out", render=FakeRender())
 
 
-# ---------------------------------------------------------------- 렌더러 지원 템플릿 게이트 (RENDERABLE 은 5개 전부, 게이트 동작은 supports 를 좁혀서 확인)
+# ---------------------------------------------------------------- 렌더러 지원 템플릿 게이트 (RENDERABLE 은 계약의 8개 전부, 게이트 동작은 supports 를 좁혀서 확인)
 
 
 def test_validate_input_checks_contract_not_renderer_support():  # 렌더 가능 여부와 무관하게 계약만 본다
@@ -244,7 +244,7 @@ def test_every_contract_template_is_renderable():
     assert RENDERABLE == set(TEMPLATES)
     assert scene.remotion_render.supports == RENDERABLE
     for t in TEMPLATES:
-        check_renderable(scene.remotion_render, t)  # 5개 모두 통과
+        check_renderable(scene.remotion_render, t)  # 8개 모두 통과
 
 
 def test_narrowed_supports_blocks_the_rest(monkeypatch):

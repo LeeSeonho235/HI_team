@@ -1,6 +1,6 @@
 """슬라이드 내용 -> 씬 대본(마커 포함): python -m pipeline.script_gen <slides.json> --out <dir>
 
-입력 {"scenes": [{section, title, bullets(템플릿별 1~4개 등, 각 15자 이내), template?, source_text?, role?, target_chars?}]}
+입력 {"scenes": [{section, title, bullets(템플릿별 0~4개 등, 글자 수 한도는 템플릿·위치별 media.templates, 기본 15자), template?, source_text?, role?, target_chars?}]}
 출력 <out>/scenes.json (pipeline.lecture 입력 형식: 각 씬에 script, voice_id="mock") + result.json
 
 검증 (validate_script): 마커 형식·개수·순서(e1->...->eN 각 한 번, N=항목 수, 0개도 허용), 문장 50자 이내, 분량 target_chars ±10%.
@@ -30,7 +30,15 @@ from pydantic import BaseModel
 from core.config import get_settings
 from media.cues import CueMarkerError, parse_markers
 from media.images import ImageRefError, check_ref, copy_into, resolve_in
-from media.templates import DEFAULT_TEMPLATE, MAX_LABEL_CHARS, TEMPLATES, check_shape, expected_markers
+from media.templates import (
+    DEFAULT_ITEM_CHARS,
+    DEFAULT_TEMPLATE,
+    MAX_LABEL_CHARS,
+    TEMPLATES,
+    check_shape,
+    expected_markers,
+    max_item_chars,
+)
 from providers.base import LLMProvider
 from providers.factory import get_llm
 from providers.llm.claude import ClaudeLLM, LLMError, LLMResponseError
@@ -38,7 +46,7 @@ from providers.llm.claude import ClaudeLLM, LLMError, LLMResponseError
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "script.md"
 
 DEFAULT_ITEMS = 3  # 항목 수를 따로 주지 않을 때(하위 호환) 쓰는 값. 실제 호출은 씬의 항목 수를 넘긴다
-MAX_BULLET_CHARS = 15
+MAX_BULLET_CHARS = DEFAULT_ITEM_CHARS  # 기본 한도. 템플릿별 한도는 media.templates.max_item_chars
 MAX_SENTENCE_CHARS = 50
 LENGTH_TOLERANCE = 0.10  # 분량 합격 폭 (± 비율). 합격 판정과 안내 문구가 모두 이 값을 쓴다 (script.md 의 "±10%" 문구는 별도)
 # --allow-length-warning 으로 경고 통과시킬 수 있는 위반. 마커·빈 대본·JSON 오류는 포함하지 않는다.
@@ -46,6 +54,7 @@ WARNABLE_KINDS = frozenset({"length_out_of_range", "sentence_too_long"})
 DEFAULT_TARGET_CHARS = 70
 DEFAULT_MAX_SCENES = 10
 ROLES = ("intro", "body", "outro")
+SCREEN_KIND_TEMPLATES = ("big_statement", "definition", "checklist")  # 프롬프트 screen:/markers:/source:empty_ 섹션 이름이 템플릿 이름
 
 # 분량은 문장 수로 지시한다 (모델이 글자 수를 직접 세지 못함. Architecture.md 11-3 측정 근거).
 AVG_SENTENCE_CHARS = 40
@@ -74,6 +83,8 @@ IMAGE_NOTE = (
     "사람이 검토해야 한다 (프롬프트는 원문 텍스트·노트 범위 안에서 '이 그림을 보면' 정도로만 가리키게 한다)."
 )
 
+# 마커 바로 뒤가 조사로 시작하면 마커 뒤에 내용이 없다는 신호다 (예: "{{e2}}이라고 생각하시면 돼요"). 단어의 일부(이름, 가격 등)는 뒤가 공백·문장부호·끝일 때만 센다.
+_PARTICLE_AFTER_MARKER = re.compile(r"(?:이라고|라고|이라는|라는|이라며|이라면|에서|에게|으로|[이가은는을를의도로와과만])(?=[\s.,?!]|$)")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.?!。！？])\s*")
 _PLACEHOLDER = re.compile(r"\{\{([A-Z0-9_]+)\}\}")
 
@@ -165,10 +176,9 @@ def validate_slides(data: object) -> list[dict]:
         for j, b in enumerate(bullets):
             if not isinstance(b, str) or not b.strip():
                 raise ScriptInputError(f"{where}: bullets[{j}] 는 비어 있지 않은 문자열이어야 합니다")
-            if len(b) > MAX_BULLET_CHARS:
-                raise ScriptInputError(
-                    f"{where}: bullets[{j}] 가 {len(b)}자입니다 ({MAX_BULLET_CHARS}자 이내여야 함)"
-                )
+            limit = max_item_chars(template, j)
+            if len(b) > limit:
+                raise ScriptInputError(f"{where}: bullets[{j}] 가 {len(b)}자입니다 ({limit}자 이내여야 함)")
         source = raw.get("source_text", "")
         if source is None:
             source = ""
@@ -271,12 +281,18 @@ def validate_script(script: str, target_chars: int, n_markers: int = DEFAULT_ITE
     return out
 
 
-def soft_violations(script: str, role: str, target_chars: int, n_items: int = DEFAULT_ITEMS) -> list[Violation]:
-    """기록만 하는 참고 항목 (합격/불합격에 영향 없음): 문장 수 불일치, 15자 미만 문장."""
+def soft_violations(
+    script: str, role: str, target_chars: int, n_items: int = DEFAULT_ITEMS, has_image: bool = False
+) -> list[Violation]:
+    """기록만 하는 참고 항목 (합격/불합격에 영향 없음): 문장 수 불일치, 15자 미만 문장, 마커 바로 뒤 조사.
+
+    has_image: 그림 씬의 e1(그림)은 "{{e1}}이 그림을 보면"처럼 지시어로 시작하므로 마커 뒤 조사 검사에서 뺀다.
+    """
     try:
-        clean = parse_markers(script).clean_text
+        parsed = parse_markers(script)
     except CueMarkerError:
         return []
+    clean = parsed.clean_text
     sentences = split_sentences(clean)
     if not sentences:
         return []
@@ -304,6 +320,11 @@ def soft_violations(script: str, role: str, target_chars: int, n_items: int = DE
                     soft=True,
                 )
             )
+    for m in parsed.markers:
+        if has_image and m.id == "e1":
+            continue
+        if _PARTICLE_AFTER_MARKER.match(clean, m.char_index):
+            out.append(Violation("marker_followed_by_particle", {"marker": int(m.id[1:])}, soft=True))
     return out
 
 
@@ -323,6 +344,8 @@ def describe_numbers(v: Violation) -> str:
         return f"[참고] 문장 수 {d['found']}개 (기대 {d['expected']}개, {d['diff_sentences']}개 {word})"
     if v.kind == "sentence_too_short":
         return f"[참고] {d['sentence']}번째 문장 {d['chars']}자 ({d['min']}자 미만)"
+    if v.kind == "marker_followed_by_particle":
+        return f"[참고] 마커 e{d['marker']} 바로 뒤가 조사로 시작 (내용이 비었을 수 있음)"
     if v.kind == "marker_set":
         return f"마커 {d['found']}개 (기대 {d['expected']}개, 각 한 번)"
     return v.kind
@@ -357,6 +380,8 @@ def _describe(v: Violation, n_markers: int = DEFAULT_ITEMS) -> str:
         return f"현재 {d['found']}문장입니다. 정확히 {d['expected']}문장으로 {verb}."
     if v.kind == "sentence_too_short":
         return f"{d['sentence']}번째 문장이 {d['chars']}자로 짧습니다. 문장당 {d['min']}자 이상으로 쓰세요."
+    if v.kind == "marker_followed_by_particle":
+        return f"{{{{e{d['marker']}}}}} 바로 뒤가 조사로 시작합니다. 마커 바로 뒤에 해당 항목의 내용(용어나 정의의 핵심 어구)을 쓰세요."
     if v.kind == "empty_script":
         return "대본이 비어 있습니다."
     if v.kind == "invalid_json":
@@ -399,6 +424,8 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
     has_image = bool(scene.get("image"))
     if has_image:  # 그림이 e1, 캡션이 e2.. (LLM 은 그림을 볼 수 없다)
         kind = "image_items" if n > 1 else "image_only"
+    elif scene.get("template") in SCREEN_KIND_TEMPLATES:
+        kind = scene["template"]
     else:
         kind = "items" if n else "none"  # 강조할 항목이 있는 씬 / 없는 씬(section_title 등)
     count_values = {
@@ -479,6 +506,27 @@ def _ieyo(word: str) -> str:
     return "이에요" if _has_batchim(word) else "예요"
 
 
+_ORDINALS = ["첫", "두", "세", "네"]
+
+
+def _screen_core(template: str, n: int) -> list[str]:
+    """big_statement, definition, checklist 의 mock 본문 문장 (화면 글 없이, 마커는 항목 수만큼)."""
+    if template == "big_statement":
+        return ["{{e1}}오늘 꼭 기억할 핵심이 바로 이 한 문장이에요."]
+    if template == "definition":
+        return ["먼저 {{e1}}용어 하나가 무슨 말인지 볼게요.", "쉽게 말하면 {{e2}}이런 뜻을 가진 말이에요."]
+    core = []
+    for i in range(n):
+        ordinal = f"{_ORDINALS[i]} 번째"
+        if i == 0:
+            core.append(f"{{{{e1}}}}{ordinal} 항목부터 볼게요.")
+        elif i == n - 1:
+            core.append(f"마지막은 {{{{e{i + 1}}}}}{ordinal} 항목이에요.")
+        else:
+            core.append(f"이어서 {{{{e{i + 1}}}}}{ordinal} 항목을 볼게요.")
+    return core
+
+
 def template_script(scene: dict) -> str:
     """외부 호출 없는 결정적 템플릿 대본. 길이가 맞지 않으면 그대로 반환하고 검증이 거른다."""
     title = scene["title"]
@@ -487,7 +535,13 @@ def template_script(scene: dict) -> str:
     head = [f"{title}, 어렵게 느껴진 적 있지 않으세요?"] if scene["role"] == "intro" else []
     has_image = bool(scene.get("image"))
     off = int(has_image)  # 그림이 있으면 그림이 e1, 캡션은 e2부터
-    if n == 0 and not has_image:
+    template = scene.get("template")
+    if template in SCREEN_KIND_TEMPLATES and not has_image:
+        # 화면 글을 대본에 끼워 넣지 않는다 (화면 글이 최대 40~45자라 문장 50자 제한을 넘길 수 있다). 마커는 뜻을 말하는 구절 앞.
+        core = _screen_core(template, n)
+        if head and len(head[0]) > MAX_SENTENCE_CHARS:
+            head = ["이 주제, 어렵게 느껴진 적 있지 않으세요?"]
+    elif n == 0 and not has_image:
         core = [f"이번에는 {title}{_eul(title)} 짚어 볼게요."]
     else:
         core = ["먼저 {{e1}}이 그림을 같이 볼게요."] if has_image else []
@@ -507,8 +561,8 @@ def template_script(scene: dict) -> str:
             core = ["이번에는 이 주제를 짚어 볼게요."]
     tail: list[str] = []
     if scene["role"] == "outro":
-        if n == 0:
-            summary = "여기까지 정리해 볼게요."
+        if n == 0 or (template in SCREEN_KIND_TEMPLATES and not has_image):
+            summary = "여기까지 정리해 볼게요."  # 화면 글을 끼워 넣지 않는 템플릿은 나열하지 않는다
         else:
             summary = f"정리하면 {', '.join(bullets)} 순서예요." if n > 1 else f"정리하면 {bullets[0]}{_ieyo(bullets[0])}."
             if len(summary) > MAX_SENTENCE_CHARS:  # 키워드가 길면 나열하지 않는다 (문장 50자 제한)
@@ -562,7 +616,7 @@ def _generate_with_llm(
             continue
         hard = validate_script(script, scene["target_chars"], len(scene_markers(scene)))
         # 하드 위반이 있을 때만 참고(soft) 항목을 함께 보고하고 재요청 안내에 쓴다 (문장 수가 앞).
-        soft = soft_violations(script, scene["role"], scene["target_chars"], len(scene_markers(scene)))
+        soft = soft_violations(script, scene["role"], scene["target_chars"], len(scene_markers(scene)), bool(scene.get("image")))
         violations = [*soft, *hard] if hard else []
         history.append((script, violations))
         if not hard:
@@ -656,7 +710,7 @@ def run_script_gen(
             script = template_script(scene)
             n_markers = len(scene_markers(scene))
             hard = validate_script(script, scene["target_chars"], n_markers)
-            soft = soft_violations(script, scene["role"], scene["target_chars"], n_markers) if hard else []
+            soft = soft_violations(script, scene["role"], scene["target_chars"], n_markers, bool(scene.get("image"))) if hard else []
             attempts, violations, error = 0, [*soft, *hard], None
         else:
             try:
@@ -726,7 +780,7 @@ def run_script_gen(
                 # 참고 항목 (합격/불합격에 영향 없음)
                 "soft": [
                     v.as_dict()
-                    for v in soft_violations(script, scene["role"], scene["target_chars"], len(scene_markers(scene)))
+                    for v in soft_violations(script, scene["role"], scene["target_chars"], len(scene_markers(scene)), bool(scene.get("image")))
                 ],
             }
         )

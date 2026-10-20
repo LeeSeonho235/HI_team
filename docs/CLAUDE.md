@@ -83,7 +83,7 @@ uv run python -m pipeline.cli run samples/bad_deck.pptx --real   # 실제 API (�
 - 16:9, 1920×1080, 흰 배경 + 버건디 포인트, 표지·섹션·요약은 어두운 배경
 - 상단 라벨 `SECTION n · 이름`
 - 폰트 Pretendard (renderer에 로컬 포함), 본문 최소 28px (1080p 기준)
-- 한 화면 키워드 최대 5개, 키워드당 15자 이내
+- 한 화면 키워드 최대 5개, 키워드당 기본 15자 이내 (템플릿·위치별 한도는 `Architecture.md` 11-4 표: `big_statement` 40자, `definition` 용어 15·정의 45자, `checklist` 항목 24자)
 
 ## 하지 말 것
 
