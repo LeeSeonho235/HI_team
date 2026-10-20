@@ -1,5 +1,8 @@
 """템플릿 계약 표 테스트."""
 
+import re
+from pathlib import Path
+
 import pytest
 
 from media import templates as t
@@ -42,3 +45,54 @@ def test_default_is_renderable_and_known():
     assert t.DEFAULT_TEMPLATE in t.TEMPLATES and t.DEFAULT_TEMPLATE in t.RENDERABLE
     assert t.RENDERABLE <= set(t.TEMPLATES)
     assert t.MAX_ITEMS == 4
+
+
+# ---------------------------------------------------------------- S1: big_statement, definition, checklist 계약
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize(
+    ("template", "n", "ok"),
+    [
+        ("big_statement", 0, False), ("big_statement", 1, True), ("big_statement", 2, False),
+        ("definition", 1, False), ("definition", 2, True), ("definition", 3, False),
+        ("checklist", 1, False), ("checklist", 2, True), ("checklist", 4, True), ("checklist", 5, False),
+    ],
+)  # fmt: skip
+def test_check_shape_new_templates(template, n, ok):
+    assert (t.check_shape(template, n, False) is None) is ok
+    assert t.check_shape(template, n, True) is not None  # 그림은 쓸 수 없다
+
+
+def test_char_limits_per_position():
+    assert [t.max_item_chars("big_statement", 0)] == [40]
+    assert [t.max_item_chars("definition", i) for i in (0, 1)] == [15, 45]  # 용어, 정의
+    assert [t.max_item_chars("checklist", i) for i in range(4)] == [24] * 4
+    for old in ("title_bullets", "steps", "cards", "image_focus", "section_title"):
+        assert [t.max_item_chars(old, i) for i in range(4)] == [15] * 4  # 기존 템플릿은 15 그대로
+    assert t.max_item_chars("poster", 0) == t.DEFAULT_ITEM_CHARS == 15
+
+
+def test_cue_targets_follow_renderer_rule():  # renderer/src/cueTargets.ts: 항목 순서대로 e1..eN (그림이 없는 템플릿)
+    assert t.expected_markers(1) == ["e1"]  # big_statement
+    assert t.expected_markers(2) == ["e1", "e2"]  # definition: e1 용어, e2 정의
+    assert t.expected_markers(4) == ["e1", "e2", "e3", "e4"]  # checklist
+    ts = (REPO / "renderer/src/cueTargets.ts").read_text(encoding="utf-8")
+    assert "big_statement: e1 하나" in ts and "definition: e1 용어, e2 정의" in ts
+
+
+def test_new_templates_do_not_change_max_items_or_default_split():
+    assert t.MAX_ITEMS == 4 and all(s.max_items <= 4 for s in t.TEMPLATES.values())
+    from pipeline.slides_to_scenes import balanced_sizes
+
+    assert [balanced_sizes(n) for n in (1, 4, 5, 7, 9, 12)] == [[1], [4], [3, 2], [4, 3], [3, 3, 3], [4, 4, 4]]
+
+
+def test_renderable_is_explicit_and_matches_renderer_layouts():
+    assert t.RENDERABLE == {"title_bullets", "image_focus", "steps", "cards", "section_title",
+                            "big_statement", "definition", "checklist"}  # fmt: skip
+    assert len(t.RENDERABLE) == 8 and t.RENDERABLE <= set(t.TEMPLATES)
+    text = (REPO / "renderer/src/Scene.tsx").read_text(encoding="utf-8")
+    block = text.split("const LAYOUTS", 1)[1].split("\n};", 1)[0]
+    assert set(re.findall(r"^\s{2}(\w+): \{ render", block, re.M)) == set(t.RENDERABLE)
