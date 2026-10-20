@@ -499,6 +499,12 @@ def template_script(scene: dict) -> str:
                 core.append(f"마지막은 {{{{e{mid}}}}}{b}{_ieyo(b)}.")
             else:
                 core.append(f"이어서 {{{{e{mid}}}}}{b}{_eul(b)} 볼게요.")
+    if scene.get("template") == "section_title" and n == 0 and not has_image:
+        # 구분·표지 씬은 제목이 길어도(최대 80자) 문장 50자 제한을 넘지 않게 제목을 뺀 문장으로 바꾼다 (mock 한정)
+        if head and len(head[0]) > MAX_SENTENCE_CHARS:
+            head = ["이 주제, 어렵게 느껴진 적 있지 않으세요?"]
+        if len(core[0]) > MAX_SENTENCE_CHARS:
+            core = ["이번에는 이 주제를 짚어 볼게요."]
     tail: list[str] = []
     if scene["role"] == "outro":
         if n == 0:

@@ -46,7 +46,10 @@ def slide(index, title, bullets=None, kind="char", columns=None, plain=None):
     return {"index": index, "notes": "", "elements": els, "stats": {}}
 
 
-COVER = {"index": 1, "notes": "", "elements": [_el(160, 400, [_p("강의 표지")])], "stats": {}}
+# 표지 제목이 30자를 넘으면 옛 동작(첫 본문 씬에 합침)이라 본문 단언이 표지 씬에 흔들리지 않는다 (표지 section_title 경로는 test_section_title_scenes.py)
+COVER_TITLE = "표지 제목이 서른 글자를 넘도록 일부러 아주 길게 쓴 강의 이름입니다 정말로"
+assert len(COVER_TITLE) > s2s.COVER_TITLE_MAX_CHARS
+COVER = {"index": 1, "notes": "", "elements": [_el(160, 400, [_p(COVER_TITLE)])], "stats": {}}
 LONG = ["첫 번째 긴 항목입니다", "두 번째 긴 항목입니다", "세 번째 긴 항목입니다"]  # 11자 이상: 짧은 항목이 아니다
 
 
