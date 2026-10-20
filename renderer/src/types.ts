@@ -9,6 +9,9 @@
 //   - definition   : 용어(e1, 15자 이내)와 정의 문장(e2, 45자 이내)
 //   - checklist    : 체크 항목 2~4개 (각 24자 이내), 큐가 시작되면 칸에 체크가 그려지고 유지된다
 
+import type { PaletteId } from "./theme/palettes";
+
+export type { PaletteId };
 export type Cue = { t: number; target: string; action: "highlight" };
 
 export type TemplateName =
@@ -28,7 +31,7 @@ export type SceneBaseProps = {
   audioSrc: string;
   durationInSeconds: number;
   cues?: Cue[];
-  theme?: string; // 팔레트 ID (theme/palettes.ts). 생략하거나 모르는 ID 면 기본 팔레트
+  theme?: PaletteId | (string & {}); // 팔레트 ID (theme/palettes.ts). 생략하거나 모르는 ID 면 기본 팔레트(burgundy)
 };
 
 // 구현됨
