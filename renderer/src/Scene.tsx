@@ -7,7 +7,7 @@ import { Definition } from "./layouts/Definition";
 import { ImageFocus } from "./layouts/ImageFocus";
 import { SectionTitle } from "./layouts/SectionTitle";
 import { Steps } from "./layouts/Steps";
-import { TitleBullets } from "./layouts/TitleBullets";
+import { TitleBulletsV2 } from "./layouts/TitleBulletsV2";
 import { ThemeProvider } from "./theme/ThemeContext";
 import { resolveTheme, type Theme } from "./theme/palettes";
 import type {
@@ -28,7 +28,7 @@ import type {
 type Layout = { render: (props: SceneProps) => ReactElement; bg: (theme: Theme) => string };
 
 const LAYOUTS: Partial<Record<TemplateName, Layout>> = {
-  title_bullets: { render: (p) => <TitleBullets {...(p as TitleBulletsProps)} />, bg: (t) => t.bg },
+  title_bullets: { render: (p) => <TitleBulletsV2 {...(p as TitleBulletsProps)} />, bg: (t) => t.bg },
   image_focus: { render: (p) => <ImageFocus {...(p as ImageFocusProps)} />, bg: (t) => t.bg },
   steps: { render: (p) => <Steps {...(p as StepsProps)} />, bg: (t) => t.bg },
   cards: { render: (p) => <Cards {...(p as CardsProps)} />, bg: (t) => t.bg },
