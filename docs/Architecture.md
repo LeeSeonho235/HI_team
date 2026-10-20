@@ -19,7 +19,7 @@
 | 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 쓸 만한 그림이 있으면 `image_focus` 씬, S2: 템플릿 8종 선택 규칙과 후보 목록 연속 방지, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
 | 대본 생성 (SCRIPT) | 완료 (문장 수 기반 분량 지시, 11-3) | `server/pipeline/script_gen.py`, `server/prompts/script.md` |
 | 큐 계산 (마커 파싱·시각 계산·해시) | 완료 (5-1) | `server/media/cues.py` |
-| 씬 렌더 (Remotion `Scene` 컴포지션: 템플릿 8개 `title_bullets`, `image_focus`(그림 비율별 레이아웃), `steps`, `cards`, `section_title`, `big_statement`, `definition`, `checklist`, 팔레트(theme) 구조, 씬 끝 페이드 아웃, 강조 큐 `highlight`) | 완료 (5-2, 7) | `server/pipeline/scene.py`, `renderer/` |
+| 씬 렌더 (Remotion `Scene` 컴포지션: 템플릿 8개 `title_bullets`, `image_focus`(그림 비율별 레이아웃), `steps`, `cards`, `section_title`, `big_statement`, `definition`, `checklist`, 팔레트(theme) 4종(burgundy, teal, navy, orange), 씬 끝 페이드 아웃, 강조 큐 `highlight`) | 완료 (5-2, 7) | `server/pipeline/scene.py`, `renderer/` |
 | 강의 조립 (섹션 우선, 상한 240초) | 완료 | `server/pipeline/lecture.py` |
 | 한 줄 명령 `deck_to_video` | 예정 | – |
 | ANALYZE 고도화 (유형 판별, 점검 보고서) | 일부 (건너뛰기 판정만) | `slides_to_scenes.py`의 `plan.json` |
@@ -300,6 +300,21 @@ erDiagram
 
 > **템플릿 3개 추가 (R1, 렌더러만)**: `big_statement`(주색 전면 배경에 핵심 문장 1개, 제목은 위쪽 작은 라벨, 큐 e1은 글자색 전환 + 밑줄 선이 늘어남), `definition`(화면을 세로로 가름: 왼쪽 패널에 용어 e1, 오른쪽에 정의 문장 e2, 큐 e1이면 왼쪽 패널이 주색으로 참), `checklist`(체크박스 2~4줄, 큐가 시작되면 칸이 채워지고 체크가 그려진 뒤 유지됨). 글자 크기는 글자 수에 대한 **단계 함수**이고 DOM 측정·랜덤·시각 함수는 쓰지 않는다. 시작 한도(최악 한국어 fixture 로 확인): big_statement 40자, definition 용어 15자·정의 45자, checklist 항목 24자. 어두운 계열 배경 토큰은 `Theme.strong`(`bg` = 버건디 주색, `text` 흰색, `accent` 연한 분홍)이고 기존 버건디 값은 바꾸지 않았다. **서버 계약(`templates.py`의 `TEMPLATES`, `RENDERABLE`)에는 아직 없다**: 서버가 이 템플릿을 고르거나 렌더하는 것은 S1 이후다. fixture 와 확인 방법은 `renderer/fixtures/README.md`.
 > **회귀 확인 (R1, 같은 방식)**: 편집 전 기준값(`Scene` 17종 + `TitleBullets` ID 4종 = 21개 렌더, 1,890프레임)을 두 번 렌더해 일치(결정적)를 확인했고, 편집 후 21개 전부 기준과 일치한다. `TitleBullets.tsx`, `Root.tsx`는 diff 0줄이다. `renderer/src`가 바뀌었으므로 **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 모든 씬이 다시 렌더된다** (의도된 동작, 오류 아님).
+
+> **팔레트 4종 (D2-R, 렌더러만)**: `PALETTES`에 `teal`(주색 #0F766E), `navy`(#1E3A8A), `orange`(#C2410C)를 더했다(`burgundy`는 한 글자도 안 바꿈). 허용 ID 목록 타입은 `PaletteId`(`palettes.ts`, `types.ts`에서 다시 내보냄). `Scene`이 `props.theme`으로 `resolveTheme`을 호출하고 모르는 ID·생략은 `burgundy`다. 이제 `TitleBullets.tsx`도 `useTheme()`로 색을 읽는다(색 참조만 변경; Provider 밖인 `TitleBullets` 컴포지션은 Context 기본값 = burgundy라 같은 모습). `tokens.ts`의 `COLORS`는 burgundy의 bg·text·accent 값 출처로 남는다. 서버는 아직 theme를 넘기지 않는다(D2-S에서 ID 배정). WCAG 대비비(코드로 계산, 기준 4.5 이상, 조정 없이 모두 통과):
+>
+> | 항목 | burgundy | teal | navy | orange |
+> |---|---|---|---|---|
+> | (a) text / bg | 17.40 | 17.40 | 17.40 | 17.40 |
+> | (b) 흰 글자 / primary (definition 패널, steps 강조 카드, big_statement 배경) | 10.83 | 5.47 | 10.36 | 5.18 |
+> | (c) accent / bg | 10.83 | 5.47 | 10.36 | 5.18 |
+> | (d) dark.text / dark.bg | 18.41 | 17.03 | 17.85 | 17.72 |
+> | (e) dark.accent / dark.bg | 7.43 | 11.51 | 9.90 | 10.51 |
+> | (참고) strong.accent / strong.bg | 8.21 | 4.86 | 8.49 | 4.52 |
+> | (참고) accent·primary / secondary | 9.51 | 4.84 | 8.99 | 4.63 |
+>
+> 새 팔레트에서 `accent`는 `primary`와 같은 값이다(burgundy와 같은 방식): 강조는 글자색(text → accent)·테두리·그림자 변화로 구분한다. 어두운 배경은 팔레트마다 다르다(`section_title`은 `dark.bg`, `big_statement`는 주색 전면 `strong.bg`).
+> **회귀 확인 (D2-R, 같은 방식)**: 편집 전 기준값(`Scene` 26개(fixture 25 + `props.example`) + `TitleBullets` ID 4개 = 30개 렌더, 3,240프레임)을 두 번 렌더해 3240/3240 일치(결정적). 편집 후 기본 theme에서 3240/3240 일치(`TitleBullets` ID 360/360, `Scene` 2880/2880). 새 기준값: 팔레트 4종 x 대표 fixture 8종 = 32개 렌더 3,480프레임(`tmp/c_check/d2_pal_sha.txt`, 두 번 렌더해 일치). 비교 시트는 `tmp/c_check/d2_palette_sheet.png`. `renderer/src`가 바뀌었으므로 **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 모든 씬이 다시 렌더된다** (의도된 동작, 오류 아님).
 
 ```
 renderer/                      # Node + Remotion

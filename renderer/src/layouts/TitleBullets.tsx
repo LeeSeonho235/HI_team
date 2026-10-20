@@ -1,5 +1,6 @@
 import { AbsoluteFill, Audio, interpolate, interpolateColors, staticFile, useCurrentFrame } from "remotion";
-import { COLORS, FPS } from "../theme/tokens";
+import { FPS } from "../theme/tokens";
+import { useTheme } from "../theme/ThemeContext";
 import { FONT_FAMILY } from "../theme/fonts";
 
 import type { Cue, TitleBulletsProps } from "../types";
@@ -51,13 +52,14 @@ export const cueState = (frame: number, count: number, cues: ReturnType<typeof v
 };
 
 export const TitleBullets = ({ title, bullets, audioSrc, durationInSeconds, cues }: TitleBulletsProps) => {
+  const theme = useTheme();
   const frame = useCurrentFrame();
   const state = cueState(frame, bullets.length, validCues(cues, bullets.length, durationInSeconds));
   return (
-    <AbsoluteFill style={{ backgroundColor: COLORS.bg, fontFamily: FONT_FAMILY, padding: "140px 160px" }}>
+    <AbsoluteFill style={{ backgroundColor: theme.bg, fontFamily: FONT_FAMILY, padding: "140px 160px" }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <div style={{ width: 120, height: 10, backgroundColor: COLORS.accent, marginBottom: 40 }} />
-      <h1 style={{ fontSize: 96, fontWeight: 700, color: COLORS.accent, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
+      <div style={{ width: 120, height: 10, backgroundColor: theme.accent, marginBottom: 40 }} />
+      <h1 style={{ fontSize: 96, fontWeight: 700, color: theme.accent, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
       <ul style={{ listStyle: "none", padding: 0, margin: "80px 0 0" }}>
         {bullets.map((text, i) => {
           const enter = fadeUp(frame, 20 + i * 15);
@@ -70,14 +72,14 @@ export const TitleBullets = ({ title, bullets, audioSrc, durationInSeconds, cues
               style={{
                 fontSize: 56,
                 fontWeight: 400,
-                color: interpolateColors(h, [0, 1], [COLORS.text, COLORS.accent]),
+                color: interpolateColors(h, [0, 1], [theme.text, theme.accent]),
                 marginBottom: 48,
                 opacity,
                 transform: `${enter.transform} scale(${scale})`,
                 transformOrigin: "left center",
               }}
             >
-              <span style={{ color: COLORS.accent, marginRight: 24 }}>●</span>
+              <span style={{ color: theme.accent, marginRight: 24 }}>●</span>
               {text}
             </li>
           );
