@@ -6,7 +6,7 @@
 
 ---
 
-## 0. 구현 현황 (2026-10-20, 테스트 937개 통과)
+## 0. 구현 현황 (2026-10-20, 테스트 975개 통과)
 
 | 설계(본문) | 상태 | 실제 파일 |
 |-----------|------|-----------|
@@ -16,10 +16,10 @@
 | ElevenLabsTTS Provider | 완료 (11-1) | `server/providers/tts/elevenlabs.py` |
 | IMPORT: PPTX → JSON | 완료 | `server/media/pptx_parse.py`, `server/pipeline/import_.py` |
 | IMPORT: PPTX → PNG | **미구현** (서버에 LibreOffice·poppler 없음, 관리자 설치 요청 중) | – |
-| 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 쓸 만한 그림이 있으면 `image_focus` 씬, S2: 템플릿 8종 선택 규칙과 후보 목록 연속 방지, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
+| 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 쓸 만한 그림이 있으면 `image_focus` 씬, S2: 템플릿 8종 선택 규칙과 후보 목록 연속 방지, D2-S: 섹션 번호로 팔레트 ID `theme` 배정, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
 | 대본 생성 (SCRIPT) | 완료 (문장 수 기반 분량 지시, 11-3) | `server/pipeline/script_gen.py`, `server/prompts/script.md` |
 | 큐 계산 (마커 파싱·시각 계산·해시) | 완료 (5-1) | `server/media/cues.py` |
-| 씬 렌더 (Remotion `Scene` 컴포지션: 템플릿 8개 `title_bullets`, `image_focus`(그림 비율별 레이아웃), `steps`, `cards`, `section_title`, `big_statement`, `definition`, `checklist`, 팔레트(theme) 4종(burgundy, teal, navy, orange), 씬 끝 페이드 아웃, 강조 큐 `highlight`) | 완료 (5-2, 7) | `server/pipeline/scene.py`, `renderer/` |
+| 씬 렌더 (Remotion `Scene` 컴포지션: 템플릿 8개 `title_bullets`, `image_focus`(그림 비율별 레이아웃), `steps`, `cards`, `section_title`, `big_statement`, `definition`, `checklist`, 팔레트(theme) 4종(burgundy, teal, navy, orange; 서버가 섹션 번호로 ID를 배정해 `props.theme`로 넘김, 5-2), 씬 끝 페이드 아웃, 강조 큐 `highlight`) | 완료 (5-2, 7) | `server/pipeline/scene.py`, `renderer/` |
 | 강의 조립 (섹션 우선, 상한 240초) | 완료 | `server/pipeline/lecture.py` |
 | 한 줄 명령 `deck_to_video` | 예정 | – |
 | ANALYZE 고도화 (유형 판별, 점검 보고서) | 일부 (건너뛰기 판정만) | `slides_to_scenes.py`의 `plan.json` |
@@ -241,6 +241,7 @@ action 종류: `appear`, `highlight`, `zoom`, `dim_others`, `chart_grow`
 - **화면 종류와 대본 캐시 (S2)**: 대본 프롬프트에는 템플릿 이름이 아니라 **화면 종류**가 들어간다 (`script_gen.build_prompts`의 `kind`). `title_bullets`, `cards`, `steps`, `section_title`은 같은 `items`/`none`이라 서로 바꿔도 프롬프트와 대본·TTS 캐시 키가 그대로다. `big_statement`, `definition`, `checklist`는 `screen:`·`markers:` 섹션이 달라 **이 템플릿으로 바뀐 씬은 대본 캐시를 새로 만든다** (테스트 `test_scene_prompts_do_not_depend_on_template_except_for_the_three_new_ones`).
 - **렌더러 지원 게이트**: `remotion_render.supports`에 없는 템플릿은 `run_scene`이 TTS 호출 전에, `run_lecture`가 첫 씬을 렌더하기 전에 `RenderError`로 거절한다. 지금은 8개 템플릿이 모두 `RENDERABLE`이라 거절되는 것이 없고, 게이트 테스트는 `supports`를 monkeypatch로 좁혀서 확인한다. 주입한 가짜 렌더러는 `supports`가 없어 모든 템플릿을 받는다. 새 템플릿은 `TEMPLATES`, 렌더러 구현, `RENDERABLE`을 함께 추가한다.
 - **`label`** (선택): 입력의 `label`(비어 있지 않은 40자 이내 문자열)이 있으면 props로 넘긴다(`title` 다음 키, 없으면 키 자체가 없다). 모든 템플릿이 받지만 지금은 `section_title`만 화면에 표시한다.
+- **`theme`** (선택, D2-S): 입력의 `theme`은 **팔레트 ID**여야 한다. 허용 목록은 `media/templates.py`의 `PALETTE_IDS = ("burgundy", "teal", "navy", "orange")`(순환 순서) 한 곳이고 `renderer/src/theme/palettes.ts`의 `PaletteId`와 같아야 한다(테스트가 파일 텍스트로 비교). 문자열이 아니거나 목록 밖이면(`"#800020"`, `"red"`, 대소문자·공백 다름 포함) `SceneInputError`로 렌더·TTS 전에 거절한다(임의 색 문자열 불가). 통과하면 props에서 **`label` 다음 키**로 넘긴다(`template, title, label, theme, bullets …`, label이 없으면 `title` 바로 뒤). 없으면 키 자체가 없어 기존 props와 같다. `script_gen.validate_slides`도 같은 목록으로 검증하고(앞뒤 공백은 떼서 통과), `script_gen`·`lecture`는 씬 dict를 그대로 넘기므로 코드 변경이 없다.
 - **렌더 캐시 지문**: `props.json` + `public/audio` + **`public/images`(파일명과 바이트)** + 렌더러 소스. 그림이 없는 씬의 지문은 변경 전과 같은 식이다. 다만 `renderer/src`가 바뀔 때마다(`Scene` 컴포지션, `ImageFocus`, 이후 씬 끝 페이드 아웃·`image_focus` 개선 PR, B2의 theme·`steps`·`cards`·`section_title`) **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 다시 렌더된다** (의도된 동작, 오류 아님).
 - `lecture`: 씬마다 `scenes/NN/media/`로 그림을 복사하고 `in.json`에는 그 폴더 기준 상대경로를 쓴다 (`..` 없음). 렌더·TTS 전에 모든 씬의 템플릿 지원 여부와 그림 파일 존재를 한 번에 확인한다. 컴포지션 ID는 `Scene`(`COMPOSITION_ID`), 기존 `TitleBullets` 컴포지션도 renderer에 남아 있다.
 - 오디오는 `renderer/public`이 아니라 `tmp/scene/public/audio/scene.wav`에 두고 `--public-dir`로 전달 (`renderer/` 안 건드림). 폰트는 `tmp/scene/public/fonts` → `renderer/public/fonts` 심볼릭 링크, 생성 후 실제로 열리는지 검증.
@@ -584,7 +585,8 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
 - **label (구분 씬만)**: 서버가 `SECTION n · 이름`으로 만든다. 이름 = 정규화 뒤의 section, n = 정규화된 섹션 이름의 **첫 등장 순번**(1부터, 표지 제외, 떨어져서 다시 나와도 같은 n). 접두사를 포함한 전체가 40자(`MAX_LABEL_CHARS`)를 넘으면 `SECTION n`만 쓴다. 표지에는 label이 없다.
 - **끝 구분 제거**: 끝에 오는 `section_title` 씬은 모두 빼고 슬라이드에 `trailing_divider_skipped`(개수 1, plan 최상위 경고에 합계)를 남긴다. 표지만 마지막이 되면 옛 `cover_only`(씬 0개 → 변환 중단)다. 역할 배정 뒤 마지막 씬이 `section_title`이면 `SectionTitleInvariantError`를 낸다 (불변식).
 - **섹션 이름 정규화 (D1b-1)**: `convert_deck`이 모든 슬라이드를 분석한 뒤 한 번 적용한다. 키 = 모든 공백 제거 + NFC + 영문 소문자(구두점은 유지), 표시 이름 = 그 키가 처음 나온 section 문자열 (표지 제외). 키가 같으면 `section`이 표시 이름으로 통일되어 띄어쓰기·대소문자만 다른 제목("인수와 매개변수"/"인수와 매개 변수")이 한 강의 묶음이 된다(`lecture.py`는 같은 문자열을 묶으므로 수정 없음). `title`은 바뀌지 않고, 씬 수·템플릿도 같다. 직접 쓴 입력 JSON(`script_gen`, `lecture`)은 정규화하지 않는다. `plan.json` 최상위 `section_merged_count` = 문자열이 바뀐 씬 수 (이름은 기록하지 않음).
-- `convert_deck` 순서: 전체 분석 → 끝 구분 제거 → 구분 씬 section 채우기 → diversify → 섹션 정규화 → 구분 씬 label → (긴 표지 합치기) → role과 target. `diversify`에서 `section_title`은 바뀌지 않는 템플릿이고 `template_runs`에서 제외한다. `plan.json` `constants.section_title`에 상수(`cover_title_max_chars` 30, `label_max_chars` 40, `target_chars`)와 경고 코드를 기록하며 label과 제목 글자는 넣지 않는다.
+- **theme 배정 (D2-S)**: 섹션 번호 n(위 label의 n과 같은 값, `section_numbers`가 한 곳에서 계산: 정규화된 섹션 이름의 첫 등장 순번, 표지 제외)에 `theme = PALETTE_IDS[(n-1) % 4]`를 배정한다 (1번 burgundy, 2 teal, 3 navy, 4 orange, **5번은 다시 burgundy**). 표지 씬은 항상 burgundy(첫 섹션도 burgundy라 표지에서 1섹션까지는 색이 같다). 구분 씬(`section_title`)은 자기 `section`(= 다음 씬의 section)의 n을 쓰므로 **뒤따르는 섹션의 색**이고, 같은 섹션의 모든 씬(분할된 씬 포함)은 같은 theme이며 떨어져서 다시 나오는 같은 이름(정규화 뒤)은 첫 순번의 theme이다. `scenes_input.json`의 모든 씬에 `theme`을 **항상** 넣는다(burgundy도 명시). 직접 쓴 입력 JSON(`script_gen`, `lecture`)에는 배정하지 않으므로 theme이 없으면 그대로 통과하고 렌더러가 기본(burgundy)을 쓴다. `plan.json`에는 슬라이드마다 `section_numbers`(씬별 n, 표지는 null)와 `themes`(팔레트 ID)만 남기고 섹션 이름·제목 글자는 넣지 않으며, `constants.theme`에 `palette_ids`와 `cover`가 있다. 건너뛴 슬라이드에는 이 두 키가 없다.
+- `convert_deck` 순서: 전체 분석 → 끝 구분 제거 → 구분 씬 section 채우기 → diversify → 섹션 정규화 → 구분 씬 label → theme 배정 → (긴 표지 합치기) → role과 target. `diversify`에서 `section_title`은 바뀌지 않는 템플릿이고 `template_runs`에서 제외한다. `plan.json` `constants.section_title`에 상수(`cover_title_max_chars` 30, `label_max_chars` 40, `target_chars`)와 경고 코드를 기록하며 label과 제목 글자는 넣지 않는다.
 **템플릿 선택 규칙 (S2, `choose_template`, 결정적, LLM 없음)**
 
 우선순위: `image_focus` > `steps`(번호/화살표/제목) > `checklist` > `definition` > `big_statement` > `cards` > `title_bullets`. 위치에 따라 충돌하면 이 순서가 이긴다. 새 3종은 **자르지 않고 자격을 따진다**: 원문이 템플릿 한도(`item_chars`) 이하일 때만 고르고, 아니면 다음 순위로 간다. 순서형(번호·제목 키워드) 슬라이드가 `steps`가 못 되면 새 템플릿도 쓰지 않는다.
@@ -621,6 +623,7 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
   - bad_deck 8번 결론 슬라이드의 section은 자기 제목 "결론"이다. 7번 "실제 사례"는 section이 되지 않고, 다음 씬의 section("결론")을 쓰는 구분 씬이 된다.
   - **D1b-2 전/후 실측 (mock, `--tts mock`, `lecture`까지)**: good_deck 6씬 215.0초 강의 1개 → 7씬 230.9초 1개. bad_deck 6씬 220.4초 1개 → 8씬 합계 244.2초 2개(192.7초 + 결론 구분 씬·결론 51.5초, `section_packing`). ch8_12slides(로컬) 11씬 합계 390.0초 2개 → 12씬 405.4초 2개(193.4 + 212.1). 늘어난 씬은 표지(10~18초)와 bad_deck의 구분 씬 1개다.
 
+  - **D2-S 섹션별 theme 배정 실측 (mock, 숫자만)**: 섹션 번호 n → theme(씬 수). good_deck(7씬): 표지 burgundy(1), 1 burgundy(1), 2 teal(2), 3 navy(1), 4 orange(1), 5 burgundy(1). bad_deck(8씬): 표지 burgundy(1), 1 burgundy(1), 2 teal(3), 3 navy(1), 4 orange(2: 구분 씬 `SECTION 4 · 결론`과 결론 본문). ch8_12slides(로컬, 12씬): 표지 burgundy(1), 1 burgundy(1), 2 teal(1), 3 navy(1), 4 orange(1), 5 burgundy(1), 6 teal(2), 7 navy(1), 8 orange(2), 9 burgundy(1). 두 덱(good, bad)은 mock으로 대본 → 강의까지 끝나고(good 7씬 232.3초 1개, bad 8씬 244.2초 2개로 D2-S 이전과 같음) 섹션이 바뀔 때 색이 바뀌는 것을 씬별 한 장(씬 시작 후 6초) 스토리보드로 확인했다 (`tmp/c_check/d2s_storyboard_good_deck.png`, `..._bad_deck.png`). 템플릿 선택·씬 수·섹션 묶음은 바뀌지 않았다.
   - **S2 전/후 실측 (mock, `--tts mock`, `lecture`까지)**: good_deck 7씬 230.9초 강의 1개 → 7씬 232.3초 1개 (4번 `cards`→`steps`(arrow_signal, 카드 제목 "포장" 보존), 7번 `title_bullets`→`checklist`(summary_title)). bad_deck 8씬 244.2초 2개(192.7 + 51.5) → 변화 없음 (8번 "결론"은 문단형이라 `checklist_not_items`로 탈락). ch8_12slides(로컬) 12씬 → 12씬 변화 없음 (마지막 슬라이드는 항목이 24자를 넘어 `checklist_item_too_long`). 새 템플릿이 걸린 씬은 세 덱 합쳐 `checklist` 1씬뿐이고, `definition`·`big_statement`는 0씬이다. 화면은 합성 덱(`definition` 1씬, `big_statement` 1씬, `checklist` 1씬)을 같은 경로(변환 → 대본 mock → 강의)로 렌더해 프레임으로 확인했다 (강조 큐가 `checklist` 체크 표시, `definition` 용어 패널과 정의 막대, `big_statement` 밑줄로 그려진다). 연속 방지는 세 덱 모두 `split_alternate`만 작동했고 `swap_*`는 0건, 경고는 ch8의 `image_focus` 5연속(강한 신호) 1건뿐이다.
 
 **그림 슬라이드 → `image_focus` 씬 (2026-10-18)**

@@ -1,6 +1,6 @@
 """씬 1개 -> 클립: python -m pipeline.scene <input.json> --out <dir>
 
-입력(title, bullets 0~4개(템플릿별 범위), template?, label?(문자열, section_title 에서 표시), image?({"path": JSON 기준 상대경로}), script, voice_id) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
+입력(title, bullets 0~4개(템플릿별 범위), template?, label?(문자열, section_title 에서 표시), theme?(팔레트 ID, PALETTE_IDS 중 하나), image?({"path": JSON 기준 상대경로}), script, voice_id) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
 출력: <out>/clip.mp4, props.json, result.json (+ 렌더용 public/ 디렉터리: audio/, fonts/, images/img_<sha8>.<ext>)
 """
 
@@ -15,7 +15,7 @@ from pathlib import Path
 from core.config import get_settings
 from media.cues import compute_cues, parse_markers
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
-from media.templates import DEFAULT_TEMPLATE, MAX_LABEL_CHARS, RENDERABLE, TEMPLATES, check_shape
+from media.templates import DEFAULT_TEMPLATE, MAX_LABEL_CHARS, PALETTE_IDS, RENDERABLE, TEMPLATES, check_shape
 from providers.base import CharTimestamp, TTSProvider
 from providers.factory import get_tts
 from providers.tts.elevenlabs import TTSError
@@ -60,6 +60,9 @@ def validate_input(data: dict) -> None:
     label = data.get("label")
     if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_CHARS):
         raise SceneInputError(f"'label' 은 비어 있지 않은 {MAX_LABEL_CHARS}자 이내 문자열이어야 합니다")
+    theme = data.get("theme")
+    if theme is not None and (not isinstance(theme, str) or theme not in PALETTE_IDS):
+        raise SceneInputError(f"'theme' 은 {'|'.join(PALETTE_IDS)} 중 하나여야 합니다 (색 문자열은 받지 않습니다)")
     bullets = data.get("bullets")
     if not isinstance(bullets, list):
         raise SceneInputError(f"bullets 는 목록이어야 합니다 (현재: {type(bullets).__name__})")
@@ -216,6 +219,7 @@ def run_scene(
         "template": template,
         "title": data["title"],
         **({"label": data["label"]} if data.get("label") is not None else {}),
+        **({"theme": data["theme"]} if data.get("theme") is not None else {}),
         "bullets": data["bullets"],
         **({"image": image_props} if image_props else {}),
         "audioSrc": audio_rel,
