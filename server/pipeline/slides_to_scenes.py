@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 from core.config import get_settings
 from media.images import ALLOWED_EXTS, ImageRefError, copy_into, resolve_in
-from media.templates import DEFAULT_TEMPLATE, MAX_ITEMS, MAX_LABEL_CHARS, TEMPLATES
+from media.templates import DEFAULT_TEMPLATE, MAX_ITEMS, MAX_LABEL_CHARS, TEMPLATES, max_item_chars
 from pipeline.script_gen import (
     DEFAULT_MAX_SCENES,
     MAX_BULLET_CHARS,
@@ -64,12 +64,24 @@ SECTION_TITLE_TARGET_CHARS = {"first": 100, "other": 60}  # 분량: 첫 씬이�
 SECTION_TITLE_SKIP_CODES = ("no_text", "greeting_only", "trailing_divider_skipped", "cover_only")
 CANVAS = (1920, 1080)
 
-# 템플릿 선택 (결정적 규칙, LLM 없음). 우선순위: image_focus > steps > cards > title_bullets
+# 템플릿 선택 (결정적 규칙, LLM 없음).
+# 우선순위: image_focus > steps(번호/화살표/제목) > checklist > definition > big_statement > cards > title_bullets
+# 새 템플릿(checklist, definition, big_statement)은 "자르지 않고 자격을 따진다": 원문이 템플릿 한도(item_chars) 이하일 때만 고른다.
 STEPS_TITLE_KEYWORDS = ("단계", "순서", "과정", "절차")  # 제목에 있으면 steps 후보 (오탐 가능: 교육과정, 과정 소개 등. 이유 코드로 분리 기록)
+# 본문에서 버리는 장식 텍스트의 기준 (한 곳). 글자 수가 DECOR_MAX_CHARS 이하이면 장식("1", "›" 등)이다.
+# 단, 한글·영문 글자로만 된 DECOR_MAX_CHARS 글자 텍스트는 단어("포장", "UI")로 보고 버리지 않는다.
+DECOR_MAX_CHARS = 2
+_WORD_RE = re.compile(r"[가-힣A-Za-z]{2}")
+ARROW_GLYPHS = frozenset({"›", "»", ">", ">>", "→", "⇒", "➔", "➜", "➡", "▶", "▷", "〉", "》", "->", "=>"})  # steps 신호(arrow_signal)에 쓰는 화살표 장식
+
 CARDS_SHORT_MAX_CHARS = 10  # 줄이지 않은 원문이 이 이하이면 짧은 항목
 CARDS_SHORT_MIN_ITEMS = 3
 STEPS_MIN_ITEMS, STEPS_MAX_ITEMS = TEMPLATES["steps"].min_items, TEMPLATES["steps"].max_items
-SWAPPABLE = ("title_bullets", "cards")  # 연속 방지 후처리가 서로 바꿀 수 있는 템플릿
+CHECKLIST_TITLE_KEYWORDS = ("요약", "정리", "체크", "결론", "핵심")  # 제목에 있으면 checklist 후보 (summary_title)
+SWAPPABLE = ("title_bullets", "cards")  # 한 슬라이드에서 나뉜 씬을 번갈아 배정할 때 쓰는 템플릿 (split_alternate)
+DARK_FAMILY = frozenset({"section_title", "big_statement"})  # 어두운 전면 배경: 서로 인접하지 않게 (big_statement 가 있는 쌍만 고친다)
+CARD_FAMILY = frozenset({"cards", "steps", "checklist"})  # 카드형: RUN_LIMIT 연속 금지
+STRONG_REASONS = ("image", "numbered_auto", "numbered_prefix", "arrow_signal", "title_keyword", "summary_title")  # 연속 방지가 바꾸지 않는 근거
 RUN_LIMIT = 3  # 같은 템플릿이 이만큼 연달아 나오면 안 된다
 
 # 임시 휴리스틱(PR E 의 code 템플릿이 생기면 대체): 코드로 보이는 문단이 많은 슬라이드는 키워드로 줄이면 뜻이 깨지므로 건너뛴다.
@@ -123,6 +135,12 @@ class PicksOut(BaseModel):
 
 def norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
+
+
+def is_decoration(text: str) -> bool:
+    """본문에서 버릴 장식 텍스트인가: DECOR_MAX_CHARS 자 이하이되, 한글·영문 단어(2글자)는 장식이 아니다."""
+    t = norm(text)
+    return len(t) <= DECOR_MAX_CHARS and not _WORD_RE.fullmatch(t)
 
 
 def split_aux(text: str) -> tuple[bool, str]:
@@ -299,6 +317,40 @@ class Item:
 
 
 @dataclass
+class Cand:
+    """씬이 쓸 수 있는 템플릿 하나와 그 템플릿으로 만든 키워드 (연속 방지가 이 목록 안에서만 바꾼다)."""
+
+    template: str
+    bullets: list[str]
+    shortened: list[dict] = field(default_factory=list)  # {bullet, from_chars, to_chars, method} (scene 번호 없음)
+
+
+@dataclass
+class SceneMeta:
+    """씬마다 템플릿 선택 기록. cands 는 허용 가능한 템플릿(우선순위순), 현재 템플릿도 들어 있다."""
+
+    cands: list[Cand]
+    strong: bool = False  # 강한 신호(번호/화살표/제목 steps, 요약 checklist)로 정한 씬은 연속 방지가 바꾸지 않는다
+    rejects: list[str] = field(default_factory=list)  # 신호는 있으나 자격 미달인 사유 코드 (본문 없음)
+    last_cand: Cand | None = None  # 마지막 씬이 되면 checklist(last_slide_short)로 승격할 후보
+    checklist_block: str | None = None  # checklist 자격 미달 사유 (자격이면 None)
+
+
+@dataclass
+class Choice:
+    template: str
+    reason: str
+    ordered: bool
+    strong: bool
+    order: list[str]  # 후보 템플릿 (우선순위순, 첫째가 template)
+    rejects: list[str]
+    pair: tuple[str, str] | None = None  # definition: (용어, 정의)
+    statement: str | None = None  # big_statement: 문장
+    last_ok: bool = False  # 제목 키워드는 없지만 checklist 길이 자격은 통과 (마지막 슬라이드가 되면 승격)
+    checklist_block: str | None = None
+
+
+@dataclass
 class SlideOutcome:
     index: int
     action: str = "converted"  # converted | skipped | merged_into_intro
@@ -315,10 +367,11 @@ class SlideOutcome:
     section_merged: int = 0  # 섹션 이름 정규화로 section 문자열이 바뀐 씬 수 (plan.json 용)
     cover: bool = False  # 표지 section_title 씬 (섹션 정규화와 SECTION 번호에서 제외)
     section_deferred: bool = False  # title_only 구분 씬: section 을 다음 씬의 section 으로 채운다 (자기 제목은 section 이 아니다)
+    meta: dict[int, SceneMeta] = field(default_factory=dict)  # 씬 순번 -> 템플릿 선택 기록 (없으면 후처리가 바꾸지 않는 씬)
 
     def skip(self, reason: str, **warn: int) -> "SlideOutcome":
         self.action, self.reason, self.scenes = "skipped", reason, []
-        self.reasons, self.adjust = [], []
+        self.reasons, self.adjust, self.meta = [], [], {}
         if warn:
             self.warnings.append({"code": reason, **warn})
         return self
@@ -536,10 +589,11 @@ def strip_number_prefix(text: str) -> tuple[str, bool]:
     return (rest, True) if rest and rest != text.strip() else (text, False)
 
 
-def choose_template(title: str, items: list[Item], prose: bool) -> tuple[str, str, bool]:
-    """(템플릿, 이유 코드, 순서형 여부). 그림이 없는 슬라이드용 결정적 규칙. 우선순위: steps > cards > title_bullets.
+def _legacy_choice(title: str, items: list[Item], prose: bool, arrows: int = 0) -> tuple[str, str, bool]:
+    """(템플릿, 이유 코드, 순서형 여부). S2 이전의 규칙(steps > cards > title_bullets). choose_template 이 이 위에 새 템플릿을 얹는다.
 
-    이유 코드: numbered_auto | numbered_prefix | title_keyword (steps), columns | short_items (cards), default.
+    이유 코드: numbered_auto | numbered_prefix | arrow_signal | title_keyword (steps), columns | short_items (cards), default.
+    arrow_signal: 카드형(열 배치) 항목이 STEPS_MIN~MAX 개이고 화살표 요소가 항목 수 - 1 개 이상.
     순서형(ordered): 번호·순서 신호가 하나라도 있으면 True. steps 가 되지 못한 순서형은 후처리가 cards 로 바꾸지 않는다.
     """
     n = len(items)
@@ -548,9 +602,11 @@ def choose_template(title: str, items: list[Item], prose: bool) -> tuple[str, st
     auto = sum(it.auto_num for it in items) >= 2
     prefix = sum(strip_number_prefix(norm(split_aux(it.kw_source)[1] or it.kw_source))[1] for it in items) >= 2
     keyword = any(k in title for k in STEPS_TITLE_KEYWORDS)
-    ordered = auto or prefix or keyword
+    arrow = STEPS_MIN_ITEMS <= n <= STEPS_MAX_ITEMS and arrows >= n - 1 and all(it.origin == "column" for it in items)
+    ordered = auto or prefix or keyword or arrow
     if STEPS_MIN_ITEMS <= n <= STEPS_MAX_ITEMS and ordered:
-        return "steps", "numbered_auto" if auto else "numbered_prefix" if prefix else "title_keyword", True
+        reason = "numbered_auto" if auto else "numbered_prefix" if prefix else "arrow_signal" if arrow else "title_keyword"
+        return "steps", reason, True
     if ordered:
         return DEFAULT_TEMPLATE, "default", True
     if all(it.origin == "column" for it in items) and n >= 2:
@@ -561,6 +617,165 @@ def choose_template(title: str, items: list[Item], prose: bool) -> tuple[str, st
     ):
         return "cards", "short_items", False
     return DEFAULT_TEMPLATE, "default", False
+
+
+_LETTER = re.compile(r"[가-힣A-Za-z]")
+
+
+def _item_base(it: Item) -> str:
+    """키워드가 될 원문: 보조 접두어를 뗀 정규화 문장."""
+    return norm(split_aux(it.kw_source)[1] or it.kw_source)
+
+
+def _checklist_block(items: list[Item], prose: bool) -> str | None:
+    """checklist 자격 미달 사유 코드 (자격이면 None). 원문이 항목 한도 이하여야 한다 (줄이지 않는다)."""
+    spec = TEMPLATES["checklist"]
+    if prose:
+        return "checklist_not_items"
+    if not spec.min_items <= len(items) <= spec.max_items:
+        return "checklist_item_count"
+    if any(len(_item_base(it)) > spec.max_chars(i) for i, it in enumerate(items)):
+        return "checklist_item_too_long"
+    return None
+
+
+def _single_plain_item(items: list[Item], extras: int) -> Item | None:
+    """본문이 보조 항목이 아닌 한 덩어리(요소 하나, 하위 글머리 없음)이면 그 항목."""
+    if len(items) != 1 or extras:
+        return None
+    it = items[0]
+    if it.origin not in ("bullet", "para") or len(it.parts) != 1 or split_aux(it.kw_source)[0]:
+        return None
+    return it
+
+
+def _definition_pair(items: list[Item], extras: int) -> tuple[tuple[str, str] | None, str | None]:
+    """"용어: 정의" 한 쌍이면 ((용어, 정의), None). 꼴은 맞지만 길이 초과면 (None, 사유 코드). 둘 다 원문의 부분 문자열이다."""
+    it = _single_plain_item(items, extras)
+    if it is None:
+        return None, None
+    m = re.match(r"^([^:：]+)[:：]\s*(.+)$", norm(it.kw_source))
+    if not m:
+        return None, None
+    term, definition = m.group(1).strip(), m.group(2).strip()
+    if len(term) < 2 or not _LETTER.search(term) or not _LETTER.search(definition) or definition.startswith("//"):
+        return None, None  # "10:30 시작", "http://..." 같은 콜론은 용어 정의가 아니다
+    spec = TEMPLATES["definition"]
+    if len(term) > spec.max_chars(0):
+        return None, "definition_term_too_long"
+    if len(definition) > spec.max_chars(1):
+        return None, "definition_def_too_long"
+    return (term, definition), None
+
+
+def _single_statement(items: list[Item], extras: int) -> tuple[str | None, str | None]:
+    """마침표로 끝나는 한 문장이면 (문장, None). 길이 초과면 (None, 사유 코드). 문장은 마침표까지 그대로 쓴다."""
+    it = _single_plain_item(items, extras)
+    if it is None:
+        return None, None
+    text = norm(it.kw_source)
+    if len(split_sentences(text)) != 1 or not text.endswith((".", "。")):
+        return None, None
+    if len(text) > TEMPLATES["big_statement"].max_chars(0):
+        return None, "statement_too_long"
+    return text, None
+
+
+def choose_template(title: str, items: list[Item], prose: bool, arrows: int = 0, extras: int = 0) -> Choice:
+    """그림이 없는 슬라이드용 결정적 규칙. 우선순위: steps > checklist > definition > big_statement > cards > title_bullets.
+
+    이유 코드: numbered_auto | numbered_prefix | arrow_signal | title_keyword (steps), summary_title (checklist),
+    term_colon_pair (definition), single_statement (big_statement), columns | short_items (cards), default.
+    (checklist 의 last_slide_short 는 마지막 씬이 정해진 뒤 convert_deck 이 승격한다.)
+    순서형(ordered): 번호·순서 신호가 하나라도 있으면 True. steps 가 되지 못한 순서형은 새 템플릿도 쓰지 않고 후처리도 바꾸지 않는다.
+    order: 이 씬이 쓸 수 있는 템플릿 후보 (우선순위순). 연속 방지는 이 안에서만 바꾼다.
+    """
+    legacy, legacy_reason, ordered = _legacy_choice(title, items, prose, arrows)
+    if legacy == "steps":
+        return Choice("steps", legacy_reason, True, True, ["steps"], [])
+    rejects: list[str] = []
+    hits: list[tuple[str, str]] = []
+    pair = statement = None
+    block = _checklist_block(items, prose)
+    title_hit = any(k in title for k in CHECKLIST_TITLE_KEYWORDS)
+    last_ok = False
+    if not ordered and items:
+        if title_hit and block:
+            rejects.append(block)
+        elif title_hit:
+            hits.append(("checklist", "summary_title"))
+        else:
+            last_ok = block is None
+        if not prose:
+            pair, why = _definition_pair(items, extras)
+            if pair:
+                hits.append(("definition", "term_colon_pair"))
+            elif why:
+                rejects.append(why)
+            statement, why = _single_statement(items, extras)
+            if statement:
+                hits.append(("big_statement", "single_statement"))
+            elif why:
+                rejects.append(why)
+    template, reason = hits[0] if hits else (legacy, legacy_reason)
+    order = [h[0] for h in hits] + [legacy] + ([_other(legacy)] if legacy in SWAPPABLE and not ordered else [])
+    order = [t for i, t in enumerate(order) if t not in order[:i]]
+    return Choice(template, reason, ordered, template == "checklist", order, rejects, pair, statement,
+                  last_ok and template != "checklist", block)
+
+
+def _group_keywords(group: list[Item], template: str) -> tuple[list[str], list[dict], int]:
+    """(키워드, 줄인 기록(scene 번호 없음), 보조 항목 수). 한도는 템플릿·위치별 item_chars 이고 키워드는 항상 원문의 부분 문자열이다."""
+    kws: list[str] = []
+    short: list[dict] = []
+    aux_count = 0
+    for it in group:
+        is_aux, base = split_aux(it.kw_source)
+        base = base or it.kw_source
+        numbered = False
+        if template == "steps":  # 번호 원이 따로 있으므로 "1." 같은 접두어는 뗀다 (남은 글자는 원문의 부분 문자열)
+            base, numbered = strip_number_prefix(base)
+        kw, method = shorten(base, max_item_chars(template, len(kws)))
+        if is_aux:
+            aux_count += 1
+            method = "prefix_removed" if method == "as_is" else method
+        if numbered and method == "as_is":
+            method = "number_prefix_removed"
+        kws.append(kw)
+        if method != "as_is":
+            short.append({"bullet": len(kws) - 1, "from_chars": len(norm(it.kw_source)), "to_chars": len(kw), "method": method})
+    return kws, short, aux_count
+
+
+def _fits(template: str, bullets: list[str]) -> bool:
+    """씬 계약(항목 수, 위치별 글자 수)을 지키는가."""
+    spec = TEMPLATES[template]
+    return spec.min_items <= len(bullets) <= spec.max_items and all(
+        len(b) <= spec.max_chars(i) for i, b in enumerate(bullets)
+    )
+
+
+def _scene_meta(choice: Choice, group: list[Item], kws: list[str], prose: bool) -> SceneMeta:
+    """씬의 후보 목록. 후보마다 그 템플릿 규칙으로 만든 키워드를 가지며 계약을 지키는 것만 남긴다."""
+    cands: list[Cand] = []
+    for t in choice.order:
+        if t == choice.template:
+            cands.append(Cand(t, kws))
+        elif t == "definition" and choice.pair:
+            cands.append(Cand(t, list(choice.pair)))
+        elif t == "big_statement" and choice.statement:
+            cands.append(Cand(t, [choice.statement]))
+        elif t in ("title_bullets", "cards") and (prose or choice.template in ("title_bullets", "cards")):
+            cands.append(Cand(t, kws))  # 같은 키워드를 그대로 쓴다
+        elif t in ("title_bullets", "cards"):
+            k, sh, _ = _group_keywords(group, t)
+            cands.append(Cand(t, k, sh))
+    cands = [c for c in cands if _fits(c.template, c.bullets)]
+    last = None
+    if choice.last_ok and not prose:
+        k, sh, _ = _group_keywords(group, "checklist")
+        last = Cand("checklist", k, sh)
+    return SceneMeta(cands, choice.strong, list(choice.rejects), last, choice.checklist_block)
 
 
 def analyze_slide(
@@ -645,8 +860,9 @@ def analyze_slide(
         return out.skip("no_title" if texts else "no_text")
     title = title_paras[0].text
 
-    # 본문: 인사 문장 제거, 장식(2자 이하) 제거
+    # 본문: 인사 문장 제거, 장식(is_decoration) 제거
     greetings = 0
+    arrows = 0  # 장식으로 버린 화살표 요소 수 (steps 신호 arrow_signal)
     body: list[_El] = []
     for e in rest[1:]:
         paras: list[_Para] = []
@@ -662,8 +878,10 @@ def analyze_slide(
                 if cleaned:
                     paras.append(_Para(cleaned, False, p.level))
         el = _El(e["box"][0], e["box"][1], paras)
-        if paras and len(el.text) > 2:
+        if paras and not is_decoration(el.text):
             body.append(el)
+        elif paras and el.text in ARROW_GLYPHS:
+            arrows += 1
     if greetings:
         out.warnings.append({"code": "greeting_removed", "count": greetings})
     divider = not body and pics.chosen is None  # 제목만 있는 슬라이드 -> section_title 구분 씬
@@ -698,7 +916,8 @@ def analyze_slide(
             notes_sents=notes_sents, corpus=corpus,
         )  # fmt: skip
 
-    template, reason, out.ordered = choose_template(title, items, prose)
+    choice = choose_template(title, items, prose, arrows, len(extras))
+    template, reason, out.ordered = choice.template, choice.reason, choice.ordered
 
     # 씬 묶음: 문단형은 한 씬, 그 외는 항목 수만큼 (씬당 최대 4개, 넘으면 균형 있게 나눈다)
     if prose:
@@ -717,24 +936,14 @@ def analyze_slide(
     for gi, group in enumerate(groups):
         chunk = notes_sents[gi * len(notes_sents) // n : (gi + 1) * len(notes_sents) // n]
         kws: list[str] = []
-        for it in group:
-            is_aux, base = split_aux(it.kw_source)
-            base = base or it.kw_source
-            numbered = False
-            if template == "steps":  # 번호 원이 따로 있으므로 "1." 같은 접두어는 뗀다 (남은 글자는 원문의 부분 문자열)
-                base, numbered = strip_number_prefix(base)
-            kw, method = shorten(base)
-            if is_aux:
-                aux_count += 1
-                method = "prefix_removed" if method == "as_is" else method
-            if numbered and method == "as_is":
-                method = "number_prefix_removed"
-            kws.append(kw)
-            if method != "as_is":
-                out.shortened.append(
-                    {"scene": len(out.scenes), "bullet": len(kws) - 1, "from_chars": len(norm(it.kw_source)),
-                     "to_chars": len(kw), "method": method}
-                )
+        if template == "definition" and choice.pair:  # [용어, 정의]: 콜론 앞뒤의 원문 그대로 (줄이지 않는다)
+            kws = list(choice.pair)
+        elif template == "big_statement" and choice.statement:  # 한 문장을 그대로
+            kws = [choice.statement]
+        else:
+            kws, short, aux = _group_keywords(group, template)
+            aux_count += aux
+            out.shortened.extend({"scene": len(out.scenes), **d} for d in short)
         if prose:  # 글머리가 없는 한 문단: 문장 후보에서 최대 3개를 고른다 (규칙, 또는 LLM 이 번호만 고름)
             pool: list[tuple[str, str, int]] = []  # (어구, 방법, 원문 글자 수)
             for sent in [*sent_source, *chunk]:
@@ -765,6 +974,7 @@ def analyze_slide(
         if gi == 0 and extras:
             details = " ".join([*extras, details]).strip()
         source = " ".join(p for p in (" ".join(chunk), details) if p)
+        out.meta[len(out.scenes)] = _scene_meta(choice, group, kws, prose)
         out.scenes.append(
             {"section": section, "title": title, "template": template, "bullets": kws, "source_text": source}
         )
@@ -859,54 +1069,128 @@ def _can_be(scene: dict, template: str) -> bool:
     return spec.min_items <= len(scene["bullets"]) <= spec.max_items
 
 
-def _makes_run(templates: list[str], i: int, value: str) -> bool:
-    """i 번째를 value 로 바꾸면 i 를 포함한 RUN_LIMIT 개 창이 모두 같아지는가."""
-    trial = [*templates[:i], value, *templates[i + 1 :]]
-    return any(
-        len(set(trial[s : s + RUN_LIMIT])) == 1 and len(trial[s : s + RUN_LIMIT]) == RUN_LIMIT
-        for s in range(max(0, i - RUN_LIMIT + 1), min(i, len(trial) - RUN_LIMIT) + 1)
-    )
+def _violations(templates: list[str]) -> list[tuple[str, int]]:
+    """연속 방지 위반 목록 (종류, 시작 위치). run: 같은 템플릿 RUN_LIMIT 연속, family: 카드형 RUN_LIMIT 연속, dark: big_statement 가 어두운 씬과 인접.
+
+    section_title 끼리는 후처리가 바꿀 수 없으므로 세지 않는다 (이어진 구분 씬은 옛 동작 그대로).
+    """
+    out: list[tuple[str, int]] = []
+    for s in range(len(templates) - RUN_LIMIT + 1):
+        w = templates[s : s + RUN_LIMIT]
+        if len(set(w)) == 1 and w[0] != "section_title":
+            out.append(("run", s))
+        if all(t in CARD_FAMILY for t in w):
+            out.append(("family", s))
+    for s in range(len(templates) - 1):
+        pair = templates[s : s + 2]
+        if all(t in DARK_FAMILY for t in pair) and "big_statement" in pair:
+            out.append(("dark", s))
+    return out
+
+
+def _ends_at(v: tuple[str, int], i: int) -> bool:
+    return v[1] + (1 if v[0] == "dark" else RUN_LIMIT - 1) == i
+
+
+def _apply(owner: list[tuple["SlideOutcome", int]], scenes: list[dict], i: int, cand: Cand, how: str) -> None:
+    """i 번째 씬을 후보 템플릿으로 바꾼다. 키워드가 다르면 키워드와 줄인 기록도 그 후보의 것으로 바꾼다."""
+    oc, j = owner[i]
+    if scenes[i]["bullets"] != cand.bullets:
+        scenes[i]["bullets"] = cand.bullets
+        oc.shortened = [e for e in oc.shortened if e["scene"] != j] + [{"scene": j, **d} for d in cand.shortened]
+    scenes[i]["template"] = cand.template
+    oc.adjust[j] = how
+
+
+def promote_last_checklist(scenes: list[dict], owner: list[tuple["SlideOutcome", int]]) -> None:
+    """마지막 씬의 슬라이드가 checklist 자격(2~4개, 모두 24자 이하)이면 checklist 로 승격한다 (last_slide_short).
+
+    마지막인지는 끝 구분 제거 뒤에야 알 수 있어 여기서 한다. 이미 정해진 템플릿이 title_bullets, cards 일 때만 바꾼다
+    (steps, 새 템플릿, 그림은 우선순위가 같거나 높다). 자격 미달이면 사유 코드를 template_rejects 에 남긴다.
+    """
+    if not scenes:
+        return
+    i = len(scenes) - 1
+    oc, j = owner[i]
+    meta = oc.meta.get(j)
+    if meta is None or scenes[i].get("image") or scenes[i]["template"] not in ("title_bullets", "cards"):
+        return
+    if meta.last_cand is None:
+        if meta.checklist_block and meta.checklist_block not in meta.rejects and not meta.strong:
+            meta.rejects.append(meta.checklist_block)
+        return
+    meta.cands.insert(0, meta.last_cand)
+    oc.reasons[j] = "last_slide_short"
+    _apply(owner, scenes, i, meta.last_cand, oc.adjust[j])
 
 
 def diversify(outcomes: list["SlideOutcome"], scenes: list[dict], owner: list[tuple["SlideOutcome", int]]) -> None:
-    """같은 템플릿이 RUN_LIMIT 번 연속 나오지 않게 순서 없는 title_bullets 와 cards 만 서로 바꾼다 (결정적).
+    """연속 방지 후처리 (결정적). 씬마다 규칙이 만든 후보 목록(SceneMeta.cands) 안에서만, 계약(항목 수, 글자 수)을 지키며 바꾼다.
 
-    1) 한 슬라이드에서 나뉜 씬: 모두 바꿀 수 있으면 첫 씬을 기준으로 번갈아 배정 (split_alternate).
-    2) 왼쪽부터 훑어 RUN_LIMIT 연속이 생기면 그 마지막 씬, 안 되면 바로 앞 씬을 바꾼다 (swap_run). 새 연속이 생기면 바꾸지 않는다.
-    image_focus, steps, 순서형 슬라이드의 씬은 바꾸지 않는다. 바꿀 수 없으면 그대로 두고 build_plan 이 template_run 경고를 남긴다.
+    1) 한 슬라이드에서 나뉜 씬: 모두 바꿀 수 있으면 첫 씬을 기준으로 title_bullets, cards 를 번갈아 배정 (split_alternate).
+    2) 왼쪽부터 훑어 위반이 생기면 (같은 템플릿 RUN_LIMIT 연속 = swap_run, 카드형 cards/steps/checklist RUN_LIMIT 연속 = swap_family,
+       어두운 배경 big_statement 와 section_title/big_statement 인접 = swap_dark) 그 창 안의 씬 하나를 후보로 바꾼다.
+       근거가 default 인 씬부터, 그다음은 뒤쪽 씬부터 시도하고, 위반이 줄어드는 바꿈만 한다 (새 위반이 생기면 바꾸지 않는다).
+    강한 신호(그림, 번호/화살표/제목 steps, 제목 요약 checklist), 구분 씬, 순서형 슬라이드의 씬은 바꾸지 않는다.
+    바꿀 수 없으면 그대로 두고 build_plan 이 template_run 경고를 남긴다.
     """
 
-    def swappable(i: int) -> bool:
+    def split_swappable(i: int) -> bool:
         oc, _ = owner[i]
         return scenes[i]["template"] in SWAPPABLE and not oc.ordered and not scenes[i].get("image")
 
-    def apply(i: int, value: str, how: str) -> None:
-        scenes[i]["template"] = value
+    def swappable(i: int) -> bool:
         oc, j = owner[i]
-        oc.adjust[j] = how
+        meta = oc.meta.get(j)
+        return (
+            meta is not None and not meta.strong and not oc.ordered and not scenes[i].get("image")
+            and scenes[i]["template"] != DIVIDER_TEMPLATE and len(meta.cands) > 1
+        )
 
     for oc in outcomes:  # 1) 나뉜 씬 번갈아 배정
         idxs = [i for i, (o, _) in enumerate(owner) if o is oc]
-        if len(idxs) < 2 or not all(swappable(i) for i in idxs):
+        if len(idxs) < 2 or not all(split_swappable(i) for i in idxs):
             continue
         base = scenes[idxs[0]]["template"]
         for k, i in enumerate(idxs):
             want = base if k % 2 == 0 else _other(base)
             if scenes[i]["template"] != want and _can_be(scenes[i], want):
-                apply(i, want, "split_alternate")
+                cand = next((c for c in owner[i][0].meta[owner[i][1]].cands if c.template == want), None)
+                if cand is not None:
+                    _apply(owner, scenes, i, cand, "split_alternate")
 
-    for i in range(RUN_LIMIT - 1, len(scenes)):  # 2) 연속 방지
-        templates = [s["template"] for s in scenes]
-        if len(set(templates[i - RUN_LIMIT + 1 : i + 1])) != 1:
-            continue
-        for c in (i, i - 1):
-            if swappable(c) and _can_be(scenes[c], _other(templates[c])) and not _makes_run(templates, c, _other(templates[c])):
-                apply(c, _other(templates[c]), "swap_run")
+    kinds = {"run": "swap_run", "family": "swap_family", "dark": "swap_dark"}
+    for i in range(len(scenes)):  # 2) 연속 방지
+        for _ in range(len(scenes)):
+            templates = [s["template"] for s in scenes]
+            found = [v for v in _violations(templates) if _ends_at(v, i)]
+            if not found:
+                break
+            window: set[int] = set()
+            for kind, start in found:
+                window |= set(range(start, start + (2 if kind == "dark" else RUN_LIMIT)))
+            order = sorted((c for c in window if swappable(c)), key=lambda c: (owner[c][0].reasons[owner[c][1]] != "default", -c))
+            before = len(_violations(templates))
+            done = False
+            for c in order:
+                oc, j = owner[c]
+                for cand in oc.meta[j].cands:
+                    if cand.template == templates[c]:
+                        continue
+                    trial = [*templates[:c], cand.template, *templates[c + 1 :]]
+                    if len(_violations(trial)) < before:
+                        _apply(owner, scenes, c, cand, kinds[found[0][0]])
+                        done = True
+                        break
+                if done:
+                    break
+            if not done:
                 break
 
 
 def template_runs(scenes: list[dict]) -> list[dict]:
-    """RUN_LIMIT 개 이상 연속된 같은 템플릿 구간 (section_title 은 제외). 씬 번호는 0부터."""
+    """같은 템플릿이 RUN_LIMIT 개 이상 연속된 구간(section_title 은 제외), 카드형이 서로 다른 템플릿으로 RUN_LIMIT 개 이상 이어진 구간,
+    big_statement 가 어두운 씬과 인접한 쌍. 씬 번호는 0부터."""
     out, start = [], 0
     for i in range(1, len(scenes) + 1):
         if i == len(scenes) or scenes[i]["template"] != scenes[start]["template"]:
@@ -914,6 +1198,14 @@ def template_runs(scenes: list[dict]) -> list[dict]:
                 out.append({"code": "template_run", "template": scenes[start]["template"], "scenes": [start, i - 1],
                             "count": i - start})
             start = i
+    start = 0
+    for i in range(1, len(scenes) + 1):
+        if i == len(scenes) or (scenes[i]["template"] in CARD_FAMILY) != (scenes[start]["template"] in CARD_FAMILY):
+            run = {s["template"] for s in scenes[start:i]}
+            if i - start >= RUN_LIMIT and scenes[start]["template"] in CARD_FAMILY and len(run) > 1:
+                out.append({"code": "template_run", "template": "card_family", "scenes": [start, i - 1], "count": i - start})
+            start = i
+    out.extend({"code": "dark_adjacent", "scenes": [s, s + 1]} for kind, s in _violations([x["template"] for x in scenes]) if kind == "dark")
     return out
 
 
@@ -943,6 +1235,7 @@ def convert_deck(
         owner.extend((oc, j) for j in range(len(oc.scenes)))
     drop_trailing_dividers(scenes, owner)
     resolve_divider_sections(scenes, owner)
+    promote_last_checklist(scenes, owner)
     diversify(outcomes, scenes, owner)
     normalize_sections(scenes, owner)
     label_dividers(scenes, owner)
@@ -1022,6 +1315,10 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
             entry["templates"] = [scenes[i]["template"] for i in idxs]
             entry["template_reasons"] = oc.reasons
             entry["template_adjust"] = oc.adjust
+            metas = [oc.meta.get(j) for j in range(n)]
+            entry["template_rejects"] = [m.rejects if m else [] for m in metas]  # 신호는 있으나 자격 미달인 사유 (코드만)
+            entry["template_candidates"] = [[c.template for c in m.cands] if m else [scenes[idxs[j]]["template"]]
+                                            for j, m in enumerate(metas)]
             entry["notes_used"] = oc.notes_used
         if oc.image:
             entry["image"] = oc.image
@@ -1051,11 +1348,28 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
                 "image_only_target_chars": IMAGE_ONLY_TARGET_CHARS,
                 "weak_criteria": True,  # 샘플 한 개에 맞춘 약한 기준
             },
+            "body_filter": {  # 본문에서 장식으로 버리는 기준 (is_decoration)
+                "decor_max_chars": DECOR_MAX_CHARS,
+                "keep_two_char_words": True,  # 한글·영문 글자로만 된 2글자 텍스트는 버리지 않는다
+                "arrow_glyph_count": len(ARROW_GLYPHS),
+            },
             "template_selection": {
                 "steps_title_keywords": len(STEPS_TITLE_KEYWORDS),
                 "cards_short_max_chars": CARDS_SHORT_MAX_CHARS,
                 "cards_short_min_items": CARDS_SHORT_MIN_ITEMS,
                 "run_limit": RUN_LIMIT,
+                "priority": ["image_focus", "steps", "checklist", "definition", "big_statement", "cards", "title_bullets"],
+                "checklist": {  # 자르지 않고 자격을 따진다: 원문이 item_chars 이하일 때만
+                    "title_keywords": len(CHECKLIST_TITLE_KEYWORDS),
+                    "min_items": TEMPLATES["checklist"].min_items,
+                    "max_items": TEMPLATES["checklist"].max_items,
+                    "item_max_chars": TEMPLATES["checklist"].max_chars(0),
+                },
+                "definition": {"term_max_chars": TEMPLATES["definition"].max_chars(0),
+                               "def_max_chars": TEMPLATES["definition"].max_chars(1)},
+                "big_statement": {"max_chars": TEMPLATES["big_statement"].max_chars(0)},
+                "families": {"dark": sorted(DARK_FAMILY), "card": sorted(CARD_FAMILY)},
+                "strong_reasons": list(STRONG_REASONS),
             },
             "section_title": {  # 표지와 title_only 구분 슬라이드. label 과 제목 글자는 plan 에 남기지 않는다
                 "cover_title_max_chars": COVER_TITLE_MAX_CHARS,

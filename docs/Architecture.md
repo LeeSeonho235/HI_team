@@ -6,7 +6,7 @@
 
 ---
 
-## 0. 구현 현황 (2026-10-20, 테스트 863개 통과)
+## 0. 구현 현황 (2026-10-20, 테스트 937개 통과)
 
 | 설계(본문) | 상태 | 실제 파일 |
 |-----------|------|-----------|
@@ -16,7 +16,7 @@
 | ElevenLabsTTS Provider | 완료 (11-1) | `server/providers/tts/elevenlabs.py` |
 | IMPORT: PPTX → JSON | 완료 | `server/media/pptx_parse.py`, `server/pipeline/import_.py` |
 | IMPORT: PPTX → PNG | **미구현** (서버에 LibreOffice·poppler 없음, 관리자 설치 요청 중) | – |
-| 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 쓸 만한 그림이 있으면 `image_focus` 씬, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
+| 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 쓸 만한 그림이 있으면 `image_focus` 씬, S2: 템플릿 8종 선택 규칙과 후보 목록 연속 방지, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
 | 대본 생성 (SCRIPT) | 완료 (문장 수 기반 분량 지시, 11-3) | `server/pipeline/script_gen.py`, `server/prompts/script.md` |
 | 큐 계산 (마커 파싱·시각 계산·해시) | 완료 (5-1) | `server/media/cues.py` |
 | 씬 렌더 (Remotion `Scene` 컴포지션: 템플릿 8개 `title_bullets`, `image_focus`(그림 비율별 레이아웃), `steps`, `cards`, `section_title`, `big_statement`, `definition`, `checklist`, 팔레트(theme) 구조, 씬 끝 페이드 아웃, 강조 큐 `highlight`) | 완료 (5-2, 7) | `server/pipeline/scene.py`, `renderer/` |
@@ -67,7 +67,7 @@ server/.venv/bin/python -m pipeline.lecture tmp/deck/script/scenes.json --out tm
 - 모델이 마커 직후 공백을 빠뜨리는 경우가 있어(예: "통하려면{{e3}}프로토콜") 자막 단계에서 `clean_text` 공백 정리가 필요함 (TTS에 보내는 `clean_text` 자체는 글자 위치 때문에 정리하지 않음, 5-1장). 마커 위치(해당 글머리를 처음 말하는 구절 바로 앞)는 코드로 검증하지 못하므로 검토 화면에서 마커 앞뒤 문맥을 보여 줘야 함 (11-3)
 - `cues.py`의 `warnings`와 `reason`은 `result.json`에만 기록됨 → 점검 보고서(ISSUE)로 연결 필요
 - 글머리 입장 애니메이션(20·35·50프레임)과 큐 시각이 독립적이라 어긋날 수 있음 (큐는 음성 타이밍으로 계산되므로 지금은 그대로 둠)
-- 렌더러 `title_bullets`의 글머리는 1~4개, `image_focus`는 그림 1장 + 캡션 0~3개(`renderer/src/types.ts`), `action`은 `highlight`만 지원. `steps`, `cards`, `section_title`은 PR B2에서 렌더러 구현이 들어와 계약(`server/media/templates.py`)의 5개 템플릿이 모두 렌더 가능했고, S1에서 `big_statement`, `definition`, `checklist`가 계약에 추가돼 8종이 됐다(`RENDERABLE`은 `frozenset(TEMPLATES)`가 아니라 8종을 적은 명시 집합이고, `renderer/src/Scene.tsx`의 `LAYOUTS` 키와 같은지 테스트가 확인한다). 렌더러가 지원하는 템플릿은 `remotion_render.supports`(= `RENDERABLE`)로 선언하고, `scene.py`와 `lecture.py`는 지원 밖 템플릿을 **TTS·렌더 전에** 거절하는 게이트를 그대로 갖고 있다 (검증 `validate_input`은 통과시킨다). 새 3종을 어느 슬라이드에 쓸지의 선택 규칙은 아직 없다 (S2, 지금은 `samples/templates_example.json`처럼 직접 지정한 씬만 영상에 나온다)
+- 렌더러 `title_bullets`의 글머리는 1~4개, `image_focus`는 그림 1장 + 캡션 0~3개(`renderer/src/types.ts`), `action`은 `highlight`만 지원. `steps`, `cards`, `section_title`은 PR B2에서 렌더러 구현이 들어와 계약(`server/media/templates.py`)의 5개 템플릿이 모두 렌더 가능했고, S1에서 `big_statement`, `definition`, `checklist`가 계약에 추가돼 8종이 됐다(`RENDERABLE`은 `frozenset(TEMPLATES)`가 아니라 8종을 적은 명시 집합이고, `renderer/src/Scene.tsx`의 `LAYOUTS` 키와 같은지 테스트가 확인한다). 렌더러가 지원하는 템플릿은 `remotion_render.supports`(= `RENDERABLE`)로 선언하고, `scene.py`와 `lecture.py`는 지원 밖 템플릿을 **TTS·렌더 전에** 거절하는 게이트를 그대로 갖고 있다 (검증 `validate_input`은 통과시킨다). 새 3종을 어느 슬라이드에 쓸지의 선택 규칙은 S2에서 들어왔다 (11-4 "템플릿 선택 규칙"). 다만 샘플 덱(good, bad, ch8)에서 실제로 걸리는 것은 `checklist` 1씬뿐이고 `definition`, `big_statement`는 합성 슬라이드 테스트로만 확인했다. 실제 PPT 로 오탐을 다시 봐야 한다
 - `image_focus`는 그림 비율로 레이아웃을 고른다(7장). 확대 상한 2배의 흐림은 단색 도형 png로만 봤고(글자가 든 실제 그림으로는 못 봄) 흐리면 1.5배로 낮춘다. 애니메이션 gif/webp는 확인하지 않았다
 - 그림 자격 기준(짧은 변 120px, 면적 8%, 로고 3장 반복)은 샘플 한 개(ch8)에 맞춘 약한 값이다. 코드도 LLM도 그림의 내용을 보지 못한다 (비전은 범위 밖, 11-3)
 - 그룹 도형 처리는 구현했지만 샘플에 그룹이 없어 실제 파일로 검증 못 함
@@ -238,6 +238,7 @@ action 종류: `appear`, `highlight`, `zoom`, `dim_others`, `chart_grow`
 
 - 영상 길이를 넘는 큐는 버리고 `warnings`에 기록. 큐 계산이 실패해도 강조 없이 영상은 만든다.
 - **그림 씬 (`template: image_focus`)**: 입력 `image: {"path": "media/<이름>.<ext>"}` (입력 JSON 기준 상대경로, png/jpg/jpeg/gif/webp 소문자). `media/images.py`가 절대경로·`..`·역슬래시·확장자·입력 폴더 밖 링크(`resolve()`)·크기(20MB)를 거절하고, Pillow로 실제 형식이 확장자와 같은지 확인하며 폭·높이를 **바이트에서** 읽는다 (입력 JSON의 값은 믿지 않는다). 그림은 `public/images/img_<sha8>.<ext>`에 복사하고 `props.image = {src: "images/img_<sha8>.<ext>", width, height}` (`--public-dir` 기준, 오디오와 같은 방식). `public/images`는 매 실행 비우고 다시 쓴다. 강조 id는 그림이 `e1`, 캡션이 `e2..`.
+- **화면 종류와 대본 캐시 (S2)**: 대본 프롬프트에는 템플릿 이름이 아니라 **화면 종류**가 들어간다 (`script_gen.build_prompts`의 `kind`). `title_bullets`, `cards`, `steps`, `section_title`은 같은 `items`/`none`이라 서로 바꿔도 프롬프트와 대본·TTS 캐시 키가 그대로다. `big_statement`, `definition`, `checklist`는 `screen:`·`markers:` 섹션이 달라 **이 템플릿으로 바뀐 씬은 대본 캐시를 새로 만든다** (테스트 `test_scene_prompts_do_not_depend_on_template_except_for_the_three_new_ones`).
 - **렌더러 지원 게이트**: `remotion_render.supports`에 없는 템플릿은 `run_scene`이 TTS 호출 전에, `run_lecture`가 첫 씬을 렌더하기 전에 `RenderError`로 거절한다. 지금은 8개 템플릿이 모두 `RENDERABLE`이라 거절되는 것이 없고, 게이트 테스트는 `supports`를 monkeypatch로 좁혀서 확인한다. 주입한 가짜 렌더러는 `supports`가 없어 모든 템플릿을 받는다. 새 템플릿은 `TEMPLATES`, 렌더러 구현, `RENDERABLE`을 함께 추가한다.
 - **`label`** (선택): 입력의 `label`(비어 있지 않은 40자 이내 문자열)이 있으면 props로 넘긴다(`title` 다음 키, 없으면 키 자체가 없다). 모든 템플릿이 받지만 지금은 `section_title`만 화면에 표시한다.
 - **렌더 캐시 지문**: `props.json` + `public/audio` + **`public/images`(파일명과 바이트)** + 렌더러 소스. 그림이 없는 씬의 지문은 변경 전과 같은 식이다. 다만 `renderer/src`가 바뀔 때마다(`Scene` 컴포지션, `ImageFocus`, 이후 씬 끝 페이드 아웃·`image_focus` 개선 PR, B2의 theme·`steps`·`cards`·`section_title`) **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 다시 렌더된다** (의도된 동작, 오류 아님).
@@ -543,11 +544,11 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
 - 건너뛰는 슬라이드 (`reason`): `no_text`(텍스트가 전혀 없음), `greeting_only`(본문이 인사뿐이거나, 본문 없이 제목이 30자 이내 인사말), `trailing_divider_skipped`(끝에 오는 구분 슬라이드), `cover_only`(표지뿐인 덱), `table_slide`, `code_slide`(아래 임시 휴리스틱), `complex_shapes`(`empty_shape_count` ≥ **10**, 경고 포함), `no_title`, `keyword_not_in_source`, `validation_failed`. (`title_only`는 더 이상 건너뛰는 사유가 아니다: D1b-2부터 `section_title` 씬이 된다. `image_slide`는 폐지됐다: 쓸 만한 그림이 있으면 `image_focus` 씬이 된다. `too_few_items`는 없어졌다: 항목 수만큼 씬을 만든다.)
 - `code_slide` (**임시 휴리스틱**, code 템플릿이 생기면 대체): 본문 문단 중 코드로 보이는 것(`#include`·`#define` 시작, `;` `{` `}` 끝, `name(...)` 뒤 `;`·`{`, 한 문단에 `;` 2개 이상 등)의 단위 수가 3 이상이고 본문 전체 단위의 50% 이상이면 건너뛴다. 사유와 숫자(`code_units`, `other_paragraphs`)만 plan.json에 남긴다. 샘플 PPT와 ch8(12장)에 코드 슬라이드가 없어 **합성 슬라이드 단위 테스트로만 확인**했고, 일반 설명 슬라이드가 걸린 사례는 없었다(ch8 12장 전부 코드 단위 0). 사유는 plan.json과 터미널 한 줄에 남는다. 기준값 10은 **샘플 두 개에 맞춘 약한 신호**다(good_deck 정상 슬라이드는 최대 8개, bad_deck 5번이 11개). plan.json `constants`에 쓴 값을 기록한다.
 - 항목 추출: 글머리가 있으면 글머리 문단, 없으면 카드(x열 3개 이상, 열마다 항목, 첫 줄이 제목) 또는 행(왼쪽 요소가 제목, 앞의 번호는 뗌). 한 요소의 여러 문단은 문단마다 항목. 한 문단에 문장이 둘 이상이면 문단형으로 보고 씬 1개로 처리한다.
-- 분할: 항목 수만큼 글머리로 쓴다 (한 씬 최대 4개). 5개 이상이면 씬 수를 `ceil(n/4)`로 하고 크기를 고르게 나눈다 (5 → 3+2, 7 → 4+3, 9 → 3+3+3, 같은 section, 큰 묶음이 앞). **개수를 맞추려고 문장에서 채우거나 앞 씬 항목을 되풀이하지 않는다** (`keywords_filled_from_sentences`, `overlap`, `too_few_items` 폐지). 글머리가 없는 문단형 슬라이드만 문장 후보에서 최대 3개를 고르고(규칙, 또는 LLM 번호 선택) `keywords_from_sentences`(개수, `selected_by`)를 남긴다. 씬에는 `template`이 기록된다: 쓸 만한 그림이 있는 슬라이드는 `image_focus`, 그 외는 `title_bullets` (그 밖의 템플릿 선택 규칙은 이후 PR).
-- 키워드 15자 이내 (현재 변환기가 만드는 `title_bullets`, `steps`, `cards`, `image_focus` 캡션 기준): 원문의 **연속 부분 문자열**로만 줄인다 (콜론·괄호·쉼표 앞부분 `before_punct` → 서술어를 뗀 끝쪽 어절 `tail_window` → 최후 `hard_cut`). 줄인 사실은 `shortened_keywords`에 `{scene, bullet, from_chars, to_chars, method}`(숫자)로 기록한다. 한국어 조사·어미는 단순 규칙이라 어색한 어구가 나올 수 있다 (예: 끝이 "…과정을"로 끝남).
+- 분할: 항목 수만큼 글머리로 쓴다 (한 씬 최대 4개). 5개 이상이면 씬 수를 `ceil(n/4)`로 하고 크기를 고르게 나눈다 (5 → 3+2, 7 → 4+3, 9 → 3+3+3, 같은 section, 큰 묶음이 앞). **개수를 맞추려고 문장에서 채우거나 앞 씬 항목을 되풀이하지 않는다** (`keywords_filled_from_sentences`, `overlap`, `too_few_items` 폐지). 글머리가 없는 문단형 슬라이드만 문장 후보에서 최대 3개를 고르고(규칙, 또는 LLM 번호 선택) `keywords_from_sentences`(개수, `selected_by`)를 남긴다. 씬에는 `template`이 기록된다 (선택 규칙은 아래 "템플릿 선택 규칙 (S2)").
+- 키워드 15자 이내 (`title_bullets`, `steps`, `cards`, `image_focus` 캡션 기준. `checklist` 24자, `definition` 용어 15·정의 45자, `big_statement` 40자는 아래 S2 규칙이 **줄이지 않고 자격으로** 다룬다): 원문의 **연속 부분 문자열**로만 줄인다 (콜론·괄호·쉼표 앞부분 `before_punct` → 서술어를 뗀 끝쪽 어절 `tail_window` → 최후 `hard_cut`). 줄인 사실은 `shortened_keywords`에 `{scene, bullet, from_chars, to_chars, method}`(숫자)로 기록한다. 한국어 조사·어미는 단순 규칙이라 어색한 어구가 나올 수 있다 (예: 끝이 "…과정을"로 끝남).
 - **코드로 강제하는 것**: (1) 모든 키워드가 슬라이드 텍스트나 노트의 부분 문자열(공백 정규화 후)이어야 하며 어기면 그 슬라이드를 건너뜀(`keyword_not_in_source`), (2) 씬이 `script_gen.validate_slides`를 통과해야 함(bullets 1~4개, 15자 이내, 어기면 `validation_failed`). 사람이 봐야 하는 것: 규칙이 고른 키워드가 슬라이드의 핵심인지.
 - 보조 항목 접두어(`AUX_PREFIXES`: "참고:", "※", "예:" 등)가 붙은 항목이 키워드가 되면 제외하지 않고 `aux_item_keywords`(개수) 경고만 남긴다.
-- **화면 글 길이 한도 (S1, `media/templates.py`의 `TemplateSpec.item_chars`, 검증은 `script_gen.validate_slides`)**: 템플릿과 글머리 위치별로 다르다. 기본은 15자다. 이 변환기(`slides_to_scenes`)의 `shorten` 기본값(15자)과 선택 규칙은 S1에서 바꾸지 않았다 (S2).
+- **화면 글 길이 한도 (S1, `media/templates.py`의 `TemplateSpec.item_chars`, 검증은 `script_gen.validate_slides`)**: 템플릿과 글머리 위치별로 다르다. 기본은 15자다. `shorten`의 기본값은 15자 그대로이고, S2부터 `checklist`만 `_group_keywords`가 24자 한도를 쓴다 (자격을 통과한 씬은 항상 `as_is`라 줄이지 않는다).
 
   | 템플릿 | 글머리 수 | 위치별 최대 글자 수 | 강조 대상 |
   |--------|-----------|---------------------|-----------|
@@ -569,6 +570,28 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
 - **끝 구분 제거**: 끝에 오는 `section_title` 씬은 모두 빼고 슬라이드에 `trailing_divider_skipped`(개수 1, plan 최상위 경고에 합계)를 남긴다. 표지만 마지막이 되면 옛 `cover_only`(씬 0개 → 변환 중단)다. 역할 배정 뒤 마지막 씬이 `section_title`이면 `SectionTitleInvariantError`를 낸다 (불변식).
 - **섹션 이름 정규화 (D1b-1)**: `convert_deck`이 모든 슬라이드를 분석한 뒤 한 번 적용한다. 키 = 모든 공백 제거 + NFC + 영문 소문자(구두점은 유지), 표시 이름 = 그 키가 처음 나온 section 문자열 (표지 제외). 키가 같으면 `section`이 표시 이름으로 통일되어 띄어쓰기·대소문자만 다른 제목("인수와 매개변수"/"인수와 매개 변수")이 한 강의 묶음이 된다(`lecture.py`는 같은 문자열을 묶으므로 수정 없음). `title`은 바뀌지 않고, 씬 수·템플릿도 같다. 직접 쓴 입력 JSON(`script_gen`, `lecture`)은 정규화하지 않는다. `plan.json` 최상위 `section_merged_count` = 문자열이 바뀐 씬 수 (이름은 기록하지 않음).
 - `convert_deck` 순서: 전체 분석 → 끝 구분 제거 → 구분 씬 section 채우기 → diversify → 섹션 정규화 → 구분 씬 label → (긴 표지 합치기) → role과 target. `diversify`에서 `section_title`은 바뀌지 않는 템플릿이고 `template_runs`에서 제외한다. `plan.json` `constants.section_title`에 상수(`cover_title_max_chars` 30, `label_max_chars` 40, `target_chars`)와 경고 코드를 기록하며 label과 제목 글자는 넣지 않는다.
+**템플릿 선택 규칙 (S2, `choose_template`, 결정적, LLM 없음)**
+
+우선순위: `image_focus` > `steps`(번호/화살표/제목) > `checklist` > `definition` > `big_statement` > `cards` > `title_bullets`. 위치에 따라 충돌하면 이 순서가 이긴다. 새 3종은 **자르지 않고 자격을 따진다**: 원문이 템플릿 한도(`item_chars`) 이하일 때만 고르고, 아니면 다음 순위로 간다. 순서형(번호·제목 키워드) 슬라이드가 `steps`가 못 되면 새 템플릿도 쓰지 않는다.
+
+| 템플릿 | 조건 | 이유 코드 | 탈락 사유 코드 (신호는 있으나 자격 미달) |
+|--------|------|-----------|-------------------------------------------|
+| `image_focus` | 쓸 만한 그림 | `image` | – |
+| `steps` | 항목 2~4개이고 번호 글머리(자동 2개 이상) / 번호 접두어 2개 이상 / **화살표 `arrow_signal`** (열 배치 카드 2~4개, 화살표 요소 n-1개 이상) / 제목 키워드(단계·순서·과정·절차). 이유 우선순위 `numbered_auto` > `numbered_prefix` > `arrow_signal` > `title_keyword` | 왼쪽 4개 | – (5개 이상이면 `steps`가 아니라 `default`, 순서형 표시) |
+| `checklist` | 제목에 요약·정리·체크·결론·핵심이 있고, 또는 마지막 본문 씬이고, 항목 2~4개가 모두 24자 이하 | `summary_title`(제목), `last_slide_short`(마지막 씬) | `checklist_not_items`(문단형), `checklist_item_count`(2~4개 아님), `checklist_item_too_long`(25자 이상) |
+| `definition` | 본문이 "용어: 정의" 한 쌍(첫 콜론, 반각·전각)뿐이고 용어 15자·정의 45자 이하. 문단형에서 첫 문장을 쪼개지 않는다. `10:30 시작`, `http://…`, 보조 접두어(`참고:` 등)는 쌍이 아니다 | `term_colon_pair` | `definition_term_too_long`, `definition_def_too_long` |
+| `big_statement` | 그림 없음, 본문이 마침표(`.` `。`)로 끝나는 한 문장 40자 이하 (마침표까지 그대로) | `single_statement` | `statement_too_long` |
+| `cards` | 열 배치 / 3~4개 모두 10자 이하 | `columns`, `short_items` | – |
+| `title_bullets` | 그 밖 | `default` | – |
+
+- 본문 장식 판정(S2a): `is_decoration` 한 곳에서 한다. 글자 수가 `DECOR_MAX_CHARS`(2) 이하이면 장식이지만, **한글·영문 글자로만 된 2글자 텍스트는 장식이 아니다** ("포장", "UI"는 남고 "1", "›", "A1"은 버린다). 기준은 `plan.json` `constants.body_filter`에 기록한다. 예전 `len > 2` 필터는 good_deck 4번의 카드 제목 "포장"을 버려 제목이 둘째 줄("전송 계층")이 됐다. 버린 화살표 요소(`ARROW_GLYPHS`)의 수가 `arrow_signal`에 쓰인다.
+- `last_slide_short`는 끝 구분 씬을 뺀 뒤에야 마지막 씬을 알 수 있어 `convert_deck`의 `promote_last_checklist`가 정한다 (이미 `title_bullets`, `cards`로 정해진 씬만 승격).
+- 씬마다 **후보 목록**(`SceneMeta.cands`, plan `template_candidates`)을 갖는다: 규칙을 통과한 템플릿 + 원래 규칙의 선택(`cards`/`title_bullets`). 후보마다 그 템플릿 규칙으로 만든 키워드(`Cand.bullets`)와 `shortened` 기록을 갖고 항목 수·글자 수 계약을 지키는 것만 남는다. 새 템플릿 씬이 연속 방지로 `title_bullets`로 내려가면 그 키워드는 예전 규칙(15자로 줄임)으로 만든 것이다.
+- 연속 방지 `diversify` (결정적, 정렬·무작위 없음): 1) 한 슬라이드에서 나뉜 씬은 지금처럼 `title_bullets`/`cards` 번갈아 (`split_alternate`, 변경 없음). 2) 왼쪽부터 훑어 위반이 생기면 그 창 안의 씬 하나를 **후보 목록 안에서만** 바꾼다. 위반 종류와 조정 코드: 같은 템플릿 3연속 `swap_run`, 카드형(`cards`, `steps`, `checklist`) 3연속 `swap_family`, 어두운 배경(`section_title`, `big_statement`)이 `big_statement`와 인접 `swap_dark`. 근거가 `default`인 씬부터, 그다음은 뒤쪽 씬부터 시도하고 위반 수가 **줄어드는 바꿈만** 한다. 강한 신호(그림, 번호/화살표/제목 `steps`, 제목 `summary_title` checklist), 구분 씬, 순서형 슬라이드는 바꾸지 않고 경고만 남긴다 (`last_slide_short` checklist는 약한 근거라 바뀔 수 있다).
+- plan.json (모두 코드, 본문 없음): 슬라이드마다 `template_reasons`(선택 이유), `template_rejects`(탈락 사유, 씬마다 목록), `template_candidates`, `template_adjust`(`split_alternate`, `swap_run`, `swap_family`, `swap_dark`). 최상위 경고 `template_run`(같은 템플릿 3연속, 또는 `template: "card_family"`로 서로 다른 카드형 3연속)과 `dark_adjacent`(`scenes`: 쌍). `constants.template_selection`에 `priority`, `checklist`, `definition`, `big_statement`, `families`, `strong_reasons`, `constants.body_filter`에 장식 기준이 있다.
+- 프롬프트의 화면 종류는 `title_bullets`·`cards`·`steps`가 같아 이들 사이의 바꿈은 대본·TTS 캐시를 건드리지 않지만, 새 3종으로 바뀐 씬은 프롬프트가 달라 대본 캐시가 새로 만들어진다 (5-2).
+- **오탐 확인 (샘플 3개, mock)**: `steps(title_keyword)`는 어느 덱에서도 걸리지 않았다. `checklist(summary_title)`는 good_deck 7번("오늘의 핵심 요약", 21자 3항목) 1건으로 맞는 사례다. 나쁜 덱 8번 "결론"은 문단형이라 `checklist_not_items`로 탈락했고, ch8 마지막 슬라이드는 항목이 24자를 넘어 `checklist_item_too_long`으로 탈락했다. `definition`(콜론 쌍), `big_statement`는 세 덱에서 걸린 슬라이드가 **없다**. 이 둘과 오탐 경계는 합성 슬라이드 테스트로만 확인했고, 샘플 PPT가 AI 가 만든 것이라 실제 PPT 로 다시 봐야 한다.
+
 - source_text: 발표자 노트를 먼저, 슬라이드 설명을 뒤에 둔다. 분할된 씬에는 노트를 문장 단위로 순서대로 나눠 넣는다 (전체를 중복하지 않음).
 - **실제 샘플 mock 실행 결과 (2026-10-18 그림 지원 후, 항목 수 일반화 전 기준은 아래 표 아래 메모)**
 
@@ -582,6 +605,8 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
   - 두 결과 모두 `script_gen` 입력 검증을 통과하고 `script_gen --llm mock`도 끝까지 성공한다. 예전에는 bad_deck의 마지막 씬(outro)에서 "정리하면 A, B, C 순서예요."가 50자를 넘어 mock이 실패했는데, 요약 문장이 50자를 넘으면 "정리하면 N가지를 짚었어요."로 바꾸도록 `template_script`를 고쳐 해결했다 (mock 한정, 진짜 LLM과 무관).
   - bad_deck 8번 결론 슬라이드의 section은 자기 제목 "결론"이다. 7번 "실제 사례"는 section이 되지 않고, 다음 씬의 section("결론")을 쓰는 구분 씬이 된다.
   - **D1b-2 전/후 실측 (mock, `--tts mock`, `lecture`까지)**: good_deck 6씬 215.0초 강의 1개 → 7씬 230.9초 1개. bad_deck 6씬 220.4초 1개 → 8씬 합계 244.2초 2개(192.7초 + 결론 구분 씬·결론 51.5초, `section_packing`). ch8_12slides(로컬) 11씬 합계 390.0초 2개 → 12씬 405.4초 2개(193.4 + 212.1). 늘어난 씬은 표지(10~18초)와 bad_deck의 구분 씬 1개다.
+
+  - **S2 전/후 실측 (mock, `--tts mock`, `lecture`까지)**: good_deck 7씬 230.9초 강의 1개 → 7씬 232.3초 1개 (4번 `cards`→`steps`(arrow_signal, 카드 제목 "포장" 보존), 7번 `title_bullets`→`checklist`(summary_title)). bad_deck 8씬 244.2초 2개(192.7 + 51.5) → 변화 없음 (8번 "결론"은 문단형이라 `checklist_not_items`로 탈락). ch8_12slides(로컬) 12씬 → 12씬 변화 없음 (마지막 슬라이드는 항목이 24자를 넘어 `checklist_item_too_long`). 새 템플릿이 걸린 씬은 세 덱 합쳐 `checklist` 1씬뿐이고, `definition`·`big_statement`는 0씬이다. 화면은 합성 덱(`definition` 1씬, `big_statement` 1씬, `checklist` 1씬)을 같은 경로(변환 → 대본 mock → 강의)로 렌더해 프레임으로 확인했다 (강조 큐가 `checklist` 체크 표시, `definition` 용어 패널과 정의 막대, `big_statement` 밑줄로 그려진다). 연속 방지는 세 덱 모두 `split_alternate`만 작동했고 `swap_*`는 0건, 경고는 ch8의 `image_focus` 5연속(강한 신호) 1건뿐이다.
 
 **그림 슬라이드 → `image_focus` 씬 (2026-10-18)**
 
