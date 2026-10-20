@@ -540,30 +540,34 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
 `python -m pipeline.slides_to_scenes <slides.json> --out <dir> [--llm mock|real] [--max-scenes N]` → `<dir>/scenes_input.json`(11-3 입력 형식 그대로) + `<dir>/plan.json`(슬라이드별 처리 기록, **슬라이드 본문·키워드·노트 없음**, 숫자와 코드만).
 
 - **규칙 기반이 기본**이다 (`--llm mock`, 외부 호출 0회). `--llm real`은 "후보 번호 고르기"에만 쓴다: 규칙이 원문 부분 문자열 후보를 만들고, 후보가 필요한 개수보다 많을 때만 LLM이 `{"picks":[번호…]}`를 돌려준다. LLM이 문장을 쓰지 않으므로 원문에 없는 말이 섞일 수 없다. 번호가 잘못되면(중복, 개수, 범위) 규칙으로 되돌아가고 plan에 `selected_by: llm_fallback`을 남긴다. 기존 `ClaudeLLM`(캐시, 비용 로그)을 그대로 쓰고, `--max-scenes`는 이 단계에서는 **LLM 후보 고르기 호출 수 상한**(기본 10)이다. 상한을 넘으면 호출 전에 중단한다.
-- 건너뛰는 슬라이드 (`reason`): `title_only`, `greeting_only`, `table_slide`, `code_slide`(아래 임시 휴리스틱), `complex_shapes`(`empty_shape_count` ≥ **10**, 경고 포함), `no_title`, `keyword_not_in_source`, `validation_failed`. (`image_slide`는 폐지됐다: 쓸 만한 그림이 있으면 `image_focus` 씬이 된다. `too_few_items`는 없어졌다: 항목 수만큼 씬을 만든다.)
+- 건너뛰는 슬라이드 (`reason`): `no_text`(텍스트가 전혀 없음), `greeting_only`(본문이 인사뿐이거나, 본문 없이 제목이 30자 이내 인사말), `trailing_divider_skipped`(끝에 오는 구분 슬라이드), `cover_only`(표지뿐인 덱), `table_slide`, `code_slide`(아래 임시 휴리스틱), `complex_shapes`(`empty_shape_count` ≥ **10**, 경고 포함), `no_title`, `keyword_not_in_source`, `validation_failed`. (`title_only`는 더 이상 건너뛰는 사유가 아니다: D1b-2부터 `section_title` 씬이 된다. `image_slide`는 폐지됐다: 쓸 만한 그림이 있으면 `image_focus` 씬이 된다. `too_few_items`는 없어졌다: 항목 수만큼 씬을 만든다.)
 - `code_slide` (**임시 휴리스틱**, code 템플릿이 생기면 대체): 본문 문단 중 코드로 보이는 것(`#include`·`#define` 시작, `;` `{` `}` 끝, `name(...)` 뒤 `;`·`{`, 한 문단에 `;` 2개 이상 등)의 단위 수가 3 이상이고 본문 전체 단위의 50% 이상이면 건너뛴다. 사유와 숫자(`code_units`, `other_paragraphs`)만 plan.json에 남긴다. 샘플 PPT와 ch8(12장)에 코드 슬라이드가 없어 **합성 슬라이드 단위 테스트로만 확인**했고, 일반 설명 슬라이드가 걸린 사례는 없었다(ch8 12장 전부 코드 단위 0). 사유는 plan.json과 터미널 한 줄에 남는다. 기준값 10은 **샘플 두 개에 맞춘 약한 신호**다(good_deck 정상 슬라이드는 최대 8개, bad_deck 5번이 11개). plan.json `constants`에 쓴 값을 기록한다.
 - 항목 추출: 글머리가 있으면 글머리 문단, 없으면 카드(x열 3개 이상, 열마다 항목, 첫 줄이 제목) 또는 행(왼쪽 요소가 제목, 앞의 번호는 뗌). 한 요소의 여러 문단은 문단마다 항목. 한 문단에 문장이 둘 이상이면 문단형으로 보고 씬 1개로 처리한다.
 - 분할: 항목 수만큼 글머리로 쓴다 (한 씬 최대 4개). 5개 이상이면 씬 수를 `ceil(n/4)`로 하고 크기를 고르게 나눈다 (5 → 3+2, 7 → 4+3, 9 → 3+3+3, 같은 section, 큰 묶음이 앞). **개수를 맞추려고 문장에서 채우거나 앞 씬 항목을 되풀이하지 않는다** (`keywords_filled_from_sentences`, `overlap`, `too_few_items` 폐지). 글머리가 없는 문단형 슬라이드만 문장 후보에서 최대 3개를 고르고(규칙, 또는 LLM 번호 선택) `keywords_from_sentences`(개수, `selected_by`)를 남긴다. 씬에는 `template`이 기록된다: 쓸 만한 그림이 있는 슬라이드는 `image_focus`, 그 외는 `title_bullets` (그 밖의 템플릿 선택 규칙은 이후 PR).
 - 키워드 15자 이내: 원문의 **연속 부분 문자열**로만 줄인다 (콜론·괄호·쉼표 앞부분 `before_punct` → 서술어를 뗀 끝쪽 어절 `tail_window` → 최후 `hard_cut`). 줄인 사실은 `shortened_keywords`에 `{scene, bullet, from_chars, to_chars, method}`(숫자)로 기록한다. 한국어 조사·어미는 단순 규칙이라 어색한 어구가 나올 수 있다 (예: 끝이 "…과정을"로 끝남).
 - **코드로 강제하는 것**: (1) 모든 키워드가 슬라이드 텍스트나 노트의 부분 문자열(공백 정규화 후)이어야 하며 어기면 그 슬라이드를 건너뜀(`keyword_not_in_source`), (2) 씬이 `script_gen.validate_slides`를 통과해야 함(bullets 1~4개, 15자 이내, 어기면 `validation_failed`). 사람이 봐야 하는 것: 규칙이 고른 키워드가 슬라이드의 핵심인지.
 - 보조 항목 접두어(`AUX_PREFIXES`: "참고:", "※", "예:" 등)가 붙은 항목이 키워드가 되면 제외하지 않고 `aux_item_keywords`(개수) 경고만 남긴다.
-- role: 첫 씬 intro, 마지막 씬 outro, 나머지 body (씬이 1개면 intro). `target_chars`는 intro 230, body 200, outro 230.
-- 표지(첫 슬라이드, 글머리 없는 짧은 텍스트 1~3개, **그림이 있어도 표지로 본다**: 그림은 쓰지 않고 `cover_image_ignored`(개수)만 남긴다. PR D 에서 `section_title`로 바꿀 예정)는 씬을 만들지 않고 텍스트를 첫 씬 `source_text` 앞에 합친다 (`merged_into_intro`). "감사합니다", "질문 있으신 분?" 같은 짧은 인사 문장은 source_text에서 뺀다 (`greeting_removed`, 개수).
-- section: `SECTION n · 이름` 라벨의 이름, 라벨이 없으면 그 슬라이드 자신의 제목. 제목만 있는 슬라이드(`title_only`)는 구분 슬라이드로 쓰지 않는다 (건너뛸 뿐 뒤 슬라이드의 section에 영향 없음).
-- **섹션 이름 정규화 (D1b-1)**: `convert_deck`이 모든 슬라이드를 분석한 뒤 한 번 적용한다. 키 = 모든 공백 제거 + NFC + 영문 소문자(구두점은 유지), 표시 이름 = 그 키가 처음 나온 section 문자열. 키가 같으면 `section`이 표시 이름으로 통일되어 띄어쓰기·대소문자만 다른 제목("인수와 매개변수"/"인수와 매개 변수")이 한 강의 묶음이 된다(`lecture.py`는 같은 문자열을 묶으므로 수정 없음). `title`은 바뀌지 않고, 씬 수·템플릿도 같다. 직접 쓴 입력 JSON(`script_gen`, `lecture`)은 정규화하지 않는다. `plan.json` 최상위 `section_merged_count` = 문자열이 바뀐 씬 수 (이름은 기록하지 않음).
-- (D1b-2 예정, 미구현) 구분 슬라이드 label의 n = 정규화된 이름의 첫 등장 순번(표지 제외). 마지막 구분 슬라이드는 `trailing_divider_skipped`로 건너뛴다.
+- role: 첫 씬 intro, 마지막 씬 outro, 나머지 body (씬이 1개면 intro). `target_chars`는 intro 230, body 200, outro 230. 단 `section_title` 씬은 첫 씬이면 100, 아니면 60이다 (표지가 첫 씬이면 옛 첫 본문 씬은 body 200).
+- **표지 → `section_title` 씬 (D1b-2)**: 첫 슬라이드, 글머리 없는 짧은 텍스트 1~3개(합계 120자 이내)이면 표지다 (그림이 있어도 표지: 그림은 쓰지 않고 `cover_image_ignored`(개수)만 남긴다). `bullets: []`, 그림 없음, **label 없음**. `title`은 **`font_pt`가 가장 큰 문단**(크기가 같으면 첫 문단, `font_pt`가 `None`인 문단은 크기를 아는 문단 뒤)이고, 나머지 문단(문장 부호를 붙여)과 표지 발표자 노트(인사 문장 제외)가 `source_text`다 (노트가 먼저). 표지의 `section`은 표지 제목이지만 **섹션 정규화와 SECTION 번호 계산에서는 제외**한다. title이 **30자를 넘으면**(`COVER_TITLE_MAX_CHARS`) 옛 동작으로 되돌린다: 씬을 만들지 않고 모든 문단을 첫 본문 씬 `source_text` 앞에 합치며(`merged_into_intro`) `cover_title_too_long`(글자 수만)을 남긴다. "감사합니다", "질문 있으신 분?" 같은 짧은 인사 문장은 source_text에서 뺀다 (`greeting_removed`, 개수).
+- section: `SECTION n · 이름` 라벨의 이름, 라벨이 없으면 그 슬라이드 자신의 제목.
+- **제목만 있는 슬라이드(`title_only`) → `section_title` 씬 (D1b-2)**: 본문이 없고 쓸 만한 그림도 없는 슬라이드(제목이 인사말이면 `greeting_only`로 건너뜀)는 구분 씬이 된다. `source_text`는 노트. 쓸 만한 그림이 있으면 지금처럼 `image_focus`. 구분 씬은 **뒤따르는 슬라이드의 section을 바꾸지 않는다**. 라벨 요소가 없는 구분 씬의 자기 `section`은 **다음 씬의 section**이다 (자기 제목은 section이 아님: `bad_deck`의 "실제 사례"는 section이 되지 않고 "결론"의 구분 씬이 된다).
+- **label (구분 씬만)**: 서버가 `SECTION n · 이름`으로 만든다. 이름 = 정규화 뒤의 section, n = 정규화된 섹션 이름의 **첫 등장 순번**(1부터, 표지 제외, 떨어져서 다시 나와도 같은 n). 접두사를 포함한 전체가 40자(`MAX_LABEL_CHARS`)를 넘으면 `SECTION n`만 쓴다. 표지에는 label이 없다.
+- **끝 구분 제거**: 끝에 오는 `section_title` 씬은 모두 빼고 슬라이드에 `trailing_divider_skipped`(개수 1, plan 최상위 경고에 합계)를 남긴다. 표지만 마지막이 되면 옛 `cover_only`(씬 0개 → 변환 중단)다. 역할 배정 뒤 마지막 씬이 `section_title`이면 `SectionTitleInvariantError`를 낸다 (불변식).
+- **섹션 이름 정규화 (D1b-1)**: `convert_deck`이 모든 슬라이드를 분석한 뒤 한 번 적용한다. 키 = 모든 공백 제거 + NFC + 영문 소문자(구두점은 유지), 표시 이름 = 그 키가 처음 나온 section 문자열 (표지 제외). 키가 같으면 `section`이 표시 이름으로 통일되어 띄어쓰기·대소문자만 다른 제목("인수와 매개변수"/"인수와 매개 변수")이 한 강의 묶음이 된다(`lecture.py`는 같은 문자열을 묶으므로 수정 없음). `title`은 바뀌지 않고, 씬 수·템플릿도 같다. 직접 쓴 입력 JSON(`script_gen`, `lecture`)은 정규화하지 않는다. `plan.json` 최상위 `section_merged_count` = 문자열이 바뀐 씬 수 (이름은 기록하지 않음).
+- `convert_deck` 순서: 전체 분석 → 끝 구분 제거 → 구분 씬 section 채우기 → diversify → 섹션 정규화 → 구분 씬 label → (긴 표지 합치기) → role과 target. `diversify`에서 `section_title`은 바뀌지 않는 템플릿이고 `template_runs`에서 제외한다. `plan.json` `constants.section_title`에 상수(`cover_title_max_chars` 30, `label_max_chars` 40, `target_chars`)와 경고 코드를 기록하며 label과 제목 글자는 넣지 않는다.
 - source_text: 발표자 노트를 먼저, 슬라이드 설명을 뒤에 둔다. 분할된 씬에는 노트를 문장 단위로 순서대로 나눠 넣는다 (전체를 중복하지 않음).
 - **실제 샘플 mock 실행 결과 (2026-10-18 그림 지원 후, 항목 수 일반화 전 기준은 아래 표 아래 메모)**
 
   | deck | 씬 | 건너뜀 | 주요 경고 |
   |------|----|--------|-----------|
-  | good_deck (7장) | 6개 (표지는 첫 씬에 합침; 씬별 글머리 수 3·4·3·4, `image_focus`(캡션 2), 3) | 5번 `table_slide` | 3번(7항목)은 4+3 씬 2개, 4번(4항목)은 씬 1개. 6번 그림(1200×700)은 쓸 만해서 `image_focus` 씬. 채우기·`overlap` 없음 |
-  | bad_deck (8장) | 6개 (표지 합침, 3번은 글머리 9개 → 3+3+3, 4번은 글머리 2개) | 5번 `complex_shapes`(11개, 경고), 6번 `table_slide`, 7번 `title_only` | 4번 그림(60×40)은 `image_too_small_side`(`image_not_usable` 1)라 건너뛰지 않고 텍스트 경로. 2번(문단)·8번(결론)은 문장 어구 3개 선택(`keywords_from_sentences`), 3번 `aux_item_keywords` 2개, 8번 인사 2문장 제거 |
+  | good_deck (7장) | 7개 (D1b-2 이후: 표지가 첫 `section_title` 씬; 이후 글머리 수 3·4·3·4, `image_focus`(캡션 2), 3) | 5번 `table_slide` | 3번(7항목)은 4+3 씬 2개, 4번(4항목)은 씬 1개. 6번 그림(1200×700)은 쓸 만해서 `image_focus` 씬. 채우기·`overlap` 없음 |
+  | bad_deck (8장) | 8개 (D1b-2 이후: 표지 `section_title`, 3번은 글머리 9개 → 3+3+3, 4번은 글머리 2개, 7번 `title_only`는 label `SECTION 4 · 결론`인 `section_title` 씬) | 5번 `complex_shapes`(11개, 경고), 6번 `table_slide` | 4번 그림(60×40)은 `image_too_small_side`(`image_not_usable` 1)라 건너뛰지 않고 텍스트 경로. 2번(문단)·8번(결론)은 문장 어구 3개 선택(`keywords_from_sentences`), 3번 `aux_item_keywords` 2개, 8번 인사 2문장 제거 |
 
   - 항목 수 일반화 전에는 good_deck 7씬(남는 항목을 문장 어구로 채움)이었고, ch8_12slides(로컬 전용)는 `overlap` 3건과 `too_few_items` 1건이 있었다. 지금은 모두 사라졌다.
 
   - 두 결과 모두 `script_gen` 입력 검증을 통과하고 `script_gen --llm mock`도 끝까지 성공한다. 예전에는 bad_deck의 마지막 씬(outro)에서 "정리하면 A, B, C 순서예요."가 50자를 넘어 mock이 실패했는데, 요약 문장이 50자를 넘으면 "정리하면 N가지를 짚었어요."로 바꾸도록 `template_script`를 고쳐 해결했다 (mock 한정, 진짜 LLM과 무관).
-  - bad_deck 8번 결론 슬라이드의 section은 자기 제목 "결론"이다 (7번 "실제 사례"는 건너뛰기만 함).
+  - bad_deck 8번 결론 슬라이드의 section은 자기 제목 "결론"이다. 7번 "실제 사례"는 section이 되지 않고, 다음 씬의 section("결론")을 쓰는 구분 씬이 된다.
+  - **D1b-2 전/후 실측 (mock, `--tts mock`, `lecture`까지)**: good_deck 6씬 215.0초 강의 1개 → 7씬 230.9초 1개. bad_deck 6씬 220.4초 1개 → 8씬 합계 244.2초 2개(192.7초 + 결론 구분 씬·결론 51.5초, `section_packing`). ch8_12slides(로컬) 11씬 합계 390.0초 2개 → 12씬 405.4초 2개(193.4 + 212.1). 늘어난 씬은 표지(10~18초)와 bad_deck의 구분 씬 1개다.
 
 **그림 슬라이드 → `image_focus` 씬 (2026-10-18)**
 
@@ -573,7 +577,7 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
 - 쓸 만한 그림이 여럿이면 표시 면적이 가장 큰 1장(동률이면 픽셀 수, 그다음 먼저 나온 것). 나머지는 `extra_images_dropped`(개수).
 - 화면 요소: `e1` = 그림, `e2..` = 캡션 0~3개 (원문의 15자 이내 부분 문자열). 글머리/카드 슬라이드의 항목이 4개 이상이면 `pick_even`으로 3개만 캡션이 되고 나머지는 `source_text`에만 남는다 (`captions_trimmed`). 문단형 슬라이드는 캡션 0개, 그림만 있는 씬은 `bullets: []`와 `e1`만. 이 단계에서 LLM 은 쓰지 않는다. `source_text`는 노트 전체 + 모든 항목의 원문 (분할하지 않는다).
 - 그림은 이 단계의 `<out>/media/`로 복사하고 `scenes_input.json`에는 `image: {"path": "media/<이름>"}` (JSON 기준 상대경로, 절대경로 없음)만 쓴다. 이후 단계도 같은 방식이다: `script_gen`은 `<out>/media/`, `lecture`는 `scenes/NN/media/`로 복사한다.
-- 본문과 노트가 모두 없는 그림 씬(제목 제외)은 `image_without_text` 경고를 남기고 `target_chars`를 intro 100 / body 60 / outro 100으로 낮춘다 (실호출 결과로 조정할 값). 표지가 첫 씬에 합쳐져 `source_text`가 생긴 첫 씬은 보통 값을 쓴다.
+- 본문과 노트가 모두 없는 그림 씬(제목 제외)은 `image_without_text` 경고를 남기고 `target_chars`를 intro 100 / body 60 / outro 100으로 낮춘다 (실호출 결과로 조정할 값). 표지 title이 너무 길어 첫 씬에 합쳐져 `source_text`가 생긴 첫 씬은 보통 값을 쓴다.
 
 **경고 코드 (슬라이드별 `warnings`, 개수와 코드만, 본문 없음)**
 
@@ -585,6 +589,8 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
 | `keywords_from_sentences` | 문단형에서 문장 어구로 키워드를 만든 개수와 `selected_by` |
 | `split_scenes` | 항목이 5개 이상이라 씬을 나눈 씬 수 |
 | `cover_image_ignored` | 표지 슬라이드의 그림을 쓰지 않고 버린 개수 |
+| `cover_title_too_long` | 표지 title이 30자를 넘어 옛 동작(첫 본문 씬에 합침)으로 돌아감 (`chars`: 글자 수만) |
+| `trailing_divider_skipped` | 끝에 오는 구분 슬라이드를 건너뜀 (슬라이드마다 `count` 1, plan 최상위에 합계). 건너뜀 사유 `no_text`, `greeting_only`, `cover_only`는 `reason`에 남는다 |
 | `unsupported_image_format` | 허용 형식 밖 그림(emf, wmf, bmp, tiff, svg 등)의 개수. 이것만으로 건너뛰지 않는다 |
 | `image_not_usable` | 파일 없음·로고·짧은 변·면적 사유로 쓰지 않은 그림의 합계 (사유별 개수는 `image`) |
 | `extra_images_dropped` | 쓸 만한 그림이 여럿일 때 버린 나머지 개수 |

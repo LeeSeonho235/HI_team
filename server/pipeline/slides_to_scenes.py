@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 from core.config import get_settings
 from media.images import ALLOWED_EXTS, ImageRefError, copy_into, resolve_in
-from media.templates import DEFAULT_TEMPLATE, MAX_ITEMS, TEMPLATES
+from media.templates import DEFAULT_TEMPLATE, MAX_ITEMS, MAX_LABEL_CHARS, TEMPLATES
 from pipeline.script_gen import (
     DEFAULT_MAX_SCENES,
     MAX_BULLET_CHARS,
@@ -57,6 +57,11 @@ IMAGE_MAX_CAPTIONS = 3  # image_focus 캡션 최대 개수 (항목이 더 많으
 # 본문·노트가 없는 그림만 있는 씬의 분량 (실호출 결과로 조정할 것)
 IMAGE_ONLY_TARGET_CHARS = {"intro": 100, "body": 60, "outro": 100}
 IMAGE_TEMPLATE = "image_focus"
+# section_title 씬 (표지, title_only 구분 슬라이드). 렌더러의 어두운 템플릿이며 항목이 없다.
+DIVIDER_TEMPLATE = "section_title"
+COVER_TITLE_MAX_CHARS = 30  # 표지 title 이 이보다 길면 옛 동작(첫 본문 씬 source_text 에 합침)
+SECTION_TITLE_TARGET_CHARS = {"first": 100, "other": 60}  # 분량: 첫 씬이면 first, 아니면 other (실호출 결과로 조정할 값)
+SECTION_TITLE_SKIP_CODES = ("no_text", "greeting_only", "trailing_divider_skipped", "cover_only")
 CANVAS = (1920, 1080)
 
 # 템플릿 선택 (결정적 규칙, LLM 없음). 우선순위: image_focus > steps > cards > title_bullets
@@ -99,6 +104,10 @@ _CODE_CALL = re.compile(r"[A-Za-z_]\w*\s*\([^)]*\)\s*[;{]\s*$")  # 함수 호출
 
 class SlidesInputError(ValueError):
     """입력 JSON 이 slides.json 형식이 아님, 또는 변환된 씬이 없음."""
+
+
+class SectionTitleInvariantError(RuntimeError):
+    """section_title 씬이 마지막에 남았다. 변환 규칙의 버그이므로 입력 오류가 아니다."""
 
 
 class SlidesLimitError(ValueError):
@@ -179,10 +188,12 @@ def section_key(name: str) -> str:
 def normalize_sections(scenes: list[dict], owner: list[tuple["SlideOutcome", int]]) -> None:
     """키가 같은 section 은 그 키가 처음 나온 문자열로 통일한다 (convert_deck 이 전체를 분석한 뒤 한 번 호출).
 
-    직접 쓴 입력 JSON(script_gen, lecture)에는 적용하지 않는다. 바뀐 씬 수는 슬라이드 결과의 section_merged 에 센다.
+    표지 씬은 제외한다. 직접 쓴 입력 JSON(script_gen, lecture)에는 적용하지 않는다. 바뀐 씬 수는 슬라이드 결과의 section_merged 에 센다.
     """
     shown: dict[str, str] = {}
     for sc, (oc, _) in zip(scenes, owner, strict=True):
+        if oc.cover:  # 표지는 자기 제목이 section 이며 정규화 대상이 아니다
+            continue
         name = shown.setdefault(section_key(sc["section"]), sc["section"])
         if name != sc["section"]:
             sc["section"] = name
@@ -302,6 +313,8 @@ class SlideOutcome:
     cover_text: str = ""
     image: dict | None = None  # 그림 분류 개수 (plan.json 용, 숫자만)
     section_merged: int = 0  # 섹션 이름 정규화로 section 문자열이 바뀐 씬 수 (plan.json 용)
+    cover: bool = False  # 표지 section_title 씬 (섹션 정규화와 SECTION 번호에서 제외)
+    section_deferred: bool = False  # title_only 구분 씬: section 을 다음 씬의 section 으로 채운다 (자기 제목은 section 이 아니다)
 
     def skip(self, reason: str, **warn: int) -> "SlideOutcome":
         self.action, self.reason, self.scenes = "skipped", reason, []
@@ -317,6 +330,7 @@ class _Para:
     bullet: bool
     level: int
     kind: str | None = None  # 글머리 종류: char | autonum | blip
+    font_pt: float | None = None
 
 
 @dataclass
@@ -330,12 +344,19 @@ class _El:
         return norm(" ".join(p.text for p in self.paras))
 
 
+def _cover_title_index(paras: list[_Para]) -> int:
+    """표지 title 문단: font_pt 가 가장 큰 문단, 크기가 같으면 첫 문단, font_pt 가 None 인 문단은 크기를 아는 문단 뒤."""
+    return min(range(len(paras)), key=lambda i: (paras[i].font_pt is None, -(paras[i].font_pt or 0), i))
+
+
 def _paragraphs(e: dict) -> list[_Para]:
     out = []
     for p in e.get("paragraphs") or []:
         t = norm(p.get("text", ""))
         if t:
-            out.append(_Para(t, bool(p.get("bullet")), int(p.get("level") or 0), p.get("bullet_kind")))
+            pt = p.get("font_pt")
+            out.append(_Para(t, bool(p.get("bullet")), int(p.get("level") or 0), p.get("bullet_kind"),
+                             float(pt) if isinstance(pt, (int, float)) and not isinstance(pt, bool) else None))
     if not out and norm(e.get("text", "")):
         out.append(_Para(norm(e["text"]), False, 0))
     return out
@@ -575,7 +596,8 @@ def analyze_slide(
         else:
             rest.append(e)
 
-    # 표지: 첫 슬라이드, 글머리 없고 짧은 텍스트 1~3개 -> 첫 본문 씬의 source_text 앞에 합친다
+    # 표지: 첫 슬라이드, 글머리 없고 짧은 텍스트 1~3개 -> section_title 씬 (label 없음, 그림은 쓰지 않는다).
+    # title 이 너무 길면 옛 동작: 씬을 만들지 않고 텍스트를 첫 본문 씬의 source_text 앞에 합친다 (merged_into_intro)
     all_paras = [p for e in rest for p in _paragraphs(e)]
     if (
         is_first
@@ -583,10 +605,27 @@ def analyze_slide(
         and not any(p.bullet for p in all_paras)
         and sum(len(p.text) for p in all_paras) <= COVER_MAX_CHARS
     ):
-        parts = [p.text if p.text[-1] in ".!?。！？" else p.text + "." for p in all_paras]
-        out.action, out.reason, out.cover_text = "merged_into_intro", "cover", " ".join(parts)
         if images:  # 표지는 그림을 무시한다 (표지 그림은 쓰지 않고 개수만 남김)
             out.warnings.append({"code": "cover_image_ignored", "count": images})
+        t_i = _cover_title_index(all_paras)
+        title = all_paras[t_i].text
+        parts = [p.text if p.text[-1] in ".!?。！？" else p.text + "." for p in all_paras]
+        if len(title) > COVER_TITLE_MAX_CHARS:
+            out.warnings.append({"code": "cover_title_too_long", "chars": len(title)})
+            out.action, out.reason = "merged_into_intro", "cover"
+            out.cover_text = " ".join(parts)
+            return out
+        notes_clean, n_removed = strip_greetings(slide.get("notes") or "")
+        if n_removed:
+            out.warnings.append({"code": "greeting_removed_notes", "count": n_removed})
+        notes_sents = split_sentences(notes_clean)
+        out.reason, out.cover, out.notes_used = "cover", True, bool(notes_sents)
+        out.scenes.append(
+            {"section": title, "title": title, "template": DIVIDER_TEMPLATE, "bullets": [],
+             "source_text": " ".join([*notes_sents, *(q for i, q in enumerate(parts) if i != t_i)])}
+        )  # fmt: skip
+        out.reasons.append("cover")
+        out.adjust.append(None)
         return out
 
     # 그림 분류: 쓸 만한 그림이 있으면 image_focus 씬이 된다
@@ -603,7 +642,7 @@ def analyze_slide(
     title_el = rest[0] if rest else None
     title_paras = _paragraphs(title_el) if title_el else []
     if title_el is None or len(title_paras) != 1 or title_paras[0].bullet or len(title_paras[0].text) > MAX_TITLE_CHARS:
-        return out.skip("no_title" if rest else "title_only")
+        return out.skip("no_title" if texts else "no_text")
     title = title_paras[0].text
 
     # 본문: 인사 문장 제거, 장식(2자 이하) 제거
@@ -627,8 +666,9 @@ def analyze_slide(
             body.append(el)
     if greetings:
         out.warnings.append({"code": "greeting_removed", "count": greetings})
-    if not body and pics.chosen is None:
-        return out.skip("greeting_only" if greetings else "title_only")
+    divider = not body and pics.chosen is None  # 제목만 있는 슬라이드 -> section_title 구분 씬
+    if divider and (greetings or (len(title) <= GREETING_MAX_CHARS and GREETING_RE.search(title))):
+        return out.skip("greeting_only")
     is_code, code_n, other_n = looks_like_code([p for e in body for p in e.paras])
     if is_code:
         return out.skip("code_slide", code_units=code_n, other_paragraphs=other_n)
@@ -641,8 +681,17 @@ def analyze_slide(
         out.warnings.append({"code": "greeting_removed_notes", "count": n_removed})
     notes_sents = split_sentences(notes_clean)
 
-    section = (label_name or "").strip() or title  # 제목만 있는 슬라이드는 구분 슬라이드로 쓰지 않는다
+    section = (label_name or "").strip() or title  # 구분 씬의 section 은 convert_deck 이 다음 씬의 것으로 바꾼다 (아래 divider)
     corpus = [norm(e.get("text", "")) for e in elements if e.get("type") == "text"] + [norm(slide.get("notes") or "")]
+    if divider:  # source_text 는 노트. label 은 convert_deck 이 붙인다. 뒤따르는 슬라이드의 section 은 바꾸지 않는다
+        out.notes_used, out.section_deferred = bool(notes_sents), not (label_name or "").strip()
+        out.scenes.append(
+            {"section": section, "title": title, "template": DIVIDER_TEMPLATE, "bullets": [],
+             "source_text": " ".join(notes_sents)}
+        )  # fmt: skip
+        out.reasons.append("title_only")
+        out.adjust.append(None)
+        return _enforce(out, corpus)
     if pics.chosen is not None:
         return _image_scene(
             out, pics.chosen, title=title, section=section, items=items, extras=extras, prose=prose,
@@ -889,16 +938,16 @@ def convert_deck(
 
     scenes: list[dict] = []
     owner: list[tuple[SlideOutcome, int]] = []  # 씬 -> (슬라이드 결과, 그 안의 순번)
-    first_scene_slide = None
     for oc in outcomes:
-        if oc.scenes and first_scene_slide is None:
-            first_scene_slide = oc
         scenes.extend(dict(s) for s in oc.scenes)
         owner.extend((oc, j) for j in range(len(oc.scenes)))
+    drop_trailing_dividers(scenes, owner)
+    resolve_divider_sections(scenes, owner)
     diversify(outcomes, scenes, owner)
     normalize_sections(scenes, owner)
+    label_dividers(scenes, owner)
     for oc in outcomes:
-        if oc.cover_text:
+        if oc.cover_text:  # 표지 title 이 너무 길어 씬이 되지 못한 경우: 첫 씬 source_text 앞에 합친다
             if scenes:
                 scenes[0]["source_text"] = " ".join([oc.cover_text, scenes[0]["source_text"]]).strip()
             else:
@@ -906,8 +955,54 @@ def convert_deck(
     for i, sc in enumerate(scenes):
         role = "intro" if i == 0 else "outro" if i == len(scenes) - 1 else "body"
         no_text = sc.get("image") and not sc["bullets"] and not sc["source_text"].strip()  # 표지가 합쳐진 뒤 기준
-        sc["role"], sc["target_chars"] = role, (IMAGE_ONLY_TARGET_CHARS if no_text else TARGET_CHARS)[role]
+        if sc["template"] == DIVIDER_TEMPLATE:
+            target = SECTION_TITLE_TARGET_CHARS["first" if i == 0 else "other"]
+        else:
+            target = (IMAGE_ONLY_TARGET_CHARS if no_text else TARGET_CHARS)[role]
+        sc["role"], sc["target_chars"] = role, target
+    if scenes and scenes[-1]["template"] == DIVIDER_TEMPLATE:  # 불변식: 구분 씬 뒤에는 항상 본문이 온다
+        raise SectionTitleInvariantError("마지막 씬이 section_title 입니다 (끝 구분 씬 제거가 동작하지 않음)")
     return outcomes, scenes
+
+
+def drop_trailing_dividers(scenes: list[dict], owner: list[tuple[SlideOutcome, int]]) -> None:
+    """끝에 오는 section_title 씬을 모두 뺀다 (뒤따르는 본문이 없는 구분 슬라이드는 말할 내용이 없다).
+
+    구분 씬은 trailing_divider_skipped(개수 1)로 건너뛴다. 표지만 마지막이 되면 씬이 하나도 남지 않는 옛 cover_only 동작이다.
+    """
+    while scenes and scenes[-1]["template"] == DIVIDER_TEMPLATE:
+        oc, _ = owner[-1]
+        if oc.cover:
+            oc.skip("cover_only")
+            oc.cover = False
+        else:
+            oc.skip("trailing_divider_skipped", count=1)
+        scenes.pop()
+        owner.pop()
+
+
+def resolve_divider_sections(scenes: list[dict], owner: list[tuple[SlideOutcome, int]]) -> None:
+    """label 이 없는 title_only 구분 씬의 section 을 다음 씬의 section 으로 정한다 (자기 제목은 section 이 아니다)."""
+    for i in range(len(scenes) - 2, -1, -1):
+        oc, _ = owner[i]
+        if oc.section_deferred:
+            scenes[i]["section"] = scenes[i + 1]["section"]
+
+
+def label_dividers(scenes: list[dict], owner: list[tuple[SlideOutcome, int]]) -> None:
+    """구분 씬에 label "SECTION n · 이름"을 붙인다 (표지는 label 이 없다).
+
+    n = 정규화된 섹션 이름의 첫 등장 순번 (1부터, 표지 제외, 떨어져서 다시 나와도 같은 n). 이름은 정규화 뒤의 section.
+    접두사까지 포함해 MAX_LABEL_CHARS 를 넘으면 "SECTION n" 만 쓴다.
+    """
+    numbers: dict[str, int] = {}
+    for sc, (oc, _) in zip(scenes, owner, strict=True):
+        if oc.cover:
+            continue
+        n = numbers.setdefault(section_key(sc["section"]), len(numbers) + 1)
+        if sc["template"] == DIVIDER_TEMPLATE:
+            label = f"SECTION {n} · {sc['section']}"
+            sc["label"] = label if len(label) <= MAX_LABEL_CHARS else f"SECTION {n}"
 
 
 def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict) -> dict:
@@ -938,6 +1033,9 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
         warnings.append({"code": "exceeds_script_gen_default_max", "scenes": len(scenes), "max": DEFAULT_MAX_SCENES})
     if len(scenes) == 1:
         warnings.append({"code": "single_scene_is_intro_only"})
+    trailing = sum(1 for o in outcomes if o.reason == "trailing_divider_skipped")
+    if trailing:
+        warnings.append({"code": "trailing_divider_skipped", "count": trailing})
     warnings.extend(template_runs(scenes))
     return {
         "constants": {
@@ -958,6 +1056,12 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
                 "cards_short_max_chars": CARDS_SHORT_MAX_CHARS,
                 "cards_short_min_items": CARDS_SHORT_MIN_ITEMS,
                 "run_limit": RUN_LIMIT,
+            },
+            "section_title": {  # 표지와 title_only 구분 슬라이드. label 과 제목 글자는 plan 에 남기지 않는다
+                "cover_title_max_chars": COVER_TITLE_MAX_CHARS,
+                "label_max_chars": MAX_LABEL_CHARS,
+                "target_chars": SECTION_TITLE_TARGET_CHARS,
+                "warning_codes": ["cover_title_too_long", "trailing_divider_skipped", *SECTION_TITLE_SKIP_CODES[:2]],
             },
             "max_keyword_chars": MAX_BULLET_CHARS,
             "target_chars": TARGET_CHARS,

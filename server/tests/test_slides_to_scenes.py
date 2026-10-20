@@ -75,10 +75,10 @@ class FakeLLM:
 def test_bad_deck_actions(decks, tmp_path):
     plan, scenes, _ = run(decks["bad"], tmp_path)
     s = by_index(plan)
-    assert s[1]["action"] == "merged_into_intro"
+    assert s[1]["action"] == "converted" and s[1]["reason"] == "cover"  # D1b-2: 표지는 section_title 씬 (예전: merged_into_intro)
     assert s[3]["scenes"] == 3  # 글머리 9개 -> 씬 3개
     assert s[3]["action"] == "converted"
-    assert s[7]["action"] == "skipped" and s[7]["reason"] == "title_only"
+    assert s[7]["action"] == "converted" and s[7]["templates"] == ["section_title"]  # 예전: skipped title_only
     assert s[5]["action"] == "skipped" and s[5]["reason"] == "complex_shapes"
     assert s[5]["warnings"] == [
         {"code": "complex_shapes", "empty_shape_count": 11, "threshold": s2s.SKIP_EMPTY_SHAPE_THRESHOLD}
@@ -92,22 +92,26 @@ def test_bad_deck_actions(decks, tmp_path):
     }  # fmt: skip
     assert s[4]["warnings"] == [{"code": "image_not_usable", "count": 1}]
     assert [s[i]["action"] for i in (1, 2, 3, 4, 5, 6, 7, 8)] == [
-        "merged_into_intro", "converted", "converted", "converted", "skipped", "skipped", "skipped", "converted",
+        "converted", "converted", "converted", "converted", "skipped", "skipped", "converted", "converted",
     ]  # fmt: skip
-    assert [s[i]["scenes"] for i in (1, 2, 3, 4, 5, 6, 7, 8)] == [0, 1, 3, 1, 0, 0, 0, 1]
+    assert [s[i]["scenes"] for i in (1, 2, 3, 4, 5, 6, 7, 8)] == [1, 1, 3, 1, 0, 0, 1, 1]
     assert plan["constants"]["skip_empty_shape_threshold"] == 10
-    assert len(scenes) == 6
-    assert plan["summary"] == {"slides": 8, "converted": 4, "merged": 1, "skipped": 3, "scenes": 6, "image_scenes": 0}
+    assert len(scenes) == 8
+    assert plan["summary"] == {"slides": 8, "converted": 6, "merged": 0, "skipped": 2, "scenes": 8, "image_scenes": 0}
 
 
 def test_bad_deck_roles_and_targets(decks, tmp_path):
     _, scenes, _ = run(decks["bad"], tmp_path)
-    assert [s["role"] for s in scenes] == ["intro", "body", "body", "body", "body", "outro"]
-    assert [s["target_chars"] for s in scenes] == [230, 200, 200, 200, 200, 230]
-    assert [len(s["bullets"]) for s in scenes] == [3, 3, 3, 3, 2, 3]
-    assert scenes[4]["section"] == "구조도"  # 4번 슬라이드(작은 그림 무시)의 씬
+    assert [s["role"] for s in scenes] == ["intro", *["body"] * 6, "outro"]
+    # section_title 은 첫 씬이면 100, 아니면 60 (표지가 intro 100, 7번 구분 씬이 60). 옛 첫 본문 씬은 body 200
+    assert [s["target_chars"] for s in scenes] == [100, 200, 200, 200, 200, 200, 60, 230]
+    assert [len(s["bullets"]) for s in scenes] == [0, 3, 3, 3, 3, 2, 0, 3]
+    assert scenes[5]["section"] == "구조도"  # 4번 슬라이드(작은 그림 무시)의 씬
     # D1a: 템플릿은 내용에 따라 고르고(규칙은 test_template_select.py), 3연속 방지로 title_bullets 와 cards 가 섞인다
-    assert [s["template"] for s in scenes] == ["title_bullets", "title_bullets", "cards", "title_bullets", "title_bullets", "cards"]
+    assert [s["template"] for s in scenes] == [
+        "section_title", "title_bullets", "title_bullets", "cards", "title_bullets", "title_bullets", "section_title",
+        "title_bullets",
+    ]  # fmt: skip
     assert all("image" not in s for s in scenes)
 
 
@@ -129,9 +133,10 @@ def test_aux_prefix_warning_counts_only(decks, tmp_path):
     assert w == [{"code": "aux_item_keywords", "count": 2}]  # 제외하지 않고 개수만 기록
 
 
-def test_cover_merged_into_first_scene_and_greeting_removed(decks, tmp_path):
+def test_cover_is_a_section_title_scene_and_greeting_removed(decks, tmp_path):
     _, scenes, _ = run(decks["bad"], tmp_path)
-    assert "홍길동" in scenes[0]["source_text"]  # 표지 텍스트가 첫 씬 source_text 앞에 합쳐짐
+    assert scenes[0]["template"] == "section_title" and scenes[0]["title"] == "OSI 7 계층에 대하여"
+    assert "홍길동" in scenes[0]["source_text"] and "홍길동" not in scenes[1]["source_text"]  # 나머지 문단은 표지 씬 source_text
     assert "감사합니다" not in scenes[-1]["source_text"]
 
 
@@ -141,21 +146,24 @@ def test_cover_merged_into_first_scene_and_greeting_removed(decks, tmp_path):
 def test_good_deck(decks, tmp_path):
     plan, scenes, _ = run(decks["good"], tmp_path)
     s = by_index(plan)
-    assert s[1]["action"] == "merged_into_intro"
+    assert s[1]["action"] == "converted" and s[1]["reason"] == "cover" and s[1]["scene_indexes"] == [0]  # 예전: merged_into_intro
     assert s[5]["reason"] == "table_slide"
     # 6번의 그림(1200x700 png, 면적 30%)은 쓸 만하다: image_slide 로 건너뛰지 않고 image_focus 씬이 된다
-    assert s[6]["action"] == "converted" and s[6]["scenes"] == 1 and s[6]["scene_indexes"] == [4]
+    assert s[6]["action"] == "converted" and s[6]["scenes"] == 1 and s[6]["scene_indexes"] == [5]
     assert s[6]["image"]["usable"] == 1 and s[6]["warnings"] == []
     # 글머리를 3개로 채우지 않는다: 슬라이드 3은 7개 -> 4+3, 슬라이드 4는 4개 -> 한 씬
     assert s[2]["scenes"] == 1 and s[3]["scenes"] == 2 and s[4]["scenes"] == 1 and s[7]["scenes"] == 1
-    assert [len(sc["bullets"]) for sc in scenes] == [3, 4, 3, 4, 2, 3]
+    assert [len(sc["bullets"]) for sc in scenes] == [0, 3, 4, 3, 4, 2, 3]  # 첫 씬은 표지(section_title)
     # 슬라이드 2, 4는 열 배치라 cards, 슬라이드 3은 둘로 나뉘어 번갈아 배정 (title_bullets, cards)
-    assert [sc["template"] for sc in scenes] == ["cards", "title_bullets", "cards", "cards", "image_focus", "title_bullets"]
-    assert [sc["role"] for sc in scenes] == ["intro", "body", "body", "body", "body", "outro"]
-    assert scenes[4]["image"] == {"path": "media/slide06_img1.png"} and scenes[4]["section"] == "예시"
-    assert plan["summary"] == {"slides": 7, "converted": 5, "merged": 1, "skipped": 1, "scenes": 6, "image_scenes": 1}
-    assert scenes[0]["section"] == "왜 계층일까"  # SECTION n · 이름 라벨의 이름
-    assert scenes[0]["bullets"] == ["역할 분담", "부분 교체", "쉬운 문제 추적"]
+    assert [sc["template"] for sc in scenes] == [
+        "section_title", "cards", "title_bullets", "cards", "cards", "image_focus", "title_bullets",
+    ]  # fmt: skip
+    assert [sc["role"] for sc in scenes] == ["intro", "body", "body", "body", "body", "body", "outro"]
+    assert scenes[5]["image"] == {"path": "media/slide06_img1.png"} and scenes[5]["section"] == "예시"
+    assert plan["summary"] == {"slides": 7, "converted": 6, "merged": 0, "skipped": 1, "scenes": 7, "image_scenes": 1}
+    assert scenes[0]["title"] == "OSI 7계층, 택배로 이해하기" and "label" not in scenes[0]  # 표지: font_pt 가 가장 큰 문단, label 없음
+    assert scenes[1]["section"] == "왜 계층일까"  # SECTION n · 이름 라벨의 이름
+    assert scenes[1]["bullets"] == ["역할 분담", "부분 교체", "쉬운 문제 추적"]
     assert s[2]["notes_used"] is True
     assert scenes[-1]["role"] == "outro"
 
@@ -163,7 +171,7 @@ def test_good_deck(decks, tmp_path):
 def test_notes_come_before_slide_text(decks, tmp_path):
     _, scenes, _ = run(decks["good"], tmp_path)
     notes = decks["good"]["slides"][1]["notes"].split(".")[0]
-    src = scenes[0]["source_text"]
+    src = scenes[1]["source_text"]  # scenes[0] 은 표지 씬
     assert notes in src and src.index(notes) < src.index("한 계층은 한 가지 일만 맡아요")
 
 
@@ -178,6 +186,8 @@ def test_all_scenes_valid_and_keywords_verbatim(decks, tmp_path, deck):
         assert all(0 < len(b) <= 15 for b in sc["bullets"])
         if sc["template"] == "image_focus":  # 그림 씬: 캡션 0~3개, 그림 필수
             assert len(sc["bullets"]) <= 3 and sc["image"]["path"].startswith("media/")
+        elif sc["template"] == "section_title":  # 표지, 구분 씬: 항목 없음, 그림 없음
+            assert sc["bullets"] == [] and "image" not in sc
         else:
             assert sc["template"] in ("title_bullets", "cards", "steps") and "image" not in sc
             assert TEMPLATES[sc["template"]].min_items <= len(sc["bullets"]) <= TEMPLATES[sc["template"]].max_items
@@ -401,7 +411,7 @@ def test_llm_picks_numbers_only(decks, tmp_path):
     assert llm.calls == 1 and plan["llm"]["calls"] == 1  # 후보가 필요한 개수보다 많은 슬라이드만 호출
     w = [w for w in by_index(plan)[2]["warnings"] if w["code"] == "keywords_from_sentences"][0]
     assert w["selected_by"] == "llm"
-    assert len(scenes[0]["bullets"]) == 3
+    assert len(scenes[1]["bullets"]) == 3  # scenes[0] 은 표지 씬
 
 
 def test_llm_invalid_picks_fall_back_to_rule(decks, tmp_path):
@@ -431,7 +441,7 @@ def test_cli_mock(decks, tmp_path, capsys):
     src.write_text(json.dumps(decks["bad"], ensure_ascii=False), encoding="utf-8")
     assert s2s.main([str(src), "--out", str(tmp_path / "o")]) == 0
     out = capsys.readouterr().out
-    assert "슬라이드 7 건너뜀: title_only" in out
+    assert "슬라이드 7 건너뜀" not in out  # D1b-2: title_only 는 section_title 씬이 된다
     assert "슬라이드 5 건너뜀: complex_shapes" in out and "경고" in out
     assert (tmp_path / "o" / "plan.json").exists()
 
@@ -665,11 +675,12 @@ def test_cover_ignores_pictures(tmp_path):
     first = slide(1, [tx("강의 제목", 400), img(tmp_path, "cover.png")])
     plan, scenes, out = run(deck(first, plain(2), plain(3)), tmp_path)
     s = by_index(plan)[1]
-    assert s["action"] == "merged_into_intro" and s["reason"] == "cover"
+    assert s["action"] == "converted" and s["reason"] == "cover"  # 예전: merged_into_intro
     assert s["warnings"] == [{"code": "cover_image_ignored", "count": 1}]
-    assert all(sc["template"] == "title_bullets" for sc in scenes)
+    assert [sc["template"] for sc in scenes] == ["section_title", "title_bullets", "title_bullets"]
+    assert "image" not in scenes[0]
     assert not (out / "media").exists()  # 표지 그림은 복사하지 않는다
-    assert "강의 제목" in scenes[0]["source_text"]
+    assert scenes[0]["title"] == "강의 제목"
 
 
 def test_first_slide_with_bullets_and_picture_is_not_a_cover(tmp_path):
@@ -696,7 +707,7 @@ def test_other_skip_rules_still_win_over_pictures(tmp_path, kind):
 
 def test_picture_slide_without_title_is_still_skipped(tmp_path):
     plan, _, _ = run(deck(plain(1), slide(2, [img(tmp_path, "f.png")]), plain(3)), tmp_path)
-    assert by_index(plan)[2]["action"] == "skipped"
+    assert by_index(plan)[2]["action"] == "skipped" and by_index(plan)[2]["reason"] == "no_text"
 
 
 def test_image_scene_media_and_plan_are_relative_and_text_free(tmp_path):
