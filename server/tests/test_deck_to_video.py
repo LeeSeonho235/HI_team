@@ -322,6 +322,53 @@ def test_max_scenes_exceeded_makes_zero_calls(tmp_path):
     assert status_of(tmp_path)["stages"]["script"]["error"] == "max_scenes_exceeded"
 
 
+def _thirteen_scene_deck(monkeypatch, tmp_path):
+    """good_deck 의 씬을 13개로 늘려(스토리: script_gen 기본 상한 10 초과) script_gen 에 실제로 가는 max_scenes 를 기록한다. 가짜 LLM 용 대본도 돌려준다."""
+    seen: dict = {"scripts": []}  # 씬 단계가 끝나면 채워진다 (같은 리스트 객체를 FakeLLM 이 계속 본다)
+    real_scenes, real_script = d2v.run_slides_to_scenes, d2v.run_script_gen
+
+    def scenes13(slides_json, out_dir, **kw):
+        plan = real_scenes(slides_json, out_dir, **kw)
+        path = out_dir / "scenes_input.json"
+        base = json.loads(path.read_text(encoding="utf-8"))["scenes"]
+        wide = [dict(base[i % len(base)]) for i in range(13)]
+        for i, sc in enumerate(wide):
+            sc["role"] = "intro" if i == 0 else "outro" if i == 12 else "body"
+        path.write_text(json.dumps({"scenes": wide}, ensure_ascii=False), encoding="utf-8")
+        seen["scripts"][:] = [template_script(sc) for sc in wide]
+        return plan
+
+    def spy_script(*a, **kw):
+        seen["max_scenes"] = kw.get("max_scenes", "missing")
+        return real_script(*a, **kw)
+
+    monkeypatch.setattr(d2v, "run_slides_to_scenes", scenes13)
+    monkeypatch.setattr(d2v, "run_script_gen", spy_script)
+    return seen
+
+
+def test_max_scenes_value_reaches_script_gen_unchanged(monkeypatch, tmp_path):
+    seen = _thirteen_scene_deck(monkeypatch, tmp_path)
+    llm = FakeLLM(seen["scripts"])  # 씬 순서대로 한 번씩 부르므로 13개 대본이 차례로 나간다
+    res, _ = run(tmp_path, llm_mode="real", llm=llm, yes=True, max_scenes=13)
+    assert seen["max_scenes"] == 13  # deck_to_video 의 --max-scenes 가 script_gen 에 그대로 간다 (기본 10 이 아니다)
+    assert res["stages"]["scenes"]["scene_count"] == 13 and res["stages"]["script"]["scene_count"] == 13
+
+
+def test_max_scenes_below_scene_count_stops_before_script_gen(monkeypatch, tmp_path):
+    seen = _thirteen_scene_deck(monkeypatch, tmp_path)
+    llm = FakeLLM([])
+    with pytest.raises(DeckError) as ei:
+        run(tmp_path, llm_mode="real", llm=llm, yes=True, max_scenes=12)
+    assert ei.value.code == "max_scenes_exceeded" and llm.calls == 0 and "max_scenes" not in seen
+
+
+def test_mock_mode_passes_no_scene_limit_to_script_gen(monkeypatch, tmp_path):
+    seen = _thirteen_scene_deck(monkeypatch, tmp_path)
+    res, _ = run(tmp_path)  # 기본 mock: 13씬이어도 script_gen 상한 없음 (plan 의 exceeds_script_gen_default_max 는 경고일 뿐)
+    assert seen["max_scenes"] is None and res["stages"]["script"]["scene_count"] == 13
+
+
 def test_max_chars_exceeded_makes_zero_calls(tmp_path):
     tts, render = FakeTTS(), FakeRender()
     with pytest.raises(DeckError) as ei:

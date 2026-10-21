@@ -91,7 +91,7 @@ CODE_MIN_UNITS = 3  # 코드 단위가 이 개수 이상이고
 CODE_MIN_RATIO = 0.5  # 본문 전체 단위 중 비율이 이 이상이면 code_slide
 
 TARGET_CHARS = {"intro": 230, "body": 200, "outro": 230}
-COVER_MAX_ELEMENTS = 3
+COVER_MAX_ELEMENTS = 5  # 표지가 될 수 있는 글 요소 수 (라벨, 제목, 부제 등. 3 에서 5 로 완화, 글자 수 상한 COVER_MAX_CHARS 는 그대로)
 COVER_MAX_CHARS = 120
 MAX_TITLE_CHARS = 80
 LLM_CANDIDATE_LIMIT = 12
@@ -402,6 +402,32 @@ class _El:
 def _cover_title_index(paras: list[_Para]) -> int:
     """표지 title 문단: font_pt 가 가장 큰 문단, 크기가 같으면 첫 문단, font_pt 가 None 인 문단은 크기를 아는 문단 뒤."""
     return min(range(len(paras)), key=lambda i: (paras[i].font_pt is None, -(paras[i].font_pt or 0), i))
+
+
+def _cover_title_span(groups: list[list[_Para]]) -> tuple[int, int]:
+    """표지 title 이 되는 문단 구간 (평탄화한 문단 순번 start, end 포함). 요소별 문단 목록을 받는다.
+
+    기준 문단은 _cover_title_index 로 고르고, **같은 요소 안에서 바로 이어지는** 같은 font_pt 문단(크기를 아는 것만)은
+    한 제목이 줄바꿈된 것으로 보고 함께 묶는다 ("API" / "이해하기" 가 각각 60pt 인 두 문단).
+    다른 요소끼리의 동률은 묶지 않는다 (기존 규칙: 첫 문단).
+    """
+    flat = [p for g in groups for p in g]
+    i = _cover_title_index(flat)
+    pt = flat[i].font_pt
+    if pt is None:
+        return i, i
+    lo = hi = i
+    base = 0
+    for g in groups:
+        if base <= i < base + len(g):
+            lo, hi = i, i
+            while lo > base and flat[lo - 1].font_pt == pt:
+                lo -= 1
+            while hi < base + len(g) - 1 and flat[hi + 1].font_pt == pt:
+                hi += 1
+            break
+        base += len(g)
+    return lo, hi
 
 
 def _paragraphs(e: dict) -> list[_Para]:
@@ -813,7 +839,7 @@ def analyze_slide(
         else:
             rest.append(e)
 
-    # 표지: 첫 슬라이드, 글머리 없고 짧은 텍스트 1~3개 -> section_title 씬 (label 없음, 그림은 쓰지 않는다).
+    # 표지: 첫 슬라이드, 글머리 없고 짧은 텍스트 1~5개 (합계 120자 이내) -> section_title 씬 (label 없음, 그림은 쓰지 않는다).
     # title 이 너무 길면 옛 동작: 씬을 만들지 않고 텍스트를 첫 본문 씬의 source_text 앞에 합친다 (merged_into_intro)
     all_paras = [p for e in rest for p in _paragraphs(e)]
     if (
@@ -824,8 +850,8 @@ def analyze_slide(
     ):
         if images:  # 표지는 그림을 무시한다 (표지 그림은 쓰지 않고 개수만 남김)
             out.warnings.append({"code": "cover_image_ignored", "count": images})
-        t_i = _cover_title_index(all_paras)
-        title = all_paras[t_i].text
+        t_lo, t_hi = _cover_title_span([_paragraphs(e) for e in rest])
+        title = " ".join(p.text for p in all_paras[t_lo : t_hi + 1])
         parts = [p.text if p.text[-1] in ".!?。！？" else p.text + "." for p in all_paras]
         if len(title) > COVER_TITLE_MAX_CHARS:
             out.warnings.append({"code": "cover_title_too_long", "chars": len(title)})
@@ -839,7 +865,7 @@ def analyze_slide(
         out.reason, out.cover, out.notes_used = "cover", True, bool(notes_sents)
         out.scenes.append(
             {"section": title, "title": title, "template": DIVIDER_TEMPLATE, "bullets": [],
-             "source_text": " ".join([*notes_sents, *(q for i, q in enumerate(parts) if i != t_i)])}
+             "source_text": " ".join([*notes_sents, *(q for i, q in enumerate(parts) if not t_lo <= i <= t_hi)])}
         )  # fmt: skip
         out.reasons.append("cover")
         out.adjust.append(None)
@@ -1172,7 +1198,8 @@ def diversify(outcomes: list["SlideOutcome"], scenes: list[dict], owner: list[tu
             for kind, start in found:
                 window |= set(range(start, start + (2 if kind == "dark" else RUN_LIMIT)))
             order = sorted((c for c in window if swappable(c)), key=lambda c: (owner[c][0].reasons[owner[c][1]] != "default", -c))
-            before = len(_violations(templates))
+            found_all = _violations(templates)
+            before = len(found_all)
             done = False
             for c in order:
                 oc, j = owner[c]
@@ -1180,7 +1207,8 @@ def diversify(outcomes: list["SlideOutcome"], scenes: list[dict], owner: list[tu
                     if cand.template == templates[c]:
                         continue
                     trial = [*templates[:c], cand.template, *templates[c + 1 :]]
-                    if len(_violations(trial)) < before:
+                    after = _violations(trial)
+                    if len(after) < before and set(after) <= set(found_all):  # 줄어들되 새 위반(예: 새 3연속)은 만들지 않는다
                         _apply(owner, scenes, c, cand, kinds[found[0][0]])
                         done = True
                         break

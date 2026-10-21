@@ -296,6 +296,31 @@ def test_swap_does_not_create_a_new_run(tmp_path):
     assert not any(t[i] == t[i + 1] == t[i + 2] for i in range(len(t) - 2)), t
 
 
+def _cols(index, n):
+    return slide(index, f"열 배치 {index}", columns=[f"항목{i}" for i in range(n)])
+
+
+def _runs(templates):
+    return [i for i in range(len(templates) - 2) if templates[i] == templates[i + 1] == templates[i + 2]]
+
+
+def test_swap_does_not_leave_a_new_run_behind_a_fixed_one(tmp_path):
+    # 열 5개(3+2), 7개(4+3)는 cards, tb 로 나뉘고, default 5개 문장(tb, cards), 열 4개(cards 1씬), 열 5개(cards, tb) 순서다.
+    # 나뉜 뒤: c t c t t c c c t  -> cards 6~8 연속. 가운데 default 씬을 tb 로 바꾸면 tb 4~6 이 새로 생기므로 그 바꿈은 거절하고 다른 씬을 바꾼다
+    slides = [_cols(2, 5), _cols(3, 7), slide(4, "기본 목록", [f"항목 {i} 입니다 길게" for i in range(1, 6)]), _cols(5, 4), _cols(6, 5)]
+    plan, scenes = run(slides, tmp_path)
+    t = [s["template"] for s in scenes]
+    assert _runs(t) == [] and not [w for w in plan["warnings"] if w["code"] == "template_run"], t
+    assert entry(plan, 4)["template_adjust"] == [None, "split_alternate"]  # default 씬은 그대로, 나뉜 번갈아 배정이 유지된다
+    adj = [a for e in plan["slides"] for a in e.get("template_adjust", []) if a]
+    assert set(adj) <= {"split_alternate", "swap_run", "swap_family"} and "swap_run" in adj
+
+
+def test_swap_is_still_accepted_when_it_creates_no_new_violation(tmp_path):
+    plan, scenes = run([_plain(i) for i in range(2, 8)], tmp_path)  # 기존 동작: 6장 모두 tb -> 일부를 cards 로
+    assert _runs([s["template"] for s in scenes]) == [] and {"swap_run"} <= {a for e in plan["slides"] for a in e.get("template_adjust", []) if a}
+
+
 # ---------------------------------------------------------------- plan.json
 
 def test_plan_records_templates_without_body_text(tmp_path):

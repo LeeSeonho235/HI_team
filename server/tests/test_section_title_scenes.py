@@ -136,6 +136,96 @@ def test_cover_picture_is_still_ignored():
     assert {"code": "cover_image_ignored", "count": 1} in by_index(oc)[1].warnings and "image" not in scenes[0]
 
 
+# 표지 판정 완화 (글 요소 최대 5개, 합계 120자, 글머리 없음) 와 줄바꿈된 제목 묶기
+
+
+def _short_cover(n):
+    """짧은 글 요소 n 개짜리 첫 슬라이드 (제목 하나가 가장 크다)."""
+    return cover(*[(f"문구 {i}", 60 if i == 1 else 20) for i in range(1, n + 1)])
+
+
+@pytest.mark.parametrize("n", [1, 3, 4, 5])
+def test_cover_accepts_up_to_five_text_elements(n):
+    oc, scenes = convert(_short_cover(n), body(2, "본문"))
+    assert scenes[0]["template"] == "section_title" and scenes[0]["title"] == "문구 1"
+    assert by_index(oc)[1].reason == "cover" and s2s.COVER_MAX_ELEMENTS == 5
+
+
+def test_cover_rejects_six_text_elements():
+    oc, scenes = convert(_short_cover(6), body(2, "본문"))
+    assert by_index(oc)[1].reason != "cover" and scenes[0]["template"] != "section_title"
+
+
+def test_cover_rejects_a_long_prose_paragraph_even_with_few_elements():
+    oc, scenes = convert(cover(("제목", 40), ("가" * 120, 20)), body(2, "본문"))  # 합계 122자 > 120
+    assert by_index(oc)[1].reason != "cover" and all(s["template"] != "section_title" for s in scenes)
+    oc, scenes = convert(cover(("제목", 40), ("가" * 118, 20)), body(2, "본문"))  # 합계 정확히 120자는 표지
+    assert by_index(oc)[1].reason == "cover"
+
+
+def test_cover_total_chars_limit_still_applies_to_five_elements():
+    oc, _ = convert(cover(*[("가" * 25, 20 + i) for i in range(5)]), body(2, "본문"))  # 125자
+    assert by_index(oc)[1].reason != "cover"
+
+
+def test_cover_with_bullets_is_not_a_cover():
+    first = slide(1, tx("제목", 60), tx(["첫째", "둘째"], 300, bullet=True), tx("부제", 500))
+    oc, scenes = convert(first, body(2, "본문"))
+    assert by_index(oc)[1].reason != "cover" and scenes[0]["template"] != "section_title"
+
+
+def test_cover_with_unknown_font_sizes_takes_the_first_paragraph_with_four_elements():
+    oc, scenes = convert(cover(("첫 줄", None), ("둘째 줄", None), ("셋째 줄", None), ("넷째 줄", None)), body(2, "본문"))
+    assert scenes[0]["title"] == "첫 줄" and by_index(oc)[1].reason == "cover"
+    assert "둘째 줄." in scenes[0]["source_text"] and "넷째 줄." in scenes[0]["source_text"]
+
+
+def test_cover_title_over_30_with_four_elements_falls_back():
+    long = "가" * (s2s.COVER_TITLE_MAX_CHARS + 1)
+    oc, scenes = convert(cover(("라벨", 14), (long, 60), ("부제", 22), ("발표자", 14)), body(2, "본문"))
+    c = by_index(oc)[1]
+    assert (c.action, c.reason) == ("merged_into_intro", "cover") and {"code": "cover_title_too_long", "chars": 31} in c.warnings
+    assert all(sc["template"] != "section_title" for sc in scenes) and scenes[0]["source_text"].startswith("라벨.")
+
+
+def api_adult_like_cover(notes=""):
+    """상단 라벨, 두 줄(60pt) 큰 제목, 부제, 발표자 줄 + 큰 그림 (4요소, 문단 5개)."""
+    pic = {"type": "image", "box": [1040, 220, 720, 640], "path": "media/x.png", "pixel_size": [1440, 1280]}
+    return slide(1, tx([("입문 세미나", 14)], 289), tx([("API", 60), ("이해하기", 60)], 360), tx([("부제 한 줄입니다", 22)], 656),
+                 tx([("발표자 소개 줄", 14)], 749), pic, notes=notes)
+
+
+def test_cover_joins_adjacent_paragraphs_with_the_largest_equal_font_into_one_title():
+    oc, scenes = convert(api_adult_like_cover(), body(2, "본문"))
+    sc, c = scenes[0], by_index(oc)[1]
+    assert sc["title"] == "API 이해하기" and sc["section"] == "API 이해하기" and sc["template"] == "section_title"
+    assert "입문 세미나." in sc["source_text"] and "부제 한 줄입니다." in sc["source_text"] and "이해하기" not in sc["source_text"]
+    assert c.reason == "cover" and {"code": "cover_image_ignored", "count": 1} in c.warnings and "image" not in sc
+    assert "label" not in sc and sc["theme"] == "burgundy" and (sc["role"], sc["target_chars"]) == ("intro", 100)
+
+
+def test_cover_does_not_join_across_elements_or_different_sizes_or_unknown_sizes():
+    _, scenes = convert(slide(1, tx([("가", 60)], 100), tx([("나", 60)], 300)), body(2, "본문"))
+    assert scenes[0]["title"] == "가"  # 요소가 다르면 묶지 않는다 (기존 규칙)
+    _, scenes = convert(slide(1, tx([("가", 60), ("나", 40)], 100)), body(2, "본문"))
+    assert scenes[0]["title"] == "가"
+    _, scenes = convert(slide(1, tx([("가", None), ("나", None)], 100)), body(2, "본문"))
+    assert scenes[0]["title"] == "가"  # 크기를 모르면 묶지 않는다
+
+
+def test_cover_joined_title_counts_toward_the_30_char_limit():
+    half = "가" * 16  # 16 + 공백 + 16 = 33자
+    oc, scenes = convert(slide(1, tx([(half, 60), (half, 60)], 100), tx([("부제", 20)], 300)), body(2, "본문"))
+    assert by_index(oc)[1].action == "merged_into_intro" and {"code": "cover_title_too_long", "chars": 33} in by_index(oc)[1].warnings
+    assert all(sc["template"] != "section_title" for sc in scenes)
+
+
+def test_relaxed_cover_plan_has_no_body_text():
+    oc, scenes = convert(api_adult_like_cover(notes="안녕하세요. 오늘은 API를 소개해요."), body(2, "본문"))
+    raw = json.dumps(plan_of(oc, scenes), ensure_ascii=False)
+    assert "API 이해하기" not in raw and "입문 세미나" not in raw
+
+
 # ---------------------------------------------------------------- title_only 구분 슬라이드
 
 
