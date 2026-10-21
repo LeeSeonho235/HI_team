@@ -54,6 +54,15 @@ IMAGE_MIN_SHORT_PX = 120  # 짧은 변이 이보다 작으면 image_too_small_si
 IMAGE_MIN_AREA_RATIO = 0.08  # 슬라이드 면적 대비 표시 면적이 이보다 작으면 image_too_small_area
 IMAGE_LOGO_MIN_SLIDES = 3  # 같은 바이트가 이 장수 이상에 나오면 로고로 보고 제외
 IMAGE_MAX_CAPTIONS = 3  # image_focus 캡션 최대 개수 (항목이 더 많으면 pick_even 으로 고름)
+# 반복 글(푸터, 쪽 번호) 제외. 같은 글(숫자열은 #으로 바꿔 비교)이 거의 같은 위치에 이 장수 이상 나오면 본문이 아니다.
+# 제목과 본문 숫자(통계 등)를 지키려고 슬라이드 아래쪽 띠에 있는 짧은 글만 대상으로 한다. 주의: 샘플 한 개(api_adult)에 맞춘 약한 값이다.
+FOOTER_MIN_SLIDES = IMAGE_LOGO_MIN_SLIDES  # 로고 그림 규칙과 같은 장수
+FOOTER_MAX_CHARS = 40
+FOOTER_POS_TOL_PX = 24  # box 왼쪽 위 (x, y) 허용 오차
+FOOTER_BAND_TOP_RATIO = 0.85  # box 세로 중심이 캔버스 높이의 이 비율보다 아래에 있어야 한다
+# 제목 중복 제거: 본문 문단이 제목과 같거나 제목의 앞부분(이 글자 수 이상)이면 뺀다. 소제목 위에 있는 진짜 제목 판정은 크기 비율로 한다.
+TITLE_PREFIX_MIN_CHARS = 6
+EYEBROW_FONT_RATIO = 1.5  # 첫 글 요소(소제목)보다 이 배 이상 큰 단일 문단이 바로 아래에 있으면 그것이 화면 제목이다
 # 본문·노트가 없는 그림만 있는 씬의 분량 (실호출 결과로 조정할 것)
 IMAGE_ONLY_TARGET_CHARS = {"intro": 100, "body": 60, "outro": 100}
 IMAGE_TEMPLATE = "image_focus"
@@ -443,6 +452,18 @@ def _paragraphs(e: dict) -> list[_Para]:
     return out
 
 
+def _drop_title_duplicates(body: list[_El], titles: list[str]) -> tuple[list[_El], int]:
+    """제목과 같거나 제목 앞부분인 문단을 뺀다 (문단 단위). 문단이 모두 빠진 요소는 없앤다. (본문, 뺀 문단 수)."""
+    out: list[_El] = []
+    removed = 0
+    for el in body:
+        kept = [p for p in el.paras if not is_title_duplicate(p.text, titles)]
+        removed += len(el.paras) - len(kept)
+        if kept:
+            out.append(_El(el.x, el.y, kept) if len(kept) != len(el.paras) else el)
+    return out, removed
+
+
 def _extract_items(body: list[_El]) -> tuple[list[Item], list[str], bool]:
     """(항목, 항목이 아닌 문장들, 문단형 여부)."""
     if any(p.bullet for el in body for p in el.paras):
@@ -583,6 +604,78 @@ def repeated_hashes(data: dict, base_dir: Path | None) -> set[str]:
                 if digest:
                     seen.setdefault(digest, set()).add(int(slide.get("index", 0)))
     return {h for h, slides in seen.items() if len(slides) >= IMAGE_LOGO_MIN_SLIDES}
+
+
+_DIGITS = re.compile(r"\d+")
+_PAGE_SHAPE = re.compile(r"[#\s/\-–—·|]+")  # 숫자만 있는 쪽 번호 꼴: "02", "2 / 10", "- 2 -"
+
+
+def footer_key(text: str) -> str | None:
+    """반복 글 비교 키: 정규화한 글의 숫자열을 #으로 바꾼 것. 후보가 아니면 None.
+
+    후보: 40자 이하이고, 글자(한글·영문)가 2개 이상이거나 숫자와 구분 기호만 있는 쪽 번호 꼴. "SECTION n" 라벨은 제외한다.
+    ("85%" 같은 본문 숫자는 글자도 쪽 번호 꼴도 아니라 후보가 아니다.)
+    """
+    t = norm(text)
+    if not t or len(t) > FOOTER_MAX_CHARS or _LABEL_RE.match(t):
+        return None
+    key = _DIGITS.sub("#", t)
+    if _PAGE_SHAPE.fullmatch(key) or len(_LETTER.findall(key)) >= 2:
+        return key
+    return None
+
+
+def repeated_footer_indexes(data: dict) -> dict[int, set[int]]:
+    """슬라이드 순번(0부터) -> 반복 글로 볼 요소 순번 집합. 같은 키의 글이 거의 같은 위치(x, y 허용 오차)에 FOOTER_MIN_SLIDES 장 이상.
+
+    슬라이드 아래쪽 띠(FOOTER_BAND_TOP_RATIO)에 있는 글만 본다. 반복 글은 본문이 아니므로 analyze_slide 가 글 요소에서 뺀다.
+    """
+    slides = data.get("slides") or []
+    ss = data.get("slide_size") if isinstance(data.get("slide_size"), dict) else {}
+    ch = ((ss.get("canvas") or CANVAS)[:2] or CANVAS)[1]
+    groups: dict[str, list[list[tuple[int, int, list]]]] = {}  # 키 -> 위치 군집 -> (슬라이드 순번, 요소 순번, box)
+    for k, slide in enumerate(slides):
+        for i, e in enumerate(slide.get("elements") or []):
+            box = e.get("box")
+            if e.get("type") != "text" or not (isinstance(box, list) and len(box) == 4):
+                continue
+            key = footer_key(e.get("text", ""))
+            if key is None or box[1] + box[3] / 2 < ch * FOOTER_BAND_TOP_RATIO:
+                continue
+            clusters = groups.setdefault(key, [])
+            for cl in clusters:
+                ref = cl[0][2]
+                if abs(ref[0] - box[0]) <= FOOTER_POS_TOL_PX and abs(ref[1] - box[1]) <= FOOTER_POS_TOL_PX:
+                    cl.append((k, i, box))
+                    break
+            else:
+                clusters.append([(k, i, box)])
+    out: dict[int, set[int]] = {}
+    for clusters in groups.values():
+        for cl in clusters:
+            if len({k for k, _, _ in cl}) >= FOOTER_MIN_SLIDES:
+                for k, i, _ in cl:
+                    out.setdefault(k, set()).add(i)
+    return out
+
+
+def is_title_duplicate(text: str, titles: list[str]) -> bool:
+    """문단 글이 제목과 같거나 제목의 앞부분(TITLE_PREFIX_MIN_CHARS 자 이상, 15자로 잘린 키워드 포함)인가."""
+    t = norm(text)
+    return bool(t) and any(t == ti or (len(t) >= TITLE_PREFIX_MIN_CHARS and ti.startswith(t)) for ti in titles)
+
+
+def screen_title(title_para: _Para, body: list["_El"]) -> str | None:
+    """첫 글 요소가 작은 소제목이고 그 바로 아래에 훨씬 큰 단일 문단이 있으면, 그 문단이 화면에 보이는 제목이다 (본문에 들어 있다).
+
+    기준: 두 글자 크기를 모두 알고 EYEBROW_FONT_RATIO 배 이상 차이, 글머리 없음, 글자 포함. 그 밖에는 None.
+    """
+    if not body or len(body[0].paras) != 1 or title_para.font_pt is None:
+        return None
+    cand = body[0].paras[0]
+    if cand.bullet or cand.font_pt is None or not _LETTER.search(cand.text):
+        return None
+    return cand.text if cand.font_pt >= title_para.font_pt * EYEBROW_FONT_RATIO else None
 
 
 def balanced_sizes(n: int, limit: int = MAX_ITEMS) -> list[int]:
@@ -814,6 +907,7 @@ def analyze_slide(
     base_dir: Path | None = None,
     repeated: frozenset[str] | set[str] = frozenset(),
     slide_size: dict | None = None,
+    footers: frozenset[int] | set[int] = frozenset(),
 ) -> SlideOutcome:
     out = SlideOutcome(index=int(slide["index"]))
     stats = slide.get("stats") or {}
@@ -827,9 +921,11 @@ def analyze_slide(
         return out.skip("table_slide")
 
     texts = sorted(
-        (e for e in elements if e.get("type") == "text" and norm(e.get("text", ""))),
+        (e for i, e in enumerate(elements) if i not in footers and e.get("type") == "text" and norm(e.get("text", ""))),
         key=lambda e: (e["box"][1], e["box"][0]),
     )
+    if footers:  # 덱 전체에서 반복되는 푸터·쪽 번호는 본문도 표지 글도 아니다 (개수만 남긴다)
+        out.warnings.append({"code": "repeated_footer", "count": len(footers)})
     label_name: str | None = None
     rest = []
     for e in texts:
@@ -904,7 +1000,7 @@ def analyze_slide(
                 cleaned, n = strip_greetings(p.text)
                 greetings += n
                 if cleaned:
-                    paras.append(_Para(cleaned, False, p.level))
+                    paras.append(_Para(cleaned, False, p.level, p.kind, p.font_pt))
         el = _El(e["box"][0], e["box"][1], paras)
         if paras and not is_decoration(el.text):
             body.append(el)
@@ -912,6 +1008,9 @@ def analyze_slide(
             arrows += 1
     if greetings:
         out.warnings.append({"code": "greeting_removed", "count": greetings})
+    body, dup = _drop_title_duplicates(body, [title, *filter(None, [screen_title(title_paras[0], body)])])
+    if dup:
+        out.warnings.append({"code": "title_duplicate_removed", "count": dup})
     divider = not body and pics.chosen is None  # 제목만 있는 슬라이드 -> section_title 구분 씬
     if divider and (greetings or (len(title) <= GREETING_MAX_CHARS and GREETING_RE.search(title))):
         return out.skip("greeting_only")
@@ -1251,10 +1350,12 @@ def convert_deck(
     outcomes: list[SlideOutcome] = []
     repeated = repeated_hashes(data, base_dir)
     slide_size = data.get("slide_size") if isinstance(data.get("slide_size"), dict) else None
+    footers = repeated_footer_indexes(data)
     for k, slide in enumerate(data["slides"]):
         outcomes.append(
             analyze_slide(
-                slide, is_first=k == 0, chooser=chooser, base_dir=base_dir, repeated=repeated, slide_size=slide_size
+                slide, is_first=k == 0, chooser=chooser, base_dir=base_dir, repeated=repeated, slide_size=slide_size,
+                footers=frozenset(footers.get(k, ())),
             )
         )
 
