@@ -1,11 +1,11 @@
-"""오래된 작업 수동 정리: python -m api.cleanup [--keep N] [--days D] [--apply]  (기본은 목록만 보여 주는 dry-run, 자동 삭제 없음)."""
+"""오래된 작업 수동 정리 (등록한 예시 결과는 대상이 아니다): python -m api.cleanup [--keep N] [--days D] [--apply]  (기본은 목록만 보여 주는 dry-run, 자동 삭제 없음)."""
 
 import argparse
 import os
 from datetime import UTC, datetime
 from pathlib import Path
 
-from api.jobs import JobStore
+from api.jobs import KIND_EXAMPLE, JobStore
 from api.settings import ApiSettings
 from api.uploads import safe_rmtree
 
@@ -18,6 +18,8 @@ def select_stale(store: JobStore, *, keep: int, max_age_days: float, now: float 
     now = now if now is not None else datetime.now(UTC).timestamp()
     rows = []
     for job_id in store.all_ids():
+        if store.kind(store.root / job_id) == KIND_EXAMPLE:  # 예시는 순위에도 후보에도 넣지 않는다
+            continue
         try:
             rows.append((os.stat(store.root / job_id).st_mtime, job_id))
         except OSError:

@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import threading
+import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +25,8 @@ log = logging.getLogger("api.jobs")
 INPUT_NAME = "input.pptx"
 LECTURE_FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}\.mp4$")
 STATE_KEYS = ("pending", "running", "done", "failed")
+KIND_UPLOAD, KIND_EXAMPLE = "upload", "example"  # example = 서버 관리자가 register_result 로 등록한 미리 만든 결과
+SECTION_MAX_LEN, SECTION_MAX_COUNT = 80, 60
 RunFn = Callable[..., dict]
 
 
@@ -43,6 +46,19 @@ def read_json(path: Path) -> dict | None:
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def clean_sections(raw: object) -> list[str]:
+    """강의의 섹션 이름(= 슬라이드 제목) 목록. 문자열만, 제어문자 제거, 길이·개수 제한. 본문·글머리·대본은 여기 오지 않는다."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if isinstance(item, str):
+            text = "".join(c for c in item if unicodedata.category(c)[0] != "C").strip()
+            if text:
+                out.append(text[:SECTION_MAX_LEN])
+    return out[:SECTION_MAX_COUNT]
 
 
 def sha256_file(path: Path) -> str:
@@ -93,6 +109,9 @@ class JobStore:
     def meta(self, job_dir: Path) -> dict:
         return read_json(job_dir / "job.json") or {}
 
+    def kind(self, job_dir: Path) -> str:
+        return KIND_EXAMPLE if self.meta(job_dir).get("kind") == KIND_EXAMPLE else KIND_UPLOAD
+
     def mark_failed(self, job_dir: Path, code: str) -> None:
         """진행 중이던 단계(없으면 첫 단계)를 failed(code)로 바꾼다."""
         st = read_json(job_dir / "status.json")
@@ -137,7 +156,7 @@ class JobStore:
         return path
 
     def result_summary(self, job_id: str, job_dir: Path) -> dict | None:
-        """deck_result.json 에서 숫자·코드만 골라 쓴다 (섹션 이름=슬라이드 제목, 경로, 입력 해시는 뺀다)."""
+        """deck_result.json 에서 숫자·코드와 강의별 섹션 이름만 골라 쓴다 (경로, 입력 해시, 씬 제목, 본문은 뺀다)."""
         res = read_json(job_dir / "deck_result.json")
         if res is None:
             return None
@@ -149,6 +168,7 @@ class JobStore:
                 "duration_sec": lec.get("duration_sec"),
                 "scene_count": len(lec.get("scenes", [])),
                 "section_count": len(lec.get("sections", [])),
+                "sections": clean_sections(lec.get("sections")),
                 "templates": [s.get("template") for s in lec.get("scenes", [])],
                 "warning_count": lec.get("warning_count"),
                 "video_url": f"/api/jobs/{job_id}/lectures/{i}/video",
@@ -168,19 +188,22 @@ class JobStore:
         }  # fmt: skip
 
     def recent(self, limit: int = 20) -> list[dict]:
+        """최근 limit 개 + 예시 결과(항상 포함: 최근 업로드가 많아도 밀려나지 않게. 예시는 관리자가 등록한 소수)."""
         dirs = []
         for job_id in self.all_ids():
             try:
                 dirs.append((os.stat(self.root / job_id).st_mtime, job_id))
             except OSError:
                 continue
-        out = []
-        for _, job_id in sorted(dirs, reverse=True)[:limit]:
+        rows = []
+        for _, job_id in sorted(dirs, reverse=True):
             d = self.root / job_id
             st, meta = self.status(d), self.meta(d)
-            out.append({"job_id": job_id, "name": meta.get("display_name", ""), "state": st.get("state"),
-                        "created_at": meta.get("created_at"), "updated_at": st.get("updated_at")})  # fmt: skip
-        return sorted(out, key=lambda j: j["created_at"] or "", reverse=True)
+            rows.append({"job_id": job_id, "name": meta.get("display_name", ""), "state": st.get("state"),
+                         "kind": self.kind(d), "created_at": meta.get("created_at"), "updated_at": st.get("updated_at")})  # fmt: skip
+        examples = [r for r in rows if r["kind"] == KIND_EXAMPLE][:limit]
+        uploads = [r for r in rows if r["kind"] != KIND_EXAMPLE][:limit]
+        return sorted(uploads + examples, key=lambda j: j["created_at"] or "", reverse=True)
 
 
 class JobManager:
