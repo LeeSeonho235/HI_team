@@ -63,6 +63,10 @@ FOOTER_BAND_TOP_RATIO = 0.85  # box 세로 중심이 캔버스 높이의 이 비
 # 제목 중복 제거: 본문 문단이 제목과 같거나 제목의 앞부분(이 글자 수 이상)이면 뺀다. 소제목 위에 있는 진짜 제목 판정은 크기 비율로 한다.
 TITLE_PREFIX_MIN_CHARS = 6
 EYEBROW_FONT_RATIO = 1.5  # 첫 글 요소(소제목)보다 이 배 이상 큰 단일 문단이 바로 아래에 있으면 그것이 화면 제목이다
+# 열 배치에서 슬라이드 폭 전체를 쓰는 긴 글(요약, 참고 문장)은 열이 아니다: 항목에서 빼고 source_text 에만 남긴다 (wide_text_to_source).
+# 주의: 샘플 한 개(api_adult)에 맞춘 약한 값이다. 그 덱의 정상 열 요소는 폭 43% 이하, 문제 요소는 87% 이상이었다.
+WIDE_TEXT_MIN_WIDTH_RATIO = 0.6  # box 폭 / 캔버스 폭 이 이 값 이상이고
+WIDE_TEXT_MIN_CHARS = 20  # 글자 수가 이 값 이상이면 폭이 넓고 긴 글
 # 본문·노트가 없는 그림만 있는 씬의 분량 (실호출 결과로 조정할 것)
 IMAGE_ONLY_TARGET_CHARS = {"intro": 100, "body": 60, "outro": 100}
 IMAGE_TEMPLATE = "image_focus"
@@ -402,6 +406,7 @@ class _El:
     x: float
     y: float
     paras: list[_Para]
+    w: float = 0.0  # box 폭 (px, 캔버스 기준). 모르면 0
 
     @property
     def text(self) -> str:
@@ -460,12 +465,17 @@ def _drop_title_duplicates(body: list[_El], titles: list[str]) -> tuple[list[_El
         kept = [p for p in el.paras if not is_title_duplicate(p.text, titles)]
         removed += len(el.paras) - len(kept)
         if kept:
-            out.append(_El(el.x, el.y, kept) if len(kept) != len(el.paras) else el)
+            out.append(_El(el.x, el.y, kept, el.w) if len(kept) != len(el.paras) else el)
     return out, removed
 
 
-def _extract_items(body: list[_El]) -> tuple[list[Item], list[str], bool]:
-    """(항목, 항목이 아닌 문장들, 문단형 여부)."""
+def is_wide_text(el: _El, canvas_w: float) -> bool:
+    """폭이 넓고 긴 글인가: box 폭이 캔버스 폭의 WIDE_TEXT_MIN_WIDTH_RATIO 이상이고 글자 수가 WIDE_TEXT_MIN_CHARS 이상."""
+    return canvas_w > 0 and el.w >= canvas_w * WIDE_TEXT_MIN_WIDTH_RATIO and len(el.text) >= WIDE_TEXT_MIN_CHARS
+
+
+def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[Item], list[str], bool, int]:
+    """(항목, 항목이 아닌 문장들, 문단형 여부, 열 배치에서 항목을 만들지 않고 extras 로 보낸 폭 넓은 글 수)."""
     if any(p.bullet for el in body for p in el.paras):
         items: list[Item] = []
         extras: list[str] = []
@@ -477,35 +487,41 @@ def _extract_items(body: list[_El]) -> tuple[list[Item], list[str], bool]:
                     items[-1].parts.append(p.text)
                 else:
                     extras.append(p.text)
-        return items, extras, False
+        return items, extras, False, 0
     if len(body) == 1:
         paras = body[0].paras
         if len(paras) >= 2:
-            return [Item(p.text, [p.text], "para") for p in paras], [], False
+            return [Item(p.text, [p.text], "para") for p in paras], [], False, 0
         text = paras[0].text
         if len(split_sentences(text)) >= 2:
-            return [Item(text, [text], "prose")], [], True
-        return [Item(text, [text], "para")], [], False
-    xs = _cluster([el.x for el in body], 30)
+            return [Item(text, [text], "prose")], [], True, 0
+        return [Item(text, [text], "para")], [], False, 0
+    wide: list[_El] = []
+    if len({*_cluster([el.x for el in body], 30)}) >= 3:  # 열 배치 후보: 폭 넓은 글은 열이 아니므로 뺀 나머지로 다시 판단한다
+        wide = [el for el in body if is_wide_text(el, canvas_w)]
+        if len(wide) == len(body):  # 전부 넓은 글이면 뺄 근거가 없다 (옛 동작)
+            wide = []
+    narrow = [el for el in body if all(el is not w for w in wide)]
+    xs = _cluster([el.x for el in narrow], 30)
     if len(set(xs)) >= 3:  # 카드(열) 배치: 열마다 항목 하나, 첫 줄이 제목
         cols: dict[int, list[_El]] = {}
-        for el, c in zip(body, xs, strict=True):
+        for el, c in zip(narrow, xs, strict=True):
             cols.setdefault(c, []).append(el)
         items = []
         for c in sorted(cols, key=lambda c: min(e.x for e in cols[c])):
             els = sorted(cols[c], key=lambda e: e.y)
             items.append(Item(els[0].text, [e.text for e in els], "column"))
-        return items, [], False
-    ys = _cluster([el.y for el in body], 25)  # 행 배치: 행마다 항목 하나, 왼쪽 요소가 제목
+        return items, [e.text for e in wide], False, len(wide)
+    ys = _cluster([el.y for el in narrow], 25)  # 행 배치: 행마다 항목 하나, 왼쪽 요소가 제목
     rows: dict[int, list[_El]] = {}
-    for el, r in zip(body, ys, strict=True):
+    for el, r in zip(narrow, ys, strict=True):
         rows.setdefault(r, []).append(el)
     items = []
     for r in sorted(rows, key=lambda r: min(e.y for e in rows[r])):
         els = sorted(rows[r], key=lambda e: e.x)
         head = next((h for h in (_LEADING_NUMBER.sub("", e.text) for e in els) if h), els[0].text)
         items.append(Item(head, [e.text for e in els], "row"))
-    return items, [], False
+    return items, [e.text for e in wide], False, len(wide)
 
 
 @dataclass
@@ -1001,7 +1017,7 @@ def analyze_slide(
                 greetings += n
                 if cleaned:
                     paras.append(_Para(cleaned, False, p.level, p.kind, p.font_pt))
-        el = _El(e["box"][0], e["box"][1], paras)
+        el = _El(e["box"][0], e["box"][1], paras, float(e["box"][2]))
         if paras and not is_decoration(el.text):
             body.append(el)
         elif paras and el.text in ARROW_GLYPHS:
@@ -1018,7 +1034,9 @@ def analyze_slide(
     if is_code:
         return out.skip("code_slide", code_units=code_n, other_paragraphs=other_n)
 
-    items, extras, prose = _extract_items(body) if body else ([], [], False)
+    items, extras, prose, wide_n = _extract_items(body, ((slide_size or {}).get("canvas") or CANVAS)[0]) if body else ([], [], False, 0)
+    if wide_n:
+        out.warnings.append({"code": "wide_text_to_source", "count": wide_n})
 
     # 노트: 발표자 노트는 source_text 에 우선 반영 (분할된 씬에는 문장 단위로 순서대로 나눈다)
     notes_clean, n_removed = strip_greetings(slide.get("notes") or "")
