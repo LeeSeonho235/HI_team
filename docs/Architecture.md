@@ -25,7 +25,8 @@
 | ANALYZE 고도화 (유형 판별, 점검 보고서) | 일부 (건너뛰기 판정만) | `slides_to_scenes.py`의 `plan.json` |
 | 부분 수정, 자르기 | 예정 (씬 경계 시각은 `lectures.json`에 있음) | – |
 | 자막, 배경음악 | 예정 | – |
-| API 라우트, 작업 큐(Redis/RQ), 웹 화면 | 예정 | – |
+| 웹 API (업로드 → 실행 → 상태 → 영상 받기, mock 전용, 파일 기반 작업 저장, 11-6) | 완료 (실제 렌더로 good_deck 끝까지 확인) | `server/api/` |
+| 작업 큐(Redis/RQ), 웹 화면 연결, real 실행 | 예정 | – |
 
 현재 PPT 한 개를 영상으로 만드는 4단계 (각 단계는 따로 실행, 기본 mock):
 
@@ -771,6 +772,108 @@ plan 전체 수준 경고: `exceeds_script_gen_default_max`, `single_scene_is_in
 - 강의 단계의 진행은 씬 렌더가 끝날 때마다 `on_progress("lecture", "running", {"scene", "scene_count"})`로만 알려 준다 (`status.json`에는 단계 단위만).
 - `4_lecture/lectures.json`(기존 `run_lecture` 산출물)에는 입력 경로가 절대경로로 들어 있다. `deck_result.json`에는 없다.
 - real 실행(`--llm real`, `--tts real`)은 이 명령으로 아직 한 번도 돌리지 않았다. 가짜 provider로만 시험했다.
+
+---
+
+### 11-6. 웹 API (`server/api/`, 2026-10-21)
+
+**인증이 없는 데모 서버다.** 업로드한 사람이 서버의 CPU와 디스크를 쓴다. 안전은 "항상 mock", 크기·슬라이드·속도 상한, 경로 검증으로 지키고, 사용자 구분은 하지 않는다. 기존 파이프라인 모듈, `renderer/`, `src/`는 수정하지 않았다 (`run_deck_to_video`를 그대로 부른다).
+
+#### 실행
+
+```bash
+cd server
+.venv/bin/pip install -e '.[dev]'                 # python-multipart, httpx 포함 (처음 한 번)
+.venv/bin/python -m api.serve                      # API_HOST:API_PORT (기본 127.0.0.1:8000), 프로세스 하나
+.venv/bin/python -m api.cleanup                    # 오래된 작업 목록만 (dry-run). 지우려면 --apply
+```
+
+```bash
+curl -s -F "file=@samples/good_deck.pptx" localhost:8000/api/jobs        # {"job_id": "...", "state": "pending"}
+curl -s localhost:8000/api/jobs/<job_id>                                  # 상태 폴링
+curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영상 (Range 지원)
+```
+
+#### 환경변수 (서버 환경 또는 루트 `.env`. API 키는 읽지 않는다)
+
+| 변수 | 기본 | 설명 |
+|------|------|------|
+| `API_HOST`, `API_PORT` | `127.0.0.1`, `8000` | 외부에 열기 전에 아래 "외부 공개" 참고 |
+| `JOBS_DIR` | `tmp/jobs` | 작업 폴더 루트 (상대경로는 저장소 루트 기준) |
+| `MAX_RUNNING_JOBS` | `1` | 동시 실행 상한. 가득 차면 새 작업은 429 `busy` (큐 없음) |
+| `MAX_STORED_JOBS` | `100` | 저장된 작업이 이 수 이상이면 새 작업 503 `storage_full` (자동 삭제 없음) |
+| `MAX_UPLOAD_MB` | `30` | 업로드 크기 상한 |
+| `MAX_UNZIPPED_MB` | `200` | PPTX를 풀었을 때 총 크기 상한 (zip bomb) |
+| `MAX_SLIDES` | `60` | 슬라이드 수 상한 |
+| `UPLOAD_RATE_PER_MIN` | `5` | IP당 분당 업로드 시도 (실패 포함, 0이면 끔) |
+| `CORS_ORIGINS` | `http://localhost:3007,http://localhost:3008` | 쉼표 구분. `*`가 들어 있으면 서버가 시작되지 않는다 |
+| `WEB_ALLOW_REAL`, `WEB_ADMIN_TOKEN` | 꺼짐, 없음 | **읽기만 한다. 이번 버전에서는 어떤 값이어도 real이 켜지지 않는다** (아래) |
+
+#### 엔드포인트
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/jobs` | multipart, 필드 `file` 하나(.pptx). 검증 후 `202 {job_id, state: "pending"}`. 다른 필드·쿼리는 400 `unsupported_param` |
+| GET | `/api/jobs/{job_id}` | `job_id, name, created_at, state, stage, updated_at, stages{...}, mode, progress?(실행 중 씬 번호), result?(done일 때)` |
+| GET | `/api/jobs/{job_id}/lectures/{n}/video` | 완성된 강의 mp4 (n은 1부터). Range 요청은 206, 범위 밖은 416 |
+| GET | `/api/jobs` | 최근 20개: `job_id, name, state, created_at, updated_at` |
+| GET | `/api/health` | `{ok, running}` |
+| GET | `/api/config` | `mode: "mock"`, `real_allowed: false`, `max_upload_mb`, `max_slides`, `max_running_jobs`, `upload_rate_per_min`, `extensions`, `busy` (키·경로·토큰 없음) |
+
+오류는 항상 `{"error": 코드, "message": 짧은 고정 문장}`: `bad_form`, `unsupported_param`, `missing_file`, `bad_extension`, `not_a_pptx`(400), `file_too_large`, `zip_too_large`, `too_many_slides`(413), `busy`, `rate_limited`(429), `storage_full`(503), `job_not_found`, `lecture_not_found`(404), `internal_error`(500). `/docs`, `/openapi.json`은 꺼 두었다.
+
+`result`는 `deck_result.json`에서 숫자·코드만 골라 만든다: `slide_count, scene_count, skipped_slides, warning_count, templates, themes, lecture_count, total_duration_sec, mode, elapsed_sec, lectures[{n, duration_sec, scene_count, section_count, templates, warning_count, video_url}]`. **섹션 이름(= 슬라이드 제목)은 슬라이드 원문이라 일부러 뺐다** (개수만). 화면에 제목이 필요하면 별도 결정.
+
+#### 상태 키
+
+작업 폴더의 `status.json`이 원천이다 (11-5 표 그대로: `state`는 `pending|running|done|failed`, `stage`는 `import|scenes|script|lecture`, 단계별 `state, started_at, finished_at, scene_count, warning_count, error, inputs_key, reused`). 응답에서는 `input_sha256`, `input_name`을 뺀다. API가 추가로 정하는 `error` 코드는 `interrupted`(서버가 재시작되며 끊긴 작업)뿐이고, 파이프라인 밖의 예외는 `unexpected_error`다. `progress`는 이 프로세스 메모리에만 있다 (`{stage, state, scene, scene_count}`).
+
+#### 저장 방식 (DB 없음)
+
+```
+<JOBS_DIR>/<job_id: uuid4 hex 32자>/
+  input.pptx            업로드 (이름 고정)
+  job.json              {display_name(80자, 제어문자·경로 제거), created_at}  ← 표시용 원본 이름은 여기에만
+  status.json           파이프라인이 단계마다 원자적으로 갱신 (업로드 직후 API가 pending으로 먼저 만든다)
+  1_import 2_scenes 3_script 4_lecture deck_result.json
+```
+
+DB를 쓰지 않는 이유: 상태의 원천이 이미 `status.json`이고, 작업 하나가 폴더 하나라 정리(`rm -r`)와 디버깅이 단순하며, 동시 실행이 1개라 쓰기 경합이 없다. 한계: 목록은 폴더를 훑어 읽는다(최대 `MAX_STORED_JOBS`개라 문제 없음), 사용자별 구분·검색 없음. 사용자와 프로젝트 개념이 필요해지면 `core/models.py`의 DB로 옮긴다.
+
+#### 실행과 동시성
+
+- **스레드**로 `run_deck_to_video`를 부른다. 무거운 렌더는 이미 Remotion 자식 프로세스(`npx remotion render`)라 파이썬 스레드는 기다리기만 하고, 같은 프로세스에서 `on_progress`로 진행을 받는다. 프로세스 분리는 강제 취소가 필요할 때 이득인데, 이 데모에는 취소가 없다.
+- 동시 실행 상한은 **메모리의 슬롯**(`MAX_RUNNING_JOBS`)이다. 가득 차면 큐에 쌓지 않고 429 `busy`를 돌려준다 (큐는 서버 재시작 때 사라지고 "얼마나 기다려야 하는지" 문제가 생겨 거절이 더 단순하다). 본문을 읽기 전에 한 번, 시작 직전에 원자적으로 한 번 확인한다. 그래서 **프로세스 하나(`workers=1`)로만 실행한다.**
+- 서버가 시작될 때(lifespan) `pending`, `running`으로 남은 작업은 진행 중이던 단계를 `failed`(`error: interrupted`)로 바꾼다. 끊긴 작업은 자동 재시작하지 않는다.
+- 서버를 끄면 스레드(daemon)가 사라지지만 이미 뜬 Remotion 자식 프로세스는 남을 수 있다 (알려진 한계).
+- 정리: `python -m api.cleanup [--keep 50] [--days 7] [--apply]`. 최근 `keep`개 밖이면서 `days`일이 지난 폴더만 후보이고, 진행 중 작업, 이름 형식이 다른 폴더, 심볼릭 링크는 건드리지 않는다. `--apply`가 없으면 목록만 보여 준다. 서버가 스스로 지우지는 않는다.
+
+#### 안전 규칙
+
+| 규칙 | 동작 |
+|------|------|
+| 항상 mock | 러너가 `llm_mode="mock"`, `tts_mode="mock"`, `voice=None`을 고정해 넘기고 provider를 직접 주입하지 않으며, 키가 없는 `DeckSettings`를 넘긴다 (환경변수에 키가 있어도 파이프라인에 가지 않는다). `ApiSettings`에는 키 필드가 없다 |
+| llm/tts/voice 거절 | 요청 본문의 `file` 외 모든 필드와 모든 쿼리 문자열은 **무시하지 않고** 400 `unsupported_param`. 작업 폴더도 만들지 않는다 |
+| real | **이번 버전은 mock만 구현하고 real은 없다.** `WEB_ALLOW_REAL=1`과 올바른 `X-Admin-Token`이 있어도 real이 켜지지 않는다 (`/api/config`는 항상 `real_allowed: false`, 테스트로 고정). 이유: real의 확인 단계는 사람이 예상 호출을 보고 승인하는 절차인데, 웹에서는 승인 수단(화면, 토큰 보관)이 아직 없고 인증 없는 서버에서 키가 달린 경로를 여는 위험이 크다. 나중에 넣는다면 2단계로: ① `dry_run`으로 만든 예상 호출을 반환(작업은 `awaiting_approval`) → ② 같은 job에 `POST /api/jobs/{id}/approve`(관리자 토큰 + 예상 호출 해시)를 보내면 `confirm=lambda est: True`로 시작. 확인 단계(`yes=False`)는 우회하지 않는다 |
+| 업로드 검증 | 확장자 `.pptx`(대소문자 무시), 크기 상한(읽는 도중에 끊는다: Content-Length가 없거나 거짓이어도), `PK\x03\x04` 시그니처, zip 구조(`[Content_Types].xml`, `ppt/presentation.xml`), 항목 5000개 이하, 해제 총 크기 상한, 슬라이드 수 상한. 실패하면 폴더를 지우고 짧은 코드로 거절 |
+| 파일 이름 | 저장에 쓰지 않는다 (`input.pptx` 고정). 표시용은 경로 부분과 제어문자를 지우고 80자로 줄여 `job.json`에만 저장 |
+| 경로 | `job_id`는 `^[0-9a-f]{32}$`가 아니면 404. 폴더가 심볼릭 링크이거나 `JOBS_DIR`의 직접 하위가 아니면 404. 영상은 `lectures.json`의 n번째 항목의 파일 이름(`[A-Za-z0-9_.-]+\.mp4`)만, `n`은 `[0-9]{1,3}`이고 범위 안일 때만, 심볼릭 링크와 `4_lecture` 밖은 거절. 작업이 `done`일 때만 |
+| 응답 | 절대경로, 키, 대본, 슬라이드 원문, 입력 해시, `lectures.json` 원본을 내보내지 않는다 (테스트가 슬라이드·대본 문자열과 대조). 알 수 없는 예외는 `internal_error`만 돌려주고 메시지는 남기지 않는다 |
+| CORS | 허용 출처는 `CORS_ORIGINS`뿐, 메서드 GET/POST, 헤더 Content-Type, 자격증명 없음, `*`면 시작 거부. `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` |
+| 속도 제한 | IP당 분당 `UPLOAD_RATE_PER_MIN`회 (메모리). 프록시 뒤에서는 모든 요청이 같은 IP로 보이므로 프록시에서 따로 제한한다 (`X-Forwarded-For`는 믿지 않는다) |
+| 로그 | 작업 ID와 예외 클래스 이름만. 파일 이름, PPT 내용, 예외 메시지는 남기지 않는다. uvicorn 접근 로그는 끈다 |
+
+#### 외부 공개 시 최소 조치
+
+이 서버는 **로그인이 없다.** 개발 서버 밖(인터넷)에 열려면 최소한: ① 앞에 리버스 프록시(HTTPS)를 두고 접근 토큰이나 IP 제한을 건다, ② 프록시에서 본문 크기와 요청 속도를 한 번 더 제한한다, ③ `API_HOST`는 그대로 두고 프록시만 외부에 연다, ④ `JOBS_DIR`의 디스크 여유와 정기적인 `api.cleanup`을 관리한다, ⑤ 업로드된 PPT는 저작권 자료일 수 있으므로 공개하지 않는다. 개발 중에는 CORS보다 **Vite proxy**(`/api` → `127.0.0.1:8000`)가 더 안전하고 단순하다: 브라우저는 같은 출처만 부르므로 CORS 허용 목록이 필요 없고 서버 포트를 밖에 열지 않아도 된다 (다음 PR에서 `vite.config.js`에 추가하는 것을 제안. 이번 PR은 `src/`와 함께 건드리지 않았다).
+
+#### 알려진 한계
+
+- 인증, 사용자 구분, 작업 취소, 재시작 시 자동 이어 하기가 없다 (끊긴 작업은 `interrupted`로 실패 처리하고 다시 올려야 한다).
+- 동시 실행 상한과 속도 제한은 프로세스 메모리 기준이라 `--workers 2` 이상이면 깨진다.
+- 슬라이드 60장이면 mock이어도 렌더가 수십 분 걸릴 수 있고(good_deck 7장·강의 232초에 약 3분) 중간에 시간 제한은 없다.
+- `progress`는 실행 중인 프로세스의 메모리에만 있다. 서버를 다시 띄우면 `status.json`의 단계 상태만 남는다.
+- 영상 파일은 서버가 만든 mock 음성(MockTTS)이다. real 음성·대본은 이 API로 만들 수 없다.
 
 ---
 
