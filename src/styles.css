@@ -1,0 +1,233 @@
+/* 모든 색·글자 크기·간격·반경은 여기 변수에서만 정한다. 컴포넌트(.jsx)에는 색과 크기를 쓰지 않는다.
+   화면 단위로 나눠 두었으니 팀원은 자기 화면 구획(아래 주석)만 고치면 된다. */
+
+:root {
+  --color-bg: #f6f6f8;
+  --color-surface: #ffffff;
+  --color-text: #1f2430;
+  --color-muted: #5b6272;
+  --color-border: #ccd0da;
+  --color-accent: #7b1e3a;
+  --color-accent-text: #ffffff;
+  --color-ok: #1e7a46;
+  --color-warn-bg: #fff4d6;
+  --color-warn-text: #6b4a00;
+  --color-error: #b3261e;
+  --color-badge-bg: #ece6f7;
+  --color-badge-text: #3b2a63;
+  --color-drop-active: #f1e4e9;
+
+  --font-family: system-ui, -apple-system, 'Noto Sans KR', sans-serif;
+  --font-size-base: 16px;
+  --font-size-small: 14px;
+  --font-size-title: 22px;
+  --font-size-heading: 18px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+
+  --radius: 8px;
+  --radius-pill: 999px;
+  --page-width: 960px;
+  --video-max-width: 100%;
+}
+
+/* ---- 공통 ---- */
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-family);
+  font-size: var(--font-size-base);
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+.app {
+  max-width: var(--page-width);
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.app-title {
+  margin: 0;
+  font-size: var(--font-size-title);
+}
+
+.panel {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: var(--space-3);
+}
+
+.panel-title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-heading);
+}
+
+.muted {
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
+
+.error-text {
+  color: var(--color-error);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+button {
+  font: inherit;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+button.primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+button[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+}
+
+.badge {
+  display: inline-block;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-badge-bg);
+  color: var(--color-badge-text);
+  font-size: var(--font-size-small);
+}
+
+.notice {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--color-warn-bg);
+  color: var(--color-warn-text);
+}
+
+/* ---- UploadPanel ---- */
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 2px dashed var(--color-border);
+  border-radius: var(--radius);
+  text-align: center;
+}
+
+.dropzone.is-active {
+  border-color: var(--color-accent);
+  background: var(--color-drop-active);
+}
+
+.file-input {
+  display: none;
+}
+
+.file-info {
+  margin: var(--space-2) 0;
+}
+
+/* ---- ProgressPanel ---- */
+.stage-list {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.stage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.stage.is-running {
+  border-color: var(--color-accent);
+}
+
+.stage.is-done .stage-state {
+  color: var(--color-ok);
+}
+
+.stage.is-failed .stage-state {
+  color: var(--color-error);
+}
+
+.stage-state {
+  font-weight: 600;
+}
+
+/* ---- ResultPanel ---- */
+.video {
+  display: block;
+  width: 100%;
+  max-width: var(--video-max-width);
+  border-radius: var(--radius);
+  background: var(--color-text);
+}
+
+.lecture-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-3) 0 0;
+}
+
+.summary dt {
+  color: var(--color-muted);
+}
+
+.summary dd {
+  margin: 0;
+}
+
+/* ---- ExamplesPanel / RecentJobs ---- */
+.item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

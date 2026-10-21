@@ -26,7 +26,8 @@
 | 부분 수정, 자르기 | 예정 (씬 경계 시각은 `lectures.json`에 있음) | – |
 | 자막, 배경음악 | 예정 | – |
 | 웹 API (업로드 → 실행 → 상태 → 영상 받기, mock 전용, 파일 기반 작업 저장, 11-6) | 완료 (실제 렌더로 good_deck 끝까지 확인) | `server/api/` |
-| 작업 큐(Redis/RQ), 웹 화면 연결, real 실행 | 예정 | – |
+| 웹 화면 (업로드 → 진행 → 결과 재생, 예시 결과, 11-6 "웹 화면") | 완료 (빌드·프록시 확인, 화면은 브라우저에서 사람이 확인) | `src/`, `vite.config.js`, `server/api/register_result.py` |
+| 작업 큐(Redis/RQ), real 실행 | 예정 | – |
 
 현재 PPT 한 개를 영상으로 만드는 4단계 (각 단계는 따로 실행, 기본 mock):
 
@@ -777,7 +778,7 @@ plan 전체 수준 경고: `exceeds_script_gen_default_max`, `single_scene_is_in
 
 ### 11-6. 웹 API (`server/api/`, 2026-10-21)
 
-**인증이 없는 데모 서버다.** 업로드한 사람이 서버의 CPU와 디스크를 쓴다. 안전은 "항상 mock", 크기·슬라이드·속도 상한, 경로 검증으로 지키고, 사용자 구분은 하지 않는다. 기존 파이프라인 모듈, `renderer/`, `src/`는 수정하지 않았다 (`run_deck_to_video`를 그대로 부른다).
+**인증이 없는 데모 서버다.** 업로드한 사람이 서버의 CPU와 디스크를 쓴다. 안전은 "항상 mock", 크기·슬라이드·속도 상한, 경로 검증으로 지키고, 사용자 구분은 하지 않는다. 기존 파이프라인 모듈과 `renderer/`는 수정하지 않았다 (웹 화면 PR에서 `src/`를 새로 만들었다) (`run_deck_to_video`를 그대로 부른다).
 
 #### 실행
 
@@ -814,15 +815,77 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 | Method | Path | 설명 |
 |--------|------|------|
 | POST | `/api/jobs` | multipart, 필드 `file` 하나(.pptx). 검증 후 `202 {job_id, state: "pending"}`. 다른 필드·쿼리는 400 `unsupported_param` |
-| GET | `/api/jobs/{job_id}` | `job_id, name, created_at, state, stage, updated_at, stages{...}, mode, progress?(실행 중 씬 번호), result?(done일 때)` |
+| GET | `/api/jobs/{job_id}` | `job_id, name, created_at, kind, state, stage, updated_at, stages{...}, mode, progress?(실행 중 씬 번호), result?(done일 때)` (`mode`: 직접 올린 작업은 `mock`, 예시는 `example`) |
 | GET | `/api/jobs/{job_id}/lectures/{n}/video` | 완성된 강의 mp4 (n은 1부터). Range 요청은 206, 범위 밖은 416 |
-| GET | `/api/jobs` | 최근 20개: `job_id, name, state, created_at, updated_at` |
+| GET | `/api/jobs` | 최근 20개 + 등록된 예시 전부(최대 20): `job_id, name, state, kind, created_at, updated_at` |
 | GET | `/api/health` | `{ok, running}` |
 | GET | `/api/config` | `mode: "mock"`, `real_allowed: false`, `max_upload_mb`, `max_slides`, `max_running_jobs`, `upload_rate_per_min`, `extensions`, `busy` (키·경로·토큰 없음) |
 
 오류는 항상 `{"error": 코드, "message": 짧은 고정 문장}`: `bad_form`, `unsupported_param`, `missing_file`, `bad_extension`, `not_a_pptx`(400), `file_too_large`, `zip_too_large`, `too_many_slides`(413), `busy`, `rate_limited`(429), `storage_full`(503), `job_not_found`, `lecture_not_found`(404), `internal_error`(500). `/docs`, `/openapi.json`은 꺼 두었다.
 
-`result`는 `deck_result.json`에서 숫자·코드만 골라 만든다: `slide_count, scene_count, skipped_slides, warning_count, templates, themes, lecture_count, total_duration_sec, mode, elapsed_sec, lectures[{n, duration_sec, scene_count, section_count, templates, warning_count, video_url}]`. **섹션 이름(= 슬라이드 제목)은 슬라이드 원문이라 일부러 뺐다** (개수만). 화면에 제목이 필요하면 별도 결정.
+`result`는 `deck_result.json`에서 숫자·코드만 골라 만든다: `slide_count, scene_count, skipped_slides, warning_count, templates, themes, lecture_count, total_duration_sec, mode, elapsed_sec, lectures[{n, duration_sec, scene_count, section_count, templates, warning_count, video_url}]`. **섹션 이름(= 슬라이드 제목)은 처음엔 뺐다가 웹 화면(강의 제목 표시) 때문에 `lectures[].sections`로 추가했다** (아래 "응답 키 변경").
+
+#### 응답 키 변경 (웹 화면 PR, 2026-10-21)
+
+| 위치 | 변경 | 이유 |
+|------|------|------|
+| `GET /api/jobs` 항목, `GET /api/jobs/{id}` | `kind` 추가: `"upload"`(직접 올림) \| `"example"`(등록한 예시) | 화면이 예시에 "웹이 만든 것이 아님" 배지를 붙이고 목록을 나누려고 |
+| `GET /api/jobs/{id}` | 예시는 `mode: "example"` (직접 올린 것은 그대로 `"mock"`) | 서버가 돌린 작업이 아닌데 `mock`으로 보이면 오해를 부른다. 음성이 진짜인지는 `result.mode.tts`가 말해 준다 |
+| `result.lectures[]` | **`sections` 추가**: 문자열 목록(섹션 = 슬라이드 제목). 각 80자 이내, 제어문자 제거, 최대 60개. 기존 `section_count`는 그대로 | 강의 제목 표시. 사용자가 올린 PPT의 제목을 그 사용자 화면에 보이는 것이고 **본문·글머리·대본·씬 제목은 계속 제외**한다 |
+| `GET /api/jobs` | 최근 20개에 더해 예시를 항상 포함 | 업로드가 많아도 예시가 목록에서 밀려나지 않게 |
+
+`result` 응답에 들어가는 키 전체: `slide_count, scene_count, skipped_slides, warning_count, templates, themes, lecture_count, total_duration_sec, mode, elapsed_sec, lectures[{n, duration_sec, scene_count, section_count, sections, templates, warning_count, video_url}]`. 섹션 이름이 들어가므로 개인 정보가 든 제목을 올리면 `GET /api/jobs/{id}`(인증 없음)로 누구나 볼 수 있다. 데모 서버라서 허용했고, 외부 공개 시에는 위 "외부 공개 시 최소 조치"의 접근 제한이 먼저다. 테스트(`test_register_result.py`)가 섹션 말고 씬 제목·본문·절대경로가 응답에 없는지 확인한다.
+
+#### 예시 결과 등록 (서버에서만, `server/api/register_result.py`)
+
+```bash
+# 저장소 루트에서. 결과 폴더는 deck_to_video 의 --out 폴더 (진짜 음성 결과만 받는다)
+server/.venv/bin/python -m api.register_result "$PWD/tmp/real_good" --name "OSI 7계층 (진짜 음성)"
+server/.venv/bin/python -m api.register_result --remove <job_id>      # 등록한 예시 삭제 (직접 올린 작업은 지우지 않는다)
+```
+
+- 웹에서 부르는 라우트는 없다. `JOBS_DIR`에 쓰는 사람은 서버에 들어올 수 있는 사람뿐이다.
+- 검증: `status.json`의 `state`가 `done`, `deck_result.json`이 있고 `calls.tts.mode`가 `real`(라벨이 "진짜 음성"이라 mock을 섞지 않는다), `4_lecture/lectures.json`의 강의 수가 `deck_result.json`과 같고, 강의마다 파일 이름 형식(`[A-Za-z0-9_.-]+\.mp4`)·일반 파일(심볼릭 링크 아님)·`4_lecture` 밖으로 안 나감·mp4 시그니처(`ftyp`)·크기 > 0. 결과 폴더 자체가 심볼릭 링크여도 거절한다. 같은 표시 이름의 예시가 이미 있으면 거절한다. 실패 메시지에는 절대경로를 싣지 않는다.
+- **복사 대 참조**:
+
+| | 복사 (채택) | 참조 (job.json 에 원본 경로 기록) |
+|--|-------------|-----------------------------------|
+| 장점 | 영상 제공은 지금과 같은 코드·같은 검증(JOBS_DIR 직접 하위, 심볼릭 링크 거부). 원본 폴더를 지우거나 옮겨도(`tmp/`는 gitignore) 예시가 남는다 | 디스크를 더 쓰지 않는다 |
+| 단점 | 영상 용량만큼 중복(강의 하나가 약 10MB, N강이면 약 10MB × N) | 영상을 JOBS_DIR 밖에서 서비스하게 되어 경로 이탈 검증을 새로 넣어야 하고(= 안전 규칙이 약해질 여지), 원본이 사라지면 조용히 깨지며, job.json에 절대경로가 남는다 |
+
+  추천은 복사다. 이유는 안전 규칙을 그대로 두는 것이 용량 몇십 MB보다 중요하고, 필요한 파일만 가져와서 늘어나는 양이 영상뿐이기 때문이다. 복사 대상은 `status.json`, `deck_result.json`, 절대경로를 뺀 `4_lecture/lectures.json`, 강의 mp4이고 입력 PPTX·대본·씬 폴더는 가져오지 않는다. 복사는 `JOBS_DIR/.register-<id>`(작업 목록에 안 보이는 이름)에서 끝낸 뒤 이름을 바꿔 한 번에 나타나게 하고, 실패하면 지운다.
+- `job.json`에 `kind: "example"`과 표시 이름을 적는다. 예시도 `MAX_STORED_JOBS`에는 센다.
+
+#### 웹 화면 (`src/`, 2026-10-21)
+
+한 페이지이고 상태에 따라 영역이 바뀐다. 기존 React + Vite 시제품 위에 만들었고 의존성은 늘리지 않았다 (`react`, `react-dom`, 개발용 `vite`, `oxlint` 그대로, 테스트는 Node 내장 러너).
+
+| 영역 | 파일 | 보여 주는 것 |
+|------|------|--------------|
+| 업로드 | `components/UploadPanel.jsx` | `.pptx` 선택(드래그 앤 드롭 포함), 파일 이름·크기, 확장자·상한 초과를 `/api/config` 값(`max_upload_mb`, `extensions`)으로 즉시 안내, "영상 만들기". `config.mode`가 `mock`이면 "이 서버는 mock 모드: 소리가 없고 대본은 템플릿 문장입니다" 표시 |
+| 진행 | `components/ProgressPanel.jsx` | `/api/jobs/{id}`를 2초마다 폴링. 단계 4개(PPT 읽기, 씬 만들기, 대본, 영상 만들기)를 대기/진행 중/완료/실패 글자로 표시, 영상 만들기는 씬 진행(예: 3/7)과 경과 시간. 실패하면 오류 식별자와 "다시 시도"(같은 파일을 다시 올린다. 새로고침으로 파일을 잃었으면 업로드 화면으로). 429 `busy`는 "다른 작업이 실행 중입니다, 잠시 후 다시 시도하세요" |
+| 결과 | `components/ResultPanel.jsx` | 강의 목록(n강, 길이, 씬 수, 섹션 이름), 선택한 강의를 `<video controls>`로 재생, 요약(슬라이드 수·건너뛴 수·경고 수·템플릿 종류와 개수·테마 색 개수), "새 PPT 올리기". 예시면 배지 |
+| 예시 결과 | `components/ExamplesPanel.jsx` | "예시 결과 (진짜 음성, 미리 만든 영상)" 목록. 항목마다 "웹이 만든 것이 아님" 배지, 같은 결과 영역에서 재생 |
+| 최근 작업 | `components/RecentJobs.jsx` | `GET /api/jobs` 중 `kind: upload`. 선택하면 그 작업으로 이동 |
+| 흐름 | `App.jsx` | 상태와 폴링만 (모양 없음). `job_id`를 URL 해시 `#job=<32자 hex>`에 반영해 새로고침해도 돌아온다 (형식이 다른 해시는 무시) |
+| 서버 호출 | `api.js` | `fetch`는 이 파일에서만. 오류는 서버의 짧은 식별자를 담은 `ApiError` |
+| 순수 함수 | `lib/format.js`, `lib/format.test.js` | 단계 계산, 시간·크기 표시, 파일 검사, 해시 파싱 (`npm test`) |
+| 스타일 | `styles.css` | 아래 규칙 |
+
+기존 시제품에서 재사용: `index.html`, `main.jsx`(CSS import만 변경), 포트 3007 strictPort 설정, `npm run dev/build/lint` 스크립트. **제거**: 기존 `App.jsx`의 입력·미리보기·최종 가짜 화면, `mockData.js`(가짜 슬라이드), `App.css`, `index.css`(색을 직접 쓴 스타일). 이유는 AI 호출 없이 화면만 오가던 목업이라 실제 흐름과 충돌하고, 대본 편집·"자가진단" 같은 아직 없는 기능을 있는 것처럼 보여 주기 때문이다 (Wireframe의 검토·수정 화면은 부분 수정 구현 때 다시 만든다).
+
+**스타일 규칙**: 색·글자 크기·간격·반경·폭은 `styles.css` 맨 위 `:root` 변수에만 정의한다. 컴포넌트(`.jsx`)에는 색, 크기, `style=` 속성을 쓰지 않고 클래스 이름만 쓴다. 팀원이 화면 하나를 맡으면 그 컴포넌트 파일과 `styles.css`의 같은 이름 구획(`/* ---- UploadPanel ---- */` 등)만 고치면 된다. 접근성 기본: 모든 조작은 `button`, 진행 상태는 색이 아니라 글자("진행 중")로도 표시, 오류는 `role="alert"`, 영상은 `controls`.
+
+개발 서버는 Vite proxy로 `/api`를 `http://127.0.0.1:8000`(환경변수 `API_TARGET`으로 바꿈)에 넘기므로 브라우저는 같은 출처만 부르고 CORS 설정이 필요 없다. 포트는 3007 고정이고 다른 포트는 `npm run dev -- --port 3008`.
+
+```bash
+# 터미널 1: API 서버 (저장소 루트에서)
+cd server && .venv/bin/python -m api.serve              # 127.0.0.1:8000
+# 터미널 2: 웹 (처음 한 번 npm install)
+npm run dev                                              # 3007. 점유 중이면 npm run dev -- --port 3008
+# VS Code 아래 Ports 탭에서 3007(또는 쓴 포트)만 전달하고 http://localhost:3007 을 연다. 8000은 전달할 필요 없다.
+npm test && npm run lint && npm run build
+```
 
 #### 상태 키
 
@@ -833,7 +896,7 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 ```
 <JOBS_DIR>/<job_id: uuid4 hex 32자>/
   input.pptx            업로드 (이름 고정)
-  job.json              {display_name(80자, 제어문자·경로 제거), created_at}  ← 표시용 원본 이름은 여기에만
+  job.json              {display_name(80자, 제어문자·경로 제거), created_at, kind?}  ← 표시용 원본 이름은 여기에만. kind 는 예시("example")만 적고 없으면 upload
   status.json           파이프라인이 단계마다 원자적으로 갱신 (업로드 직후 API가 pending으로 먼저 만든다)
   1_import 2_scenes 3_script 4_lecture deck_result.json
 ```
@@ -846,7 +909,7 @@ DB를 쓰지 않는 이유: 상태의 원천이 이미 `status.json`이고, 작�
 - 동시 실행 상한은 **메모리의 슬롯**(`MAX_RUNNING_JOBS`)이다. 가득 차면 큐에 쌓지 않고 429 `busy`를 돌려준다 (큐는 서버 재시작 때 사라지고 "얼마나 기다려야 하는지" 문제가 생겨 거절이 더 단순하다). 본문을 읽기 전에 한 번, 시작 직전에 원자적으로 한 번 확인한다. 그래서 **프로세스 하나(`workers=1`)로만 실행한다.**
 - 서버가 시작될 때(lifespan) `pending`, `running`으로 남은 작업은 진행 중이던 단계를 `failed`(`error: interrupted`)로 바꾼다. 끊긴 작업은 자동 재시작하지 않는다.
 - 서버를 끄면 스레드(daemon)가 사라지지만 이미 뜬 Remotion 자식 프로세스는 남을 수 있다 (알려진 한계).
-- 정리: `python -m api.cleanup [--keep 50] [--days 7] [--apply]`. 최근 `keep`개 밖이면서 `days`일이 지난 폴더만 후보이고, 진행 중 작업, 이름 형식이 다른 폴더, 심볼릭 링크는 건드리지 않는다. `--apply`가 없으면 목록만 보여 준다. 서버가 스스로 지우지는 않는다.
+- 정리: `python -m api.cleanup [--keep 50] [--days 7] [--apply]`. **등록한 예시 결과(`kind: example`)는 순위와 후보 모두에서 제외한다.** 최근 `keep`개 밖이면서 `days`일이 지난 폴더만 후보이고, 진행 중 작업, 이름 형식이 다른 폴더, 심볼릭 링크는 건드리지 않는다. `--apply`가 없으면 목록만 보여 준다. 서버가 스스로 지우지는 않는다.
 
 #### 안전 규칙
 
@@ -858,14 +921,14 @@ DB를 쓰지 않는 이유: 상태의 원천이 이미 `status.json`이고, 작�
 | 업로드 검증 | 확장자 `.pptx`(대소문자 무시), 크기 상한(읽는 도중에 끊는다: Content-Length가 없거나 거짓이어도), `PK\x03\x04` 시그니처, zip 구조(`[Content_Types].xml`, `ppt/presentation.xml`), 항목 5000개 이하, 해제 총 크기 상한, 슬라이드 수 상한. 실패하면 폴더를 지우고 짧은 코드로 거절 |
 | 파일 이름 | 저장에 쓰지 않는다 (`input.pptx` 고정). 표시용은 경로 부분과 제어문자를 지우고 80자로 줄여 `job.json`에만 저장 |
 | 경로 | `job_id`는 `^[0-9a-f]{32}$`가 아니면 404. 폴더가 심볼릭 링크이거나 `JOBS_DIR`의 직접 하위가 아니면 404. 영상은 `lectures.json`의 n번째 항목의 파일 이름(`[A-Za-z0-9_.-]+\.mp4`)만, `n`은 `[0-9]{1,3}`이고 범위 안일 때만, 심볼릭 링크와 `4_lecture` 밖은 거절. 작업이 `done`일 때만 |
-| 응답 | 절대경로, 키, 대본, 슬라이드 원문, 입력 해시, `lectures.json` 원본을 내보내지 않는다 (테스트가 슬라이드·대본 문자열과 대조). 알 수 없는 예외는 `internal_error`만 돌려주고 메시지는 남기지 않는다 |
+| 응답 | 절대경로, 키, 대본, 슬라이드 본문·글머리, 입력 해시, `lectures.json` 원본을 내보내지 않는다 (테스트가 슬라이드·대본 문자열과 대조. 예외는 섹션 이름뿐). 알 수 없는 예외는 `internal_error`만 돌려주고 메시지는 남기지 않는다 |
 | CORS | 허용 출처는 `CORS_ORIGINS`뿐, 메서드 GET/POST, 헤더 Content-Type, 자격증명 없음, `*`면 시작 거부. `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` |
 | 속도 제한 | IP당 분당 `UPLOAD_RATE_PER_MIN`회 (메모리). 프록시 뒤에서는 모든 요청이 같은 IP로 보이므로 프록시에서 따로 제한한다 (`X-Forwarded-For`는 믿지 않는다) |
 | 로그 | 작업 ID와 예외 클래스 이름만. 파일 이름, PPT 내용, 예외 메시지는 남기지 않는다. uvicorn 접근 로그는 끈다 |
 
 #### 외부 공개 시 최소 조치
 
-이 서버는 **로그인이 없다.** 개발 서버 밖(인터넷)에 열려면 최소한: ① 앞에 리버스 프록시(HTTPS)를 두고 접근 토큰이나 IP 제한을 건다, ② 프록시에서 본문 크기와 요청 속도를 한 번 더 제한한다, ③ `API_HOST`는 그대로 두고 프록시만 외부에 연다, ④ `JOBS_DIR`의 디스크 여유와 정기적인 `api.cleanup`을 관리한다, ⑤ 업로드된 PPT는 저작권 자료일 수 있으므로 공개하지 않는다. 개발 중에는 CORS보다 **Vite proxy**(`/api` → `127.0.0.1:8000`)가 더 안전하고 단순하다: 브라우저는 같은 출처만 부르므로 CORS 허용 목록이 필요 없고 서버 포트를 밖에 열지 않아도 된다 (다음 PR에서 `vite.config.js`에 추가하는 것을 제안. 이번 PR은 `src/`와 함께 건드리지 않았다).
+이 서버는 **로그인이 없다.** 개발 서버 밖(인터넷)에 열려면 최소한: ① 앞에 리버스 프록시(HTTPS)를 두고 접근 토큰이나 IP 제한을 건다, ② 프록시에서 본문 크기와 요청 속도를 한 번 더 제한한다, ③ `API_HOST`는 그대로 두고 프록시만 외부에 연다, ④ `JOBS_DIR`의 디스크 여유와 정기적인 `api.cleanup`을 관리한다, ⑤ 업로드된 PPT는 저작권 자료일 수 있으므로 공개하지 않는다. 개발 중에는 CORS보다 **Vite proxy**(`/api` → `127.0.0.1:8000`)가 더 안전하고 단순하다: 브라우저는 같은 출처만 부르므로 CORS 허용 목록이 필요 없고 서버 포트를 밖에 열지 않아도 된다 (웹 화면 PR에서 `vite.config.js`에 추가했다. 아래 "웹 화면").
 
 #### 알려진 한계
 

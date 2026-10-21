@@ -1,188 +1,158 @@
-import { useState } from 'react'
-import './App.css'
-import { MOCK_SLIDES } from './mockData'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createJob, getConfig, getJob, listJobs } from './api'
+import ExamplesPanel from './components/ExamplesPanel'
+import ProgressPanel from './components/ProgressPanel'
+import RecentJobs from './components/RecentJobs'
+import ResultPanel from './components/ResultPanel'
+import UploadPanel from './components/UploadPanel'
+import { TERMINAL_STATES, errorText, jobHash, parseJobHash } from './lib/format'
 
-// 화면 상태: input → preview → final (Wireframe.md 화면 1~3)
-function App() {
-  const [screen, setScreen] = useState('input')
-  const [projectName, setProjectName] = useState('새 영상')
-  const [prompt, setPrompt] = useState('')
-  const [fileName, setFileName] = useState('')
-  const [slides, setSlides] = useState([])
-  const [index, setIndex] = useState(0)
-  const [extraRequest, setExtraRequest] = useState('')
-  const [status, setStatus] = useState('')
-  const [error, setError] = useState('')
+const POLL_MS = 2000
 
-  function handleFile(e) {
-    const file = e.target.files[0]
-    setFileName(file ? file.name : '')
+// 한 페이지, 상태에 따라 영역 전환: (작업 없음) 업로드 → (진행/실패) 진행 → (완료) 결과. 예시·최근 작업은 항상 아래에 둔다.
+// 이 파일은 상태와 흐름만 다룬다. 보이는 모양은 components/ 와 styles.css.
+export default function App() {
+  const [config, setConfig] = useState(null)
+  const [configError, setConfigError] = useState('')
+  const [jobId, setJobId] = useState(() => parseJobHash(window.location.hash))
+  const [job, setJob] = useState(null)
+  const [jobError, setJobError] = useState('')
+  const [file, setFile] = useState(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState('')
+  const [jobs, setJobs] = useState([])
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const lastFile = useRef(null) // 다시 시도용 (새로고침하면 사라진다)
+
+  const refreshJobs = useCallback(() => {
+    listJobs().then(setJobs).catch(() => {})
+  }, [])
+
+  const select = useCallback((id) => {
+    setJob(null)
+    setJobError('')
+    setSubmitError('')
+    setJobId(id)
+    window.history.replaceState(null, '', id ? jobHash(id) : window.location.pathname + window.location.search)
+  }, [])
+
+  useEffect(() => {
+    getConfig().then(setConfig).catch((e) => setConfigError(errorText(e.code)))
+    refreshJobs()
+  }, [refreshJobs])
+
+  // 주소창의 해시를 직접 바꾼 경우
+  useEffect(() => {
+    const onHash = () => {
+      const id = parseJobHash(window.location.hash)
+      setJob(null)
+      setJobError('')
+      setJobId(id)
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  // 작업 상태 폴링: 끝나면(done/failed) 멈춘다. 일시적인 네트워크 오류는 다음 주기에 다시 시도한다.
+  const finished = job && TERMINAL_STATES.includes(job.state)
+  useEffect(() => {
+    if (!jobId || finished) return undefined
+    let cancelled = false
+    const tick = () => {
+      getJob(jobId)
+        .then((j) => {
+          if (cancelled) return
+          setJob(j)
+          setJobError('')
+          setNowMs(Date.now())
+          if (TERMINAL_STATES.includes(j.state)) refreshJobs()
+        })
+        .catch((e) => {
+          if (cancelled) return
+          if (e.status === 404) {
+            select(null)
+            setJobError(errorText('job_not_found'))
+          } else {
+            setJobError(errorText(e.code))
+          }
+        })
+    }
+    tick()
+    const timer = setInterval(tick, POLL_MS)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [jobId, finished, refreshJobs, select])
+
+  // 경과 시간이 폴링 사이에도 흐르도록 1초마다 갱신 (진행 중일 때만)
+  const running = job && !finished
+  useEffect(() => {
+    if (!running) return undefined
+    const timer = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [running])
+
+  async function submit(target) {
+    setSubmitting(true)
+    setSubmitError('')
+    try {
+      const created = await createJob(target)
+      lastFile.current = target
+      select(created.job_id)
+      refreshJobs()
+    } catch (e) {
+      setSubmitError(errorText(e.code)) // 429 busy → "다른 작업이 실행 중입니다, 잠시 후 다시 시도하세요"
+    } finally {
+      setSubmitting(false)
+    }
   }
 
-  function handleGenerate() {
-    if (!fileName) {
-      setError('소개 자료를 먼저 첨부해 주세요.')
-      return
-    }
-    if (!prompt.trim()) {
-      setError('프롬프트를 입력해 주세요.')
-      return
-    }
-    setError('')
-    setSlides(MOCK_SLIDES)
-    setIndex(0)
-    setStatus('슬라이드·대본 생성 완료 (목업)')
-    setScreen('preview')
+  function startNew() {
+    setFile(null)
+    lastFile.current = null
+    select(null)
   }
 
-  function handleScriptChange(value) {
-    setSlides((prev) =>
-      prev.map((s, i) => (i === index ? { ...s, script: value } : s)),
+  const isExample = job && job.kind === 'example'
+  const examples = jobs.filter((j) => j.kind === 'example')
+  const uploads = jobs.filter((j) => j.kind !== 'example')
+
+  let main
+  if (jobId && !job) {
+    main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
+  } else if (job && job.state === 'done') {
+    main = <ResultPanel key={job.job_id} job={job} onNew={startNew} />
+  } else if (job) {
+    main = (
+      <ProgressPanel
+        job={job}
+        nowMs={nowMs}
+        retryError={submitError}
+        onRetry={() => (lastFile.current ? submit(lastFile.current) : startNew())}
+      />
+    )
+  } else {
+    main = (
+      <UploadPanel
+        config={config}
+        configError={configError}
+        file={file}
+        onFileChange={(f) => { setFile(f); setSubmitError('') }}
+        onSubmit={() => submit(file)}
+        submitting={submitting}
+        submitError={submitError || jobError}
+      />
     )
   }
 
-  function handleApply() {
-    if (!extraRequest.trim()) return
-    setStatus(`추가 요청 반영 (목업): ${extraRequest.trim()}`)
-    setExtraRequest('')
-  }
-
-  function handleDiagnose() {
-    setStatus('자가진단 (목업): 슬라이드별 자료 근거 표시 예정')
-  }
-
-  function handleFinalize() {
-    setStatus('영상 합성 완료 (목업)')
-    setScreen('final')
-  }
-
-  function handleNew() {
-    setScreen('input')
-    setProjectName('새 영상')
-    setPrompt('')
-    setFileName('')
-    setSlides([])
-    setIndex(0)
-    setExtraRequest('')
-    setStatus('')
-    setError('')
-  }
-
-  const current = slides[index]
-
   return (
     <div className="app">
-      <header className="app-header">
-        <input
-          className="project-name"
-          value={projectName}
-          onChange={(e) => setProjectName(e.target.value)}
-          aria-label="프로젝트 이름"
-        />
-        <button type="button" onClick={handleNew}>
-          새 영상
-        </button>
-      </header>
-
-      {status && <p className="status">{status}</p>}
-      {error && <p className="error">{error}</p>}
-
-      {screen === 'input' && (
-        <section className="screen-input">
-          <p>소개 자료를 넣고 요청을 적어 주세요</p>
-          <div className="chat-box">
-            <label className="attach-button">
-              +
-              <input type="file" hidden onChange={handleFile} />
-            </label>
-            <input
-              type="text"
-              placeholder="프롬프트를 입력하세요..."
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-            />
-            <button type="button" onClick={handleGenerate}>
-              생성
-            </button>
-          </div>
-          {fileName && (
-            <p>
-              첨부된 자료: {fileName}{' '}
-              <button type="button" onClick={() => setFileName('')}>
-                x
-              </button>
-            </p>
-          )}
-        </section>
-      )}
-
-      {screen === 'preview' && current && (
-        <section className="screen-preview">
-          <div className="preview-main">
-            <div className="slide">
-              <h2>{current.title}</h2>
-              <p>
-                {index + 1} / {slides.length}
-              </p>
-            </div>
-            <aside className="script">
-              <h3>대본</h3>
-              <textarea
-                value={current.script}
-                onChange={(e) => handleScriptChange(e.target.value)}
-              />
-            </aside>
-          </div>
-          <div className="slide-nav">
-            <button
-              type="button"
-              disabled={index === 0}
-              onClick={() => setIndex(index - 1)}
-            >
-              이전
-            </button>
-            <button type="button">해당</button>
-            <button
-              type="button"
-              disabled={index === slides.length - 1}
-              onClick={() => setIndex(index + 1)}
-            >
-              다음
-            </button>
-          </div>
-          <div className="request-row">
-            <button type="button" onClick={handleDiagnose}>
-              자가진단
-            </button>
-            <input
-              type="text"
-              placeholder="추가 요청 입력란"
-              value={extraRequest}
-              onChange={(e) => setExtraRequest(e.target.value)}
-            />
-            <button type="button" onClick={handleApply}>
-              반영
-            </button>
-          </div>
-          <button type="button" className="primary" onClick={handleFinalize}>
-            최종 만들기
-          </button>
-        </section>
-      )}
-
-      {screen === 'final' && (
-        <section className="screen-final">
-          <div className="video-box">영상 재생 영역 (목업)</div>
-          <div className="final-actions">
-            <button type="button">다운로드</button>
-            <button type="button" onClick={() => setScreen('preview')}>
-              다시 수정하기
-            </button>
-          </div>
-        </section>
-      )}
+      <h1 className="app-title">교육영상 생성</h1>
+      {isExample && <p className="muted">예시 결과를 보는 중입니다 (웹이 만든 영상이 아닙니다)</p>}
+      {main}
+      <ExamplesPanel examples={examples} selectedId={jobId} onSelect={select} />
+      <RecentJobs jobs={uploads} selectedId={jobId} onSelect={select} />
     </div>
   )
 }
-
-export default App

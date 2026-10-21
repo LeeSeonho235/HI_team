@@ -19,7 +19,7 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartException
 
-from api.jobs import INPUT_NAME, JobManager, initial_status, now_iso, sha256_file, write_json_atomic
+from api.jobs import INPUT_NAME, KIND_EXAMPLE, JobManager, initial_status, now_iso, sha256_file, write_json_atomic
 from api.settings import ApiSettings
 from api.uploads import (
     ERROR_MESSAGES,
@@ -179,9 +179,9 @@ def create_app(
         st, meta = store.status(d), store.meta(d)
         body = {
             "job_id": job_id, "name": meta.get("display_name", ""), "created_at": meta.get("created_at"),
-            "state": st.get("state"), "stage": st.get("stage"), "updated_at": st.get("updated_at"),
+            "kind": store.kind(d), "state": st.get("state"), "stage": st.get("stage"), "updated_at": st.get("updated_at"),
             "stages": {s: {k: v[k] for k in STAGE_KEYS if k in v} for s, v in st.get("stages", {}).items()},
-            "mode": "mock",
+            "mode": "example" if store.kind(d) == KIND_EXAMPLE else "mock",  # 예시는 서버가 돌린 작업이 아니다
         }  # fmt: skip
         prog = manager.progress(job_id)
         if prog and st.get("state") == "running":

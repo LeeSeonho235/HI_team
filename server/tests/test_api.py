@@ -510,7 +510,7 @@ def test_list_is_limited_to_20_and_has_only_summary_fields(tmp_path):
     with TestClient(app) as c:
         items = c.get("/api/jobs").json()["jobs"]
     assert len(items) == 20
-    assert all(set(j) == {"job_id", "name", "state", "created_at", "updated_at"} for j in items)
+    assert all(set(j) == {"job_id", "name", "state", "kind", "created_at", "updated_at"} for j in items)
     assert [j["created_at"] for j in items] == sorted((j["created_at"] for j in items), reverse=True)
 
 

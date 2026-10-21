@@ -1,0 +1,53 @@
+import { useState } from 'react'
+import { formatCounts, formatDuration } from '../lib/format'
+
+// 결과 영역: 강의 목록, HTML5 video 재생, 요약. 예시(kind: example)는 웹이 만든 게 아니라는 배지를 반드시 붙인다.
+export default function ResultPanel({ job, onNew }) {
+  const [selected, setSelected] = useState(0)
+  const result = job.result
+  const lectures = (result && result.lectures) || []
+  const lecture = lectures[selected] || lectures[0]
+  const isExample = job.kind === 'example'
+
+  return (
+    <section className="panel" aria-labelledby="result-title">
+      <h2 id="result-title" className="panel-title">{job.name || '결과'}</h2>
+      {isExample && (
+        <p>
+          <span className="badge">예시 결과 · 웹이 만든 것이 아님 (진짜 음성, 미리 만든 영상)</span>
+        </p>
+      )}
+
+      {!lecture && <p className="muted">재생할 강의가 없습니다</p>}
+      {lecture && (
+        <>
+          <div className="lecture-list" role="group" aria-label="강의 목록">
+            {lectures.map((lec, i) => (
+              <button key={lec.n} type="button" aria-pressed={lec === lecture} onClick={() => setSelected(i)}>
+                {lec.n}강 · {formatDuration(lec.duration_sec)} · 씬 {lec.scene_count}개
+                {lec.sections && lec.sections.length > 0 && <span className="muted"> · {lec.sections.join(' / ')}</span>}
+              </button>
+            ))}
+          </div>
+          <video key={lecture.video_url} className="video" controls preload="metadata" src={lecture.video_url}>
+            이 브라우저는 영상 재생을 지원하지 않습니다.
+          </video>
+        </>
+      )}
+
+      {result && (
+        <dl className="summary">
+          <dt>슬라이드</dt><dd>{result.slide_count}장 (건너뛴 슬라이드 {result.skipped_slides}장)</dd>
+          <dt>경고</dt><dd>{result.warning_count}개</dd>
+          <dt>템플릿</dt><dd>{formatCounts(result.templates)}</dd>
+          <dt>테마 색</dt><dd>{result.themes ? Object.keys(result.themes).length : 0}개</dd>
+          <dt>총 길이</dt><dd>{formatDuration(result.total_duration_sec)}</dd>
+        </dl>
+      )}
+
+      <p>
+        <button type="button" className="primary" onClick={onNew}>새 PPT 올리기</button>
+      </p>
+    </section>
+  )
+}
