@@ -10,10 +10,11 @@ dependencies = [
     "pydantic-settings>=2.2",
     "python-pptx>=1.0",
     "pillow>=10.0",
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "httpx>=0.27"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

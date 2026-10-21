@@ -1,0 +1,249 @@
+"""작업 저장과 실행. DB 없이 파일 기반: <JOBS_DIR>/<job_id>/{input.pptx, job.json, status.json, 1_import ...}.
+
+원천은 status.json(파이프라인이 단계마다 원자적으로 갱신)이고 job.json 은 표시 이름과 생성 시각만 담는다.
+실행은 스레드 하나(렌더는 이미 Remotion 자식 프로세스라 파이썬 쪽은 기다리기만 한다). 서버는 프로세스 하나만 가정한다.
+API 는 항상 mock 으로만 실행한다: 이 파일이 run_deck_to_video 에 넘기는 인자가 고정돼 있다.
+"""
+
+import hashlib
+import json
+import logging
+import os
+import re
+import threading
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+from api.settings import ApiSettings
+from api.uploads import JOB_ID_RE, ApiError
+from pipeline import deck_to_video as d2v
+
+log = logging.getLogger("api.jobs")
+
+INPUT_NAME = "input.pptx"
+LECTURE_FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}\.mp4$")
+STATE_KEYS = ("pending", "running", "done", "failed")
+RunFn = Callable[..., dict]
+
+
+def now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def write_json_atomic(path: Path, data: dict) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_json(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def mock_settings() -> d2v.DeckSettings:
+    """키 없는 설정. 환경변수에 키가 있어도 파이프라인에는 넘기지 않는다 (init 값이 환경변수보다 우선)."""
+    return d2v.DeckSettings(_env_file=None, anthropic_api_key=None, elevenlabs_api_key=None)
+
+
+def initial_status(input_sha: str) -> dict:
+    blank = {k: None for k in d2v.STAGE_KEYS}
+    blank.update(state="pending", reused=False)
+    return {"version": d2v.STATUS_VERSION, "input_sha256": input_sha, "input_name": INPUT_NAME,
+            "stage": d2v.STAGES[0], "state": "pending", "updated_at": now_iso(),
+            "stages": {s: dict(blank) for s in d2v.STAGES}}  # fmt: skip
+
+
+class JobStore:
+    def __init__(self, root: Path) -> None:
+        self.root = Path(root)
+
+    def job_dir(self, job_id: str) -> Path:
+        """검증된 job 폴더. 형식이 틀리거나 JOBS_DIR 밖이거나 심볼릭 링크면 job_not_found."""
+        if not isinstance(job_id, str) or not JOB_ID_RE.match(job_id):
+            raise ApiError("job_not_found")
+        path = self.root / job_id
+        if path.is_symlink() or not path.is_dir() or path.resolve().parent != self.root.resolve():
+            raise ApiError("job_not_found")
+        return path
+
+    def all_ids(self) -> list[str]:
+        if not self.root.is_dir():
+            return []
+        return [e.name for e in os.scandir(self.root) if JOB_ID_RE.match(e.name) and e.is_dir(follow_symlinks=False)]
+
+    def status(self, job_dir: Path) -> dict:
+        st = read_json(job_dir / "status.json")
+        if st is None:
+            return {"state": "failed", "stage": None, "stages": {}, "error": "status_unreadable", "updated_at": None}
+        return st
+
+    def meta(self, job_dir: Path) -> dict:
+        return read_json(job_dir / "job.json") or {}
+
+    def mark_failed(self, job_dir: Path, code: str) -> None:
+        """진행 중이던 단계(없으면 첫 단계)를 failed(code)로 바꾼다."""
+        st = read_json(job_dir / "status.json")
+        if st is None or st.get("state") == "done":
+            return
+        stages = st.get("stages", {})
+        target = next((s for s in d2v.STAGES if stages.get(s, {}).get("state") == "running"), None)
+        target = target or next((s for s in d2v.STAGES if stages.get(s, {}).get("state") == "pending"), d2v.STAGES[-1])
+        if any(stages.get(s, {}).get("state") == "failed" for s in d2v.STAGES):
+            st["state"] = "failed"
+        else:
+            stages.setdefault(target, {}).update(state="failed", finished_at=now_iso(), error=code)
+            st.update(stage=target, state="failed")
+        st["updated_at"] = now_iso()
+        write_json_atomic(job_dir / "status.json", st)
+
+    def sweep_interrupted(self) -> list[str]:
+        """서버 시작 시: running/pending 으로 남은 작업은 이 프로세스가 돌리지 않으므로 failed(interrupted)."""
+        fixed = []
+        for job_id in self.all_ids():
+            d = self.root / job_id
+            if self.status(d).get("state") in ("pending", "running"):
+                self.mark_failed(d, "interrupted")
+                fixed.append(job_id)
+        return fixed
+
+    def lecture_file(self, job_dir: Path, n: int) -> Path:
+        """lectures.json 에 있는 n 번째(1부터) 강의의 mp4. 이름 형식, 심볼릭 링크, 폴더 밖을 거절한다."""
+        lectures_dir = job_dir / d2v.STAGE_DIRS["lecture"]
+        if self.status(job_dir).get("state") != "done" or lectures_dir.is_symlink():
+            raise ApiError("lecture_not_found")
+        data = read_json(lectures_dir / "lectures.json")
+        items = data.get("lectures") if data else None
+        if not isinstance(items, list) or not 1 <= n <= len(items) or not isinstance(items[n - 1], dict):
+            raise ApiError("lecture_not_found")
+        name = items[n - 1].get("file")
+        if not isinstance(name, str) or not LECTURE_FILE_RE.match(name):
+            raise ApiError("lecture_not_found")
+        path = lectures_dir / name
+        if path.is_symlink() or not path.is_file() or path.resolve().parent != lectures_dir.resolve():
+            raise ApiError("lecture_not_found")
+        return path
+
+    def result_summary(self, job_id: str, job_dir: Path) -> dict | None:
+        """deck_result.json 에서 숫자·코드만 골라 쓴다 (섹션 이름=슬라이드 제목, 경로, 입력 해시는 뺀다)."""
+        res = read_json(job_dir / "deck_result.json")
+        if res is None:
+            return None
+        st = res.get("stages", {})
+        lectures = []
+        for i, lec in enumerate(res.get("lectures", []), 1):
+            lectures.append({
+                "n": i,
+                "duration_sec": lec.get("duration_sec"),
+                "scene_count": len(lec.get("scenes", [])),
+                "section_count": len(lec.get("sections", [])),
+                "templates": [s.get("template") for s in lec.get("scenes", [])],
+                "warning_count": lec.get("warning_count"),
+                "video_url": f"/api/jobs/{job_id}/lectures/{i}/video",
+            })  # fmt: skip
+        return {
+            "slide_count": st.get("import", {}).get("slide_count"),
+            "scene_count": st.get("scenes", {}).get("scene_count"),
+            "skipped_slides": st.get("scenes", {}).get("skipped_slides"),
+            "warning_count": st.get("scenes", {}).get("warning_count"),
+            "templates": st.get("scenes", {}).get("templates"),
+            "themes": st.get("scenes", {}).get("themes"),
+            "lecture_count": len(lectures),
+            "total_duration_sec": res.get("total_duration_sec"),
+            "mode": {"llm": res.get("calls", {}).get("llm", {}).get("mode"), "tts": res.get("calls", {}).get("tts", {}).get("mode")},
+            "elapsed_sec": res.get("elapsed_sec"),
+            "lectures": lectures,
+        }  # fmt: skip
+
+    def recent(self, limit: int = 20) -> list[dict]:
+        dirs = []
+        for job_id in self.all_ids():
+            try:
+                dirs.append((os.stat(self.root / job_id).st_mtime, job_id))
+            except OSError:
+                continue
+        out = []
+        for _, job_id in sorted(dirs, reverse=True)[:limit]:
+            d = self.root / job_id
+            st, meta = self.status(d), self.meta(d)
+            out.append({"job_id": job_id, "name": meta.get("display_name", ""), "state": st.get("state"),
+                        "created_at": meta.get("created_at"), "updated_at": st.get("updated_at")})  # fmt: skip
+        return sorted(out, key=lambda j: j["created_at"] or "", reverse=True)
+
+
+class JobManager:
+    def __init__(self, settings: ApiSettings, run_fn: RunFn = d2v.run_deck_to_video) -> None:
+        self.settings = settings
+        self.store = JobStore(settings.resolved_jobs_dir())
+        self.run_fn = run_fn
+        self._lock = threading.Lock()
+        self._active: dict[str, threading.Thread] = {}
+        self._progress: dict[str, dict] = {}
+
+    # --- 동시 실행 상한 (큐 없음: 가득 차면 busy)
+    def running_count(self) -> int:
+        with self._lock:
+            return len(self._active)
+
+    def is_busy(self) -> bool:
+        return self.running_count() >= self.settings.max_running_jobs
+
+    def progress(self, job_id: str) -> dict | None:
+        with self._lock:
+            return dict(self._progress[job_id]) if job_id in self._progress else None
+
+    def start(self, job_id: str) -> None:
+        """슬롯을 잡고 스레드를 시작한다. 가득 차 있으면 busy."""
+        with self._lock:
+            if len(self._active) >= self.settings.max_running_jobs:
+                raise ApiError("busy")
+            t = threading.Thread(target=self._run, args=(job_id,), name=f"job-{job_id[:8]}", daemon=True)
+            self._active[job_id] = t
+        t.start()
+
+    def wait_idle(self, timeout: float = 30) -> bool:
+        """테스트와 종료 처리용: 실행 중인 스레드가 끝나길 기다린다."""
+        with self._lock:
+            threads = list(self._active.values())
+        for t in threads:
+            t.join(timeout)
+        return not any(t.is_alive() for t in threads)
+
+    def _run(self, job_id: str) -> None:
+        job_dir = self.store.root / job_id
+
+        def on_progress(stage: str, state: str, info: dict) -> None:
+            with self._lock:
+                self._progress[job_id] = {"stage": stage, "state": state, **{k: v for k, v in info.items() if isinstance(v, int | bool)}}
+
+        try:
+            # 인자가 고정이다: mock, 확인 단계 우회 없음(yes=False 이지만 mock 이라 묻지 않는다), 키 없는 설정, provider 직접 주입 없음
+            self.run_fn(
+                job_dir / INPUT_NAME, job_dir, llm_mode="mock", tts_mode="mock", voice=None, yes=False, dry_run=False,
+                on_progress=on_progress, say=lambda _m: None, settings=mock_settings(),
+            )  # fmt: skip
+        except BaseException as e:  # noqa: BLE001  (스레드가 조용히 죽지 않게. 메시지는 남기지 않는다)
+            code = getattr(e, "code", None)
+            code = code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,64}", code) else None
+            log.warning("job %s failed: %s", job_id, type(e).__name__)
+            st = self.store.status(job_dir)
+            if st.get("state") != "failed":
+                self.store.mark_failed(job_dir, code or "unexpected_error")
+        else:
+            log.info("job %s done", job_id)
+        finally:
+            with self._lock:
+                self._active.pop(job_id, None)
+                self._progress.pop(job_id, None)

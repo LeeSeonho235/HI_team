@@ -1,8 +1,251 @@
-from fastapi import FastAPI
+"""웹 API (데모용, 인증 없음). 항상 mock 으로만 실행한다. 설계와 안전 규칙: docs/Architecture.md 11-6."""
+
+import json
+import logging
+import re
+import time
+import uuid
+from collections import defaultdict, deque
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException
+from starlette.formparsers import MultiPartException
+
+from api.jobs import INPUT_NAME, JobManager, initial_status, now_iso, sha256_file, write_json_atomic
+from api.settings import ApiSettings
+from api.uploads import (
+    ERROR_MESSAGES,
+    STATUS_CODES,
+    ApiError,
+    check_extension,
+    display_name,
+    safe_rmtree,
+    save_limited,
+    validate_pptx,
+)
+from pipeline.deck_to_video import STAGE_KEYS
+
+log = logging.getLogger("api")
+BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
+LIST_LIMIT = 20
+ALLOWED_FORM_FIELDS = {"file"}
 
 
-def create_app() -> FastAPI:
-    return FastAPI(title="edu-studio")
+def error_response(code: str, status: int | None = None) -> JSONResponse:
+    return JSONResponse({"error": code, "message": ERROR_MESSAGES[code]}, status_code=status or STATUS_CODES[code])
+
+
+class _TooLarge(Exception):
+    pass
+
+
+class BodyLimit:
+    """POST /api/jobs 의 본문 크기를 읽는 도중에 끊는다 (Content-Length 가 없거나 거짓이어도)."""
+
+    def __init__(self, app, limit: int) -> None:  # noqa: ANN001
+        self.app, self.limit = app, limit
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != "/api/jobs":
+            return await self.app(scope, receive, send)
+        length = dict(scope["headers"]).get(b"content-length", b"")
+        if length.isdigit() and int(length) > self.limit:
+            return await error_response("file_too_large")(scope, receive, send)
+        total, started = 0, False
+
+        async def limited_receive():
+            nonlocal total
+            msg = await receive()
+            if msg["type"] == "http.request":
+                total += len(msg.get("body", b""))
+                if total > self.limit:
+                    raise _TooLarge
+            return msg
+
+        async def tracking_send(msg) -> None:  # noqa: ANN001
+            nonlocal started
+            started = started or msg["type"] == "http.response.start"
+            await send(msg)
+
+        try:
+            await self.app(scope, limited_receive, tracking_send)
+        except _TooLarge:
+            if not started:
+                await error_response("file_too_large")(scope, receive, send)
+
+
+class RateLimiter:
+    """IP 당 분당 N회 (메모리, 프로세스 하나). 실패한 업로드도 센다. X-Forwarded-For 는 믿지 않는다."""
+
+    def __init__(self, per_minute: int, clock: Callable[[], float] = time.monotonic) -> None:
+        self.per_minute, self.clock = per_minute, clock
+        self._hits: dict[str, deque] = defaultdict(deque)
+
+    def allow(self, ip: str) -> bool:
+        if self.per_minute <= 0:
+            return True
+        now, hits = self.clock(), self._hits[ip]
+        while hits and now - hits[0] >= 60:
+            hits.popleft()
+        if len(self._hits) > 10_000:  # 오래된 IP 기록 정리
+            for k in [k for k, v in self._hits.items() if not v or now - v[-1] >= 60]:
+                del self._hits[k]
+        if len(hits) >= self.per_minute:
+            return False
+        hits.append(now)
+        return True
+
+
+def create_app(
+    settings: ApiSettings | None = None, *, manager: JobManager | None = None, clock: Callable[[], float] = time.monotonic
+) -> FastAPI:
+    settings = settings or ApiSettings()
+    origins = settings.origins()  # 와일드카드면 여기서 예외 (시작 거절)
+    manager = manager or JobManager(settings)
+    store = manager.store
+    limiter = RateLimiter(settings.upload_rate_per_min, clock)
+    max_upload = settings.max_upload_mb * 1024 * 1024
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        store.root.mkdir(parents=True, exist_ok=True)
+        fixed = store.sweep_interrupted()
+        if fixed:
+            log.warning("interrupted jobs cleaned up: %d", len(fixed))
+        yield
+
+    app = FastAPI(title="edu-studio", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.manager, app.state.settings = manager, settings
+
+    app.add_middleware(BodyLimit, limit=max_upload + BODY_OVERHEAD)
+    app.add_middleware(
+        CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["Content-Type"],
+        allow_credentials=False, max_age=600,
+    )  # fmt: skip
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):  # noqa: ANN001
+        resp = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers.setdefault("Cache-Control", "no-store")
+        return resp
+
+    @app.exception_handler(ApiError)
+    async def _api_error(_req: Request, e: ApiError):
+        return error_response(e.code)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation(_req: Request, _e: RequestValidationError):
+        return error_response("bad_request")  # 입력을 되돌려 주는 기본 422 본문을 쓰지 않는다
+
+    @app.exception_handler(HTTPException)
+    async def _http(_req: Request, e: HTTPException):
+        return error_response("job_not_found" if e.status_code == 404 else "bad_request", e.status_code)
+
+    @app.exception_handler(Exception)
+    async def _unexpected(_req: Request, e: Exception):
+        log.error("unexpected error: %s", type(e).__name__)
+        return error_response("internal_error")
+
+    # ------------------------------------------------------------ 읽기 전용
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "running": manager.running_count()}
+
+    @app.get("/api/config")
+    def config():
+        return {  # 화면이 표시할 값만. 키·경로·토큰 없음
+            "mode": "mock", "real_allowed": False,
+            "max_upload_mb": settings.max_upload_mb, "max_slides": settings.max_slides,
+            "max_running_jobs": settings.max_running_jobs, "upload_rate_per_min": settings.upload_rate_per_min,
+            "extensions": [".pptx"], "busy": manager.is_busy(),
+        }  # fmt: skip
+
+    @app.get("/api/jobs")
+    def list_jobs():
+        return {"jobs": store.recent(LIST_LIMIT)}
+
+    @app.get("/api/jobs/{job_id}")
+    def get_job(job_id: str):
+        d = store.job_dir(job_id)
+        st, meta = store.status(d), store.meta(d)
+        body = {
+            "job_id": job_id, "name": meta.get("display_name", ""), "created_at": meta.get("created_at"),
+            "state": st.get("state"), "stage": st.get("stage"), "updated_at": st.get("updated_at"),
+            "stages": {s: {k: v[k] for k in STAGE_KEYS if k in v} for s, v in st.get("stages", {}).items()},
+            "mode": "mock",
+        }  # fmt: skip
+        prog = manager.progress(job_id)
+        if prog and st.get("state") == "running":
+            body["progress"] = prog
+        if st.get("state") == "done":
+            body["result"] = store.result_summary(job_id, d)
+        return body
+
+    @app.get("/api/jobs/{job_id}/lectures/{n}/video")
+    def get_video(job_id: str, n: str):
+        d = store.job_dir(job_id)
+        if not re.fullmatch(r"[0-9]{1,3}", n):
+            raise ApiError("lecture_not_found")
+        path = store.lecture_file(d, int(n))
+        return FileResponse(  # Range 요청(206)은 FileResponse 가 처리한다
+            path, media_type="video/mp4", content_disposition_type="inline", filename=f"lecture_{int(n)}.mp4"
+        )
+
+    # ------------------------------------------------------------ 업로드 -> 실행
+    @app.post("/api/jobs", status_code=202)
+    async def create_job(request: Request):
+        ip = request.client.host if request.client else "unknown"
+        if not limiter.allow(ip):
+            raise ApiError("rate_limited")
+        if request.url.query:  # llm, tts, voice 등 어떤 쿼리도 받지 않는다 (무시가 아니라 거절)
+            raise ApiError("unsupported_param")
+        if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+            raise ApiError("bad_form")
+        if manager.is_busy():  # 본문을 읽기 전에 빠르게 거절 (시작 시점에 한 번 더 원자적으로 확인한다)
+            raise ApiError("busy")
+        if len(store.all_ids()) >= settings.max_stored_jobs:
+            raise ApiError("storage_full")
+        try:
+            async with request.form(max_files=1, max_fields=4) as form:
+                keys = {k for k, _ in form.multi_items()}
+                if not keys <= ALLOWED_FORM_FIELDS or len(form.getlist("file")) > 1:
+                    raise ApiError("unsupported_param")
+                upload = form.get("file")
+                if not isinstance(upload, UploadFile):
+                    raise ApiError("missing_file")
+                check_extension(upload.filename)
+                return await run_in_threadpool(_accept, upload)
+        except (MultiPartException, HTTPException):
+            raise ApiError("bad_form") from None
+
+    def _accept(upload: UploadFile) -> dict:
+        job_id = uuid.uuid4().hex
+        job_dir = store.root / job_id
+        store.root.mkdir(parents=True, exist_ok=True)
+        job_dir.mkdir(mode=0o700)
+        try:
+            pptx = job_dir / INPUT_NAME
+            save_limited(upload.file, pptx, max_upload)
+            validate_pptx(pptx, max_unzipped_bytes=settings.max_unzipped_mb * 1024 * 1024, max_slides=settings.max_slides)
+            write_json_atomic(job_dir / "job.json", {"display_name": display_name(upload.filename), "created_at": now_iso()})
+            write_json_atomic(job_dir / "status.json", initial_status(sha256_file(pptx)))
+            manager.start(job_id)  # 슬롯이 없으면 busy
+        except BaseException:
+            safe_rmtree(job_dir, store.root)
+            raise
+        log.info("job %s accepted", job_id)
+        return {"job_id": job_id, "state": "pending"}
+
+    return app
 
 
 app = create_app()
