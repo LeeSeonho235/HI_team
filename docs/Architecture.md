@@ -6,7 +6,7 @@
 
 ---
 
-## 0. 구현 현황 (2026-10-20, 테스트 975개 통과)
+## 0. 구현 현황 (2026-10-21, 테스트 1004개 통과)
 
 | 설계(본문) | 상태 | 실제 파일 |
 |-----------|------|-----------|
@@ -21,7 +21,7 @@
 | 큐 계산 (마커 파싱·시각 계산·해시) | 완료 (5-1) | `server/media/cues.py` |
 | 씬 렌더 (Remotion `Scene` 컴포지션: 템플릿 8개 `title_bullets`, `image_focus`(그림 비율별 레이아웃), `steps`, `cards`, `section_title`, `big_statement`, `definition`, `checklist`, 팔레트(theme) 4종(burgundy, teal, navy, orange; 서버가 섹션 번호로 ID를 배정해 `props.theme`로 넘김, 5-2), 씬 끝 페이드 아웃, 강조 큐 `highlight`) | 완료 (5-2, 7) | `server/pipeline/scene.py`, `renderer/` |
 | 강의 조립 (섹션 우선, 상한 240초) | 완료 | `server/pipeline/lecture.py` |
-| 한 줄 명령 `deck_to_video` | 예정 | – |
+| 한 줄 명령 `deck_to_video` (라이브러리 함수 `run_deck_to_video` + 얇은 CLI, 기본 mock, real은 호출 전 예상·확인·상한, `status.json`·`deck_result.json`, 11-5) | 완료 (mock으로 good·bad 끝까지 확인, real은 실행하지 않음) | `server/pipeline/deck_to_video.py` |
 | ANALYZE 고도화 (유형 판별, 점검 보고서) | 일부 (건너뛰기 판정만) | `slides_to_scenes.py`의 `plan.json` |
 | 부분 수정, 자르기 | 예정 (씬 경계 시각은 `lectures.json`에 있음) | – |
 | 자막, 배경음악 | 예정 | – |
@@ -36,6 +36,13 @@ server/.venv/bin/python -m pipeline.slides_to_scenes tmp/deck/import/slides.json
 server/.venv/bin/python -m pipeline.script_gen tmp/deck/scenes_in/scenes_input.json --out tmp/deck/script              # → scenes.json (대본)
 server/.venv/bin/python -m pipeline.lecture tmp/deck/script/scenes.json --out tmp/deck/lecture                         # → lecture_N.mp4, lectures.json
 # 씬 1개만: server/.venv/bin/python -m pipeline.scene samples/scene_example.json --out tmp/scene
+```
+
+위 4단계를 한 줄로 잇는 명령 (기본 전부 mock, 무료. 자세한 규칙은 11-5):
+
+```bash
+server/.venv/bin/python -m pipeline.deck_to_video samples/good_deck.pptx --out tmp/deck_run          # → tmp/deck_run/{1_import,2_scenes,3_script,4_lecture}, status.json, deck_result.json
+server/.venv/bin/python -m pipeline.deck_to_video samples/good_deck.pptx --out tmp/deck_run --dry-run # 1~2단계만: 씬 목록과 예상 호출, 외부 호출 0회
 ```
 
 `slides_to_scenes`, `script_gen`은 `--llm mock|real`, `lecture`, `scene`은 `--tts mock|real`(`--voice`)을 받는다. real은 실제 API 비용이 든다.
@@ -246,6 +253,7 @@ action 종류: `appear`, `highlight`, `zoom`, `dim_others`, `chart_grow`
 - `lecture`: 씬마다 `scenes/NN/media/`로 그림을 복사하고 `in.json`에는 그 폴더 기준 상대경로를 쓴다 (`..` 없음). 렌더·TTS 전에 모든 씬의 템플릿 지원 여부와 그림 파일 존재를 한 번에 확인한다. 컴포지션 ID는 `Scene`(`COMPOSITION_ID`), 기존 `TitleBullets` 컴포지션도 renderer에 남아 있다.
 - 오디오는 `renderer/public`이 아니라 `tmp/scene/public/audio/scene.wav`에 두고 `--public-dir`로 전달 (`renderer/` 안 건드림). 폰트는 `tmp/scene/public/fonts` → `renderer/public/fonts` 심볼릭 링크, 생성 후 실제로 열리는지 검증.
 - `tts`와 `render`를 인자로 받아 테스트에서 가짜로 바꿔 끼운다. 렌더 실패 시 `RenderError`에 stdout·stderr 원문 포함.
+- **`deck_to_video`가 쓰는 방식 (11-5)**: `run_lecture`(안의 `run_scene`)에 `tts`(호출·캐시 적중을 세는 감싸개), `render`(씬 하나를 렌더할 때마다 진행 콜백을 부르는 감싸개)를 그대로 넘긴다. 감싸개는 `last_cached`·`last_duration_estimated`·`supports`를 안쪽으로 전달하므로 위의 캐시 표시, 음성 길이 출처, 렌더러 지원 게이트가 그대로 동작한다. 기존 모듈은 한 줄도 바뀌지 않았다.
 - 결과: `tmp/scene/clip.mp4`, `props.json`, `result.json`(clean_text, 큐, warnings, reason, 영상 길이)
 
 ## 6. 데이터 모델
@@ -669,6 +677,100 @@ plan 전체 수준 경고: `exceeds_script_gen_default_max`, `single_scene_is_in
 - (c) skip 기준(`empty_shape_count` ≥ 10)은 샘플 두 개에 맞춘 값이라 실제 PPT로 확인이 필요하다.
 - (d) 그림 자격 기준(짧은 변 120px, 면적 8%, 로고 3장)은 샘플 한 개(ch8)에 맞춘 약한 값이다. 로고(반복) 규칙은 ch8에 반복 그림이 없어 합성 테스트로만 확인했다. 확대·잘림(crop)은 반영하지 않고 표시 크기만 쓴다.
 - (e) `image_focus` 씬에서 코드도 LLM 도 그림의 내용을 보지 못한다 (비전은 범위 밖). 캡션은 슬라이드 글에서만 뽑으므로 그림 속 글자나 도형은 화면 요소가 되지 못한다.
+
+### 11-5. 한 줄 명령 `deck_to_video` (`server/pipeline/deck_to_video.py`, 2026-10-21)
+
+`python -m pipeline.deck_to_video <pptx> --out <폴더> [--llm mock|real] [--tts mock|real] [--voice ID] [--max-scenes N] [--max-lectures N] [--max-chars N] [--allow-length-warning] [--yes] [--dry-run]`
+
+핵심은 라이브러리 함수 `run_deck_to_video(pptx_path, out_dir, *, llm_mode, tts_mode, voice, max_scenes, max_lectures, max_chars, allow_length_warning, yes, dry_run, confirm, on_progress, say, llm, tts, render, probe, concat, settings) -> dict`이고 CLI(`main`)는 인자를 넘기고 종료 코드를 정하는 얇은 껍데기다. 웹 API는 이 함수를 그대로 부른다. 기존 단계 모듈, 렌더러, `script.md`, `core/config.py`는 수정하지 않았다 (설정 필드 하나는 `DeckSettings(Settings)` 하위 클래스로 추가).
+
+#### 실행 흐름
+
+```
+인자 확인 → (PPTX 해시, --out 확인) → provider 만들기(호출 없음) → status.json 생성
+→ ① import      import_pptx                      → 1_import/slides.json (+ media/)
+→ ② scenes      run_slides_to_scenes (규칙 기반)   → 2_scenes/scenes_input.json, plan.json
+→ [예상 호출 계산 · --dry-run 이면 여기서 종료 · 상한 검사 · real 확인]
+→ ③ script      run_script_gen                    → 3_script/scenes.json, result.json
+→ ④ lecture     run_lecture (음성 + 렌더 + 조립)    → 4_lecture/lecture_N.mp4, lectures.json
+→ deck_result.json
+```
+
+- 각 단계는 기존 함수를 그대로 부른다. ②는 **항상 규칙 기반**(`llm=None`)이다: `--llm real`은 ③ 대본 생성에만 쓰이므로 예상 호출이 "씬 수"로 정해진다 (11-4의 LLM 후보 고르기는 쓰지 않는다).
+- ①②는 로컬 계산이라 무료이고, 씬 수가 있어야 예상 호출을 계산할 수 있어 확인 **전에** 돌린다. 외부 호출은 ③④에서만 일어난다.
+- 단계가 실패하면 그 단계를 `failed`로 기록하고 예외를 올려 나머지는 실행하지 않는다. 대본 실패는 기존 `ScriptGenError` 메시지가 그대로 나온다.
+- 이어 하기: 같은 `--out`으로 다시 실행하면 `state == done`이고 `inputs_key`가 같고 산출물 파일이 있는 단계는 재사용한다 (`reused: true`, 호출 0회). `inputs_key`는 PPTX 해시와 단계 인자(③: llm 모드·모델·`--allow-length-warning`, ④: tts 모드·보이스)로 만든 짧은 해시라, 인자를 바꾸면 그 단계부터 다시 돈다. 다시 도는 ①②③ 폴더는 지우고 새로 만들고, ④ `4_lecture`는 TTS·렌더 캐시가 있어 지우지 않는다 (캐시는 기존 방식 그대로: TTS는 `tmp/tts_cache`, 클립은 지문).
+- 입력 PPTX 해시(sha256)가 `status.json`과 다르면 거절하고 새 `--out`을 쓰라고 안내한다 (`input_mismatch`). 비어 있지 않은데 `status.json`이 없는 폴더도 거절한다 (`out_not_empty`).
+
+#### 안전 규칙
+
+| 규칙 | 동작 |
+|------|------|
+| 기본은 전부 mock | `--llm`, `--tts` 기본 mock. real은 명시해야만 켜진다 |
+| `--tts real`은 `--voice` 필수 | 없거나 `mock`이면 **단계 시작 전에** 종료 (출력 폴더도 만들지 않음, `voice_required`) |
+| real 확인 | real이 하나라도 켜지면 호출 전에 예상 호출을 출력하고 y/N을 묻는다. `--yes`가 있으면 묻지 않는다. 비대화형(stdin이 터미널이 아님)이면 `--yes` 없이는 종료(`confirm_required`, 호출 0회). 거절하면 종료 코드 2(`user_aborted`, 호출 0회) |
+| 예상 호출 | Claude: 대본이 필요한 씬 수 = 호출 수, 재요청 포함 최대 2배, 모델 이름. ElevenLabs: **씬 `target_chars` 합계의 근사**(실제 대본은 ±10%)와 남은 한도 대비 비율(환경변수 `ELEVENLABS_REMAINING_CHARS`가 있을 때만, 예: "약 1,330자, 남은 한도의 약 15%"). 무료 플랜은 글자 = 크레딧이라 달러는 기본으로 보이지 않고, `ELEVENLABS_PRICE_PER_1K_CHARS`(USD)를 설정했을 때만 "약 $N 추정"을 덧붙인다 |
+| 상한 (real일 때) | `--max-scenes` 기본 12 (넘으면 `max_scenes_exceeded`), `--max-chars` 기본 2500 (real TTS일 때만, 넘으면 `max_chars_exceeded`), `--max-lectures` 기본 없음 (글자 수로 추정한 강의 수가 넘으면 `max_lectures_exceeded`). 모두 호출 전에 종료한다 |
+| 저작권 | real 확인에 "PPT 내용이 외부 API(Anthropic, ElevenLabs)로 전송됩니다. 저작권 자료가 아닌지 확인하세요" 한 줄을 포함한다 (`--yes`여도 출력) |
+| 키 | 어디에도 출력·기록하지 않는다. 알려진 예외 메시지만 출력하고(기존 규칙), 한 번 더 키 값을 `***`로 가리며, 모르는 예외는 클래스 이름만 출력한다 |
+| `--dry-run` | ①②만 돌려 씬 목록(템플릿, 섹션, 목표 글자 수)과 예상 호출·상한 초과 여부를 보여 준다. provider를 만들지 않고 대본·음성·렌더를 하지 않는다. 외부 호출 0회. 결과 파일(`deck_result.json`)은 만들지 않는다 |
+
+종료 코드: 성공 0, 사용자 중단(확인 거절, 비대화형) 2, 그 밖의 실패 1 (인자 오류, 상한 초과, 단계 실패 포함). argparse의 사용법 오류도 2다.
+
+#### `status.json` (웹이 폴링한다. 키 이름 고정)
+
+단계마다 원자적으로 갱신한다 (같은 폴더에 `status.json.tmp`를 쓴 뒤 `os.replace`). 대본·본문·키·절대경로를 넣지 않는다.
+
+| 키 | 값 |
+|----|----|
+| `version` | 1 |
+| `input_sha256` | 입력 PPTX의 sha256 (이어 하기 판정) |
+| `input_name` | 입력 파일 이름(경로 없음) |
+| `stage` | 지금 또는 마지막으로 다룬 단계: `import` \| `scenes` \| `script` \| `lecture` |
+| `state` | 전체 상태: `pending` \| `running` \| `done` \| `failed` (실패가 하나라도 있으면 `failed`, 실행 중이면 `running`, 넷 다 끝나면 `done`) |
+| `updated_at` | UTC ISO 시각 |
+| `stages.<단계>` | 아래 키. 단계 이름은 `import`, `scenes`, `script`, `lecture` (폴더 `1_import`, `2_scenes`, `3_script`, `4_lecture`) |
+
+`stages.<단계>`의 키:
+
+| 키 | 값 |
+|----|----|
+| `state` | `pending` \| `running` \| `done` \| `failed` |
+| `started_at`, `finished_at` | UTC ISO 시각 (없으면 `null`) |
+| `scene_count` | 씬 수 (`import`는 `null`) |
+| `warning_count` | 경고 개수: `scenes` = 변환 경고 항목 수(슬라이드별 경고 + 전체 경고), `script` = 길이 경고로 통과한 씬 수, `lecture` = 강의 경고 수, `import` = 0 |
+| `error` | 실패 시 짧은 식별자, 아니면 `null`. `script_gen_failed`, `script_input_invalid`, `slides_input_invalid`, `scene_input_invalid`, `render_failed`, `concat_failed`, `tts_failed`, `llm_failed`, `max_scenes_exceeded`, `max_chars_exceeded`, `max_lectures_exceeded`, `confirm_required`, `user_aborted`, `unexpected_error` 등. 확인·상한으로 멈춘 경우는 `script` 단계에 기록한다 |
+| `inputs_key` | 이 단계 입력(PPTX 해시 + 단계 인자)의 짧은 해시 (재사용 판정) |
+| `reused` | 이번 실행이 이전 결과를 재사용했으면 `true` |
+
+`--dry-run`은 ①②를 `done`으로 두고 전체 `state`는 `pending`이다.
+
+#### `deck_result.json` (성공했을 때만. 본문 없음, 경로는 `--out` 기준 상대경로)
+
+| 키 | 내용 |
+|----|------|
+| `version` | 1 |
+| `input` | `name`(파일 이름), `sha256` |
+| `stages.import` | `slide_count` |
+| `stages.scenes` | `scene_count`, `skipped_slides`(건너뛴 슬라이드 수), `skipped_reasons`(사유 코드 → 개수), `warning_count`, `warnings`(경고 코드 → 개수), `templates`(템플릿 → 씬 수), `themes`(팔레트 ID → 씬 수) |
+| `stages.script` | `scene_count`, `length_warning_scenes`(`--allow-length-warning`으로 통과한 씬 수, 숫자), `allow_length_warning`, `model` |
+| `stages.lecture` | `lecture_count`, `warning_count` |
+| `lectures[]` | `file`, `duration_sec`, `scenes[]`(`scene` 번호, `template`, `duration_sec`), `sections`(섹션 이름 목록), `warning_count` |
+| `total_duration_sec` | 씬 길이 합 |
+| `models` | `llm`(모델 ID 또는 `mock`), `tts`(`mock`\|`real`), `voice_id` (키 아님) |
+| `calls` | `llm`, `tts` 각각 `mode`, `requests`(이번 실행에서 provider를 부른 횟수), `cache_hits`, `external_calls`(real일 때 `requests - cache_hits`, mock은 0). 재사용한 단계의 호출은 세지 않는다 |
+| `reused_stages` | 재사용한 단계 이름 |
+| `elapsed_sec` | 이번 실행 소요 시간 |
+
+섹션 이름은 슬라이드 제목에서 온 짧은 문자열이라 들어 있다. 대본, 글머리, 원문, 씬 제목, 키, 절대경로는 없다 (테스트가 확인한다). 같은 내용을 터미널에도 사람이 읽기 좋게 마지막에 출력한다 (영상 경로 포함).
+
+#### 한계
+
+- 예상 호출의 글자 수와 강의 수는 근사다 (대본 길이는 목표의 ±10%, 강의 수는 글자당 음성 시간 0.135초/mock 0.18초로 추정).
+- ②는 규칙 기반만 쓴다. 문단형 슬라이드의 키워드를 LLM 번호 고르기로 개선하려면 별도 결정이 필요하다 (11-4 한계 (a)).
+- 강의 단계의 진행은 씬 렌더가 끝날 때마다 `on_progress("lecture", "running", {"scene", "scene_count"})`로만 알려 준다 (`status.json`에는 단계 단위만).
+- `4_lecture/lectures.json`(기존 `run_lecture` 산출물)에는 입력 경로가 절대경로로 들어 있다. `deck_result.json`에는 없다.
+- real 실행(`--llm real`, `--tts real`)은 이 명령으로 아직 한 번도 돌리지 않았다. 가짜 provider로만 시험했다.
 
 ---
 
