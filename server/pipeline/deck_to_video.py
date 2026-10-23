@@ -33,7 +33,14 @@ from pipeline.lecture import (
 )
 from pipeline.scene import PADDING_SEC, Renderer, RenderError, SceneInputError, remotion_render
 from pipeline.script_gen import ScriptGenError, ScriptInputError, ScriptLimitError, run_script_gen
-from pipeline.slides_to_scenes import SlidesInputError, SlidesLimitError, run_slides_to_scenes
+from pipeline.slides_to_scenes import (
+    STYLES,
+    SlidesInputError,
+    SlidesLimitError,
+    icon_settings,
+    relabel_icons_with_llm,
+    run_slides_to_scenes,
+)
 from providers.base import LLMProvider, TTSProvider
 from providers.factory import get_llm, get_tts
 from providers.llm.claude import LLMError
@@ -275,9 +282,12 @@ def summarize_lecture(result: dict, scenes: list[dict]) -> tuple[dict, list[dict
 
 def build_estimate(
     scenes: list[dict], *, llm_mode: str, tts_mode: str, model: str, voice: str | None, settings: DeckSettings,
-    max_scenes: int, max_chars: int, max_lectures: int | None,
+    max_scenes: int, max_chars: int, max_lectures: int | None, icon_calls: int | None = None,
 ) -> dict:  # fmt: skip
-    """호출 전에 보여 줄 예상. 글자 수는 씬 target_chars 합계의 근사다 (실제 대본은 ±10%)."""
+    """호출 전에 보여 줄 예상. 글자 수는 씬 target_chars 합계의 근사다 (실제 대본은 ±10%).
+
+    icon_calls: 설명형 아이콘 고르기 호출 수 (explainer 일 때만 넘긴다. None 이면 키가 없어 classic 예상은 그대로).
+    """
     n = len(scenes)
     chars = sum(int(sc["target_chars"]) for sc in scenes)
     per_char = REAL_SEC_PER_CHAR if tts_mode == "real" else MOCK_SEC_PER_CHAR
@@ -300,6 +310,11 @@ def build_estimate(
         "limits": {"max_scenes": max_scenes, "max_chars": max_chars, "max_lectures": max_lectures},
         "exceeded": [],
     }  # fmt: skip
+    if icon_calls is not None:
+        extra = icon_calls if llm_mode == "real" else 0
+        est["llm"]["icon_calls"] = extra
+        est["llm"]["min_calls"] += extra
+        est["llm"]["max_calls"] += extra
     real = llm_mode == "real" or tts_mode == "real"
     if real and n > max_scenes:
         est["exceeded"].append("max_scenes_exceeded")
@@ -314,7 +329,8 @@ def format_estimate(est: dict, *, for_confirm: bool) -> list[str]:
     llm, tts, lim = est["llm"], est["tts"], est["limits"]
     lines = ["예상 호출 (실행 전 근사)"]
     if llm["mode"] == "real":
-        lines.append(f"  Claude: 대본 {est['scenes']}씬 → 호출 {llm['min_calls']}회 (재요청 포함 최대 {llm['max_calls']}회), 모델 {llm['model']}")
+        icons = f", 아이콘 고르기 {llm['icon_calls']}회 포함" if llm.get("icon_calls") else ""
+        lines.append(f"  Claude: 대본 {est['scenes']}씬 → 호출 {llm['min_calls']}회 (재요청 포함 최대 {llm['max_calls']}회{icons}), 모델 {llm['model']}")
     else:
         lines.append("  Claude: mock (호출 0회)")
     if tts["mode"] == "real":
@@ -372,6 +388,7 @@ def run_deck_to_video(
     probe: Callable[[Path], dict] = probe_media,
     concat: Callable = ffmpeg_concat,
     settings: DeckSettings | None = None,
+    style: str = "classic",
 ) -> dict:
     """PPTX 하나를 강의 영상으로 만든다. 성공하면 deck_result.json 과 같은 dict (dry_run 이면 예상만 담은 dict).
 
@@ -379,6 +396,7 @@ def run_deck_to_video(
     llm/tts 를 주면 만들지 않고 그대로 쓴다 (테스트의 가짜 provider, 웹이 미리 만든 provider).
     confirm(est) -> bool: real 일 때 --yes 가 없으면 호출 전에 부른다 (기본은 터미널 y/N, 웹은 자기 확인을 넘긴다).
     on_progress(stage, state, info): 단계 시작·재사용·완료·실패마다 (lecture 는 씬 렌더마다 한 번 더).
+    style="explainer": 2단계가 설명형으로 옮긴다. --llm real 이면 확인 뒤 3단계 시작에서 아이콘을 한 번 호출로 고른다.
     """
     started = time.monotonic()
     emit = on_progress or (lambda stage, state, info: None)
@@ -390,6 +408,9 @@ def run_deck_to_video(
     # --- 1) 인자 확인: 아무것도 만들거나 부르기 전에
     if llm_mode not in ("mock", "real") or tts_mode not in ("mock", "real"):
         raise DeckParamError("bad_mode", "--llm, --tts 는 mock 또는 real 이어야 합니다")
+    if style not in STYLES:
+        raise DeckParamError("bad_style", f"--style 은 {'|'.join(STYLES)} 중 하나여야 합니다")
+    explainer = style == "explainer"
     if tts_mode == "real" and (voice is None or voice.strip() in ("", "mock")):
         raise DeckParamError("voice_required", "--tts real 에는 실제 보이스 ID(--voice)가 필요합니다. 아무 단계도 시작하지 않았습니다")
     if max_scenes <= 0 or max_chars <= 0 or (max_lectures is not None and max_lectures <= 0):
@@ -420,6 +441,11 @@ def run_deck_to_video(
         if tts_mode == "real" and tts is None:
             tts = get_tts(settings.model_copy(update={"provider_mode": "real"}))
     llm_proxy = _CountingLLM(llm) if llm_mode == "real" and llm is not None else None
+    icon_proxy = None  # 설명형 아이콘 고르기 (허용 목록이 들어가 입력 상한이 큰 별도 provider. 주입한 llm 이 있으면 그것)
+    if explainer and llm_proxy is not None:
+        # 입력 상한이 있는 진짜 provider(ClaudeLLM)는 상한만 넓힌 것을 새로 만들고, 상한이 없는 주입 provider(테스트)는 그대로 쓴다
+        has_limit = getattr(llm, "max_input_chars", None) is not None
+        icon_proxy = _CountingLLM(get_llm(icon_settings(settings.model_copy(update={"provider_mode": "real"}))) if has_limit else llm)
     if tts is None:
         from providers.tts.mock import MockTTS
 
@@ -438,7 +464,7 @@ def run_deck_to_video(
     dirs = {s: out_dir / d for s, d in STAGE_DIRS.items()}
 
     keys = {"import": _key(input_sha)}
-    keys["scenes"] = _key(keys["import"], "rules")
+    keys["scenes"] = _key(keys["import"], "rules", "explainer") if explainer else _key(keys["import"], "rules")
     keys["script"] = _key(keys["scenes"], llm_mode, model if llm_mode == "real" else "", allow_length_warning)
     keys["lecture"] = _key(keys["script"], tts_mode, voice if tts_mode == "real" else "")
     outputs = {
@@ -493,7 +519,8 @@ def run_deck_to_video(
     )  # fmt: skip
 
     def do_scenes() -> dict:
-        plan = run_slides_to_scenes(dirs["import"] / "slides.json", dirs["scenes"], llm=None, model_label="mock", max_calls=None, say=quiet)
+        plan = run_slides_to_scenes(dirs["import"] / "slides.json", dirs["scenes"], llm=None, model_label="mock", max_calls=None, say=quiet,
+                                    style=style)  # fmt: skip
         return summarize_scenes(plan, _read_json(dirs["scenes"] / "scenes_input.json")["scenes"])
 
     def read_scenes() -> dict:
@@ -505,16 +532,32 @@ def run_deck_to_video(
     # --- 5) 예상 호출. dry-run 은 여기서 끝 (외부 호출 0회, 대본·음성·렌더 안 함)
     est = build_estimate(
         scenes_in, llm_mode=llm_mode, tts_mode=tts_mode, model=model, voice=voice, settings=settings,
-        max_scenes=max_scenes, max_chars=max_chars, max_lectures=max_lectures,
+        max_scenes=max_scenes, max_chars=max_chars, max_lectures=max_lectures, icon_calls=1 if explainer else None,
     )  # fmt: skip
     if dry_run:
         say(f"슬라이드 {summaries['scenes']['slide_count']}장 → 씬 {len(scenes_in)}개 (건너뜀 {summaries['scenes']['skipped_slides']}장)")
-        for i, sc in enumerate(scenes_in, 1):
-            say(f"  {i:2d}. {sc['template']:<14} 섹션 {sc['section']}  목표 {sc['target_chars']}자")
+        if not explainer:
+            for i, sc in enumerate(scenes_in, 1):
+                say(f"  {i:2d}. {sc['template']:<14} 섹션 {sc['section']}  목표 {sc['target_chars']}자")
+            for line in format_estimate(est, for_confirm=False):
+                say(line)
+            return {"dry_run": True, "scenes": [{"template": sc["template"], "section": sc["section"],
+                    "target_chars": sc["target_chars"]} for sc in scenes_in], "estimate": est}  # fmt: skip
+        rows = explainer_rows(_read_json(dirs["scenes"] / "plan.json"), scenes_in)
+        for i, (sc, r) in enumerate(zip(scenes_in, rows, strict=True), 1):
+            note = f"  남음: {','.join(r['rejects'])}" if r["rejects"] and sc["template"] == r["from"] else ""
+            icons = f"  아이콘 {r['icons']}" if r["icons"] is not None else ""
+            say(f"  {i:2d}. {sc['template']:<15} <- {r['from']:<14} 섹션 {sc['section']}  목표 {sc['target_chars']}자{icons}{note}")
+        ex = _read_json(dirs["scenes"] / "plan.json")["summary"]["explainer"]
+        say(f"설명형 {ex['explainer_scenes']}씬, classic 으로 남은 씬 {ex['classic_scenes']}개"
+            + (f" ({', '.join(f'{k} {v}' for k, v in ex['classic_reasons'].items())})" if ex["classic_reasons"] else ""))
+        if llm_mode == "real":
+            say("  (아이콘은 지금 규칙 결과. real 실행이면 확인 뒤 Claude 한 번 호출로 다시 고른다)")
         for line in format_estimate(est, for_confirm=False):
             say(line)
-        return {"dry_run": True, "scenes": [{"template": sc["template"], "section": sc["section"],
-                "target_chars": sc["target_chars"]} for sc in scenes_in], "estimate": est}  # fmt: skip
+        return {"dry_run": True, "style": style, "scenes": [{"template": sc["template"], "from": r["from"], "section": sc["section"],
+                "target_chars": sc["target_chars"], "icons": r["icons"], "rejects": r["rejects"]} for sc, r in zip(scenes_in, rows, strict=True)],
+                "explainer": ex, "estimate": est}  # fmt: skip
 
     def refuse(code: str, message: str) -> DeckError:
         err = DeckAborted(code, message) if code in ("user_aborted", "confirm_required") else DeckError(code, message)
@@ -545,6 +588,8 @@ def run_deck_to_video(
 
     # --- 8) 3단계: 대본
     def do_script() -> dict:
+        if icon_proxy is not None:  # 설명형 + real: 확인을 받은 뒤 아이콘을 덱 하나에 한 번 호출로 고른다 (2단계 파일을 고침)
+            relabel_icons_with_llm(dirs["scenes"], icon_proxy, say)
         res = run_script_gen(
             dirs["scenes"] / "scenes_input.json", dirs["script"],
             llm=llm_proxy if llm_mode == "real" else None, model_label=model if llm_mode == "real" else "mock",
@@ -599,7 +644,7 @@ def run_deck_to_video(
         "models": {"llm": model if llm_mode == "real" else "mock", "tts": tts_mode,
                    "voice_id": voice if tts_mode == "real" else "mock"},  # fmt: skip
         "calls": {
-            "llm": _call_info(llm_mode, llm_proxy),
+            "llm": _call_info(llm_mode, llm_proxy, icon_proxy),
             "tts": _call_info(tts_mode, tts_proxy),
         },
         "reused_stages": reused,
@@ -609,9 +654,19 @@ def run_deck_to_video(
     return result
 
 
-def _call_info(mode: str, proxy: _Counting | None) -> dict:
-    requests = proxy.requests if proxy else 0
-    hits = proxy.cache_hits if proxy else 0
+def explainer_rows(plan: dict, scenes: list[dict]) -> list[dict]:
+    """설명형 plan.json 에서 씬마다 {from, rejects, icons} (코드와 아이콘 이름만)."""
+    rows: list[dict] = [{"from": sc["template"], "rejects": [], "icons": None} for sc in scenes]
+    for entry in plan["slides"]:
+        for j, i in enumerate(entry.get("scene_indexes", [])):
+            rows[i] = {"from": entry["explainer_from"][j], "rejects": entry["explainer_rejects"][j], "icons": entry["icons"][j]}
+    return rows
+
+
+def _call_info(mode: str, proxy: _Counting | None, *more: _Counting | None) -> dict:
+    proxies = [p for p in (proxy, *more) if p]
+    requests = sum(p.requests for p in proxies)
+    hits = sum(p.cache_hits for p in proxies)
     return {"mode": mode, "requests": requests, "cache_hits": hits, "external_calls": requests - hits if mode == "real" else 0}
 
 
@@ -664,13 +719,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--allow-length-warning", action="store_true", help="분량·문장 길이 위반만 남은 씬을 경고로 통과 (script_gen 에 그대로 전달)")
     ap.add_argument("--yes", action="store_true", help="real 확인 프롬프트를 건너뜀 (비대화형 실행에 필요)")
     ap.add_argument("--dry-run", action="store_true", help="1~2단계만 돌려 씬 목록과 예상 호출을 보여 줌 (외부 호출 0회)")
+    ap.add_argument("--style", choices=STYLES, default="classic", help="explainer 는 설명형 템플릿으로 (기본 classic)")
     args = ap.parse_args(argv)
     settings = DeckSettings()
     try:
         result = run_deck_to_video(
             args.pptx, args.out, llm_mode=args.llm, tts_mode=args.tts, voice=args.voice, max_scenes=args.max_scenes,
             max_lectures=args.max_lectures, max_chars=args.max_chars, allow_length_warning=args.allow_length_warning,
-            yes=args.yes, dry_run=args.dry_run, settings=settings,
+            yes=args.yes, dry_run=args.dry_run, settings=settings, style=args.style,
         )  # fmt: skip
     except DeckAborted as e:
         print(f"중단: {_scrub(str(e), settings)}", file=sys.stderr)
