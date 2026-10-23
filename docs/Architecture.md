@@ -226,6 +226,7 @@ action 종류: `appear`, `highlight`, `zoom`, `dim_others`, `chart_grow`
 **서버 쪽**
 - 마커는 `{{e숫자}}` 형식만 인정한다. `{{ e1 }}`, `{{E1}}`, `{{x}}`, `{{}}`, 짝이 안 맞는 `{{` `}}`는 `CueMarkerError`.
 - `clean_text`는 마커만 지우고 공백을 정리하지 않는다. TTS에는 이 텍스트만 보낸다 (정리하면 글자 위치가 어긋남).
+- **발음 사전 (2026-10-23, `server/media/speech.py`, 사전 `server/media/pronunciation_ko.json`)**: TTS로 보내기 직전에만 `clean_text`의 영어 단어를 사전대로 바꾼 **음성 글자(speech text)**를 만든다(예: `GET은` → `겟은`). 대본, `clean_text`, 자막은 원래 글자 그대로다. 대소문자를 구분하고, 앞뒤가 영어 글자나 숫자가 아닐 때만 바꾼다(`GETTER`, `get`, `HTTP2`는 그대로, `HTTP/2`, `JSON-RPC`의 앞 단어는 바꿈). 긴 단어가 먼저다(HTTPS > HTTP). 바꾼 구간(원래 `[a,b)`, 음성 `[c,d)`)으로 마커 위치를 음성 글자 위치로 옮기고(바꾼 단어 안쪽이면 그 단어의 음성 시작), 기존 `compute_cues`를 그대로 쓴다. **사전에 걸리는 단어가 없으면 음성 글자 = `clean_text`이고 큐·음성 요청·props·result가 바이트까지 예전과 같다.** ElevenLabs 캐시 키, 글자 수 상한, 비용 기록, 씬 `result.json`의 `char_count`는 음성 글자 기준(ElevenLabs가 세는 글자)이다. 대본 분량 검사(`script_gen`)는 지금처럼 `clean_text` 기준. 사전 고치기: `words`에 `"단어": "발음"`을 추가하고 `cd server && .venv/bin/pytest -q tests/test_speech.py`(사전 단어 목록을 확인하는 테스트도 같이 고친다). 단어를 추가하면 그 단어가 든 씬은 음성 캐시가 새로 만들어진다(크레딧).
 - 마커의 `char_index` = 마커 제거 후 텍스트에서의 글자 위치(0부터). 시각 `t` = 그 위치 글자의 `start`.
 - 마커가 맨 끝이면 마지막 글자의 `end`를 `t`로 쓴다. `t`는 소수 셋째 자리로 반올림, `t` 오름차순.
 - 같은 id가 중복되면 첫 번째만 쓰고 경고. 타임스탬프가 `None`이거나 글자 수와 개수가 다르면 큐를 만들지 않고 `reason`을 돌려준다 (틀린 시각으로 강조하느니 강조를 안 함).
@@ -257,7 +258,22 @@ action 종류: `appear`, `highlight`, `zoom`, `dim_others`, `chart_grow`
 - 오디오는 `renderer/public`이 아니라 `tmp/scene/public/audio/scene.wav`에 두고 `--public-dir`로 전달 (`renderer/` 안 건드림). 폰트는 `tmp/scene/public/fonts` → `renderer/public/fonts` 심볼릭 링크, 생성 후 실제로 열리는지 검증.
 - `tts`와 `render`를 인자로 받아 테스트에서 가짜로 바꿔 끼운다. 렌더 실패 시 `RenderError`에 stdout·stderr 원문 포함.
 - **`deck_to_video`가 쓰는 방식 (11-5)**: `run_lecture`(안의 `run_scene`)에 `tts`(호출·캐시 적중을 세는 감싸개), `render`(씬 하나를 렌더할 때마다 진행 콜백을 부르는 감싸개)를 그대로 넘긴다. 감싸개는 `last_cached`·`last_duration_estimated`·`supports`를 안쪽으로 전달하므로 위의 캐시 표시, 음성 길이 출처, 렌더러 지원 게이트가 그대로 동작한다. 기존 모듈은 한 줄도 바뀌지 않았다.
-- 결과: `tmp/scene/clip.mp4`, `props.json`, `result.json`(clean_text, 큐, warnings, reason, 영상 길이)
+- 결과: `tmp/scene/clip.mp4`, `props.json`, `result.json`(clean_text, 큐, warnings, reason, 영상 길이), `timing.json`(자막용, 아래)
+- **`timing.json` (자막용, 2026-10-23, 씬마다 항상)**: 원래 글자(`clean_text`) 기준으로 글자마다 음성 시각을 준다. 한 줄 JSON.
+
+  | 키 | 값 |
+  |---|---|
+  | `version` | `1` |
+  | `clean_text` | 마커를 지운 원래 대본 글자 (`result.json`의 `clean_text`와 같음, 공백 정리 안 함) |
+  | `speech_text` | 실제로 TTS에 보낸 글자 (사전에 안 걸리면 `clean_text`와 같음) |
+  | `source` | `measured`(ElevenLabs 타임스탬프) \| `estimated`(타임스탬프 없음) \| `mock` |
+  | `chars` | `[[시작초, 끝초], ...]`, 길이 = `clean_text` 글자 수, 소수 셋째 자리. 사전으로 바꾼 단어는 그 단어의 글자 모두에 **음성 구간 전체**(첫 음성 글자 시작 ~ 마지막 음성 글자 끝)가 들어간다. 타임스탬프가 없거나 글자 수가 안 맞으면 `null` |
+  | `reason` | `chars`가 `null`인 이유, 아니면 `null` |
+  | `replacements` | `[{"word": "GET", "say": "겟", "clean": [a, b], "speech": [c, d]}]` (`clean_text[a:b]`, `speech_text[c:d]`, 끝 미포함). 없으면 `[]` |
+
+  자막은 `clean_text`를 문장(또는 줄)으로 나눈 뒤 첫 글자의 `chars[i][0]`부터 마지막 글자의 `chars[j][1]`까지 보여 주면 된다. 공백 글자도 시각을 가진다. 시각은 씬 클립 기준(0초 = 씬 시작)이고, 강의 안의 시각은 `lectures.json`의 `scene_boundaries[].start`를 더한다. 렌더 캐시 지문에는 들어가지 않는다.
+- **렌더 동시 작업 수**: `remotion render`에 `--concurrency=N`을 붙인다. `N`은 환경변수 `RENDER_CONCURRENCY`(설정 `render_concurrency`), 없으면 `min(2, 코어 수)`. 코어 수(`scene.cpu_limit`)는 Remotion과 같이 CPU 친화도와 cgroup v2 `cpu.max` 할당량(위로 올라가며 가장 작은 값) 중 작은 값이다. 1~코어 수 밖이면 TTS 전에 `RenderError`(Remotion도 코어 수보다 큰 값은 거절한다). dev-server-01은 계정 할당량이 3 CPU(`user-1008.slice/cpu.max` = `300000 100000`)라 Remotion 기본값도 2이고 최대 3이다. 동시 작업 수는 프레임을 바꾸지 않아 렌더 캐시 지문에 넣지 않는다. 측정 (2026-10-23, `explain_fanout` fixture 20초 600프레임 PNG, 번들 1회, nice 15): 1개 43.4초, 2개 21.2초, 3개 14.6초. 렌더 중 anon 증가는 0.25, 0.29, 0.35 GiB이고, 600프레임 sha256은 세 값과 2개 재실행이 모두 같았다. 번들(webpack)은 씬마다 다시 만들며 1회 약 2초, anon +0.5 GiB(캐시가 있을 때).
+- **`pipeline.lecture` 실행 전 확인 (2026-10-23)**: `--dry-run`은 씬별 대본 글자, 음성 글자(사전 적용 후), 바꾼 단어, (real이면) 음성 캐시 적중을 표로 보여 주고 끝난다(외부 호출 0회, 키 불필요, 파일 안 씀). `--tts real`은 같은 표를 보여 준 뒤 확인을 받는다: `--yes`가 없고 터미널이 아니면 종료 코드 2, 거절도 2. 캐시 미스 글자 합계가 `--max-chars`(기본 2,500, `deck_to_video`와 같음)를 넘으면 호출 전에 종료 코드 2. mock은 표를 보여 주지 않고 예전처럼 바로 실행한다. 이미 있는 대본(`scenes.json`)에서 일부 씬만 다시 음성을 만들 때 쓴다(같은 음성 글자는 캐시 적중이라 0자).
 
 ## 6. 데이터 모델
 

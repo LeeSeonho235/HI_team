@@ -2,11 +2,12 @@
 
 입력(title, bullets 0~4개(템플릿별 범위), template?, label?(문자열, section_title 에서 표시), theme?(팔레트 ID, PALETTE_IDS 중 하나), image?({"path": JSON 기준 상대경로}), script, voice_id,
 설명형이면 hub·columns·cells·badge·tone·icons·marks·tones·slideIn·slideOut 중 그 템플릿의 것) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
-출력: <out>/clip.mp4, props.json, result.json (+ 렌더용 public/ 디렉터리: audio/, fonts/, images/img_<sha8>.<ext>)
+출력: <out>/clip.mp4, props.json, result.json, timing.json(원래 글자별 음성 시각, 자막용) (+ 렌더용 public/ 디렉터리: audio/, fonts/, images/img_<sha8>.<ext>)
 """
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from core.config import get_settings
 from media.cues import compute_cues, parse_markers
 from media.explainer import check_explainer, describe_warning, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
+from media.speech import timing_record, to_speech
 from media.templates import (
     DEFAULT_TEMPLATE,
     EXPLAINER_DEFAULT_THEME,
@@ -38,6 +40,7 @@ COMPOSITION_ID = "Scene"  # template 으로 레이아웃을 고르는 컴포지�
 CONTEXT_CHARS = 5  # 큐 어긋남 진단에 남기는 앞뒤 글자 수
 # 한계: 글자 수가 같으면서 내용이 다른 경우(타임스탬프의 글자 != clean_text)는 감지하지 못한다.
 PADDING_SEC = 0.8
+DEFAULT_RENDER_CONCURRENCY = 2  # RENDER_CONCURRENCY 가 없을 때 (코어가 더 적으면 코어 수)
 
 
 class SceneInputError(ValueError):
@@ -134,12 +137,49 @@ def prepare_public_dir(public_dir: Path, audio_bytes: bytes, images: tuple[tuple
     return public_dir
 
 
+def cpu_limit() -> int:
+    """Remotion 이 보는 코어 수의 근사: CPU 친화도와 cgroup v2 cpu.max(위로 올라가며 가장 작은 값) 중 작은 쪽.
+
+    Remotion 은 nproc 과 Node os.availableParallelism()(cgroup 할당량 반영) 중 작은 값을 쓰고, 그보다 큰 --concurrency 는 거절한다.
+    """
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    try:
+        rel = Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]
+    except (OSError, IndexError):
+        return max(1, cores)
+    d = Path("/sys/fs/cgroup") / rel.lstrip("/")
+    root = Path("/sys/fs/cgroup")
+    while True:
+        try:
+            quota, period = (d / "cpu.max").read_text().split()
+            if quota != "max":
+                cores = min(cores, int(quota) // int(period))
+        except (OSError, ValueError):
+            pass
+        if d == root or root not in d.parents:
+            break
+        d = d.parent
+    return max(1, cores)
+
+
+def render_concurrency() -> int:
+    """Remotion 동시 렌더 작업 수. 환경변수 RENDER_CONCURRENCY(설정 render_concurrency)가 1~cpu_limit() 밖이면 RenderError."""
+    cores = cpu_limit()
+    n = get_settings().render_concurrency
+    if n is None:
+        return min(DEFAULT_RENDER_CONCURRENCY, cores)
+    if not 1 <= n <= cores:
+        raise RenderError(f"RENDER_CONCURRENCY 는 1~{cores} 사이여야 합니다 (현재: {n})")
+    return n
+
+
 def remotion_render(props_path: Path, public_dir: Path, out_mp4: Path) -> None:
     cmd = [
         "npx", "remotion", "render", "src/index.ts", COMPOSITION_ID,
         f"--props={props_path.resolve()}",
         f"--output={out_mp4.resolve()}",
         f"--public-dir={public_dir.resolve()}",
+        f"--concurrency={render_concurrency()}",
     ]  # fmt: skip
     proc = subprocess.run(cmd, cwd=RENDERER_DIR, capture_output=True, text=True)
     if proc.returncode != 0:
@@ -180,6 +220,7 @@ def run_scene(
     validate_input(data)
     template = data.get("template", DEFAULT_TEMPLATE)
     check_renderable(render, template)  # TTS 호출(비용) 전에 렌더러가 못 그리는 템플릿을 거른다
+    render_concurrency()  # 렌더 설정 오류도 TTS 전에
     images: tuple[tuple[str, bytes], ...] = ()
     image_props = None
     if data.get("image") is not None:  # 그림: JSON 기준 상대경로 검증 -> 바이트로 형식·크기 확인 -> public/images/img_<sha8>.<ext>
@@ -204,8 +245,9 @@ def run_scene(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     parsed = parse_markers(data["script"])
-    tts_result = tts.synthesize(parsed.clean_text, voice, {})  # 마커 제거본만
-    cue_result = compute_cues(parsed, tts_result.char_timestamps)
+    speech = to_speech(parsed)  # 발음 사전으로 바꾼 음성 글자 (걸리는 단어가 없으면 clean_text 그대로)
+    tts_result = tts.synthesize(speech.text, voice, {})  # 마커 제거본만
+    cue_result = compute_cues(speech.parsed, tts_result.char_timestamps)  # 마커는 음성 글자 위치로 옮긴 것
 
     ext = audio_ext(tts_result.audio_bytes)
     audio_rel = f"audio/scene.{ext}"
@@ -221,7 +263,7 @@ def run_scene(
     if source == "estimated":
         warnings.append("음성 길이가 타임스탬프 없는 추정값이라 영상 끝이 실제 음성과 어긋날 수 있음")
     if tts_result.char_timestamps:
-        mismatch = diagnose_mismatch(parsed.clean_text, tts_result.char_timestamps)
+        mismatch = diagnose_mismatch(speech.text, tts_result.char_timestamps)
         if mismatch:
             warnings.append(mismatch)
     cues = []
@@ -262,7 +304,7 @@ def run_scene(
         "reason": cue_result.reason,
         "tts_mode": tts_mode,
         "cache_hit": bool(getattr(tts, "last_cached", False)),
-        "char_count": len(parsed.clean_text),
+        "char_count": len(speech.text),  # ElevenLabs 가 세는 글자 (음성 글자)
         "audio_file": audio_rel,
         **({"image": {"file": image_props["src"], "width": image_props["width"], "height": image_props["height"]}}
            if image_props else {}),
@@ -272,6 +314,9 @@ def run_scene(
     (out_dir / "result.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+
+    timing = timing_record(speech, parsed.clean_text, tts_result.char_timestamps, source)
+    (out_dir / "timing.json").write_text(json.dumps(timing, ensure_ascii=False) + "\n", encoding="utf-8")
 
     public_dir = prepare_public_dir(out_dir / "public", tts_result.audio_bytes, images)
     render(props_path, public_dir, out_dir / "clip.mp4")

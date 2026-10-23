@@ -10,6 +10,10 @@
 - 한 강의에는 section 여러 개를 합친 길이가 max 이하일 때만 같이 담는다. 씬 중간에서는 자르지 않고 순서를 유지한다.
 - 마지막 강의가 min 보다 짧으면: (1) 앞 강의의 section 을 통째로 옮겨 균형 (앞 강의도 min 이상, 합쳐진 쪽은 max 이하)
   -> (2) 앞 강의에 합치기 (합친 길이 <= max 의 125%) -> (3) 그대로 둔다.
+
+CLI 안전장치: --dry-run 은 씬별 음성 글자 수(발음 사전 적용 후)와 캐시 적중만 보여 주고 끝 (외부 호출 0회, 파일 안 씀).
+--tts real 은 같은 표를 보여 준 뒤 확인을 받는다 (--yes 없이 비대화형이면 종료 코드 2, 호출 0회).
+새로 부를 글자 수(캐시 미스 합계)가 --max-chars 를 넘으면 호출 전에 종료 코드 2.
 """
 
 import argparse
@@ -21,11 +25,14 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from core.config import get_settings
+from media.cues import CueMarkerError, parse_markers
 from media.explainer import is_explainer
 from media.images import ImageRefError, copy_into, resolve_in
+from media.speech import to_speech
 from media.templates import DEFAULT_TEMPLATE
 from providers.base import TTSProvider
-from providers.tts.elevenlabs import TTSError
+from providers.tts.elevenlabs import TTSError, is_cached
 
 from pipeline.scene import (
     RENDERER_DIR,
@@ -43,6 +50,7 @@ DEFAULT_MIN_SECONDS = 45.0
 MERGE_LIMIT_RATIO = 1.25
 EPS = 1e-6
 SYNC_TOLERANCE_SEC = 0.1  # 이어 붙인 결과의 영상/오디오 길이 허용 차이
+DEFAULT_MAX_CHARS = 2500  # real TTS 일 때 새로 부를 ElevenLabs 글자 수 상한 (deck_to_video 와 같은 값, 테스트가 확인)
 
 
 class LectureParamError(ValueError):
@@ -51,6 +59,10 @@ class LectureParamError(ValueError):
 
 class ConcatError(RuntimeError):
     """ffmpeg / ffprobe 실행 실패 (원문 출력 포함)."""
+
+
+class LectureAborted(RuntimeError):
+    """real 실행 전 안전장치로 멈춤 (호출 0회). CLI 종료 코드 2."""
 
 
 # ---------------------------------------------------------------- 묶기 (순수 함수)
@@ -465,6 +477,80 @@ def run_lecture(
     return result
 
 
+# ---------------------------------------------------------------- 실행 전 음성 글자 수 (dry-run, real 확인)
+
+
+def speech_plan(scenes: list[dict], tts_mode: str, voice_id: str | None) -> dict:
+    """씬별 음성 글자 수(ElevenLabs 가 세는 글자)와 캐시 적중. 호출하지 않는다 (키도 필요 없다)."""
+    settings = get_settings()
+    rows = []
+    for n, s in enumerate(scenes, 1):
+        try:
+            parsed = parse_markers(s["script"])
+        except CueMarkerError as e:
+            raise SceneInputError(f"씬 {n}: {e}") from None
+        speech = to_speech(parsed)
+        voice = voice_id or s.get("voice_id", "mock")  # run_scene 과 같은 우선순위
+        cached = None
+        if tts_mode == "real":
+            if not isinstance(voice, str) or voice.strip() in ("", "mock"):
+                raise SceneInputError("real 모드에서는 --voice로 실제 보이스 ID를 지정하세요")
+            cached = is_cached(speech.text, voice, model_id=settings.elevenlabs_model_id,
+                               output_format=settings.elevenlabs_output_format)  # fmt: skip
+        rows.append({"scene": n, "template": s.get("template", DEFAULT_TEMPLATE), "clean_chars": len(parsed.clean_text),
+                     "speech_chars": len(speech.text), "words": [r.word for r in speech.replacements],
+                     "cached": cached})  # fmt: skip
+    new_chars = sum(r["speech_chars"] for r in rows if not r["cached"])
+    return {"tts_mode": tts_mode, "scenes": rows, "speech_chars": sum(r["speech_chars"] for r in rows),
+            "new_chars": new_chars}  # fmt: skip
+
+
+def format_speech_plan(plan: dict, max_chars: int) -> list[str]:
+    real = plan["tts_mode"] == "real"
+    lines = ["  씬  템플릿           대본글자  음성글자  캐시  바꾼 단어"]
+    for r in plan["scenes"]:
+        cache = ("적중" if r["cached"] else "새로") if real else "-"
+        lines.append(f"  {r['scene']:>2}  {r['template']:<16} {r['clean_chars']:>7}  {r['speech_chars']:>7}  {cache:<4}  "
+                     + (", ".join(r["words"]) or "-"))  # fmt: skip
+    if real:
+        lines.append(f"  ElevenLabs 새로 부를 글자 {plan['new_chars']:,}자 (음성 글자 합계 {plan['speech_chars']:,}자, 상한 {max_chars:,}자)")
+    else:
+        lines.append(f"  음성 글자 합계 {plan['speech_chars']:,}자 (mock: 호출 없음)")
+    return lines
+
+
+def _cli_confirm() -> bool:
+    if not sys.stdin or not sys.stdin.isatty():
+        raise LectureAborted("비대화형이라 확인할 수 없습니다. 실행하려면 --yes 를 붙이세요 (호출 0회)")
+    try:
+        return input("계속할까요? [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def preflight(input_path: Path, tts_mode: str, voice_id: str | None, max_chars: int, dry_run: bool, yes: bool,
+              confirm: Callable[[], bool] = _cli_confirm, say: Callable[[str], None] = print) -> dict:  # fmt: skip
+    """dry-run 과 real 실행 전 확인. 멈춰야 하면 LectureAborted. 파일을 쓰지 않는다."""
+    if max_chars <= 0:
+        raise LectureParamError("--max-chars 는 0보다 커야 합니다")
+    scenes = validate_lecture_input(json.loads(Path(input_path).read_text(encoding="utf-8")))
+    plan = speech_plan(scenes, tts_mode, voice_id)
+    if dry_run or tts_mode == "real":
+        say(("[dry-run] " if dry_run else "") + f"씬 {len(scenes)}개, 음성 {tts_mode}" + (", 외부 호출 0회" if dry_run else ""))
+        for line in format_speech_plan(plan, max_chars):
+            say(line)
+    over = tts_mode == "real" and plan["new_chars"] > max_chars
+    if dry_run:
+        if over:
+            say("  ⚠ 상한 초과: 실제 실행이면 호출 전에 종료 (--max-chars)")
+        return plan
+    if over:
+        raise LectureAborted(f"새로 부를 글자 {plan['new_chars']:,}자가 상한 {max_chars:,}자를 넘어 호출하지 않았습니다 (--max-chars)")
+    if tts_mode == "real" and not yes and not confirm():
+        raise LectureAborted("사용자가 중단했습니다 (호출 0회)")
+    return plan
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="pipeline.lecture", description="씬 여러 개 JSON -> lecture_N.mp4 + lectures.json")
     ap.add_argument("input", type=Path)
@@ -473,10 +559,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--voice", help="보이스 ID (씬 JSON의 voice_id보다 우선). real 모드에서는 필수")
     ap.add_argument("--max-seconds", type=float, default=DEFAULT_MAX_SECONDS, help="한 강의의 상한(목표 아님)")
     ap.add_argument("--min-seconds", type=float, default=DEFAULT_MIN_SECONDS, help="마지막 강의가 이보다 짧을 때만 조정")
+    ap.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS,
+                    help=f"real 일 때 새로 부를 ElevenLabs 글자 수 상한 (캐시 적중 제외, 기본 {DEFAULT_MAX_CHARS})")  # fmt: skip
+    ap.add_argument("--yes", action="store_true", help="real 확인 프롬프트를 건너뜀 (비대화형 실행에 필요)")
+    ap.add_argument("--dry-run", action="store_true", help="씬별 음성 글자 수와 캐시 적중만 보여 줌 (외부 호출 0회, 파일 안 씀)")
     args = ap.parse_args(argv)
     try:
         check_params(args.max_seconds, args.min_seconds)
+        preflight(args.input, args.tts, args.voice, args.max_chars, args.dry_run, args.yes)
+        if args.dry_run:
+            return 0
         result = run_lecture(args.input, args.out, args.max_seconds, args.min_seconds, args.tts, args.voice)
+    except LectureAborted as e:
+        print(f"중단: {e}", file=sys.stderr)
+        return 2
     except (LectureParamError, SceneInputError, RenderError, ConcatError, TTSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
