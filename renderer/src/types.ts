@@ -8,6 +8,8 @@
 //   - big_statement: 핵심 문장 1개 (e1). 한글 40자 이내를 기준으로 글자 크기를 길이 단계로 정한다
 //   - definition   : 용어(e1, 15자 이내)와 정의 문장(e2, 45자 이내)
 //   - checklist    : 체크 항목 2~4개 (각 24자 이내), 큐가 시작되면 칸에 체크가 그려지고 유지된다
+//   - explain_lines : 설명형. 문장 1~4개(e1..eN), 한도는 줄 수(문장당 2줄, 합계 6줄, explainer/textBudget.ts)
+//   - explain_fanout: 설명형. 중심 개념 hub(마커 없음) + 항목 2~4개(e1..eN, 각 한 줄 14em)
 
 import type { PaletteId } from "./theme/palettes";
 
@@ -22,7 +24,9 @@ export type TemplateName =
   | "section_title"
   | "big_statement"
   | "definition"
-  | "checklist";
+  | "checklist"
+  | "explain_lines"
+  | "explain_fanout";
 
 export type SceneImage = { src: string; width: number; height: number };
 
@@ -53,6 +57,25 @@ export type BigStatementProps = SceneBaseProps & { template: "big_statement"; bu
 export type DefinitionProps = SceneBaseProps & { template: "definition"; bullets: [string, string] }; // [용어, 정의]
 export type ChecklistProps = SceneBaseProps & { template: "checklist"; bullets: string[] }; // 2~4개
 
+// 설명형 (렌더러만, 서버 계약에는 아직 없다). 선택 배열 icons·marks·tones 는 bullets 와 같은 순서.
+// icons: 허용 목록(icons/lucide.ts) 이름, 목록 밖·빈 값·null 이면 아이콘 없음. marks: 밑줄 칠 핵심어(그 문장 안의 부분 문자열, 12자 이하).
+// tones: "warn" 이면 경고 아이콘과 빨강(밑줄·화살표).
+export type ExplainTone = "normal" | "warn";
+export type ExplainLinesProps = SceneBaseProps & {
+  template: "explain_lines";
+  bullets: string[]; // 문장 1~4개
+  icons?: (string | null)[];
+  marks?: (string | null)[];
+  tones?: ExplainTone[];
+};
+export type ExplainFanoutProps = SceneBaseProps & {
+  template: "explain_fanout";
+  hub: string; // 중심 개념 (마커 없음)
+  bullets: string[]; // 항목 2~4개
+  icons?: (string | null)[];
+  tones?: ExplainTone[];
+};
+
 // Scene 컴포지션이 받는 props. template 이 없으면 title_bullets.
 export type SceneProps =
   | TitleBulletsProps
@@ -62,4 +85,6 @@ export type SceneProps =
   | SectionTitleProps
   | BigStatementProps
   | DefinitionProps
-  | ChecklistProps;
+  | ChecklistProps
+  | ExplainLinesProps
+  | ExplainFanoutProps;

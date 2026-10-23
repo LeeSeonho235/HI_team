@@ -1,0 +1,28 @@
+{
+  "template": "explain_fanout",
+  "title": "결제 API 하나로 여러 서비스를",
+  "theme": "navy",
+  "hub": "결제 API",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 4,
+  "bullets": [
+    "온라인 쇼핑몰",
+    "배달 앱"
+  ],
+  "icons": [
+    "shopping-cart",
+    "smartphone"
+  ],
+  "cues": [
+    {
+      "t": 1.2,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.4,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

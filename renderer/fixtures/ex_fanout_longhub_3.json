@@ -1,0 +1,35 @@
+{
+  "template": "explain_fanout",
+  "title": "띄어쓰기 없는 긴 중심 개념",
+  "theme": "navy",
+  "hub": "관계형데이터베이스시스템",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "bullets": [
+    "회원 정보",
+    "주문 기록",
+    "결제 내역"
+  ],
+  "icons": [
+    "users",
+    "file-text",
+    "credit-card"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

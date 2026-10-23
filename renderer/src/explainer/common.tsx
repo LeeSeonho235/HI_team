@@ -1,0 +1,68 @@
+import { interpolate } from "remotion";
+import { EX } from "../theme/explainer";
+import { FPS } from "../theme/tokens";
+import { fadeUp, type validCues } from "../layouts/TitleBullets";
+
+// 설명형 템플릿 공용: 제목 블록, 요소가 나타나는 프레임, 밑줄이 그려지는 핵심어.
+type ValidCues = ReturnType<typeof validCues>;
+const clampOpts = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+
+export type Tone = "normal" | "warn";
+export const toneAt = (tones: unknown, i: number): Tone => (Array.isArray(tones) && tones[i] === "warn" ? "warn" : "normal");
+
+// 요소 i 는 자기 큐(e{i+1})의 첫 시각에 나타난다 (말하는 순서대로). 큐가 없으면 예비 시각 fallback 프레임.
+export const appearFrame = (cues: ValidCues, i: number, fallback: number) => {
+  const first = cues.find((c) => c.target === `e${i + 1}`);
+  return first ? Math.round(first.t * FPS) : fallback;
+};
+
+// 지금 말하지 않는 요소의 불투명도 (EX.dimOpacity 가 1 이면 흐리지 않는다)
+export const dimmed = (dim: number) => 1 - (1 - EX.dimOpacity) * dim;
+
+// 0~1 진행도: start 부터 frames 프레임 동안
+export const progress = (frame: number, start: number, frames: number) => interpolate(frame, [start, start + frames], [0, 1], clampOpts);
+
+export const ExTitle = ({ title, frame, point }: { title: string; frame: number; point: string }) => (
+  <div style={{ ...fadeUp(frame, 0) }}>
+    <div style={{ width: EX.titleBarW, height: EX.titleBarH, borderRadius: EX.titleBarH / 2, backgroundColor: point, marginBottom: EX.titleBarGap }} />
+    <h1
+      style={{
+        fontSize: EX.titleSize,
+        lineHeight: `${EX.titleLineH}px`,
+        fontWeight: 700,
+        color: EX.text,
+        margin: 0,
+        wordBreak: "keep-all",
+        overflowWrap: "anywhere",
+      }}
+    >
+      {title}
+    </h1>
+  </div>
+);
+
+// 핵심어(mark)에 밑줄이 왼쪽에서 오른쪽으로 그려진다 (p: 0~1). mark 는 줄이 나뉘지 않는다.
+export const MarkedText = ({ text, mark, p, color }: { text: string; mark: string | null; p: number; color: string }) => {
+  const at = mark ? text.indexOf(mark) : -1;
+  if (!mark || at < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <span style={{ position: "relative", whiteSpace: "nowrap", color }}>
+        {mark}
+        <span
+          style={{
+            position: "absolute",
+            left: 0,
+            bottom: -2,
+            height: EX.underlineH,
+            width: `${(p * 100).toFixed(3)}%`,
+            borderRadius: EX.underlineH / 2,
+            backgroundColor: color,
+          }}
+        />
+      </span>
+      {text.slice(at + mark.length)}
+    </>
+  );
+};

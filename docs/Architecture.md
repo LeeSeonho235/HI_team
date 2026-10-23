@@ -331,6 +331,40 @@ erDiagram
 > **해시 정책**: `Scene`의 `title_bullets`는 새 파일 `layouts/TitleBulletsV2.tsx`를 쓰고(`Scene.tsx`의 `LAYOUTS` 키 `title_bullets`는 그대로), 레거시 `TitleBullets.tsx`(컴포지션 ID `TitleBullets`)는 수정하지 않았다. cue·애니메이션 보조 함수는 `TitleBullets.tsx`에서 import해 공유한다. 새 파일을 둔 이유: 옵션으로 넣으면 레거시 파일을 고쳐야 해서 ID의 프레임 보존을 구조적으로 보장할 수 없다.
 > **회귀 확인 (D3, 같은 방식)**: 편집 전 기준값(`Scene` fixture 25개 + `props.example` + `TitleBullets` ID 4개 = 30개 렌더, 3,240프레임, `tmp/c_check/density_base`)은 두 번 렌더해 3240/3240 일치(결정적). 편집 후 `TitleBullets` ID 360/360, `image_focus` 450/450, `section_title` 180/180, `big_statement` 360/360, `definition` 300/300 일치. 의도대로 바뀐 것: `Scene`의 `title_bullets`, `checklist`, `cards`, `steps`(+`props.example`)의 모든 렌더에서 마지막 페이드 완료 프레임(가장 끝 1프레임, 배경색 단색)을 뺀 나머지 프레임 전부. `renderer/src`가 바뀌었으므로 **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 모든 씬이 다시 렌더된다** (의도된 동작, 오류 아님). 최악 길이 fixture(`title_bullets_worst_4` 15자x4, `checklist_worst_4` 24자x4, `cards_4`, `steps_4`)는 넘침이 없음을 눈으로 확인했다.
 
+> **설명형 템플릿 2개 (explainer, 렌더러만, 2026-10-23)**: `explain_lines`(짧은 문장 1~4개가 자기 큐 시각에 하나씩 나타나고 옆에 선 아이콘, 큐가 시작되면 핵심어 `marks`에 밑줄이 그려짐)와 `explain_fanout`(왼쪽 중심 개념 `hub`(마커 없음)에서 오른쪽 항목 2~4개로 곡선 화살표가 그려지고 항목이 나타남). 흰 배경 고정, 포인트 색은 `theme.primary` 하나(설명형 권장 팔레트 navy, burgundy·orange 는 경고 빨강과 가까워 비권장), 경고만 빨강 `#C81E1E`(`tones: "warn"`). 토큰은 `src/theme/explainer.ts`(지금 말하지 않는 요소의 흐림 `dimOpacity`는 기본 1 = 흐리지 않음). 아이콘은 Lucide 1.54.0 에서 허용 목록 45개만 발췌한 `src/icons/lucide.ts`(npm 의존성 없음, 라이선스 `src/icons/LUCIDE-LICENSE.txt`, `assets/LICENSES.md`), 목록 밖·빈 값·`null`은 아이콘 없음.
+> **글 길이 한도와 글자 크기 단계** (`src/explainer/textBudget.ts`, 서버 계약은 이 규칙을 그대로 옮긴다): 줄 수는 글자 폭 추정(em)으로 `keep-all` 줄바꿈을 흉내 내 센다. 폭은 Pretendard 실측(한글 음절 모두 0.864em)보다 크게 잡는다: 한글 0.88, 공백·문장부호(`.,!:;'"()[]-/·`) 0.5, 그 외 1, ℃㎞ 1.5em. 그래서 흉내 낸 줄 수 ≥ 실제 줄 수다. 한 줄 폭(em) = 글 폭(px) / 글자 크기. **글자 크기는 단계 중 들어가는 가장 큰 값을 고르고, 계약 한도는 "가장 작은 단계로 들어가는지"다.** 넘는 입력은 서버가 거절해야 하고, 렌더러는 가장 작은 단계(lines 는 40px)로 덜 넘치게만 그린다.
+>
+> | 위치 | 글 폭 | 단계 (글자 크기/줄 높이) | 들어가는 조건 | 계약 한도 |
+> |---|---|---|---|---|
+> | `explain_lines` 본문 | 1360px | 48/70 한 단계 | 문장당 2줄, 합계 6줄 (70x6 + 48x3 = 564 <= 624, y 316~940) | 48px 에서 위 조건 |
+> | `explain_fanout` 중심 개념 | 456px (상자 520 = 테두리 4x2 + 안쪽 여백 28x2 + 456, 높이 = 2x(40+4) + 줄 수 x 줄 높이) | 56/70 -> 48/60 -> 42/53 | 2줄 이하이고 가장 긴 띄어쓰기 덩어리가 한 줄 폭 이하 (단어 중간에서 끊기 전에 글자를 줄인다) | 42px 에서 위 조건 |
+> | `explain_fanout` 항목 | 576px (항목 칸 716 = 아이콘 64 + 36 + 576 + 오른쪽 여백 40, x 1044~1760) | 48 -> 44 -> 40 (줄 높이 70 고정) | 장면의 모든 항목이 한 줄 (48px 12em, 44px 13.1em, 40px 14.4em) | 40px 에서 위 조건, 항목 2~4개 |
+> | 제목 | 1600px | 60 한 단계 | 한 줄 (26.7em) | 같음 |
+>
+> `explain_lines`의 44px 단계는 넣지 않았다: 같은 6줄 입력(`ex_lines_fit_6`)을 48과 44로 비교하면 글 아래 끝이 y 876 -> 841 로 35px 올라갈 뿐이고 한 줄이 길어져 덜 빽빽해 보이지 않는다. 48px 6줄도 안전 영역 아래와 64px 떨어지고, 44 를 넣으면 계약이 약 9% 더 긴 글을 받아 여백 목표와 반대가 된다. 강의 안 글자 크기는 본문 48, 제목 60, 중심 개념 56/48/42, 항목 48/44/40 이다. 다시 넣으려면 `STEPS.lines`에 한 줄을 더한다(비교 프레임 `tmp/c_check/ex_fix_cmp/ex_lines_body_48_vs_44.png`).
+>
+> 예시 입력과 기대값 (서버 PR 의 테스트로 옮긴다. "한글 n자"는 띄어쓰기 없는 한글 n자):
+>
+> | 함수 | 입력 | 기대값 |
+> |---|---|---|
+> | `estimateLines(text, 1360/48)` | 한글 32자 / 한글 33자 | 1 / 2 |
+> | `estimateLines(text, 1360/48)` | "API는 프로그램끼리 정해진 규칙대로 주고받는 창구예요" | 1 |
+> | `longestWordEm` | "관계형데이터베이스시스템 분산트랜잭션처리구조" | 10.56 |
+> | `hubStep` | "API", "결제 API", "관계형데이터베이스" | 56px, 1줄, ok |
+> | `hubStep` | "클라우드 서비스 모델 세 가지 비교" | 56px, 2줄, ok |
+> | `hubStep` | "관계형데이터베이스시스템" (12자) | 42px, 1줄, ok |
+> | `hubStep` | "관계형데이터베이스시스템 분산트랜잭션처리구조" | 42px, 2줄, ok |
+> | `hubStep` | "관계형데이터베이스관리체계" (13자, 42px 한 줄 10.86em 초과) | 42px, ok false (거절) |
+> | `itemStep` | ["날씨 앱","지도","결제"], [한글 12자,"지도"], [한글 13자,"지도"] | 48px, ok |
+> | `itemStep` | [한글 14자,"지도"] / [한글 16자,"지도"] | 44px / 40px, ok |
+> | `itemStep` | [한글 17자,"지도"] / ["날씨 앱"] (1개) | ok false (거절) |
+> | `linesStep` | 한글 64자, 64자, 32자, 32자 | 48px, 줄 [2,2,1,1], ok |
+> | `linesStep` | 한글 65자, 64자, 32자, 32자 / 64자, 64자, 33자, 32자 | ok false (합계 7줄) |
+> | `linesStep` | 한글 20자 x 5 (5개) | ok false (문장 수) |
+>
+> **임시 분리, 서버 PR에서 통합**: 두 템플릿은 `Scene.tsx`의 `LAYOUTS`가 아니라 `src/explainer/layouts.tsx`의 `EXPLAINER_LAYOUTS`에 있고 `Scene`이 `LAYOUTS[name] ?? EXPLAINER_LAYOUTS[name]`로 찾는다. `test_templates`의 "`LAYOUTS` 키 = `RENDERABLE`" 확인을 지키기 위한 임시 분리이며, 서버 계약(`TEMPLATES`, `RENDERABLE`)에 두 템플릿을 넣는 서버 PR에서 두 표를 합치고 `test_templates`를 함께 고친다. 그 전까지 서버는 이 템플릿을 모르므로 렌더 전에 거절한다.
+> **회귀 확인 (explainer, 같은 방식)**: 편집 전 기준값(`Scene` fixture 27개 + `props.example` + `TitleBullets` ID 4개 = 32개 렌더, 3,420프레임, `tmp/c_check/ex_base1`)은 두 번 렌더해 3420/3420 일치(결정적). 첫 구현 후와 글자 크기 단계 수정 후 모두 3420/3420 일치(32/32 렌더). 새 fixture 12개(`ex_*`, 2,190프레임)를 두 번 렌더해 2190/2190 일치, 전 프레임에서 안전 영역(x 160~1760, y 140~940) 밖 픽셀 0. 중심 상자 테두리 안쪽과 글자 사이는 최소 38px(요구 28), 항목 글 끝과 안전 영역 오른쪽 끝 사이는 최소 62px(요구 40). 대표 프레임과 비교 시트는 `tmp/c_check/frames/ex_*`, `ex_contact_sheet.png`, 고치기 전후 비교 `ex_fix_before_after.png`. `renderer/src`가 바뀌었으므로 **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 모든 씬이 다시 렌더된다** (의도된 동작, 오류 아님).
+
 ```
 renderer/                      # Node + Remotion
 ├─ src/Root.tsx                # Composition 등록: Scene

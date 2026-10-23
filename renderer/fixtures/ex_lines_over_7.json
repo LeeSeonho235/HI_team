@@ -1,0 +1,41 @@
+{
+  "template": "explain_lines",
+  "title": "줄 수 상한을 넘는 입력 (서버가 거절)",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 8,
+  "bullets": [
+    "네트워크프로토콜계층구조분석방법론정리와표준화절차및운영관리체계구축과보안정책수립에관한핵심내용요약정리과정설명",
+    "클라이언트가 서버에 요청을 보내면 서버는 정해진 형식에 맞춰 데이터를 담아 다시 응답을 돌려줘요",
+    "운영체제스케줄링기법과메모리관리방식을비교하고장애복구전략과합의알고리즘까지함께정리해보아요",
+    "응답 코드를 보면 요청이 성공했는지 바로 알 수 있어요"
+  ],
+  "icons": [
+    "globe",
+    "server",
+    "settings",
+    "circle-check"
+  ],
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 4.0,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 5.5,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

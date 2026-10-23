@@ -1,0 +1,42 @@
+{
+  "template": "explain_fanout",
+  "title": "한도를 넘는 입력 (서버가 거절)",
+  "theme": "navy",
+  "hub": "관계형데이터베이스관리체계",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "bullets": [
+    "온라인결제승인처리서비스요청과",
+    "사용자인증토큰발급과갱신처리",
+    "실시간위치정보조회와경로안내",
+    "요청횟수초과시서비스접근차단"
+  ],
+  "icons": [
+    "credit-card",
+    "lock",
+    "map-pin",
+    "bell"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.5,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

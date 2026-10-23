@@ -8,6 +8,7 @@ import { ImageFocus } from "./layouts/ImageFocus";
 import { SectionTitle } from "./layouts/SectionTitle";
 import { Steps } from "./layouts/Steps";
 import { TitleBulletsV2 } from "./layouts/TitleBulletsV2";
+import { EXPLAINER_LAYOUTS } from "./explainer/layouts";
 import { ThemeProvider } from "./theme/ThemeContext";
 import { resolveTheme, type Theme } from "./theme/palettes";
 import type {
@@ -55,7 +56,7 @@ const FadeOut = ({ bg }: { bg: string }) => {
 
 export const Scene = (props: SceneProps) => {
   const name: TemplateName = props.template ?? "title_bullets";
-  const layout = LAYOUTS[name];
+  const layout = LAYOUTS[name] ?? EXPLAINER_LAYOUTS[name]; // 설명형은 임시로 별도 표 (explainer/layouts.tsx, 서버 PR 에서 LAYOUTS 로 합친다)
   if (!layout) throw new Error(`렌더러에 아직 없는 템플릿: ${props.template}`);
   const theme = resolveTheme(props.theme);
   return (
