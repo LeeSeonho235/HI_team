@@ -1,0 +1,390 @@
+"""발음 사전 (media/speech.py, media/pronunciation_ko.json): 음성 글자만 바꾸고 대본·큐 위치는 원래 글자 기준."""
+
+import base64
+import json
+import os
+import socket
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+import pytest
+from pydantic import SecretStr
+
+from media.cues import compute_cues, parse_markers
+from media.speech import (
+    DICTIONARY_PATH,
+    PronunciationError,
+    check_dictionary,
+    clean_char_times,
+    load_dictionary,
+    timing_record,
+    to_speech,
+    to_speech_index,
+)
+from pipeline import lecture, scene
+from pipeline.lecture import preflight, run_lecture, speech_plan
+from pipeline.scene import RenderError, run_scene
+from providers.base import TTSResult
+from providers.tts.elevenlabs import ElevenLabsTTS, cache_key, is_cached, request_body
+from providers.tts.mock import SEC_PER_CHAR, MockTTS
+
+SAMPLES = Path(__file__).resolve().parents[2] / "samples"
+WORDS = {"GET": "겟", "HTTP": "에이치티티피", "HTTPS": "에이치티티피에스", "JSON": "제이슨"}
+
+
+def speech(script, words=WORDS):
+    return to_speech(parse_markers(script), words)
+
+
+def synth(text):
+    return MockTTS().synthesize(text, voice_id="v", settings={})
+
+
+# ---------------------------------------------------------------- 사전 파일
+
+
+def test_dictionary_file_has_the_agreed_words_and_no_api():
+    words = load_dictionary()
+    assert words == {"GET": "겟", "POST": "포스트", "PUT": "풋", "DELETE": "딜리트", "JSON": "제이슨",
+                     "URL": "유알엘", "HTTP": "에이치티티피", "HTTPS": "에이치티티피에스"}  # fmt: skip
+    assert "API" not in words  # 지금 잘 읽힘
+    assert DICTIONARY_PATH.name == "pronunciation_ko.json"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [[], {"GET": "겟"}, {"words": {"G T": "겟"}}, {"words": {"1GET": "겟"}}, {"words": {"GET": ""}},
+     {"words": {"GET": "{{e1}}겟"}}, {"words": {"GET": 1}}],  # fmt: skip
+)
+def test_bad_dictionary_rejected(bad):
+    with pytest.raises(PronunciationError):
+        check_dictionary(bad)
+
+
+# ---------------------------------------------------------------- 단어 경계
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("GET은 가져와요.", "겟은 가져와요."),
+        ("GETTER 는 그대로", "GETTER 는 그대로"),
+        ("get 은 소문자라 그대로", "get 은 소문자라 그대로"),
+        ("HTTPS와 HTTP", "에이치티티피에스와 에이치티티피"),
+        ("HTTP/2 와 JSON-RPC", "에이치티티피/2 와 제이슨-RPC"),
+        ("HTTP2 는 숫자가 붙어 그대로", "HTTP2 는 숫자가 붙어 그대로"),
+        ("API와 REST", "API와 REST"),
+        ("(GET)", "(겟)"),
+    ],
+)
+def test_word_boundaries(text, want):
+    assert speech(text).text == want
+
+
+def test_no_match_returns_same_parsed_object():
+    p = parse_markers("먼저 {{e1}}API부터 볼게요. GETTER{{e2}}는 그대로예요.")
+    s = to_speech(p, WORDS)
+    assert s.parsed is p and s.text == p.clean_text and s.replacements == ()
+
+
+# ---------------------------------------------------------------- 위치 대응과 큐
+
+
+def test_marker_positions_move_to_speech_text():
+    s = speech("{{e1}}GET은 {{e2}}데이터를 받아요. {{e3}}HTTPS도 {{e4}}써요{{e5}}")
+    got = {m.id: s.text[m.char_index] if m.char_index < len(s.text) else "END" for m in s.parsed.markers}
+    assert got == {"e1": "겟", "e2": "데", "e3": "에", "e4": "써", "e5": "END"}
+    assert s.parsed.markers[-1].char_index == len(s.text)
+
+
+def test_marker_inside_replaced_word_goes_to_word_start():
+    p = parse_markers("요청은 GET이에요.")
+    s = to_speech(p, WORDS)
+    assert [to_speech_index(k, s.replacements) for k in range(4, 7)] == [4, 4, 4]  # G E T -> 겟
+    assert to_speech_index(7, s.replacements) == 5  # 이
+
+
+def test_replacements_record_both_spans():
+    s = speech("GET과 HTTP")
+    assert [(r.word, r.say, r.clean, r.speech) for r in s.replacements] == [
+        ("GET", "겟", (0, 3), (0, 1)), ("HTTP", "에이치티티피", (5, 9), (3, 9))]  # fmt: skip
+    assert s.text == "겟과 에이치티티피"
+
+
+def test_cues_use_speech_char_times():
+    s = speech("{{e1}}GET은 가져오고 {{e2}}HTTP로 보내요.")
+    r = compute_cues(s.parsed, synth(s.text).char_timestamps)
+    assert r.reason is None
+    want_e2 = s.text.index("에이치") * SEC_PER_CHAR
+    assert [c["t"] for c in r.cues] == [0.0, round(want_e2, 3)]
+
+
+def test_clean_char_times_give_word_span_to_each_original_letter():
+    s = speech("가 GET 나")
+    stamps = synth(s.text).char_timestamps  # "가 겟 나"
+    times, reason = clean_char_times(s, "가 GET 나", stamps)
+    assert reason is None and len(times) == len("가 GET 나")
+    t = SEC_PER_CHAR
+    assert times[0] == [0.0, round(t, 3)]
+    assert times[2] == times[3] == times[4] == [round(2 * t, 3), round(3 * t, 3)]  # G E T = 겟 구간 전체
+    assert times[6] == [round(4 * t, 3), round(5 * t, 3)]  # 나
+
+
+def test_clean_char_times_identity_without_replacements_and_none_on_mismatch():
+    s = speech("마커 없는 글")
+    stamps = synth(s.text).char_timestamps
+    times, _ = clean_char_times(s, s.text, stamps)
+    assert times == [[round(x.start, 3), round(x.end, 3)] for x in stamps]
+    assert clean_char_times(s, s.text, None) == (None, "타임스탬프 없음")
+    assert clean_char_times(s, s.text, stamps[:-1])[0] is None
+
+
+# ---------------------------------------------------------------- 씬: 음성 요청, result, timing.json
+
+
+class SpyTTS(MockTTS):
+    def __init__(self):
+        self.texts = []
+
+    def synthesize(self, text, voice_id, settings):
+        self.texts.append(text)
+        return super().synthesize(text, voice_id, settings)
+
+
+def _scene_input(tmp_path, script):
+    data = {"title": "HTTP 메서드", "bullets": ["조회", "생성"], "script": script}
+    p = tmp_path / "in.json"
+    p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return p
+
+
+SCRIPT = "{{e1}}GET은 데이터를 조회해요. {{e2}}POST는 새로 만들어요."
+
+
+def test_scene_sends_speech_text_and_keeps_clean_text(tmp_path):
+    tts = SpyTTS()
+    res = run_scene(_scene_input(tmp_path, SCRIPT), tmp_path / "o", tts=tts, render=lambda *a: None)
+    assert tts.texts == ["겟은 데이터를 조회해요. 포스트는 새로 만들어요."]
+    assert res["clean_text"] == "GET은 데이터를 조회해요. POST는 새로 만들어요."
+    assert res["char_count"] == len(tts.texts[0])  # ElevenLabs 가 세는 글자
+    assert [c["t"] for c in res["cues"]] == [0.0, round(tts.texts[0].index("포") * SEC_PER_CHAR, 3)]
+    timing = json.loads((tmp_path / "o" / "timing.json").read_text(encoding="utf-8"))
+    assert timing["clean_text"] == res["clean_text"] and timing["speech_text"] == tts.texts[0]
+    assert len(timing["chars"]) == len(res["clean_text"]) and timing["source"] == "mock"
+    assert timing["replacements"][0] == {"word": "GET", "say": "겟", "clean": [0, 3], "speech": [0, 1]}
+    assert set(timing) == {"version", "clean_text", "speech_text", "source", "chars", "reason", "replacements"}
+
+
+def test_scene_without_dictionary_words_still_writes_timing(tmp_path):
+    res = run_scene(_scene_input(tmp_path, "{{e1}}조회와 {{e2}}생성이에요."), tmp_path / "o", tts=MockTTS(),
+                    render=lambda *a: None)  # fmt: skip
+    timing = json.loads((tmp_path / "o" / "timing.json").read_text(encoding="utf-8"))
+    assert timing["speech_text"] == timing["clean_text"] == res["clean_text"] and timing["replacements"] == []
+
+
+def test_timing_record_without_stamps_has_reason():
+    s = speech("GET")
+    rec = timing_record(s, "GET", None, "estimated")
+    assert rec["chars"] is None and rec["reason"]
+
+
+# ---------------------------------------------------------------- ElevenLabs: 요청 글자와 캐시 키
+
+
+FAKE_KEY = "sk-FAKE-SECRET-KEY-11111"
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("테스트에서 실제 네트워크 접근 시도")
+
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    monkeypatch.setattr(socket.socket, "connect", boom)
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+
+
+class FakeHttp:
+    def __init__(self):
+        self.texts = []
+
+    def __call__(self, url, headers, body):
+        text = json.loads(body)["text"]
+        self.texts.append(text)
+        n = len(text)
+        al = {"characters": list(text), "character_start_times_seconds": [i * 0.1 for i in range(n)],
+              "character_end_times_seconds": [(i + 1) * 0.1 for i in range(n)]}  # fmt: skip
+        data = {"audio_base64": base64.b64encode(b"ID3" + b"\x00" * 200).decode(), "alignment": al}
+        return 200, json.dumps(data).encode()
+
+
+def test_elevenlabs_gets_speech_text_and_cache_key_follows_it(tmp_path, no_network):
+    http = FakeHttp()
+    tts = ElevenLabsTTS(SecretStr(FAKE_KEY), cache_dir=tmp_path / "c", cost_log_path=tmp_path / "cost.jsonl",
+                        http_post=http)  # fmt: skip
+    inp = _scene_input(tmp_path, SCRIPT)
+    res = run_scene(inp, tmp_path / "o", tts=tts, render=lambda *a: None, tts_mode="real", voice_id="v1")
+    assert http.texts == ["겟은 데이터를 조회해요. 포스트는 새로 만들어요."]
+    assert res["warnings"] == [] and len(res["cues"]) == 2
+    assert is_cached(http.texts[0], "v1", cache_dir=tmp_path / "c")
+    assert not is_cached(res["clean_text"], "v1", cache_dir=tmp_path / "c")
+    run_scene(inp, tmp_path / "o2", tts=tts, render=lambda *a: None, tts_mode="real", voice_id="v1")
+    assert len(http.texts) == 1  # 두 번째는 캐시
+    log = [json.loads(x) for x in (tmp_path / "cost.jsonl").read_text().splitlines()]
+    assert [x["chars"] for x in log] == [len(http.texts[0])] * 2
+
+
+def test_cache_key_functions_match_provider_method():
+    tts = ElevenLabsTTS("k", cache_dir=Path("/nonexistent"))
+    body = tts._body("가나다", {"speed": 1.1})
+    assert body == request_body("가나다", {"speed": 1.1}, tts.model_id)
+    assert tts._cache_key("v", body) == cache_key("v", body, tts.output_format)
+
+
+# ---------------------------------------------------------------- lecture --dry-run, real 안전장치
+
+
+def test_lecture_default_max_chars_matches_deck_to_video():
+    from pipeline import deck_to_video
+
+    assert lecture.DEFAULT_MAX_CHARS == deck_to_video.DEFAULT_MAX_CHARS
+
+
+def test_speech_plan_counts_speech_chars_for_templates_example():
+    data = json.loads((SAMPLES / "templates_example.json").read_text(encoding="utf-8"))
+    plan = speech_plan(data["scenes"], "mock", None)
+    hit = [r for r in plan["scenes"] if r["words"]]
+    assert [(r["scene"], r["words"]) for r in hit] == [(4, ["HTTP"])]
+    assert hit[0]["speech_chars"] == hit[0]["clean_chars"] + 2
+    assert all(r["cached"] is None for r in plan["scenes"])
+
+
+def _lec_input(tmp_path, scripts, voice_id=None):
+    scenes = [{"section": "s", "title": f"t{i}", "bullets": ["a"], "script": sc,
+               **({"voice_id": voice_id} if voice_id else {})} for i, sc in enumerate(scripts)]  # fmt: skip
+    p = tmp_path / "scenes.json"
+    p.write_text(json.dumps({"scenes": scenes}, ensure_ascii=False), encoding="utf-8")
+    return p
+
+
+def test_dry_run_writes_nothing_and_calls_nothing(tmp_path, capsys, no_network):
+    inp = _lec_input(tmp_path, ["{{e1}}GET은 가져와요.", "{{e1}}그대로예요."])
+    rc = lecture.main([str(inp), "--out", str(tmp_path / "o"), "--tts", "real", "--voice", "v1", "--dry-run"])
+    assert rc == 0 and not (tmp_path / "o").exists()
+    out = capsys.readouterr().out
+    assert "[dry-run]" in out and "GET" in out and "새로 부를 글자 14자" in out  # "겟은 가져와요." 8 + "그대로예요." 6
+
+
+def test_real_refuses_over_max_chars_before_any_call(tmp_path, capsys, no_network):
+    inp = _lec_input(tmp_path, ["{{e1}}" + "가" * 40])
+    rc = lecture.main([str(inp), "--out", str(tmp_path / "o"), "--tts", "real", "--voice", "v1", "--max-chars", "30",
+                       "--yes"])  # fmt: skip
+    assert rc == 2 and not (tmp_path / "o").exists()
+    assert "--max-chars" in capsys.readouterr().err
+
+
+def test_real_non_interactive_without_yes_exits_2(tmp_path, monkeypatch, capsys, no_network):
+    monkeypatch.setattr(sys, "stdin", None)
+    inp = _lec_input(tmp_path, ["{{e1}}가나다"])
+    rc = lecture.main([str(inp), "--out", str(tmp_path / "o"), "--tts", "real", "--voice", "v1"])
+    assert rc == 2 and "--yes" in capsys.readouterr().err and not (tmp_path / "o").exists()
+
+
+def test_real_without_voice_is_error_before_confirm(tmp_path, capsys, no_network):
+    inp = _lec_input(tmp_path, ["{{e1}}가나다"])
+    rc = lecture.main([str(inp), "--out", str(tmp_path / "o"), "--tts", "real", "--yes"])
+    assert rc == 1 and "--voice" in capsys.readouterr().err
+
+
+def test_preflight_confirm_and_cache_hits(tmp_path, monkeypatch, no_network):
+    cache = tmp_path / "cache"
+    monkeypatch.setattr("providers.tts.elevenlabs.DEFAULT_CACHE_DIR", cache)
+    inp = _lec_input(tmp_path, ["{{e1}}GET은 가져와요.", "{{e1}}그대로예요."])
+    cache.mkdir()
+    key = cache_key("v1", request_body("그대로예요.", {}, "eleven_multilingual_v2"), "mp3_44100_128")
+    (cache / f"{key}.json").write_text("{}")
+    (cache / f"{key}.mp3").write_bytes(b"")
+    lines = []
+    plan = preflight(inp, "real", "v1", 2500, False, False, confirm=lambda: True, say=lines.append)
+    assert [r["cached"] for r in plan["scenes"]] == [False, True]
+    assert plan["new_chars"] == len("겟은 가져와요.")
+    with pytest.raises(lecture.LectureAborted, match="중단"):
+        preflight(inp, "real", "v1", 2500, False, False, confirm=lambda: False, say=lines.append)
+    assert preflight(inp, "mock", None, 2500, False, False, confirm=lambda: 1 / 0, say=lines.append)["new_chars"] > 0
+
+
+def test_mock_cli_prints_no_plan(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(lecture, "run_lecture", lambda *a, **k: {"lectures": [], "rules": [], "warnings": []})
+    inp = _lec_input(tmp_path, ["{{e1}}가나다"])
+    assert lecture.main([str(inp), "--out", str(tmp_path / "o")]) == 0
+    assert "음성 글자" not in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- 렌더 동시 작업 수
+
+
+def _capture_render(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(scene.subprocess, "run",
+                        lambda cmd, **kw: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))  # fmt: skip
+    scene.remotion_render(tmp_path / "p.json", tmp_path / "pub", tmp_path / "o.mp4")
+    return seen[0]
+
+
+def test_cpu_limit_is_between_1_and_affinity():
+    assert 1 <= scene.cpu_limit() <= len(os.sched_getaffinity(0))
+
+
+def test_render_concurrency_default_2_and_env_override(tmp_path, monkeypatch):
+    monkeypatch.setattr(scene, "cpu_limit", lambda: 3)
+    monkeypatch.delenv("RENDER_CONCURRENCY", raising=False)
+    assert "--concurrency=2" in _capture_render(monkeypatch, tmp_path)
+    monkeypatch.setenv("RENDER_CONCURRENCY", "1")
+    assert "--concurrency=1" in _capture_render(monkeypatch, tmp_path)
+    monkeypatch.setenv("RENDER_CONCURRENCY", "3")
+    assert "--concurrency=3" in _capture_render(monkeypatch, tmp_path)
+    monkeypatch.delenv("RENDER_CONCURRENCY")
+    monkeypatch.setattr(scene, "cpu_limit", lambda: 1)
+    assert "--concurrency=1" in _capture_render(monkeypatch, tmp_path)  # 코어 1개면 기본값도 1
+
+
+@pytest.mark.parametrize("bad", ["0", str(scene.cpu_limit() + 1)])
+def test_bad_render_concurrency_stops_before_tts(tmp_path, monkeypatch, bad):
+    monkeypatch.setenv("RENDER_CONCURRENCY", bad)
+    tts = SpyTTS()
+    with pytest.raises(RenderError, match="RENDER_CONCURRENCY"):
+        run_scene(_scene_input(tmp_path, SCRIPT), tmp_path / "o", tts=tts, render=lambda *a: None)
+    assert tts.texts == []
+
+
+def test_lecture_with_dictionary_word_runs_end_to_end_in_mock(tmp_path):
+    rendered = []
+
+    def render(props_path, public_dir, out_mp4):
+        out_mp4.write_text(str(json.loads(props_path.read_text())["durationInSeconds"]))
+        rendered.append(out_mp4)
+
+    def probe(p):
+        d = float(Path(p).read_text())
+        return {"video": {"codec": "h264", "width": 1920, "height": 1080, "fps": "30/1", "duration": d},
+                "audio": {"codec": "aac", "sample_rate": "48000", "channels": 2, "duration": d}, "duration": d}  # fmt: skip
+
+    res = run_lecture(SAMPLES / "lecture_example.json", tmp_path / "o", tts=MockTTS(), render=render, probe=probe,
+                      concat=lambda clips, lp, out, re: out.write_text(str(sum(d for _, d in clips))))  # fmt: skip
+    t6 = json.loads((tmp_path / "o" / "scenes" / "06" / "timing.json").read_text(encoding="utf-8"))
+    assert [r["word"] for r in t6["replacements"]] == ["HTTP", "HTTPS"]
+    assert "HTTP" in t6["clean_text"] and "HTTP" not in t6["speech_text"]
+    assert len(res["lectures"]) == 1 and len(rendered) == 6
+
+
+def test_no_stamp_tts_still_ok(tmp_path):
+    class NoStamp(MockTTS):
+        def synthesize(self, text, voice_id, settings):
+            r = super().synthesize(text, voice_id, settings)
+            return TTSResult(r.audio_bytes, r.duration_sec, None, 0.0)
+
+    res = run_scene(_scene_input(tmp_path, SCRIPT), tmp_path / "o", tts=NoStamp(), render=lambda *a: None)
+    assert res["cues"] == [] and res["reason"]
+    assert json.loads((tmp_path / "o" / "timing.json").read_text(encoding="utf-8"))["chars"] is None

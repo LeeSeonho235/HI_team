@@ -56,6 +56,29 @@ def estimate_cost(chars: int, model_id: str) -> float:
     return chars * PRICE_PER_CHAR.get(model_id, _FALLBACK_PRICE)
 
 
+def request_body(text: str, settings: dict, model_id: str) -> dict:
+    body: dict = {"text": text, "model_id": settings.get("model_id", model_id)}
+    vs = {k: settings[k] for k in _VOICE_SETTING_KEYS if k in settings}
+    if vs:
+        body["voice_settings"] = vs
+    return body
+
+
+def cache_key(voice_id: str, body: dict, output_format: str) -> str:
+    payload = json.dumps({"voice": voice_id, "body": body, "fmt": output_format}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def is_cached(
+    text: str, voice_id: str, *, model_id: str = DEFAULT_MODEL, output_format: str = DEFAULT_OUTPUT_FORMAT,
+    settings: dict | None = None, cache_dir: Path | None = None,
+) -> bool:
+    """호출 없이(키 없이) 디스크 캐시 적중 여부만 본다. synthesize 와 같은 키."""
+    key = cache_key(voice_id, request_body(text, settings or {}, model_id), output_format)
+    d = cache_dir or DEFAULT_CACHE_DIR
+    return (d / f"{key}.json").exists() and (d / f"{key}.mp3").exists()
+
+
 def _urllib_post(url: str, headers: dict, body: bytes) -> tuple[int, bytes]:
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
@@ -109,19 +132,10 @@ class ElevenLabsTTS:
 
     # --- 내부 ---------------------------------------------------------------
     def _body(self, text: str, settings: dict) -> dict:
-        body: dict = {"text": text, "model_id": settings.get("model_id", self.model_id)}
-        vs = {k: settings[k] for k in _VOICE_SETTING_KEYS if k in settings}
-        if vs:
-            body["voice_settings"] = vs
-        return body
+        return request_body(text, settings, self.model_id)
 
     def _cache_key(self, voice_id: str, body: dict) -> str:
-        payload = json.dumps(
-            {"voice": voice_id, "body": body, "fmt": self.output_format},
-            sort_keys=True,
-            ensure_ascii=False,
-        )
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return cache_key(voice_id, body, self.output_format)
 
     def _scrub(self, text: str) -> str:
         return text.replace(self._api_key, "***")[:200]
