@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     llm_model: str = "claude-haiku-5-5"
     llm_max_tokens: int = 600
     llm_max_input_chars: int = 4000
+    # 목차 단계(pipeline.outline)만 쓰는 상한. 참고 자료 전체(최대 5만 자)가 프롬프트에 들어가고 목차 JSON 이 길어서 따로 둔다
+    llm_outline_max_input_chars: int = 60000
+    llm_outline_max_tokens: int = 4000
 
     # TTS 안전장치: 한 번 호출의 글자 수 상한 (넘으면 호출하지 않고 에러)
     tts_max_chars: int = 500

@@ -17,6 +17,7 @@
 | IMPORT: PPTX → JSON | 완료 | `server/media/pptx_parse.py`, `server/pipeline/import_.py` |
 | IMPORT: PPTX → PNG | **미구현** (도구는 이제 서버에 있음: LibreOffice Impress·Draw, `pdftoppm`. Writer 는 없음) | – |
 | 참고 자료 읽기 (SOURCES: TXT·MD·PDF·PPTX → 출처를 가리킬 수 있는 조각, 2026-10-23, 11-7) | 완료 (외부 호출 없음. 목차·대본 만들기는 다음 PR) | `server/pipeline/sources.py`, `server/media/source_parse.py`, `samples/sources/` |
+| 강의 목차 (OUTLINE: 주제 + 자료 조각 → outline.json·outline.md, 핵심 내용마다 출처 조각 id, 사람이 outline.md 를 고쳐 apply·승인, 2026-10-23, 11-8) | 완료 (mock·가짜 응답으로만 시험, real 은 실행하지 않음. 장면 만들기는 다음 PR) | `server/pipeline/outline.py`, `server/pipeline/outline_md.py`, `server/prompts/outline.md`, `server/scripts/check_outline_rules.py` |
 | 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 쓸 만한 그림이 있으면 `image_focus` 씬, S2: 템플릿 8종 선택 규칙과 후보 목록 연속 방지, D2-S: 섹션 번호로 팔레트 ID `theme` 배정, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
 | 대본 생성 (SCRIPT) | 완료 (문장 수 기반 분량 지시, 11-3) | `server/pipeline/script_gen.py`, `server/prompts/script.md` |
 | 큐 계산 (마커 파싱·시각 계산·해시) | 완료 (5-1) | `server/media/cues.py` |
@@ -52,6 +53,14 @@ server/.venv/bin/python -m pipeline.deck_to_video samples/good_deck.pptx --out t
 
 ```bash
 server/.venv/bin/python -m pipeline.sources samples/sources/security_rules.md samples/sources/security_rules_cp949.txt samples/sources/security_rules.pdf --out tmp/sources   # → tmp/sources/sources.json
+```
+
+강의 목차를 만들고 사람이 확인하는 단계 (기본 mock, real 은 호출 전 예상·확인·상한, 11-8):
+
+```bash
+cd server
+.venv/bin/python -m pipeline.outline --topic "모래시계소프트 정보 보안 수칙" --sources ../tmp/sources/sources.json --minutes 5 --out ../tmp/outline   # → outline.json, outline.md
+.venv/bin/python -m pipeline.outline_md apply ../tmp/outline/outline.md --sources ../tmp/sources/sources.json --approve --by 이름   # 고친 outline.md → outline.json, 확인 완료
 ```
 
 `slides_to_scenes`, `script_gen`은 `--llm mock|real`, `lecture`, `scene`은 `--tts mock|real`(`--voice`)을 받는다. real은 실제 API 비용이 든다.
@@ -1173,6 +1182,77 @@ server/.venv/bin/python -m pipeline.sources <파일...> --out <dir> [--root <dir
 - TXT 의 제목 판정은 휴리스틱이다 (짧은 한 줄 문단). 틀려도 글은 `heading`이나 본문 어딘가에 남는다.
 - EUC-KR 바이트는 상위 집합인 CP949 로 먼저 읽히므로 `encoding`이 `euc-kr`로 기록되는 경우는 사실상 없다 (같은 글).
 - HWP, DOCX 는 지원하지 않는다 (`unsupported_kind`).
+
+### 11-8. 강의 목차 `outline` (`server/pipeline/outline.py`, `server/pipeline/outline_md.py`, `server/prompts/outline.md`, 2026-10-23)
+
+주제와 참고 자료 조각(11-7)으로 강의 목차를 만들고, 사람이 확인하고 고친 뒤 승인한다. 장면·영상 만들기와 웹 화면은 범위 밖(다음 PR). 기존 경로는 건드리지 않는다 (good·bad·ch8 의 `import_`·`slides_to_scenes`·`script_gen` mock 출력, `slides_example` 대본, `sources.json` 45개 파일 바이트 동일 확인).
+
+```bash
+cd server
+.venv/bin/python -m pipeline.outline --topic "…" [--sources <sources.json>] [--audience "…"] [--minutes 5] --out <dir> [--llm mock|real] [--dry-run] [--yes] [--replay] [--force]
+.venv/bin/python -m pipeline.outline_md apply <dir>/outline.md [--sources <sources.json>] [--out <dir>] [--approve --by 이름]
+.venv/bin/python scripts/check_outline_rules.py <dir>/outline.json <sources.json> [--rules ../samples/sources/expected_rules.json]
+```
+
+#### 분량 (설명형 장면 하나 약 25초, 핵심 내용 하나 = 장면 하나)
+
+`P = round(분 × 60 / 25) − 2`(도입·정리 장면 몫, .5 는 올림), `S = ceil(P / 4)`를 2~5로 자름. 위반은 전체 P±1 밖, 섹션 수 S±1(2~5 안) 밖, 섹션마다 2~5개 밖. `--minutes`는 2~10 (4분을 넘으면 다음 단계에서 강의 여러 편이 된다).
+
+| 분 | 2 | 3 | 4 | 5 | 8 | 10 |
+|----|---|---|---|---|---|----|
+| 핵심 내용 P | 3 | 5 | 8 | 10 | 17 | 22 |
+| 섹션 S | 2 | 2 | 2 | 3 | 5 | 5 |
+
+#### `outline.json` (기준 데이터)
+
+`{version, topic, title, audience, minutes, grounding: "sources"|"ai_knowledge", sources_ref: {file, sha256}|null, budget, objectives[], sections[{id:"S1", title, points[{id:"S1.P1", text, sources[조각 id]}]}], warnings[{code, where, detail}], review: {status: "draft"|"approved", content_sha256, by}, llm: {mode, model, calls}}`. id 는 위치 순서로 매긴다 (사람이 고치면 다시 매김). 자료가 없으면 `sources:[]`, `grounding:"ai_knowledge"`, outline.md 에 `[출처 없음(AI 지식)]`.
+
+#### 검증과 재요청 (CLAUDE.md 5번과의 차이)
+
+CLAUDE.md 5번은 "실패 시 1회 재요청 후 에러 상태"다. 이 단계는 **JSON·스키마 오류만 에러로 중단**하고, 나머지는 재요청 뒤에도 남으면 **경고로 남겨 사람이 outline.md 에서 본다**(2026-10-23 결정). 목차는 승인 전에 사람이 반드시 읽는 단계라서, 중단보다 무엇이 틀렸는지 보여 주는 편이 낫다고 봤다. 승인 단계에서 없는 조각 id 는 막는다.
+
+| 코드 | 검사 | 재요청 | 남으면 |
+|------|------|--------|--------|
+| `invalid_json` | JSON·스키마(빈 제목·목표·섹션·핵심 내용 포함) | 1회 | 두 번 다 JSON 이 아니면 중단(`errors.json`, 목차 파일 안 씀). 2차만 JSON 오류면 1차 응답을 쓰고 `retry_invalid_json` 경고 |
+| `unknown_source_id` | 자료에 없는 조각 id | 1회 | 그 id 를 빼고 경고 |
+| `point_no_source` | 자료가 있는데 출처 없는 핵심 내용 | 1회 | 경고 |
+| `point_ungrounded` | 인용 조각 글에 없는 강한 낱말: 숫자(뒤 단위 한 글자까지, "3분"≠"5분"), 따옴표 안 낱말(20자 이하), 영문 표기(`MS-GUEST`) | 1회 | 경고 |
+| `budget_points`, `budget_sections`, `budget_per_section` | 분량 | 1회 | 경고 |
+| `point_weak_grounding` | 한글 낱말(조사 뗌, 2자 이상)이 인용 조각에 있는 비율 50% 미만 | 안 함 | 경고 |
+| `point_too_long` | 핵심 내용이 60자 초과이거나 두 문장 이상 (다음 단계 화면 문장: 한 줄 약 30자, 최대 2줄) | 안 함 | 경고 |
+
+- 비교는 양쪽에서 공백과 Markdown 강조 기호(`*`, `` ` ``)를 지우고 한다. pdftotext 의 "규정이다 .", "5 개"도 맞는 것으로 본다. 영문은 대소문자 무시.
+- 잘림·입력 상한·API 오류(`LLMError`)는 재요청 없이 중단(`errors.json`에 `llm_error`와 status·error_type·request_id 만).
+- **한계**: 낱말 점검은 "글자가 있는지"만 본다. 조각에 있는 낱말로 뜻을 바꾼 문장("90일마다 바꾸지 않는다")이나 다른 조각의 숫자를 섞은 것은 못 잡는다. 사람이 outline.md 의 발췌 줄과 비교해야 한다.
+
+#### 사람 확인 (`outline.md` → `outline.json`)
+
+- outline.md 를 고치게 한다(읽기 쉽고, 틀리면 줄 번호로 알려 줄 수 있음). 기준 데이터는 outline.json.
+- 형식: `# 제목`, `- 주제/대상/분량: …`, `## 학습 목표` + `- 목표`, `## 번호. 섹션 제목` + `- 한 문장 [조각id, …]`. `>`로 시작하는 줄(출처 발췌: 파일·위치·제목·핵심 낱말 근처 60자, ⚠ 경고), `<!-- -->` 한 줄 주석, `근거`·`확인` 줄은 보기용이라 무시한다.
+- `apply`는 형식이 틀리면 `outline.md:12: …`로 모든 오류를 알리고 아무것도 쓰지 않는다(종료 코드 1). 맞으면 검증(재요청 없음)을 다시 돌려 outline.json 과 정리된 outline.md 를 다시 쓴다 (번호 다시 매김, 발췌·경고 새로 고침, `llm` 정보는 이어 감).
+- outline.md 에 `근거: … (sha256 앞 12자리)`가 있으면 같은 sources.json 을 `--sources`로 줘야 한다 (다르면 거절).
+- `pipeline.outline`은 `<out>/outline.md`가 이미 있으면 덮어쓰지 않는다(`--force`). 사람이 고친 내용을 지키기 위해서다.
+
+#### 확인 완료 (승인)
+
+- `apply --approve --by 이름` → `review = {status:"approved", content_sha256, by}`. 해시는 `topic, title, audience, minutes, grounding, sources_ref, objectives, sections`의 정렬 JSON sha256 (warnings·review·llm 제외). 없는 조각 id 가 있으면 승인하지 않는다. 다른 경고는 승인할 수 있다 (사람이 보고 판단).
+- `--approve` 없이 apply 하면 다시 `draft`.
+- 다음 단계 입구 `outline_md.load_approved_outline(path, sources_path)`: draft, 승인 뒤 내용 변경(해시 불일치), 다른 sources.json 이면 `OutlineNotApproved`.
+
+#### 비용과 안전
+
+- 자료 전체가 프롬프트에 들어간다: 조각마다 `[조각 id] (파일 · 위치 · 제목)` + 본문. 상한은 이 단계에서만 `Settings.llm_outline_max_input_chars`(기본 60,000자 = 자료 상한 5만 + 지시문)와 `llm_outline_max_tokens`(기본 4,000; 전체 기본 600으로는 목차 JSON 이 잘림). `make_outline_llm()`이 이 값으로 `ClaudeLLM`을 직접 만들고, 전체 `LLM_MAX_INPUT_CHARS`(4000)·`LLM_MAX_TOKENS`(600)는 그대로다. `--max-input-chars`로 실행마다 바꿀 수 있다.
+- 순서: 프롬프트 조립 → 예상 출력 → 상한 초과면 호출 0회로 중단 → y/N 확인(`--yes`가 없고 터미널이 아니면 호출 0회) → 호출. 캐시는 `ClaudeLLM`의 `tmp/llm_cache`(재요청은 프롬프트가 달라 따로). `--replay`는 캐시만 쓴다.
+- `--dry-run`: 실제 프롬프트 글자 수, 재요청 때 글자 수(1차 + 예상 출력 + 1500자), 예상 토큰(**글자당 0.7~1.0 토큰으로 본 추정. 한국어 실측 전**), 호출 1회(최대 2회), 모델별 비용 범위(최소 = 1회·예상 출력, 최대 = 2회·출력 `max_tokens`). 외부 호출 0회, 파일 안 씀.
+- 샘플(`samples/sources/` 3개, 27조각 4,344자, 5분): 프롬프트 7,352자, 입력 약 5.1~7.4k 토큰, 출력 약 1.1~1.6k 토큰, Haiku 약 $0.001~0.006, Sonnet 약 $0.02~0.12 (추정). 세 파일이 같은 내용이라 입력이 약 3배다.
+
+#### mock (결정적)
+
+자료의 조각을 문장(10자 이상)으로 나눠 원문 순서로 늘어놓고 P개를 고르게 뽑는다(`i × (n−1)/(P−1)` 반올림). 문장은 60자에서 공백 기준으로 자르고 그 조각 id 를 출처로 쓴다. 섹션은 S개로 고르게 나누고 첫 핵심 내용의 제목 경로 둘째 단계(번호 뗌)를 섹션 제목으로 쓴다. 자료가 없으면 "주제의 핵심 내용 k"로 채운다. 같은 입력이면 outline.json·outline.md 바이트가 같다(테스트). 고르게 뽑을 뿐 중요한 규칙을 고르지 않으므로 샘플 mock 은 회사 규칙 8개 점검에서 0/8 이다 (점검 스크립트 확인용이 아님).
+
+#### 회사 규칙 8개 점검 (`scripts/check_outline_rules.py`, `samples/sources/expected_rules.json`)
+
+규칙마다 낱말 묶음(모든 묶음에서 하나 이상, 공백 무시)을 담은 핵심 내용이 있고(가), 그 핵심 내용이 인용한 조각에도 같은 낱말이 있으면(나) PASS. (가)만이면 `SOURCE_MISMATCH`, 없으면 `MISSING`. 인용 조각에 없는 숫자(지어낸 숫자 후보)도 출력한다. 8번(30분·7700)은 `유출|사고|신고`도 요구해 2.3 계정 잠금(30분·7700)과 구분한다. 모두 PASS 이고 지어낸 숫자 후보가 없으면 종료 코드 0.
 
 ---
 

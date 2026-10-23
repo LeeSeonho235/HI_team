@@ -1,0 +1,727 @@
+"""강의 목차 만들기 (OUTLINE): python -m pipeline.outline --topic "..." [--sources sources.json] [--audience "..."] [--minutes N] --out <dir> [--llm mock|real]
+
+주제와 참고 자료 조각(pipeline.sources 의 sources.json)으로 강의 목차를 만든다.
+출력 <out>/outline.json (기준 데이터) + <out>/outline.md (사람이 읽고 고치는 파일, pipeline.outline_md apply 로 되돌림).
+실패하면 <out>/errors.json 만 쓴다.
+
+분량 (설명형 장면 하나 약 25초, 핵심 내용 하나 = 장면 하나):
+  핵심 내용 P = round(분 x 60 / 25) - 2 (도입·정리 장면 몫), 섹션 S = ceil(P / 4) 를 2~5 로 자름, 섹션마다 2~5개, 전체 P±1.
+
+검증 (Architecture.md 11-8):
+  - JSON·스키마 오류: 1회 재요청, 그래도 JSON 이 하나도 없으면 중단 (errors.json).
+  - 없는 조각 id, 출처 없는 핵심 내용(자료가 있을 때), 분량, 인용 조각에 없는 숫자·따옴표 낱말·영문(point_ungrounded):
+    1회 재요청. 남으면 중단하지 않고 outline.json 의 warnings 와 outline.md 의 ⚠ 줄로 남긴다 (없는 id 는 빼고 경고).
+  - 한글 낱말이 조각에 있는 비율이 낮음(point_weak_grounding), 한 문장 60자 초과(point_too_long): 재요청 없이 경고만.
+  비교는 공백을 모두 지우고 한다 (한글 PDF 는 pdftotext 가 "규정이다 ."처럼 공백을 넣는다).
+  CLAUDE.md 5번(재요청 뒤에도 실패하면 에러)과 다르게 JSON 오류만 중단한다. 사람이 outline.md 를 보고 고치는 단계라서다.
+
+real 안전장치: 프롬프트 글자 수가 llm_outline_max_input_chars(기본 6만, 이 단계에서만) 이하인지 먼저 보고,
+예상 토큰·비용을 보여 준 뒤 y/N 확인 (--yes 가 없고 터미널이 아니면 호출 0회). 캐시는 ClaudeLLM 의 tmp/llm_cache.
+"""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from core.config import Settings, get_settings
+from providers.base import LLMProvider
+from providers.llm.claude import PRICE_NOTES, PRICE_PER_MTOK, ClaudeLLM, LLMError, LLMResponseError, estimate_cost
+
+PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "outline.md"
+SCHEMA_VERSION = 1
+
+SCENE_SECONDS = 25  # 설명형 장면 하나의 실측 길이 (약)
+FIXED_SCENES = 2  # 도입·정리 장면
+POINTS_PER_SECTION = 4  # 섹션 수 = ceil(P / 4)
+MIN_SECTIONS, MAX_SECTIONS = 2, 5
+MIN_PER_SECTION, MAX_PER_SECTION = 2, 5
+POINT_TOLERANCE = 1  # 전체 핵심 내용 수 허용 폭 (±)
+MIN_MINUTES, MAX_MINUTES = 2, 10
+DEFAULT_MINUTES = 4
+POINT_MAX_CHARS = 60  # 핵심 내용 한 문장 상한 (다음 단계 화면 문장: 한 줄 약 30자, 최대 2줄)
+WEAK_RATIO = 0.5  # 한글 낱말이 인용 조각에 있는 비율이 이보다 낮으면 경고만
+NO_SOURCE_LABEL = "출처 없음(AI 지식)"
+
+# 재요청하는 위반. 나머지(point_weak_grounding, point_too_long)는 경고만 한다.
+RETRY_KINDS = frozenset({"invalid_json", "unknown_source_id", "point_no_source", "point_ungrounded",
+                         "budget_points", "budget_sections", "budget_per_section"})  # fmt: skip
+
+# 예상 토큰: 한국어 글자당 토큰 수는 아직 실측하지 않았다 (11-2). 범위로만 보여 준다.
+TOKENS_PER_CHAR = (0.7, 1.0)
+OUTPUT_CHARS_PER_POINT = 110  # 핵심 내용 60자 + 조각 id + JSON 기호
+OUTPUT_CHARS_FIXED = 500  # 제목, 대상, 학습 목표, 섹션 제목
+
+_PLACEHOLDER = re.compile(r"\{\{([A-Z0-9_]+)\}\}")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.?!。])\s+")
+_QUOTED = re.compile(r"'([^'\n]{1,20})'|\"([^\"\n]{1,20})\"|‘([^’\n]{1,20})’|“([^”\n]{1,20})”")
+# 숫자는 바로 뒤 단위 한 글자까지 본다 ("3분" ≠ "5분"). 조사는 붙이지 않는다 ("7700으로" -> "7700")
+_NUMBER = re.compile(r"\d+(?:[.,:]\d+)*[일분시초개번자층쪽년월주명회차판장줄%]?")
+_LATIN = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_.@][A-Za-z0-9]+)*")
+_HANGUL = re.compile(r"[가-힣]+")
+_STRIP_FOR_MATCH = re.compile(r"[\s*`]+")  # 공백과 Markdown 강조 기호는 비교에서 뺀다
+# 낱말 끝 조사 (긴 것부터). 떼고 남는 글자가 2자 이상일 때만 뗀다.
+_PARTICLES = ("으로서", "에서는", "에게는", "으로는", "까지", "부터", "에서", "에게", "으로", "처럼", "보다",
+              "이나", "이며", "은", "는", "이", "가", "을", "를", "에", "의", "로", "와", "과", "도", "만")  # fmt: skip
+
+
+class OutlineInputError(ValueError):
+    """입력(sources.json, 옵션)이 규칙에 맞지 않음. 호출하지 않았다."""
+
+
+class OutlineLimitError(ValueError):
+    """입력 글자 수 상한 초과. 호출하지 않았다."""
+
+
+class OutlineAborted(RuntimeError):
+    """사용자가 거절했거나 확인할 수 없어 호출하지 않았다."""
+
+
+class OutlineGenError(RuntimeError):
+    """목차를 만들지 못함 (JSON 오류가 남음, API 오류). errors.json 에 기록했다."""
+
+
+# ---------------------------------------------------------------- 모델 응답 스키마
+
+
+class PointOut(BaseModel):
+    text: str = Field(min_length=1)
+    sources: list[str] = Field(default_factory=list)
+
+
+class SectionOut(BaseModel):
+    title: str = Field(min_length=1)
+    points: list[PointOut] = Field(min_length=1)
+
+
+class OutlineOut(BaseModel):
+    title: str = Field(min_length=1)
+    audience: str = ""
+    objectives: list[str] = Field(min_length=1)
+    sections: list[SectionOut] = Field(min_length=1)
+
+
+@dataclass(frozen=True)
+class Violation:
+    kind: str
+    where: str = "outline"  # "S1.P2", "S1", "outline"
+    detail: dict = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------- 분량
+
+
+@dataclass(frozen=True)
+class Budget:
+    minutes: int
+    points: int
+    sections: int
+
+    @property
+    def points_range(self) -> tuple[int, int]:
+        return max(1, self.points - POINT_TOLERANCE), self.points + POINT_TOLERANCE
+
+    @property
+    def sections_range(self) -> tuple[int, int]:
+        return max(MIN_SECTIONS, self.sections - 1), min(MAX_SECTIONS, self.sections + 1)
+
+    def as_dict(self) -> dict:
+        return {"minutes": self.minutes, "points": self.points, "points_range": list(self.points_range),
+                "sections": self.sections, "sections_range": list(self.sections_range),
+                "per_section": [MIN_PER_SECTION, MAX_PER_SECTION], "point_max_chars": POINT_MAX_CHARS}  # fmt: skip
+
+
+def budget(minutes: int) -> Budget:
+    if not MIN_MINUTES <= minutes <= MAX_MINUTES:
+        raise OutlineInputError(f"--minutes 는 {MIN_MINUTES}~{MAX_MINUTES} 사이여야 합니다 (받은 값 {minutes})")
+    points = math.floor(minutes * 60 / SCENE_SECONDS + 0.5) - FIXED_SCENES  # .5 는 올림
+    sections = min(MAX_SECTIONS, max(MIN_SECTIONS, math.ceil(points / POINTS_PER_SECTION)))
+    return Budget(minutes, points, sections)
+
+
+# ---------------------------------------------------------------- 자료
+
+
+@dataclass
+class Chunk:
+    id: str
+    file: str
+    loc: dict
+    heading: str | None
+    origin: str
+    text: str
+
+
+@dataclass
+class Sources:
+    path: Path | None
+    sha256: str | None
+    chunks: dict[str, Chunk]  # id -> 조각 (원문 순서 유지)
+
+    @property
+    def grounded(self) -> bool:
+        return bool(self.chunks)
+
+
+def load_sources(path: Path | None) -> Sources:
+    if path is None:
+        return Sources(None, None, {})
+    try:
+        raw = Path(path).read_bytes()
+        data = json.loads(raw)
+    except (OSError, ValueError) as e:
+        raise OutlineInputError(f"sources.json 을 읽을 수 없습니다: {type(e).__name__}") from None
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("sources"), list):
+        raise OutlineInputError("sources.json 형식이 아닙니다 (pipeline.sources 의 version 1 출력이어야 함)")
+    chunks: dict[str, Chunk] = {}
+    for s in data["sources"]:
+        for c in s.get("chunks", []):
+            chunks[c["id"]] = Chunk(c["id"], s["file"], c["loc"], c.get("heading"), c.get("origin", "body"), c["text"])
+    if not chunks:
+        raise OutlineInputError("sources.json 에 조각이 없습니다 (자료 없이 만들려면 --sources 를 빼세요)")
+    return Sources(Path(path), hashlib.sha256(raw).hexdigest(), chunks)
+
+
+def loc_label(chunk: Chunk) -> str:
+    (key, val), = chunk.loc.items()
+    label = {"line": f"{val}줄", "page": f"{val}쪽", "slide": f"슬라이드 {val}"}[key]
+    return f"{chunk.file} {label}" + (" (노트)" if chunk.origin == "notes" else "")
+
+
+# ---------------------------------------------------------------- 프롬프트
+
+
+def load_prompt_sections() -> dict[str, str]:
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in PROMPT_PATH.read_text(encoding="utf-8").splitlines():
+        m = re.fullmatch(r"<!-- (\S+) -->", line.strip())
+        if m:
+            current = m.group(1)
+            sections[current] = []
+        elif current is not None:
+            sections[current].append(line)
+    return {k: "\n".join(v).strip() for k, v in sections.items()}
+
+
+def _fill(template: str, values: dict[str, str]) -> str:
+    return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
+
+
+def _sources_block(sec: dict[str, str], sources: Sources) -> str:
+    if not sources.grounded:
+        return ""
+    parts = [sec["sources:list"]]
+    for c in sources.chunks.values():
+        head = f"[{c.id}] ({loc_label(c)}" + (f" · {c.heading}" if c.heading else "") + ")"
+        parts.append(head + "\n" + c.text)
+    return "\n\n".join(parts)
+
+
+def build_prompts(
+    topic: str,
+    audience: str | None,
+    b: Budget,
+    sources: Sources,
+    violations: list[Violation] | None = None,
+    previous: OutlineOut | None = None,
+) -> tuple[str, str]:
+    sec = load_prompt_sections()
+    lo, hi = b.points_range
+    user = _fill(sec["user"], {
+        "TOPIC": topic,
+        "AUDIENCE": audience or "(지정 없음: 주제와 자료에 맞게 정해 audience 에 적으세요)",
+        "MINUTES": str(b.minutes), "POINTS": str(b.points), "POINTS_LO": str(lo), "POINTS_HI": str(hi),
+        "SECTIONS": str(b.sections), "PER_MIN": str(MIN_PER_SECTION), "PER_MAX": str(MAX_PER_SECTION),
+        "POINT_MAX_CHARS": str(POINT_MAX_CHARS),
+        "GROUNDING_RULES": sec["grounding:sources" if sources.grounded else "grounding:none"],
+        "SOURCES": _sources_block(sec, sources),
+    }).strip()  # fmt: skip
+    if violations:
+        lines = [_describe(sec, v, b) for v in violations if v.kind in RETRY_KINDS]
+        prev = previous.model_dump_json(indent=1) if previous is not None else "(JSON 이 아니어서 보여 줄 수 없음)"
+        user += "\n\n" + _fill(sec["retry"], {"VIOLATIONS": "\n".join(lines), "PREVIOUS": prev})
+    return sec["system"], user
+
+
+def _where_text(where: str) -> str:
+    m = re.fullmatch(r"S(\d+)(?:\.P(\d+))?", where)
+    if not m:
+        return "목차"
+    return f"섹션 {m.group(1)}" + (f"의 {m.group(2)}번째 핵심 내용" if m.group(2) else "")
+
+
+def _describe(sec: dict[str, str], v: Violation, b: Budget) -> str:
+    d = v.detail
+    values = {"WHERE": _where_text(v.where), "IDS": ", ".join(d.get("ids", [])),
+              "WORDS": ", ".join(f"'{w}'" for w in d.get("missing", [])),
+              "FOUND": str(d.get("found", "")), "LO": str(d.get("lo", "")), "HI": str(d.get("hi", "")),
+              "TARGET": str(d.get("target", ""))}  # fmt: skip
+    return _fill(sec[f"violation:{v.kind}"], values)
+
+
+# ---------------------------------------------------------------- 검증
+
+
+def squash(text: str) -> str:
+    """비교용: 공백과 Markdown 강조 기호를 모두 지운다."""
+    return _STRIP_FOR_MATCH.sub("", text)
+
+
+def _strip_particle(word: str) -> str:
+    for p in _PARTICLES:
+        if word.endswith(p) and len(word) - len(p) >= 2:
+            return word[: -len(p)]
+    return word
+
+
+def key_words(text: str) -> tuple[list[str], list[str]]:
+    """(강한 낱말, 약한 낱말). 강한 것 = 숫자, 따옴표 안 낱말, 영문 표기. 약한 것 = 나머지 한글 낱말(조사 뗌, 2자 이상)."""
+    strong: list[str] = []
+    for m in _QUOTED.finditer(text):
+        strong.append(next(g for g in m.groups() if g))
+    strong += _NUMBER.findall(text)
+    strong += _LATIN.findall(text)
+    weak = []
+    for tok in text.split():
+        for m in _HANGUL.finditer(tok):
+            if m.start() > 0 and (tok[m.start() - 1].isdigit() or tok[m.start() - 1] in "'\"’”"):
+                continue  # 숫자·따옴표 뒤의 단위·조사 ("90일마다", "'모래톡'으로")
+            w = _strip_particle(m.group())
+            if len(w) >= 2:
+                weak.append(w)
+    return list(dict.fromkeys(strong)), list(dict.fromkeys(weak))
+
+
+def grounding_check(text: str, cited: str) -> tuple[list[str], float | None]:
+    """(조각에 없는 강한 낱말, 약한 낱말이 조각에 있는 비율 또는 None). 공백을 무시하고 비교한다."""
+    hay = squash(cited)
+    hay_lower = hay.lower()
+    strong, weak = key_words(text)
+    missing = [w for w in strong if squash(w).lower() not in hay_lower]
+    ratio = None
+    if weak:
+        ratio = sum(1 for w in weak if w in hay) / len(weak)
+    return missing, ratio
+
+
+def count_sentences(text: str) -> int:
+    return len([s for s in _SENTENCE_SPLIT.split(text.strip()) if s])
+
+
+def validate_outline(out: OutlineOut, b: Budget, sources: Sources) -> list[Violation]:
+    vs: list[Violation] = []
+    total = sum(len(s.points) for s in out.sections)
+    lo, hi = b.points_range
+    if not lo <= total <= hi:
+        vs.append(Violation("budget_points", detail={"found": total, "lo": lo, "hi": hi, "target": b.points}))
+    slo, shi = b.sections_range
+    if not slo <= len(out.sections) <= shi:
+        vs.append(Violation("budget_sections", detail={"found": len(out.sections), "lo": slo, "hi": shi, "target": b.sections}))
+    for si, sec in enumerate(out.sections, start=1):
+        n = len(sec.points)
+        if not MIN_PER_SECTION <= n <= MAX_PER_SECTION:
+            vs.append(Violation("budget_per_section", f"S{si}", {"found": n, "lo": MIN_PER_SECTION, "hi": MAX_PER_SECTION}))
+        for pi, p in enumerate(sec.points, start=1):
+            where = f"S{si}.P{pi}"
+            chars, sents = len(p.text.strip()), count_sentences(p.text)
+            if chars > POINT_MAX_CHARS or sents > 1:
+                vs.append(Violation("point_too_long", where, {"chars": chars, "max": POINT_MAX_CHARS, "sentences": sents}))
+            unknown = [i for i in p.sources if i not in sources.chunks]
+            if unknown:
+                vs.append(Violation("unknown_source_id", where, {"ids": unknown}))
+            known = [i for i in p.sources if i in sources.chunks]
+            if not sources.grounded:
+                continue
+            if not known:
+                if not unknown:
+                    vs.append(Violation("point_no_source", where))
+                continue
+            missing, ratio = grounding_check(p.text, "\n".join(sources.chunks[i].text for i in known))
+            if missing:
+                vs.append(Violation("point_ungrounded", where, {"missing": missing}))
+            if ratio is not None and ratio < WEAK_RATIO:
+                vs.append(Violation("point_weak_grounding", where, {"ratio": round(ratio, 2), "min": WEAK_RATIO}))
+    return vs
+
+
+def warning_entry(v: Violation) -> dict:
+    d = v.detail
+    detail = {
+        "unknown_source_id": lambda: f"자료에 없는 조각 id를 뺐습니다: {', '.join(d['ids'])}",
+        "point_no_source": lambda: "출처 조각 id가 없습니다",
+        "point_ungrounded": lambda: "인용한 조각 글에 없는 낱말: " + ", ".join(f"'{w}'" for w in d["missing"]),
+        "point_weak_grounding": lambda: f"한글 낱말 중 인용 조각에 있는 비율 {d['ratio']:.0%} (기준 {d['min']:.0%})",
+        "point_too_long": lambda: f"{d['chars']}자, {d['sentences']}문장 (한 문장 {d['max']}자 이하)",
+        "budget_points": lambda: f"핵심 내용 {d['found']}개 (허용 {d['lo']}~{d['hi']}개, 목표 {d['target']}개)",
+        "budget_sections": lambda: f"섹션 {d['found']}개 (허용 {d['lo']}~{d['hi']}개, 목표 {d['target']}개)",
+        "budget_per_section": lambda: f"핵심 내용 {d['found']}개 (섹션마다 {d['lo']}~{d['hi']}개)",
+        "retry_invalid_json": lambda: "재요청 응답이 JSON 형식이 아니어서 1차 응답을 썼습니다",
+    }[v.kind]()
+    return {"code": v.kind, "where": v.where, "detail": detail}
+
+
+# ---------------------------------------------------------------- outline.json
+
+
+def content_of(outline: dict) -> dict:
+    """승인 해시에 들어가는 내용 (warnings, review, llm 은 빼고)."""
+    keys = ("topic", "title", "audience", "minutes", "grounding", "sources_ref", "objectives", "sections")
+    return {k: outline.get(k) for k in keys}
+
+
+def content_sha256(outline: dict) -> str:
+    payload = json.dumps(content_of(outline), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def assemble(
+    out: OutlineOut,
+    *,
+    topic: str,
+    audience: str | None,
+    b: Budget,
+    sources: Sources,
+    warnings: list[Violation],
+    llm_info: dict | None,
+) -> dict:
+    """모델 응답(또는 사람이 고친 목차)을 outline.json dict 로. id 는 위치 순서로 다시 매기고, 없는 조각 id 는 뺀다."""
+    sections = []
+    for si, sec in enumerate(out.sections, start=1):
+        points = []
+        for pi, p in enumerate(sec.points, start=1):
+            ids = list(dict.fromkeys(i for i in p.sources if i in sources.chunks))
+            points.append({"id": f"S{si}.P{pi}", "text": p.text.strip(), "sources": ids})
+        sections.append({"id": f"S{si}", "title": sec.title.strip(), "points": points})
+    sources_ref = None
+    if sources.grounded:
+        sources_ref = {"file": sources.path.name, "sha256": sources.sha256}
+    return {
+        "version": SCHEMA_VERSION,
+        "topic": topic,
+        "title": out.title.strip(),
+        "audience": (audience or out.audience).strip(),
+        "minutes": b.minutes,
+        "grounding": "sources" if sources.grounded else "ai_knowledge",
+        "sources_ref": sources_ref,
+        "budget": b.as_dict(),
+        "objectives": [o.strip() for o in out.objectives],
+        "sections": sections,
+        "warnings": [warning_entry(v) for v in warnings],
+        "review": {"status": "draft", "content_sha256": None, "by": None},
+        "llm": llm_info,
+    }
+
+
+def outline_to_out(outline: dict) -> OutlineOut:
+    return OutlineOut(
+        title=outline["title"],
+        audience=outline.get("audience", ""),
+        objectives=outline["objectives"],
+        sections=[SectionOut(title=s["title"], points=[PointOut(text=p["text"], sources=p["sources"]) for p in s["points"]])
+                  for s in outline["sections"]],
+    )  # fmt: skip
+
+
+# ---------------------------------------------------------------- mock (결정적)
+
+
+def _first_sentences(text: str) -> list[str]:
+    flat = " ".join(squash_markdown(text).split())
+    return [s for s in _SENTENCE_SPLIT.split(flat) if s]
+
+
+def squash_markdown(text: str) -> str:
+    lines = [re.sub(r"^\s*>\s?", "", ln) for ln in text.splitlines()]
+    return "\n".join(lines).replace("**", "").replace("`", "")
+
+
+def _cut(sentence: str, limit: int = POINT_MAX_CHARS) -> str:
+    if len(sentence) <= limit:
+        return sentence
+    head = sentence[:limit]
+    return head[: head.rfind(" ")] if " " in head else head
+
+
+def _section_title(chunk: Chunk) -> str:
+    if chunk.heading:
+        parts = [p.strip() for p in chunk.heading.split(" > ")]
+        title = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", parts[1] if len(parts) > 1 else parts[0])  # "6. 사고 신고" -> "사고 신고"
+        return title[:30]
+    return chunk.file
+
+
+def mock_outline(topic: str, audience: str | None, b: Budget, sources: Sources) -> OutlineOut:
+    """같은 입력이면 같은 목차. 자료가 있으면 조각 문장을 고르게 뽑아 원문 그대로(60자까지) 핵심 내용으로 쓴다."""
+    if sources.grounded:
+        # 10자 미만 조각(번호 "1." 같은 것)은 문장으로 보지 않는다
+        cands = [(c, s) for c in sources.chunks.values() for s in _first_sentences(c.text) if len(squash(s)) >= 10]
+        n = len(cands)
+        if n >= b.points:
+            idx = [math.floor(i * (n - 1) / max(1, b.points - 1) + 0.5) for i in range(b.points)]
+        else:
+            idx = list(range(n))
+        picked = [cands[i] for i in idx]
+    else:
+        picked = [(None, f"{topic}의 핵심 내용 {k}") for k in range(1, b.points + 1)]
+    s = min(b.sections, max(1, len(picked) // MIN_PER_SECTION))
+    sections, start = [], 0
+    for si in range(s):
+        size = len(picked) // s + (1 if si < len(picked) % s else 0)
+        group = picked[start : start + size]
+        start += size
+        first = group[0][0]
+        title = _section_title(first) if first else f"{topic} {si + 1}부"
+        points = [PointOut(text=_cut(t), sources=[c.id] if c else []) for c, t in group]
+        sections.append(SectionOut(title=title, points=points))
+    objectives = [f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections]
+    return OutlineOut(title=topic, audience=audience or "입문자", objectives=objectives, sections=sections)
+
+
+# ---------------------------------------------------------------- 생성 + 재요청
+
+
+@dataclass
+class GenResult:
+    out: OutlineOut
+    calls: int
+    warnings: list[Violation]
+
+
+def generate(
+    llm: LLMProvider, topic: str, audience: str | None, b: Budget, sources: Sources
+) -> GenResult:
+    """1회 재요청까지. JSON 이 하나도 없으면 OutlineGenError(invalid_json). LLMError 는 그대로 전파."""
+    attempts: list[tuple[OutlineOut | None, list[Violation]]] = []
+    violations: list[Violation] = []
+    previous: OutlineOut | None = None
+    for attempt in (1, 2):
+        system, user = build_prompts(topic, audience, b, sources, violations or None, previous)
+        try:
+            out = llm.generate_json(system, user, OutlineOut)
+        except LLMResponseError:
+            attempts.append((None, [Violation("invalid_json")]))
+            violations = [Violation("invalid_json")]
+            continue
+        vs = validate_outline(out, b, sources)
+        attempts.append((out, vs))
+        previous = out
+        violations = [v for v in vs if v.kind in RETRY_KINDS]
+        if not violations:
+            return GenResult(out, attempt, vs)
+    last_out, last_vs = attempts[-1]
+    if last_out is not None:
+        return GenResult(last_out, 2, last_vs)
+    first_out, first_vs = attempts[0]
+    if first_out is not None:
+        return GenResult(first_out, 2, [*first_vs, Violation("retry_invalid_json")])
+    raise OutlineGenError("invalid_json")
+
+
+# ---------------------------------------------------------------- 예상 (dry-run, real 확인)
+
+
+def estimate(system: str, user: str, b: Budget, model: str, max_tokens: int, max_input_chars: int) -> dict:
+    chars = len(system) + len(user)
+    out_chars = OUTPUT_CHARS_FIXED + OUTPUT_CHARS_PER_POINT * b.points
+    lo_t, hi_t = TOKENS_PER_CHAR
+    in_tok = (round(chars * lo_t), round(chars * hi_t))
+    out_tok = (round(out_chars * lo_t), min(max_tokens, round(out_chars * hi_t)))
+    retry_chars = chars + out_chars + 1500  # 재요청: 이전 응답 + 위반 안내
+    retry_in_hi = round(retry_chars * hi_t)
+    costs = {}
+    for m in PRICE_PER_MTOK:
+        lo = estimate_cost(in_tok[0], out_tok[0], m)
+        hi = estimate_cost(in_tok[1], max_tokens, m) + estimate_cost(retry_in_hi, max_tokens, m)
+        costs[m] = {"min_usd": round(lo, 5), "max_usd": round(hi, 5), "price_note": PRICE_NOTES.get(m)}
+    return {"input_chars": chars, "max_input_chars": max_input_chars, "exceeded": chars > max_input_chars,
+            "retry_input_chars": retry_chars, "input_tokens": list(in_tok), "output_tokens": list(out_tok),
+            "max_tokens": max_tokens, "calls": 1, "calls_max": 2, "model": model, "costs": costs,
+            "tokens_per_char": list(TOKENS_PER_CHAR)}  # fmt: skip
+
+
+def format_estimate(est: dict, sources: Sources, b: Budget) -> list[str]:
+    n_src = len({c.file for c in sources.chunks.values()})
+    lines = [
+        f"자료 {n_src}개, 조각 {len(sources.chunks)}개 ({sum(len(c.text) for c in sources.chunks.values()):,}자)"
+        if sources.grounded else f"자료 없음: {NO_SOURCE_LABEL}로 만듦",
+        f"분량 {b.minutes}분 → 핵심 내용 {b.points}개(허용 {b.points_range[0]}~{b.points_range[1]}), 섹션 {b.sections}개",
+        f"프롬프트 {est['input_chars']:,}자 / 상한 {est['max_input_chars']:,}자"
+        + (" → 상한 초과, 호출하지 않음" if est["exceeded"] else "")
+        + f" (재요청 때 약 {est['retry_input_chars']:,}자)",
+        f"예상 토큰 (추정, 글자당 {est['tokens_per_char'][0]}~{est['tokens_per_char'][1]}토큰, 한국어 실측 전): "
+        f"입력 {est['input_tokens'][0]:,}~{est['input_tokens'][1]:,}, 출력 {est['output_tokens'][0]:,}~{est['output_tokens'][1]:,} "
+        f"(max_tokens {est['max_tokens']:,})",
+        f"Claude 호출 {est['calls']}회 (재요청 포함 최대 {est['calls_max']}회), 모델 {est['model']}",
+    ]
+    for m, c in est["costs"].items():
+        note = f", {c['price_note']}" if c["price_note"] else ""
+        mark = " ← 사용" if m == est["model"] else ""
+        lines.append(f"  {m}: 약 ${c['min_usd']}~${c['max_usd']} (추정{note}){mark}")
+    return lines
+
+
+def cli_confirm() -> bool:
+    """터미널에서 y/N. 터미널이 아니면 OutlineAborted (호출 0회)."""
+    if not sys.stdin or not sys.stdin.isatty():
+        raise OutlineAborted("비대화형이라 확인할 수 없습니다. 실행하려면 --yes 를 붙이세요 (호출 0회)")
+    try:
+        answer = input("계속할까요? [y/N] ")
+    except EOFError:
+        return False
+    return answer.strip().lower() in ("y", "yes")
+
+
+def make_outline_llm(settings: Settings, model: str, *, http_post=None, cost_log_path: Path | None = None) -> ClaudeLLM:
+    """이 단계에서만 입력·출력 상한을 올린 ClaudeLLM. 전체 설정(LLM_MAX_INPUT_CHARS 등)은 그대로."""
+    key = settings.anthropic_api_key if http_post is None else "replay-no-key"
+    return ClaudeLLM(key, model=model, max_tokens=settings.llm_outline_max_tokens,
+                     max_input_chars=settings.llm_outline_max_input_chars,
+                     http_post=http_post, cost_log_path=cost_log_path)  # fmt: skip
+
+
+# ---------------------------------------------------------------- 실행
+
+
+def run_outline(
+    *,
+    topic: str,
+    out_dir: Path,
+    sources_path: Path | None = None,
+    audience: str | None = None,
+    minutes: int = DEFAULT_MINUTES,
+    llm: LLMProvider | None = None,
+    model_label: str = "mock",
+    max_input_chars: int | None = None,
+    max_tokens: int | None = None,
+    confirm: Callable[[], bool] | None = None,
+    yes: bool = False,
+    dry_run: bool = False,
+    force: bool = False,
+    say: Callable[[str], None] = print,
+) -> dict:
+    """llm=None 이면 mock. 성공하면 outline dict (dry_run 이면 예상 dict, 파일 안 씀)."""
+    topic = topic.strip()
+    if not topic:
+        raise OutlineInputError("--topic 이 비었습니다")
+    b = budget(minutes)
+    sources = load_sources(sources_path)
+    settings = get_settings()
+    max_input_chars = max_input_chars or settings.llm_outline_max_input_chars
+    max_tokens = max_tokens or settings.llm_outline_max_tokens
+    system, user = build_prompts(topic, audience, b, sources)
+    est_model = model_label if model_label in PRICE_PER_MTOK else settings.llm_model
+    est = estimate(system, user, b, est_model, max_tokens, max_input_chars)
+
+    if dry_run:
+        say("[dry-run] 외부 호출 0회, 파일 안 씀")
+        for line in format_estimate(est, sources, b):
+            say(f"[dry-run] {line}")
+        return {"dry_run": True, "budget": b.as_dict(), "estimate": est}
+
+    out_dir = Path(out_dir)
+    if (out_dir / "outline.md").exists() and not force:
+        raise OutlineInputError(f"{out_dir / 'outline.md'} 가 이미 있습니다. 사람이 고친 내용을 덮어쓰지 않습니다 (--force)")
+
+    if llm is None:
+        out = mock_outline(topic, audience, b, sources)
+        gen = GenResult(out, 0, validate_outline(out, b, sources))
+        llm_info = {"mode": "mock", "model": "mock", "calls": 0}
+    else:
+        for line in format_estimate(est, sources, b):
+            say(line)
+        if est["exceeded"]:
+            raise OutlineLimitError(
+                f"프롬프트 {est['input_chars']:,}자가 상한 {max_input_chars:,}자를 넘어 호출하지 않았습니다 "
+                "(LLM_OUTLINE_MAX_INPUT_CHARS 또는 --max-input-chars)"
+            )
+        if not yes and not (confirm or cli_confirm)():
+            raise OutlineAborted("사용자가 취소했습니다 (호출 0회)")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            gen = generate(llm, topic, audience, b, sources)
+        except (OutlineGenError, LLMError) as e:
+            err = {"code": "invalid_json" if isinstance(e, OutlineGenError) else "llm_error"}
+            if isinstance(e, LLMError):
+                err.update({k: getattr(e, k) for k in ("status", "error_type", "request_id") if getattr(e, k)})
+            (out_dir / "errors.json").write_text(json.dumps(err, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            if isinstance(e, OutlineGenError):
+                raise OutlineGenError("두 번 모두 JSON 형식이 아니어서 목차를 만들지 못했습니다 (errors.json)") from None
+            raise OutlineGenError(f"Claude 호출 실패로 중단했습니다 (errors.json): {type(e).__name__}") from e
+        llm_info = {"mode": "real", "model": model_label, "calls": gen.calls}
+
+    outline = assemble(gen.out, topic=topic, audience=audience, b=b, sources=sources, warnings=gen.warnings, llm_info=llm_info)
+    write_outline(outline, out_dir, sources)
+    return outline
+
+
+def write_outline(outline: dict, out_dir: Path, sources: Sources) -> None:
+    from pipeline.outline_md import render_md  # 순환 import 방지
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stale = out_dir / "errors.json"
+    if stale.exists():
+        stale.unlink()
+    (out_dir / "outline.json").write_text(json.dumps(outline, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "outline.md").write_text(render_md(outline, sources), encoding="utf-8")
+
+
+def _replay_post(url: str, headers: dict, body: bytes) -> tuple[int, bytes]:
+    raise LLMError("캐시 없음: --replay 는 호출하지 않습니다. 주제·자료·분량·모델·상한이 처음과 같아야 캐시를 찾습니다")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="pipeline.outline", description="주제 + sources.json -> outline.json, outline.md")
+    ap.add_argument("--topic", required=True)
+    ap.add_argument("--sources", type=Path, help="pipeline.sources 의 sources.json (없으면 출처 없음(AI 지식))")
+    ap.add_argument("--audience")
+    ap.add_argument("--minutes", type=int, default=DEFAULT_MINUTES, help=f"강의 분량 {MIN_MINUTES}~{MAX_MINUTES}분 (기본 {DEFAULT_MINUTES})")
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--llm", choices=["mock", "real"], default="mock", help="real 은 실제 API 호출(비용)")
+    ap.add_argument("--model", help="모델 ID (기본: 설정 LLM_MODEL, claude-haiku-5-5)")
+    ap.add_argument("--max-input-chars", type=int, help="프롬프트 글자 수 상한 (기본: LLM_OUTLINE_MAX_INPUT_CHARS, 6만)")
+    ap.add_argument("--dry-run", action="store_true", help="예상 글자 수·토큰·호출 수·비용만 보여 줌 (외부 호출 0회, 파일 안 씀)")
+    ap.add_argument("--yes", action="store_true", help="real 확인 프롬프트를 건너뜀 (비대화형 실행에 필요)")
+    ap.add_argument("--replay", action="store_true", help="캐시된 응답만 사용 (호출 불가, 키 불필요)")
+    ap.add_argument("--force", action="store_true", help="이미 있는 outline.md 를 덮어씀")
+    args = ap.parse_args(argv)
+    settings = get_settings()
+    model = args.model or settings.llm_model
+    try:
+        if args.dry_run:
+            run_outline(topic=args.topic, out_dir=args.out, sources_path=args.sources, audience=args.audience,
+                        minutes=args.minutes, model_label=model, max_input_chars=args.max_input_chars, dry_run=True)  # fmt: skip
+            return 0
+        llm: LLMProvider | None = None
+        label = "mock"
+        if args.replay:
+            llm, label = make_outline_llm(settings, model, http_post=_replay_post, cost_log_path=Path(os.devnull)), model
+        elif args.llm == "real":
+            llm, label = make_outline_llm(settings, model), model
+        outline = run_outline(
+            topic=args.topic, out_dir=args.out, sources_path=args.sources, audience=args.audience, minutes=args.minutes,
+            llm=llm, model_label=label, max_input_chars=args.max_input_chars, yes=args.yes or args.replay, force=args.force,
+        )  # fmt: skip
+    except (OutlineInputError, OutlineLimitError, OutlineAborted, OutlineGenError, LLMError) as e:
+        if isinstance(e.__cause__, LLMError):
+            print(f"error: {e.__cause__}", file=sys.stderr)
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    n_points = sum(len(s["points"]) for s in outline["sections"])
+    print(f"섹션 {len(outline['sections'])}개, 핵심 내용 {n_points}개, 경고 {len(outline['warnings'])}개, 호출 {outline['llm']['calls']}회")
+    for w in outline["warnings"]:
+        print(f"⚠ {w['where']} {w['code']}: {w['detail']}")
+    print(f"wrote {args.out / 'outline.json'}, {args.out / 'outline.md'} (outline.md 를 고친 뒤 pipeline.outline_md apply 로 되돌리고 --approve)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
