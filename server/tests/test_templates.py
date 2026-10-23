@@ -91,8 +91,16 @@ def test_new_templates_do_not_change_max_items_or_default_split():
 
 def test_renderable_is_explicit_and_matches_renderer_layouts():
     assert t.RENDERABLE == {"title_bullets", "image_focus", "steps", "cards", "section_title",
-                            "big_statement", "definition", "checklist"}  # fmt: skip
-    assert len(t.RENDERABLE) == 8 and t.RENDERABLE <= set(t.TEMPLATES)
+                            "big_statement", "definition", "checklist",
+                            "explain_lines", "explain_fanout", "explain_table", "explain_flow", "explain_callout"}  # fmt: skip
+    assert len(t.RENDERABLE) == 13 and t.RENDERABLE <= set(t.TEMPLATES)
+    # 렌더러는 기존 8종을 Scene.tsx 의 LAYOUTS 에, 설명형 5종을 explainer/layouts.tsx 의 EXPLAINER_LAYOUTS 에 둔다 (두 표를 합쳐 비교)
     text = (REPO / "renderer/src/Scene.tsx").read_text(encoding="utf-8")
     block = text.split("const LAYOUTS", 1)[1].split("\n};", 1)[0]
-    assert set(re.findall(r"^\s{2}(\w+): \{ render", block, re.M)) == set(t.RENDERABLE)
+    layouts = set(re.findall(r"^\s{2}(\w+): \{ render", block, re.M))
+    ex_text = (REPO / "renderer/src/explainer/layouts.tsx").read_text(encoding="utf-8")
+    ex_block = ex_text.split("const EXPLAINER_LAYOUTS", 1)[1].split("\n};", 1)[0]
+    explainer_layouts = set(re.findall(r"^\s{2}(\w+): \{ render", ex_block, re.M))
+    assert not layouts & explainer_layouts  # 같은 키가 두 표에 있으면 안 된다
+    assert layouts | explainer_layouts == set(t.RENDERABLE)
+    assert explainer_layouts == set(t.EXPLAINER_TEMPLATES)

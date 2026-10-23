@@ -1,6 +1,7 @@
 """씬 1개 -> 클립: python -m pipeline.scene <input.json> --out <dir>
 
-입력(title, bullets 0~4개(템플릿별 범위), template?, label?(문자열, section_title 에서 표시), theme?(팔레트 ID, PALETTE_IDS 중 하나), image?({"path": JSON 기준 상대경로}), script, voice_id) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
+입력(title, bullets 0~4개(템플릿별 범위), template?, label?(문자열, section_title 에서 표시), theme?(팔레트 ID, PALETTE_IDS 중 하나), image?({"path": JSON 기준 상대경로}), script, voice_id,
+설명형이면 hub·columns·cells·badge·tone·icons·marks·tones·slideIn·slideOut 중 그 템플릿의 것) -> TTS(--tts mock|real, 기본 mock) -> 큐 계산 -> Remotion 렌더.
 출력: <out>/clip.mp4, props.json, result.json (+ 렌더용 public/ 디렉터리: audio/, fonts/, images/img_<sha8>.<ext>)
 """
 
@@ -14,8 +15,17 @@ from pathlib import Path
 
 from core.config import get_settings
 from media.cues import compute_cues, parse_markers
+from media.explainer import check_explainer, describe_warning, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
-from media.templates import DEFAULT_TEMPLATE, MAX_LABEL_CHARS, PALETTE_IDS, RENDERABLE, TEMPLATES, check_shape
+from media.templates import (
+    DEFAULT_TEMPLATE,
+    EXPLAINER_DEFAULT_THEME,
+    MAX_LABEL_CHARS,
+    PALETTE_IDS,
+    RENDERABLE,
+    TEMPLATES,
+    check_shape,
+)
 from providers.base import CharTimestamp, TTSProvider
 from providers.factory import get_tts
 from providers.tts.elevenlabs import TTSError
@@ -71,6 +81,12 @@ def validate_input(data: dict) -> None:
         raise SceneInputError(shape_error)
     if not all(isinstance(b, str) and b.strip() for b in bullets):
         raise SceneInputError("bullets 의 각 항목은 비어 있지 않은 문자열이어야 합니다")
+    if is_explainer(template):  # 설명형: 추가 필드와 줄 수 한도 (media/explainer.py)
+        err = check_explainer(template, data).error
+        if err:
+            raise SceneInputError(err)
+    elif foreign_keys(template, data):
+        raise SceneInputError(f"{template} 템플릿이 받지 않는 필드: {', '.join(foreign_keys(template, data))}")
 
 
 def check_renderable(render: object, template: str) -> None:
@@ -215,15 +231,23 @@ def run_scene(
         else:
             warnings.append(f"큐 {c['target']} 의 t={c['t']} 가 영상 길이({duration}) 밖이라 제외")
 
+    explainer = check_explainer(template, data) if is_explainer(template) else None
+    theme = data.get("theme")
+    if explainer is not None:
+        warnings += [describe_warning(w) for w in explainer.warnings]
+        theme = theme or EXPLAINER_DEFAULT_THEME  # 설명형은 theme 이 없으면 navy
     props = {
         "template": template,
         "title": data["title"],
         **({"label": data["label"]} if data.get("label") is not None else {}),
-        **({"theme": data["theme"]} if data.get("theme") is not None else {}),
+        **({"theme": theme} if theme is not None else {}),
         "bullets": data["bullets"],
+        **(explainer.fields if explainer is not None else {}),  # hub, columns, cells, badge, tone, icons, marks, tones
         **({"image": image_props} if image_props else {}),
         "audioSrc": audio_rel,
         "durationInSeconds": duration,
+        # 장면 전환 (설명형만): 이웃 씬은 pipeline.lecture 가 덱 순서로 정해 넣는다. 씬 하나만 렌더하면 이웃이 없어 false
+        **({k: bool(data.get(k, False)) for k in ("slideIn", "slideOut")} if explainer is not None else {}),
         "cues": cues,
     }
     props_path = out_dir / "props.json"

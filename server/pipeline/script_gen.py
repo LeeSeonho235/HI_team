@@ -29,10 +29,12 @@ from pydantic import BaseModel
 
 from core.config import get_settings
 from media.cues import CueMarkerError, parse_markers
+from media.explainer import check_explainer, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, copy_into, resolve_in
 from media.templates import (
     DEFAULT_ITEM_CHARS,
     DEFAULT_TEMPLATE,
+    EXPLAINER_FIELDS,
     MAX_LABEL_CHARS,
     PALETTE_IDS,
     TEMPLATES,
@@ -56,6 +58,9 @@ DEFAULT_TARGET_CHARS = 70
 DEFAULT_MAX_SCENES = 10
 ROLES = ("intro", "body", "outro")
 SCREEN_KIND_TEMPLATES = ("big_statement", "definition", "checklist")  # 프롬프트 screen:/markers:/source:empty_ 섹션 이름이 템플릿 이름
+# 설명형 5종도 섹션 이름이 템플릿 이름이다. markers: 뒤에 공통 규칙 markers:explain_common 을 붙이고,
+# 마커 없는 추가 글(hub, columns, badge)은 items:explain_* 줄로 키워드 목록 앞에 넣는다.
+TABLE_CELL_MARKS = {"check": "✓", "x": "✗", "none": "-"}  # 프롬프트 items:explain_table 의 범례와 같은 기호
 
 # 분량은 문장 수로 지시한다 (모델이 글자 수를 직접 세지 못함. Architecture.md 11-3 측정 근거).
 AVG_SENTENCE_CHARS = 40
@@ -147,8 +152,11 @@ def sentence_plan(role: str, target_chars: int, n_items: int = DEFAULT_ITEMS) ->
 # ---------------------------------------------------------------- 입력
 
 
-def validate_slides(data: object) -> list[dict]:
-    """입력을 검증하고 기본값을 채운 씬 목록을 돌려준다."""
+def validate_slides(data: object, warnings: list[dict] | None = None) -> list[dict]:
+    """입력을 검증하고 기본값을 채운 씬 목록을 돌려준다.
+
+    warnings 를 주면 설명형 장면의 경고(icon_unknown, mark_dropped)를 {"scene_index": i, ...} 로 덧붙인다.
+    """
     if not isinstance(data, dict) or not isinstance(data.get("scenes"), list) or not data["scenes"]:
         raise ScriptInputError("입력은 비어 있지 않은 'scenes' 배열을 가진 JSON 객체여야 합니다")
     scenes = []
@@ -177,6 +185,8 @@ def validate_slides(data: object) -> list[dict]:
         for j, b in enumerate(bullets):
             if not isinstance(b, str) or not b.strip():
                 raise ScriptInputError(f"{where}: bullets[{j}] 는 비어 있지 않은 문자열이어야 합니다")
+            if is_explainer(template):  # 설명형은 글자 수가 아니라 줄 수 한도 (아래 check_explainer)
+                continue
             limit = max_item_chars(template, j)
             if len(b) > limit:
                 raise ScriptInputError(f"{where}: bullets[{j}] 가 {len(b)}자입니다 ({limit}자 이내여야 함)")
@@ -211,6 +221,15 @@ def validate_slides(data: object) -> list[dict]:
             scene["label"] = label.strip()
         if theme is not None:
             scene["theme"] = theme.strip()
+        if is_explainer(template):  # 추가 필드 검사·정리 (slideIn·slideOut 은 형식만 보고 넘기지 않는다: lecture 가 덱 순서로 정함)
+            chk = check_explainer(template, {**raw, "title": scene["title"], "bullets": scene["bullets"]})
+            if chk.error:
+                raise ScriptInputError(f"{where}: {chk.error}")
+            scene.update(chk.fields)
+            if warnings is not None:
+                warnings += [{"scene_index": i, **w} for w in chk.warnings]
+        elif foreign_keys(template, raw):
+            raise ScriptInputError(f"{where}: {template} 템플릿이 받지 않는 필드: {', '.join(foreign_keys(template, raw))}")
         scenes.append(scene)
     return scenes
 
@@ -425,7 +444,7 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
     has_image = bool(scene.get("image"))
     if has_image:  # 그림이 e1, 캡션이 e2.. (LLM 은 그림을 볼 수 없다)
         kind = "image_items" if n > 1 else "image_only"
-    elif scene.get("template") in SCREEN_KIND_TEMPLATES:
+    elif scene.get("template") in SCREEN_KIND_TEMPLATES or is_explainer(scene.get("template", "")):
         kind = scene["template"]
     else:
         kind = "items" if n else "none"  # 강조할 항목이 있는 씬 / 없는 씬(section_title 등)
@@ -439,7 +458,9 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
     rules = _fill(
         sec["rules"],
         {
-            "MARKER_RULES": _fill(sec[f"markers:{kind}"], count_values),
+            "MARKER_RULES": _fill(
+                sec[f"markers:{kind}"] + ("\n   " + sec["markers:explain_common"] if is_explainer(kind) else ""), count_values
+            ),
             "TARGET": str(scene["target_chars"]),
             "MIN": f"{lo:.0f}",
             "MAX": f"{hi:.0f}",
@@ -455,6 +476,8 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
     if has_image:
         caps = "\n".join(f"{mid}: {b}" for mid, b in zip(markers[1:], scene["bullets"], strict=True))
         items = "\n".join(x for x in (sec["items:image"], caps) if x)
+    elif is_explainer(kind):
+        items = _explainer_items(sec, scene, markers)
     else:
         items = "\n".join(f"{mid}: {b}" for mid, b in zip(markers, scene["bullets"], strict=True)) if n else sec["items:none"]
     user = _fill(
@@ -477,6 +500,32 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
             },
         )
     return system, user
+
+
+def _explainer_items(sec: dict[str, str], scene: dict, markers: list[str]) -> str:
+    """설명형 키워드 목록: 마커 없는 추가 글(hub, columns, badge) 줄 + eN 줄 (표는 칸 표시, 밑줄 핵심어, 경고 항목은 표시)."""
+    template = scene["template"]
+    warn = sec["items:warn"]
+    tones = scene.get("tones") or []
+    marks = scene.get("marks") or []
+    lines = []
+    if template == "explain_fanout":
+        lines.append(_fill(sec["items:explain_fanout"], {"HUB": scene["hub"]}))
+    elif template == "explain_table":
+        lines.append(_fill(sec["items:explain_table"], {"COLUMNS": ", ".join(scene["columns"])}))
+    elif template == "explain_callout":
+        tone = " " + warn if scene.get("tone") == "warn" else ""
+        lines.append(_fill(sec["items:explain_callout"], {"BADGE": scene["badge"]}) + tone)
+    for i, (mid, b) in enumerate(zip(markers, scene["bullets"], strict=True)):
+        line = f"{mid}: {b}"
+        if template == "explain_table":
+            line += " (" + ", ".join(f"{c} {TABLE_CELL_MARKS[v]}" for c, v in zip(scene["columns"], scene["cells"][i], strict=True)) + ")"
+        if i < len(marks) and marks[i]:  # explain_lines, explain_callout: 밑줄 핵심어 (null 이면 표시하지 않음)
+            line += " " + _fill(sec["items:mark"], {"MARK": marks[i]})
+        if i < len(tones) and tones[i] == "warn":
+            line += " " + warn
+        lines.append(line)
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- mock 템플릿
@@ -528,6 +577,34 @@ def _screen_core(template: str, n: int) -> list[str]:
     return core
 
 
+_EXPLAINER_UNIT = {"explain_lines": "문장", "explain_fanout": "갈래", "explain_table": "줄",
+                   "explain_flow": "단계", "explain_callout": "문장"}  # fmt: skip
+_EXPLAINER_LEAD = {  # 마커 없는 추가 글(hub, columns, badge)을 가리키는 문장. 화면 글은 끼워 넣지 않는다
+    "explain_fanout": "가운데 개념에서 여러 갈래로 나뉘어요.",
+    "explain_table": "위쪽 기준으로 하나씩 비교해 볼게요.",
+    "explain_callout": "여기서 꼭 짚고 갈 점이 있어요.",
+}
+
+
+def _explainer_core(template: str, n: int, marks: list | None = None) -> list[str]:
+    """설명형 mock 본문: 화면 글(문장이 최대 64자) 없이, 마커 뒤에 바로 내용 말이 오고 문장은 50자 이내.
+
+    밑줄 핵심어(marks, 12자 이하)가 있으면 마커 바로 뒤에 그 핵심어를 그대로 말한다 (script.md markers:explain_common).
+    """
+    unit = _EXPLAINER_UNIT[template]
+    core = [_EXPLAINER_LEAD[template]] if template in _EXPLAINER_LEAD else []
+    for i in range(n):
+        mark = marks[i] if marks and i < len(marks) else None
+        name = f"{mark}{'이라는' if _has_batchim(mark) else '라는'} 말" if mark else f"{_ORDINALS[i]} 번째 {unit}"
+        if i == 0:
+            core.append(f"먼저 {{{{e1}}}}{name}부터 쉽게 풀어 볼게요.")
+        elif i == n - 1:
+            core.append(f"마지막으로 {{{{e{i + 1}}}}}{name}도 같은 방식이에요.")
+        else:
+            core.append(f"이어서 {{{{e{i + 1}}}}}{name}{_eul(name)} 볼게요.")
+    return core
+
+
 def template_script(scene: dict) -> str:
     """외부 호출 없는 결정적 템플릿 대본. 길이가 맞지 않으면 그대로 반환하고 검증이 거른다."""
     title = scene["title"]
@@ -537,7 +614,12 @@ def template_script(scene: dict) -> str:
     has_image = bool(scene.get("image"))
     off = int(has_image)  # 그림이 있으면 그림이 e1, 캡션은 e2부터
     template = scene.get("template")
-    if template in SCREEN_KIND_TEMPLATES and not has_image:
+    explainer = is_explainer(template or "")
+    if explainer:
+        core = _explainer_core(template, n, scene.get("marks"))
+        if head and len(head[0]) > MAX_SENTENCE_CHARS:
+            head = ["이 주제, 어렵게 느껴진 적 있지 않으세요?"]
+    elif template in SCREEN_KIND_TEMPLATES and not has_image:
         # 화면 글을 대본에 끼워 넣지 않는다 (화면 글이 최대 40~45자라 문장 50자 제한을 넘길 수 있다). 마커는 뜻을 말하는 구절 앞.
         core = _screen_core(template, n)
         if head and len(head[0]) > MAX_SENTENCE_CHARS:
@@ -562,7 +644,7 @@ def template_script(scene: dict) -> str:
             core = ["이번에는 이 주제를 짚어 볼게요."]
     tail: list[str] = []
     if scene["role"] == "outro":
-        if n == 0 or (template in SCREEN_KIND_TEMPLATES and not has_image):
+        if n == 0 or explainer or (template in SCREEN_KIND_TEMPLATES and not has_image):
             summary = "여기까지 정리해 볼게요."  # 화면 글을 끼워 넣지 않는 템플릿은 나열하지 않는다
         else:
             summary = f"정리하면 {', '.join(bullets)} 순서예요." if n > 1 else f"정리하면 {bullets[0]}{_ieyo(bullets[0])}."
@@ -666,7 +748,10 @@ def run_script_gen(
         data = json.loads(Path(input_path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         raise ScriptInputError(f"입력 파일을 읽을 수 없습니다: {type(e).__name__}") from None
-    scenes = validate_slides(data)
+    explainer_warnings: list[dict] = []
+    scenes = validate_slides(data, explainer_warnings)
+    for w in explainer_warnings:
+        say(f"경고: 씬 {w['scene_index']} {w['code']} ({w['field']}[{w['index']}]) -> null")
     base_dir = Path(input_path).parent  # 그림(media/...)은 입력 JSON 옆에 있다
     for i, scene in enumerate(scenes):  # 호출 전에 그림 파일이 있는지 확인한다
         if scene.get("image"):
@@ -756,7 +841,7 @@ def run_script_gen(
         }
         if scene.get("image"):  # 그림은 이 단계의 <out>/media/ 로 복사하고 JSON 에는 상대경로만 둔다
             out_scene["image"] = copy_into(base_dir, scene["image"], out_dir)
-        for key in ("label", "theme"):
+        for key in ("label", "theme", *EXPLAINER_FIELDS.get(scene["template"], ())):
             if key in scene:
                 out_scene[key] = scene[key]
         out_scenes.append(out_scene)
@@ -800,6 +885,7 @@ def run_script_gen(
         "notes": notes,
         "scenes": stats,
         **({"allow_length_warning": True, "length_warning_scenes": warned_scenes} if allow_length_warning else {}),
+        **({"explainer_warnings": explainer_warnings} if explainer_warnings else {}),
     }
     if warned_scenes:
         say(f"⚠ 길이 경고로 통과한 씬 {len(warned_scenes)}개: {warned_scenes} (result.json 의 length_warnings 확인)")
@@ -807,6 +893,34 @@ def run_script_gen(
         json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     return result
+
+
+def dry_run(input_path: Path, max_scenes: int | None = DEFAULT_MAX_SCENES, say: Callable[[str], None] = print) -> dict:
+    """--dry-run: 입력 검증만 하고 real 로 돌렸을 때의 예상 호출과 음성 글자 수를 알려 준다. 외부 호출 0회, 파일을 쓰지 않는다.
+
+    음성 글자 수는 대본이 나오기 전이라 target_chars 합계로 추정한다 (합격 범위 ±10%, 길이 경고 통과는 더 길 수 있음).
+    """
+    try:
+        data = json.loads(Path(input_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ScriptInputError(f"입력 파일을 읽을 수 없습니다: {type(e).__name__}") from None
+    warnings: list[dict] = []
+    scenes = validate_slides(data, warnings)
+    n = len(scenes)
+    if max_scenes is not None and n > max_scenes:
+        say(f"주의: 씬 {n}개가 real 상한 {max_scenes}개를 넘습니다 (--max-scenes 필요)")
+    target = sum(sc["target_chars"] for sc in scenes)
+    lo, hi = length_range(target)
+    templates = sorted({sc["template"] for sc in scenes})
+    summary = {"scenes": n, "templates": templates, "llm_calls": n, "llm_calls_max": 2 * n,
+               "tts_chars_target": target, "tts_chars_range": [round(lo), round(hi)], "warnings": len(warnings)}  # fmt: skip
+    say(f"[dry-run] 씬 {n}개 (템플릿 {', '.join(templates)}), 외부 호출 0회")
+    say(f"[dry-run] --llm real: 예상 Claude 호출 {n}회 (재요청 포함 최대 {2 * n}회)")
+    say(f"[dry-run] --tts real: 예상 ElevenLabs 글자 수 약 {target}자 (합격 범위 {round(lo)}~{round(hi)}자, "
+        "--allow-length-warning 으로 통과한 씬이 있으면 더 길 수 있음)")  # fmt: skip
+    if warnings:
+        say(f"[dry-run] 설명형 경고 {len(warnings)}개 (icon_unknown, mark_dropped: null 로 바꿔 그림)")
+    return summary
 
 
 def _replay_post(url: str, headers: dict, body: bytes) -> tuple[int, bytes]:
@@ -841,7 +955,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="마지막 시도에 분량·문장 50자 위반만 남으면 경고와 함께 통과 (기본 꺼짐, 마커 위반은 계속 중단)",
     )
+    ap.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="입력 검증만 하고 real 실행 시 예상 Claude 호출 수와 ElevenLabs 글자 수를 보여 줌 (외부 호출 0회, 파일 안 씀)",
+    )
     args = ap.parse_args(argv)
+    if args.dry_run:
+        try:
+            dry_run(args.input, args.max_scenes)
+        except ScriptInputError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        return 0
     try:
         if args.replay:
             settings = get_settings()
