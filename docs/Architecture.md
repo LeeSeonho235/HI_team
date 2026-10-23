@@ -18,6 +18,7 @@
 | IMPORT: PPTX → PNG | **미구현** (도구는 이제 서버에 있음: LibreOffice Impress·Draw, `pdftoppm`. Writer 는 없음) | – |
 | 참고 자료 읽기 (SOURCES: TXT·MD·PDF·PPTX → 출처를 가리킬 수 있는 조각, 2026-10-23, 11-7) | 완료 (외부 호출 없음. 목차·대본 만들기는 다음 PR) | `server/pipeline/sources.py`, `server/media/source_parse.py`, `samples/sources/` |
 | 강의 목차 (OUTLINE: 주제 + 자료 조각 → outline.json·outline.md, 핵심 내용마다 출처 조각 id, 사람이 outline.md 를 고쳐 apply·승인, 2026-10-23, 11-8) | 완료 (mock·가짜 응답으로만 시험, real 은 실행하지 않음. 장면 만들기는 다음 PR) | `server/pipeline/outline.py`, `server/pipeline/outline_md.py`, `server/prompts/outline.md`, `server/scripts/check_outline_rules.py` |
+| 목차 → 설명형 장면 → 영상 (OUTLINE→SCENES→VIDEO: 승인된 목차만 받아 도입(섹션 미리 보기)·본문(핵심 내용마다)·정리 장면, 섹션 구분 장면 없음, navy, 장면마다 인용 조각을 대본 근거로, real 은 덱당 1회 호출 + 문제 장면만 1회 재요청, 2026-10-23, 11-9) | 완료 (mock 으로 끝까지 확인, real 은 가짜 응답으로만 시험) | `server/pipeline/outline_to_scenes.py`, `server/pipeline/outline_to_video.py`, `server/prompts/scenes_from_outline.md`, `server/scripts/check_video_rules.py` |
 | 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 쓸 만한 그림이 있으면 `image_focus` 씬, S2: 템플릿 8종 선택 규칙과 후보 목록 연속 방지, D2-S: 섹션 번호로 팔레트 ID `theme` 배정, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
 | 대본 생성 (SCRIPT) | 완료 (문장 수 기반 분량 지시, 11-3) | `server/pipeline/script_gen.py`, `server/prompts/script.md` |
 | 큐 계산 (마커 파싱·시각 계산·해시) | 완료 (5-1) | `server/media/cues.py` |
@@ -61,6 +62,14 @@ server/.venv/bin/python -m pipeline.sources samples/sources/security_rules.md sa
 cd server
 .venv/bin/python -m pipeline.outline --topic "모래시계소프트 정보 보안 수칙" --sources ../tmp/sources/sources.json --minutes 5 --out ../tmp/outline   # → outline.json, outline.md
 .venv/bin/python -m pipeline.outline_md apply ../tmp/outline/outline.md --sources ../tmp/sources/sources.json --approve --by 이름   # 고친 outline.md → outline.json, 확인 완료
+```
+
+승인된 목차를 설명형 장면과 영상으로 (기본 mock, real 은 호출 전 예상·확인·상한, 11-9):
+
+```bash
+cd server
+.venv/bin/python -m pipeline.outline_to_video --outline ../tmp/outline/outline.json --sources ../tmp/sources/sources.json --out ../tmp/otv --dry-run   # 장면 목록과 예상 호출
+.venv/bin/python -m pipeline.outline_to_video --outline ../tmp/outline/outline.json --sources ../tmp/sources/sources.json --out ../tmp/otv             # → 1_scenes, 2_script, 3_lecture, video_result.json
 ```
 
 `slides_to_scenes`, `script_gen`은 `--llm mock|real`, `lecture`, `scene`은 `--tts mock|real`(`--voice`)을 받는다. real은 실제 API 비용이 든다.
@@ -1253,6 +1262,83 @@ CLAUDE.md 5번은 "실패 시 1회 재요청 후 에러 상태"다. 이 단계�
 #### 회사 규칙 8개 점검 (`scripts/check_outline_rules.py`, `samples/sources/expected_rules.json`)
 
 규칙마다 낱말 묶음(모든 묶음에서 하나 이상, 공백 무시)을 담은 핵심 내용이 있고(가), 그 핵심 내용이 인용한 조각에도 같은 낱말이 있으면(나) PASS. (가)만이면 `SOURCE_MISMATCH`, 없으면 `MISSING`. 인용 조각에 없는 숫자(지어낸 숫자 후보)도 출력한다. 8번(30분·7700)은 `유출|사고|신고`도 요구해 2.3 계정 잠금(30분·7700)과 구분한다. 모두 PASS 이고 지어낸 숫자 후보가 없으면 종료 코드 0.
+
+### 11-9. 목차 → 설명형 장면 → 영상 (`server/pipeline/outline_to_scenes.py`, `server/pipeline/outline_to_video.py`, `server/prompts/scenes_from_outline.md`, 2026-10-23)
+
+승인된 목차(11-8)로 설명형 장면을 만들고 기존 대본(11-3)·음성·렌더·강의 조립으로 영상까지 잇는다. PPT 파일 내보내기와 웹 화면은 범위 밖. 기존 경로는 그대로다 (good·bad·ch8 의 classic·explainer `import_`·`slides_to_scenes`·`script_gen` mock 출력, `slides_example`·`explainer_example`·`templates_example` 대본, `sources`·`outline` mock 출력, `deck_to_video --dry-run` 출력 85개 파일 바이트 동일. 렌더러 diff 0).
+
+```bash
+cd server
+.venv/bin/python -m pipeline.outline_to_scenes --outline <outline.json> --sources <sources.json> --out <dir> [--llm mock|real] [--dry-run] [--yes] [--replay] [--max-input-chars N]
+.venv/bin/python -m pipeline.outline_to_video --outline <outline.json> --sources <sources.json> --out <dir> [--llm mock|real] [--tts mock|real --voice ID] [--max-scenes 12] [--max-chars 2500] [--allow-length-warning] [--dry-run] [--yes]
+.venv/bin/python scripts/check_video_rules.py <outline_to_video --out 폴더> <sources.json> [--rules ../samples/sources/expected_rules.json]
+```
+
+- 입구는 `outline_md.load_approved_outline` 하나다: 확인 안 됨(draft), 승인 뒤 내용 변경(해시 불일치), 다른 sources.json 이면 `OutlineNotApproved`로 거절한다. 자료로 만든 목차(`grounding: "sources"`)는 `--sources`가 필수다 (대본 근거 글이 필요).
+- 출력: `scenes_input.json`(`script_gen` 입력 그대로), `plan.json`(장면마다 role, 템플릿, 만든 방식 `rule|rule_fill|llm|llm_retry|fallback`, 핵심 내용 id, 인용 조각 id, 아이콘, `source_text` 글자 수, 경고 코드. 화면 글·자료 본문 없음), 실패 시 `errors.json`.
+- `outline_to_video` 폴더: `1_scenes`, `2_script`, `3_lecture`, `status.json`(입력 키 = 목차 승인 해시 + sources sha256), `video_result.json`. 같은 `--out`이면 끝난 단계를 재사용하고, 다른 목차·자료로 만든 폴더는 거절한다(`input_mismatch`).
+
+#### 장면 구성 (2026-10-23 결정: 섹션 구분 장면 없음, 덱당 1회 호출)
+
+| 장면 | 규칙 | `target_chars` |
+|------|------|----------------|
+| 도입 `intro` | 섹션 목록 미리 보기: 섹션 2~4개이고 한도에 맞으면 `explain_fanout`(제목 = 강의 제목, hub = 주제, 항목 = 섹션 제목), 아니면 `explain_lines`(섹션 제목, 그다음 학습 목표) | 160 |
+| 본문 `body` | 핵심 내용 1개 = 장면 1개(목차 분량이 장면 하나 25초로 짜여 있음). real 은 같은 섹션의 이웃한 핵심 내용 2~3개가 같은 대상이면 한 장면으로 묶을 수 있다 | 140 (묶으면 핵심 내용당 90, 최대 230) |
+| 정리 `outro` | `explain_lines` 제목 "오늘의 정리", 학습 목표 최대 4개(안 맞으면 섹션 제목) | 170 |
+
+- **섹션 구분 장면(`section_title`)은 만들지 않는다.** 어두운 섹션 화면을 넣으면 흰 설명형 화면과의 사이가 컷이 되고 옆으로 밀기 전환도 끊긴다. 섹션은 `section` 필드로만 남아 강의 나누기(섹션 우선)에 쓰인다. 도입은 첫 섹션, 정리는 마지막 섹션에 붙는다.
+- theme 은 모두 `navy`, 전환은 `lecture.slide_flags`가 그대로 정한다 (모두 설명형이라 첫 씬만 들어오기 없음, 마지막 씬만 나가기 없음).
+- mock 템플릿 규칙(결정적): 핵심 내용에 경고·금지 낱말(`않는다|말고|금지|잠긴다|의심|주의|경고` 등)이 있으면 `explain_callout`(badge "주의", tone warn), 아니면 `explain_lines` [핵심 내용 글]. 제목은 앞 네 낱말 안의 주제어("외부 USB는" → "외부 USB"), 없으면 섹션 제목. 아이콘은 `icon_pick.rule_icon`, 밑줄은 첫 따옴표 낱말·숫자·영문(2자 이상, 12자 이하). mock 은 fanout·flow·table 을 고르지 않는다 (나누기·비교는 real 만).
+- real 템플릿 기준(프롬프트): 나열 lines, 하나에서 갈라짐 fanout, 순서 flow, 비교 table, 경고·주의 callout. 같은 템플릿이 세 장면 넘게 이어지지 않게. 코드는 세 번 이상 이어지면 경고(`template_repeat`)만 남긴다.
+
+#### real: 호출과 검증
+
+- 덱 하나에 한 번 호출(목차, 인용된 조각만, 아이콘 허용 목록 226개). 응답은 `{"scenes": [{role, points, template, title, bullets, <추가 필드>}]}`(Pydantic). 상한은 이 단계에서만 `llm_scenes_max_input_chars`(2만)·`llm_scenes_max_tokens`(8,000, 6,000 은 예상 출력 상한 5.9천 토큰과 가까워 올림). 전체 `LLM_MAX_INPUT_CHARS`(4000)는 그대로.
+- 덱 구조는 코드가 지킨다(재요청 없음): 핵심 내용은 목차 순서로 정확히 한 번, 한 장면에 1~3개, 섹션을 넘지 않음. 어긋난 장면은 버리고(`scene_dropped`) 빠진 핵심 내용·도입·정리는 규칙 장면으로 채운다(`point_missing`, `intro_missing`, `outro_missing`).
+
+| 검사 | 재요청 | 남으면 |
+|------|--------|--------|
+| JSON·스키마 | 1회 (덱 전체) | 두 번 다 아니면 중단(`errors.json`). 2차 응답을 쓰면 장면 재요청은 없다(최대 2회) |
+| 계약 `contract`: 템플릿, 항목 수, `check_explainer`(가장 작은 글자 단계로 들어가는지, 필수 필드, 모양) | 문제 장면만 모아 1회 | 그 장면만 `explain_lines` [핵심 내용 글]로 대신(`fallback_contract`). 묶은 장면이 안 맞으면 핵심 내용마다 한 장면, 한 문장이 2줄을 넘으면 가운데 띄어쓰기에서 두 문장으로. 그래도 안 되면 중단 |
+| 근거 `ungrounded`: 화면 글(제목, 항목, hub, 열 이름, badge)의 숫자·따옴표 낱말·영문이 근거 글에 없음 (`outline.grounding_check`, 공백·`*`·`` ` `` 무시, 11-8 과 같은 규칙) | 문제 장면만 모아 1회 | 같은 방식으로 대신(`fallback_ungrounded`) |
+| 아이콘 목록 밖, 밑줄이 문장에 없음 | 안 함 | null + `icon_unknown`, `mark_dropped` |
+| 템플릿이 받지 않는 필드 | 안 함 | 빼고 `field_dropped` |
+| 한글 낱말이 근거 글에 있는 비율 50% 미만 | 안 함 | `weak_grounding` |
+
+- 근거 글: 본문 = 그 장면이 인용한 조각 + 승인된 핵심 내용 글 + 섹션 제목(사람이 승인한 목차 글도 근거로 본다). 도입·정리 = 인용된 모든 조각 + 목차 전체 글. badge 의 일반 낱말(주의, 중요, 핵심, 경고, 참고)은 점검에서 뺀다.
+- 재요청 응답의 `points`가 바뀌면 쓰지 않고 대신 쓴다(`retry_points_changed`). 재요청 프롬프트에는 문제 장면의 핵심 내용, 근거 글, 이전 응답, 위반만 넣는다.
+
+#### 출처 지키기 (대본 `source_text`)
+
+- 본문 장면의 `source_text` = 인용 조각 글(인용 순서, 중복 제거, `>`·`**`·`` ` `` 제거, 공백 정리). 도입 = 강의 제목·학습 목표·섹션 제목, 정리 = 학습 목표·섹션별 핵심 내용.
+- 상한 `SOURCE_TEXT_MAX_CHARS` = 1,200자. 대본 프롬프트(설명형 약 1.9천 자) + 재요청분이 전체 상한 4,000자 안에 들어간다(테스트: 상한 근거 글 + 재요청 프롬프트 < 4,000). 넘으면 조각을 통째로 넣다가 마지막 조각을 문장 경계에서 자르고 `source_text_truncated` 경고.
+- 대본이 자료 밖 숫자를 말하는지는 `script_gen`이 검증하지 못한다(11-3 한계). `scripts/check_video_rules.py`가 화면 글·대본의 숫자 중 그 장면의 근거 글·화면 글에 없는 것을 "지어낸 숫자 후보"로 출력한다.
+
+#### 안전장치 (`outline_to_video`, `deck_to_video`와 같음)
+
+- 순서: 인자 확인 → 목차 승인 확인 → mock 장면으로 예상 → `--dry-run`이면 끝(외부 호출 0회, 파일 안 씀) → 출력 폴더 확인 → 상한(씬 `--max-scenes` 기본 12, 글자 `--max-chars` 기본 2,500, 장면 구성 프롬프트 상한) → y/N 확인(`--yes` 없고 비대화형이면 호출 0회, 종료 코드 2) → provider 생성 → 장면 → (real 이면 만든 씬 수를 다시 상한과 비교) → 대본 → (real 음성이면 실제 대본 글자 수를 다시 상한과 비교) → 음성·렌더·조립.
+- 예상: Claude = 장면 구성 1회(최대 2회) + 대본 씬 수(최대 2배). ElevenLabs = 씬 `target_chars` 합. 씬 수·글자 수는 mock 장면 기준이라 real 에서 묶으면 줄어든다.
+- `--allow-length-warning`은 `script_gen`에 그대로 넘긴다.
+
+#### 회사 규칙 점검 (`scripts/check_video_rules.py`)
+
+`check_outline_rules.py`와 같은 규칙 파일과 낱말 묶음 비교를 쓴다. 규칙마다 어떤 장면의 화면 글이나 대본(마커 제거)에 낱말 묶음이 모두 있고(가), 그 장면의 근거 글(인용 조각 + `source_text`)에도 있으면 PASS, (가)만이면 `SOURCE_MISMATCH`, 없으면 `MISSING`. 위치(화면, 대본, 화면+대본)와 지어낸 숫자 후보를 함께 출력한다. 모두 PASS 이고 후보가 없으면 종료 코드 0.
+
+#### 첫 실호출 뒤 고친 것 (2026-10-23)
+
+- 결과: 장면 구성은 통과(호출 2회: 1차 JSON 오류, 2차 사용. fanout 1, lines 5, flow 2, callout 5, table 1, 정리 장면 1개는 계약 위반으로 대신 씀). 대본 단계에서 씬 0(도입, fanout 섹션 3개)이 두 번 다 마커 1개(기대 3개)로 중단, ElevenLabs 0자.
+- 원인: `section_title`용 지시가 섞인 것은 아니다(설명형은 `screen/markers:explain_fanout`을 받는다). `role:intro`의 "훅 다음 본론으로 이어 갑니다"가 목차 미리 보기 장면과 맞지 않았다. 정확히 4문장(훅 + 항목 3) 안에서 모델이 안내 문장 두 개("세 가지로 나눠 보겠습니다", "큰 틀부터")를 쓰고 첫 섹션을 학습 목표 글로 풀다가 e2·e3 를 빠뜨렸다. 재요청은 soft 위반 "5문장 → 4문장으로 줄이세요"가 맨 앞에 와서 문장만 줄이고 마커는 그대로였다(105자).
+- 고침: `script_gen`에 선택 필드 `guide`(`preview` | `recap`)를 더하고 `script.md` 끝에 `guide:preview`, `guide:recap` 섹션을 새로 붙였다. 값이 있을 때만 system 끝(역할 섹션 뒤)에 붙고 `scenes.json`으로는 넘기지 않는다. 없으면 프롬프트는 바이트까지 그대로다(해시 30개 그대로). `outline_to_scenes`는 도입 항목이 섹션 제목이면 `preview`, 정리는 `recap`을 넣고, `outline_to_video` 대본 단계는 이전 1단계 결과에도 넣는다(1단계 재사용).
+- 대비책: 대본 단계에서 도입·정리 장면이 마커 위반(`marker_set|order|duplicate|format`)으로 실패하면 그 장면만 항목 1개 `explain_lines`(도입 = 주제, 정리 = 강의 제목)로 바꿔 `1_scenes`를 고치고 대본 단계를 한 번 더 돈다(장면마다 한 번, 앞서 통과한 씬은 LLM 캐시). plan 은 `origin: "simplified"`, 경고 `script_simplified`, `video_result.json`의 `stages.script.simplified_scenes`. 본문 장면이거나 이미 단순화한 장면이 또 실패하면 중단한다.
+- 숫자 비교: 번호 접미사(번, 호)가 붙은 숫자는 숫자만, 다른 숫자에 붙지 않은 자리에서 찾는다(`outline.has_word`). 진짜 실행에서 대본의 "7700번"이 조각의 "내선 7700(보안 데스크)"과 달라 지어낸 숫자 후보로 잡혔기 때문이다. "3번"과 "5번"처럼 숫자가 다르면 계속 잡고, 다른 단위("3분")는 한 글자까지 비교한다. 목차 점검(`grounding_check`), `check_outline_rules.py`, `check_video_rules.py`가 같은 함수를 쓴다.
+- `check_video_rules.py`: 단계가 끝나지 않은 폴더면 "2_script/scenes.json 이 없음: 대본 단계가 끝나지 않았다"와 종료 코드 2.
+
+#### 남은 과제
+
+- **렌더러: 설명형 화면에 섹션 이름을 작게 표시.** 지금 설명형 5종은 `label`을 그리지 않아(구분 장면도 없으므로) 화면에서 섹션이 바뀐 것을 알 수 없다. 제목 위 작은 라벨(`SECTION n · 이름`)을 설명형에도 그리는 렌더러 작업이 필요하다. `explain_callout`의 강조 라벨(`badge`)과 자리가 겹치지 않게 하고, `renderer/src`가 바뀌므로 기준 프레임 해시 비교와 클립 캐시 무효화를 함께 확인한다.
+- mock 은 핵심 내용 글을 그대로 화면 문장으로 쓰고 fanout·flow·table 을 고르지 않는다. 화면 다양성은 real 결과로 확인해야 한다.
+- 근거 점검은 "글자가 있는지"만 본다 (11-8 한계와 같음). 뜻을 바꾼 문장은 사람이 봐야 한다.
+- real 장면 구성은 가짜 응답으로만 시험했다(실호출 전). 출력 토큰 예상(장면당 약 420자)은 실측으로 보정한다.
 
 ---
 

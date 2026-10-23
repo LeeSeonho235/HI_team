@@ -301,12 +301,26 @@ def key_words(text: str) -> tuple[list[str], list[str]]:
     return list(dict.fromkeys(strong)), list(dict.fromkeys(weak))
 
 
+NUMBER_ONLY_SUFFIXES = "번호"  # 번호를 뜻하는 접미사: 숫자만 비교한다 ("7700번" = 원문 "내선 7700(보안 데스크)")
+_NUMBER_ONLY = re.compile(rf"(\d+(?:[.,:]\d+)*)[{NUMBER_ONLY_SUFFIXES}]")
+
+
+def has_word(word: str, hay: str) -> bool:
+    """강한 낱말이 hay(이미 squash 한 글)에 있는지. 공백·대소문자 무시.
+
+    번호 접미사(번, 호)가 붙은 숫자는 숫자만, 앞뒤가 다른 숫자에 붙지 않은 자리에서 찾는다 ("3번" 은 "30분" 으로 통과하지 않는다).
+    """
+    m = _NUMBER_ONLY.fullmatch(squash(word))
+    if m:
+        return re.search(rf"(?<!\d)(?<!\d[.,:]){re.escape(m.group(1))}(?!\d|[.,:]\d)", hay) is not None
+    return squash(word).lower() in hay.lower()
+
+
 def grounding_check(text: str, cited: str) -> tuple[list[str], float | None]:
     """(조각에 없는 강한 낱말, 약한 낱말이 조각에 있는 비율 또는 None). 공백을 무시하고 비교한다."""
     hay = squash(cited)
-    hay_lower = hay.lower()
     strong, weak = key_words(text)
-    missing = [w for w in strong if squash(w).lower() not in hay_lower]
+    missing = [w for w in strong if not has_word(w, hay)]
     ratio = None
     if weak:
         ratio = sum(1 for w in weak if w in hay) / len(weak)

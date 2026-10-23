@@ -57,6 +57,7 @@ WARNABLE_KINDS = frozenset({"length_out_of_range", "sentence_too_long"})
 DEFAULT_TARGET_CHARS = 70
 DEFAULT_MAX_SCENES = 10
 ROLES = ("intro", "body", "outro")
+GUIDES = ("preview", "recap")  # 선택: 생성 경로의 도입(목차 미리 보기)·정리 장면 지시 (script.md 끝 guide:* 섹션). 없으면 프롬프트는 그대로
 SCREEN_KIND_TEMPLATES = ("big_statement", "definition", "checklist")  # 프롬프트 screen:/markers:/source:empty_ 섹션 이름이 템플릿 이름
 # 설명형 5종도 섹션 이름이 템플릿 이름이다. markers: 뒤에 공통 규칙 markers:explain_common 을 붙이고,
 # 마커 없는 추가 글(hub, columns, badge)은 items:explain_* 줄로 키워드 목록 앞에 넣는다.
@@ -201,6 +202,9 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
         target = raw.get("target_chars", DEFAULT_TARGET_CHARS)
         if isinstance(target, bool) or not isinstance(target, int) or target <= 0:
             raise ScriptInputError(f"{where}: target_chars 는 양의 정수여야 합니다 (현재: {target!r})")
+        guide = raw.get("guide")
+        if guide is not None and guide not in GUIDES:
+            raise ScriptInputError(f"{where}: guide 는 {'|'.join(GUIDES)} 중 하나여야 합니다 (현재: {guide!r})")
         label, theme = raw.get("label"), raw.get("theme")
         if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_CHARS):
             raise ScriptInputError(f"{where}: label 은 비어 있지 않은 {MAX_LABEL_CHARS}자 이내 문자열이어야 합니다")
@@ -221,6 +225,8 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
             scene["label"] = label.strip()
         if theme is not None:
             scene["theme"] = theme.strip()
+        if guide is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
+            scene["guide"] = guide
         if is_explainer(template):  # 추가 필드 검사·정리 (slideIn·slideOut 은 형식만 보고 넘기지 않는다: lecture 가 덱 순서로 정함)
             chk = check_explainer(template, {**raw, "title": scene["title"], "bullets": scene["bullets"]})
             if chk.error:
@@ -472,6 +478,7 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
     )
     system = "\n\n".join(
         [_fill(sec["system"], {"SCREEN": _fill(sec[f"screen:{kind}"], count_values)}), rules, sec[f"role:{scene['role']}"]]
+        + ([sec[f"guide:{scene['guide']}"]] if scene.get("guide") else [])
     )
     if has_image:
         caps = "\n".join(f"{mid}: {b}" for mid, b in zip(markers[1:], scene["bullets"], strict=True))

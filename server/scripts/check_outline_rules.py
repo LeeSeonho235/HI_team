@@ -17,7 +17,7 @@ from pathlib import Path
 SERVER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SERVER))
 
-from pipeline.outline import _NUMBER, load_sources, squash  # noqa: E402
+from pipeline.outline import _NUMBER, has_word, load_sources, squash  # noqa: E402
 
 DEFAULT_RULES = SERVER.parent / "samples" / "sources" / "expected_rules.json"
 
@@ -38,7 +38,7 @@ def check(outline: dict, chunks: dict[str, str], rules: list[dict]) -> dict:
     numbers = []
     for p in points:
         cited = squash("\n".join(chunks.get(i, "") for i in p["sources"]))
-        missing = [n for n in dict.fromkeys(_NUMBER.findall(p["text"])) if squash(n) not in cited]
+        missing = [n for n in dict.fromkeys(_NUMBER.findall(p["text"])) if not has_word(n, cited)]
         if missing:
             numbers.append({"point": p["id"], "numbers": missing})
     return {"rules": results, "unsupported_numbers": numbers, "warnings": len(outline.get("warnings", []))}

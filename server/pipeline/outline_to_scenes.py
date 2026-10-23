@@ -1,0 +1,901 @@
+"""승인된 목차 -> 설명형 장면: python -m pipeline.outline_to_scenes --outline <outline.json> [--sources <sources.json>] --out <dir> [--llm mock|real]
+
+목차는 outline_md.load_approved_outline 으로만 읽는다 (확인 안 됨, 승인 뒤 내용 변경, 다른 sources.json 이면 거절).
+출력 <out>/scenes_input.json (pipeline.script_gen 입력 그대로) + <out>/plan.json (장면 ↔ 핵심 내용 id ↔ 조각 id, 고른 방식, 경고).
+실패하면 <out>/errors.json 만 쓴다.
+
+장면 구성 (Architecture.md 11-9):
+  - 도입(intro): 섹션 목록 미리 보기. 섹션 2~4개이고 한도에 맞으면 explain_fanout(hub = 주제), 아니면 explain_lines.
+  - 본문(body): 핵심 내용 하나 = 장면 하나. real 은 같은 섹션의 이웃한 핵심 내용 2~3개를 한 장면으로 묶을 수 있다.
+  - 정리(outro): 학습 목표(없거나 안 맞으면 섹션 제목)를 explain_lines 로.
+  - 섹션 구분 장면(section_title)은 만들지 않는다 (흰 화면과 어두운 화면 사이 컷, 옆으로 밀기 전환이 끊김). 섹션은 section 필드로만 남아 강의 나누기에 쓰인다.
+  - theme 은 모두 navy, 전환(slideIn·slideOut)은 pipeline.lecture 가 정한다.
+
+mock(결정적): 경고·금지 낱말이 있으면 explain_callout(주의), 아니면 explain_lines [핵심 내용 글]. 아이콘은 media/icon_pick.rule_icon.
+real: 덱 하나에 한 번 호출(prompts/scenes_from_outline.md). 문제 있는 장면만 모아 한 번 더 부른다 (최대 2회).
+검증: 계약(media/explainer.check_explainer, 가장 작은 글자 단계로 들어가는지), 화면 글의 숫자·따옴표 낱말·영문이 근거 글에 있는지
+  (pipeline.outline.grounding_check, 공백 무시). 재요청 뒤에도 남으면 그 장면만 explain_lines [핵심 내용 글]로 대신하고 경고.
+  근거 글 = 그 장면이 인용한 조각 + 승인된 목차 글(핵심 내용, 섹션 제목). 도입·정리는 인용된 모든 조각 + 목차 전체.
+대본 근거: 장면마다 인용 조각 글을 source_text 로 넘긴다 (상한 SOURCE_TEXT_MAX_CHARS, 넘으면 문장 경계에서 자르고 경고).
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+from core.config import Settings, get_settings
+from media import icon_pick
+from media import text_budget as tb
+from media.explainer import check_explainer
+from media.templates import EXPLAINER_DEFAULT_THEME, EXPLAINER_FIELDS, TEMPLATES
+from pipeline.outline import (
+    TOKENS_PER_CHAR,
+    Sources,
+    grounding_check,
+    key_words,
+    load_sources,
+    squash_markdown,
+)
+from pipeline.outline_md import OutlineNotApproved, load_approved_outline
+from providers.base import LLMProvider
+from providers.llm.claude import PRICE_NOTES, PRICE_PER_MTOK, ClaudeLLM, LLMError, LLMResponseError, estimate_cost
+
+PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "scenes_from_outline.md"
+SCHEMA_VERSION = 1
+
+TARGET_CHARS = {"intro": 160, "body": 140, "outro": 170}  # samples/explainer_example.json 과 같은 값 (약 22초, 19초, 23초)
+MERGED_CHARS_PER_POINT = 90  # 핵심 내용 여러 개를 묶은 장면: 핵심 내용당 90자
+MAX_TARGET_CHARS = 230
+MAX_POINTS_PER_SCENE = 3
+SOURCE_TEXT_MAX_CHARS = 1200  # 대본 프롬프트(약 1.9천 자) + 재요청분이 전체 상한 LLM_MAX_INPUT_CHARS(4천) 안에 들어가게
+REPEAT_LIMIT = 3  # 같은 템플릿이 이만큼 이어지면 경고만
+WEAK_RATIO = 0.5
+THEME = EXPLAINER_DEFAULT_THEME
+EXPLAINER_NAMES = tuple(name for name, s in TEMPLATES.items() if s.explainer)
+SCREEN_FIELDS = ("hub", "columns", "cells", "badge", "tone", "tones", "icons", "marks")
+
+# mock: 경고·금지를 뜻하는 낱말이 있으면 강조(주의) 장면
+WARN_PATTERN = re.compile(r"않는다|않습니다|말고|말아야|금지|잠긴다|잠깁니다|의심|주의|경고")
+WARN_BADGE = "주의"
+BADGE_WORDS = frozenset({"주의", "중요", "핵심", "경고", "참고"})  # 강조 라벨로 쓰는 일반 낱말 (근거 점검에서 뺀다)
+OUTRO_TITLE = "오늘의 정리"  # 정리 장면 제목 (사실이 아닌 화면 이름표)
+_SUBJECT_SKIP = ("있는", "없는", "하는", "되는", "않는")  # "~는" 으로 끝나도 주제어가 아닌 낱말
+_SENTENCE_SPLIT = re.compile(r"(?<=[.?!。])\s+")
+_PLACEHOLDER = re.compile(r"\{\{([A-Z0-9_]+)\}\}")
+OUTPUT_CHARS_PER_SCENE = 420  # 예상 출력: 장면 JSON 하나 (필드 이름 포함)
+
+
+class ScenesInputError(ValueError):
+    pass
+
+
+class ScenesLimitError(ValueError):
+    pass
+
+
+class ScenesAborted(RuntimeError):
+    pass
+
+
+class ScenesGenError(RuntimeError):
+    pass
+
+
+# ---------------------------------------------------------------- LLM 응답 스키마
+
+
+class SceneOut(BaseModel):
+    role: str = "body"
+    points: list[str] = Field(default_factory=list)
+    template: str
+    title: str
+    bullets: list[str]
+    hub: str | None = None
+    columns: list[str] | None = None
+    cells: list[list[str]] | None = None
+    badge: str | None = None
+    tone: str | None = None
+    tones: list[str] | None = None
+    icons: list[str | None] | None = None
+    marks: list[str | None] | None = None
+
+
+class ScenesOut(BaseModel):
+    scenes: list[SceneOut] = Field(min_length=1)
+
+
+# ---------------------------------------------------------------- 입력 (승인된 목차 + 자료)
+
+
+@dataclass
+class Point:
+    id: str
+    section: int  # 0부터
+    section_title: str
+    text: str
+    sources: list[str]
+
+
+@dataclass
+class Context:
+    outline: dict
+    sources: Sources | None
+    points: list[Point]
+    section_titles: list[str]
+
+    @property
+    def grounded(self) -> bool:
+        return self.sources is not None and self.sources.grounded
+
+    def chunk_text(self, cid: str) -> str:
+        if not self.grounded or cid not in self.sources.chunks:  # type: ignore[union-attr]
+            return ""
+        return " ".join(squash_markdown(self.sources.chunks[cid].text).split())  # type: ignore[union-attr]
+
+    def cited_ids(self, points: list[Point] | None = None) -> list[str]:
+        ids = [cid for p in (self.points if points is None else points) for cid in p.sources]
+        return [cid for cid in dict.fromkeys(ids) if self.chunk_text(cid)]
+
+    def outline_text(self) -> str:
+        o = self.outline
+        return "\n".join([o.get("topic") or "", o.get("title") or "", *o.get("objectives", []), *self.section_titles,
+                          *(p.text for p in self.points)])  # fmt: skip
+
+
+def load_context(outline_path: Path, sources_path: Path | None) -> Context:
+    """승인된 목차만 받는다. 자료로 만든 목차는 같은 sources.json 이 있어야 한다 (대본 근거 글이 필요)."""
+    outline = load_approved_outline(Path(outline_path), Path(sources_path) if sources_path else None)
+    if outline.get("grounding") == "sources" and sources_path is None:
+        raise ScenesInputError("자료로 만든 목차입니다. 승인할 때 쓴 sources.json 을 --sources 로 주세요")
+    sources = None
+    if sources_path is not None:
+        try:
+            sources = load_sources(Path(sources_path))
+        except ValueError as e:
+            raise ScenesInputError(str(e)) from None
+    points: list[Point] = []
+    titles: list[str] = []
+    for si, sec in enumerate(outline.get("sections", [])):
+        titles.append(sec["title"].strip())
+        for p in sec["points"]:
+            points.append(Point(p["id"], si, sec["title"].strip(), p["text"].strip(), list(p.get("sources", []))))
+    if not points:
+        raise ScenesInputError("목차에 핵심 내용이 없습니다")
+    return Context(outline, sources, points, titles)
+
+
+# ---------------------------------------------------------------- 근거 글 (대본 source_text, 화면 글 점검)
+
+
+def cap_source(parts: list[str], cap: int = SOURCE_TEXT_MAX_CHARS) -> tuple[str, bool]:
+    """조각 글을 순서대로 이어 붙인다. 상한을 넘으면 마지막 조각을 문장 경계에서 자른다. (글, 잘렸는지)."""
+    out: list[str] = []
+    total = 0
+    for part in parts:
+        sep = 1 if out else 0
+        if total + sep + len(part) <= cap:
+            out.append(part)
+            total += sep + len(part)
+            continue
+        room = cap - total - sep
+        taken: list[str] = []
+        used = 0
+        for s in _SENTENCE_SPLIT.split(part):
+            add = len(s) + (1 if taken else 0)
+            if used + add > room:
+                break
+            taken.append(s)
+            used += add
+        if not taken and not out and room > 0:  # 첫 문장 하나가 상한보다 길면 띄어쓰기에서 자른다
+            head = part[:room]
+            taken = [head[: head.rfind(" ")] if " " in head else head]
+        if taken:
+            out.append(" ".join(taken))
+        return "\n".join(out), True
+    return "\n".join(out), False
+
+
+def body_source(ctx: Context, points: list[Point]) -> tuple[str, bool]:
+    return cap_source([ctx.chunk_text(c) for c in ctx.cited_ids(points)])
+
+
+def intro_source(ctx: Context) -> tuple[str, bool]:
+    o = ctx.outline
+    lines = [o.get("title") or o.get("topic") or ""]
+    lines += [f"학습 목표: {t}" for t in o.get("objectives", [])]
+    lines += [f"섹션 {i}: {t}" for i, t in enumerate(ctx.section_titles, 1)]
+    return cap_source([ln for ln in lines if ln])
+
+
+def outro_source(ctx: Context) -> tuple[str, bool]:
+    lines = [f"학습 목표: {t}" for t in ctx.outline.get("objectives", [])]
+    for si, title in enumerate(ctx.section_titles):
+        lines.append(f"{title}: " + " ".join(p.text for p in ctx.points if p.section == si))
+    return cap_source(lines)
+
+
+def hay_for(ctx: Context, role: str, points: list[Point]) -> str:
+    """화면 글 점검의 근거 글 (승인된 목차 글 포함)."""
+    if role == "body":
+        parts = [ctx.chunk_text(c) for c in ctx.cited_ids(points)] + [p.text for p in points] + [points[0].section_title]
+    else:
+        parts = [ctx.chunk_text(c) for c in ctx.cited_ids()] + [ctx.outline_text()]
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------- 장면 검사
+
+
+@dataclass
+class Checked:
+    scene: dict | None  # title, template, bullets, <정리된 추가 필드>
+    violations: list[dict] = field(default_factory=list)  # {"code": "contract"|"ungrounded", ...} -> 재요청 대상
+    warnings: list[dict] = field(default_factory=list)  # icon_unknown, mark_dropped, field_dropped, weak_grounding
+
+
+def screen_text(scene: dict) -> str:
+    parts = [scene.get("title") or "", *scene.get("bullets", [])]
+    if scene.get("hub"):
+        parts.append(scene["hub"])
+    parts += scene.get("columns") or []
+    if scene.get("badge") and scene["badge"].strip() not in BADGE_WORDS:
+        parts.append(scene["badge"])
+    return "\n".join(p for p in parts if isinstance(p, str))
+
+
+def check_scene(raw: dict, hay: str) -> Checked:
+    """LLM·mock 장면 하나: 템플릿, 항목 수, 계약(check_explainer), 근거. 템플릿이 받지 않는 필드는 빼고 경고."""
+    t = raw.get("template")
+    if t not in EXPLAINER_NAMES:
+        return Checked(None, [{"code": "contract", "detail": f"설명형 템플릿이 아닙니다 ({t})"}])
+    title = raw.get("title")
+    bullets = raw.get("bullets")
+    if not isinstance(title, str) or not title.strip():
+        return Checked(None, [{"code": "contract", "detail": "title 이 비었습니다"}])
+    if not isinstance(bullets, list) or not all(isinstance(b, str) and b.strip() for b in bullets):
+        return Checked(None, [{"code": "contract", "detail": "bullets 는 비어 있지 않은 문자열 목록이어야 합니다"}])
+    spec = TEMPLATES[t]
+    if not spec.min_items <= len(bullets) <= spec.max_items:
+        return Checked(None, [{"code": "contract", "detail": f"{t} 항목은 {spec.min_items}~{spec.max_items}개입니다 (현재 {len(bullets)}개)"}])
+    allowed = EXPLAINER_FIELDS[t]
+    warnings = [{"code": "field_dropped", "field": k} for k in SCREEN_FIELDS if k not in allowed and raw.get(k) is not None]
+    data = {"title": title.strip(), "bullets": [b.strip() for b in bullets]}
+    data.update({k: raw[k] for k in allowed if raw.get(k) is not None})
+    chk = check_explainer(t, data)
+    if chk.error:
+        return Checked(None, [{"code": "contract", "detail": chk.error}], warnings)
+    scene = {"title": data["title"], "template": t, "bullets": data["bullets"], **chk.fields}
+    warnings += chk.warnings
+    missing, ratio = grounding_check(screen_text(scene), hay)
+    violations = [{"code": "ungrounded", "words": missing}] if missing else []
+    if ratio is not None and ratio < WEAK_RATIO:
+        warnings.append({"code": "weak_grounding", "ratio": round(ratio, 2)})
+    return Checked(scene, violations, warnings)
+
+
+# ---------------------------------------------------------------- mock (결정적) 과 대신 쓰는 장면
+
+
+def subject_title(text: str, fallback: str) -> str:
+    """핵심 내용의 주제어("외부 USB는 ..." -> "외부 USB"). 앞 네 낱말 안에 없으면 fallback (섹션 제목)."""
+    toks = text.split()
+    for k, tok in enumerate(toks[:4]):
+        if len(tok) >= 2 and tok.endswith(("은", "는")) and not tok.endswith(_SUBJECT_SKIP):
+            title = " ".join([*toks[:k], tok[:-1]])
+            if len(title) >= 2 and tb.title_fits(title):
+                return title
+            break
+    return fallback if tb.title_fits(fallback) else fallback[:20]
+
+
+def _mark(text: str) -> str | None:
+    """밑줄 핵심어: 첫 따옴표 낱말·숫자·영문(2자 이상) 중 그 문장 안에 그대로 있고 12자 이하인 것."""
+    for w in key_words(text)[0]:
+        if len(w) < 2:  # 한 글자("B")는 밑줄이 잘 보이지 않는다
+            continue
+        ok = tb.valid_mark(text, w)
+        if ok:
+            return ok
+    return None
+
+
+def _split_half(text: str) -> list[str]:
+    """한 문장을 가운데에 가까운 띄어쓰기에서 둘로 (글자는 바꾸지 않는다)."""
+    spaces = [i for i, ch in enumerate(text) if ch == " "]
+    if not spaces:
+        return [text]
+    at = min(spaces, key=lambda i: (abs(i - len(text) / 2), i))
+    return [text[:at].strip(), text[at + 1 :].strip()]
+
+
+def lines_scene(title: str, texts: list[str]) -> dict:
+    return {"template": "explain_lines", "title": title, "bullets": list(texts),
+            "icons": [icon_pick.rule_icon(t) for t in texts], "marks": [_mark(t) for t in texts]}  # fmt: skip
+
+
+def mock_body(p: Point) -> dict:
+    title = subject_title(p.text, p.section_title)
+    if WARN_PATTERN.search(p.text):
+        sc = {"template": "explain_callout", "title": title, "bullets": [p.text], "badge": WARN_BADGE, "tone": "warn",
+              "marks": [_mark(p.text)]}  # fmt: skip
+        if check_explainer("explain_callout", sc).error is None:
+            return sc
+    return lines_scene(title, [p.text])
+
+
+def fallback_body(points: list[Point]) -> list[tuple[list[Point], dict]]:
+    """explain_lines [핵심 내용 글]. 안 맞으면 핵심 내용마다 한 장면, 그래도 안 맞으면 한 문장을 둘로 나눈다."""
+    title = subject_title(points[0].text, points[0].section_title)
+    sc = lines_scene(title, [p.text for p in points])
+    if check_explainer("explain_lines", sc).error is None:
+        return [(points, sc)]
+    if len(points) > 1:
+        return [item for p in points for item in fallback_body([p])]
+    sc = lines_scene(title, _split_half(points[0].text))
+    if check_explainer("explain_lines", sc).error is None:
+        return [(points, sc)]
+    raise ScenesGenError(f"{points[0].id}: 핵심 내용 글이 explain_lines 한도(문장당 2줄)에 들어가지 않습니다. outline.md 에서 줄여 다시 승인하세요")
+
+
+def mock_intro(ctx: Context) -> dict:
+    o = ctx.outline
+    title = o.get("title") or o.get("topic") or ctx.section_titles[0]
+    if not tb.title_fits(title):
+        title = ctx.section_titles[0]
+    secs = ctx.section_titles
+    if 2 <= len(secs) <= 4:
+        for hub in (o.get("topic"), o.get("title")):
+            if hub:
+                sc = {"template": "explain_fanout", "title": title, "bullets": list(secs), "hub": hub.strip(),
+                      "icons": [icon_pick.rule_icon(s) for s in secs]}  # fmt: skip
+                if check_explainer("explain_fanout", sc).error is None:
+                    return sc
+    for texts in (secs[:4], o.get("objectives", [])[:4]):
+        if texts:
+            sc = lines_scene(title, texts)
+            if check_explainer("explain_lines", sc).error is None:
+                return sc
+    return lines_scene(title, [title])
+
+
+def mock_outro(ctx: Context) -> dict:
+    for texts in (ctx.outline.get("objectives", [])[:4], ctx.section_titles[:4]):
+        if texts:
+            sc = lines_scene(OUTRO_TITLE, texts)
+            if check_explainer("explain_lines", sc).error is None:
+                return sc
+    return lines_scene(OUTRO_TITLE, [ctx.section_titles[0]])
+
+
+# ---------------------------------------------------------------- 장면 칸 (slot) 과 최종 장면
+
+
+@dataclass
+class Slot:
+    role: str
+    points: list[Point]
+    raw: dict | None = None  # LLM 응답 장면 (dict). None 이면 규칙으로 채운다
+    scene: dict | None = None
+    origin: str = "rule"  # rule | rule_fill | llm | llm_retry | fallback
+    violations: list[dict] = field(default_factory=list)
+    warnings: list[dict] = field(default_factory=list)
+
+
+def mock_slots(ctx: Context) -> list[Slot]:
+    return [Slot("intro", []), *(Slot("body", [p]) for p in ctx.points), Slot("outro", [])]
+
+
+def rule_scene(ctx: Context, slot: Slot) -> dict:
+    if slot.role == "intro":
+        return mock_intro(ctx)
+    if slot.role == "outro":
+        return mock_outro(ctx)
+    return mock_body(slot.points[0])
+
+
+def target_chars(role: str, n_points: int) -> int:
+    if role != "body" or n_points <= 1:
+        return TARGET_CHARS[role]
+    return min(MAX_TARGET_CHARS, MERGED_CHARS_PER_POINT * n_points)
+
+
+def finalize(ctx: Context, slots: list[Slot]) -> tuple[list[dict], list[dict], list[dict]]:
+    """(scenes_input 장면들, plan 장면 기록들, 덱 경고들). 대신 쓰는 장면이 핵심 내용마다 나뉘면 칸 하나가 장면 여럿이 된다."""
+    scenes: list[dict] = []
+    rows: list[dict] = []
+    warnings: list[dict] = []
+    for slot in slots:
+        pieces: list[tuple[list[Point], dict, str]] = []
+        if slot.scene is not None:
+            pieces = [(slot.points, slot.scene, slot.origin)]
+        elif slot.role == "body":
+            pieces = [(pts, sc, "fallback") for pts, sc in fallback_body(slot.points)]
+        else:
+            pieces = [(slot.points, rule_scene(ctx, slot), "fallback")]
+        for pts, sc, origin in pieces:
+            chk = check_scene(sc, hay_for(ctx, slot.role, pts))
+            if chk.scene is None:  # 규칙·대신 쓰는 장면도 계약에 맞아야 한다
+                raise ScenesGenError(f"{slot.role} 장면을 만들지 못했습니다: {chk.violations[0].get('detail')}")
+            if origin in ("fallback", "rule", "rule_fill") and chk.violations:  # 승인된 목차 글이라 근거 점검은 경고만
+                chk.warnings.append({"code": "ungrounded_kept", "words": chk.violations[0]["words"]})
+            if slot.role == "body":
+                source, truncated = body_source(ctx, pts)
+                section = pts[0].section_title
+            else:
+                source, truncated = intro_source(ctx) if slot.role == "intro" else outro_source(ctx)
+                section = ctx.section_titles[0] if slot.role == "intro" else ctx.section_titles[-1]
+            # LLM 장면의 경고는 응답 그대로 검사한 것(slot.warnings)이 전부다 (정리된 장면을 다시 검사하면 아이콘 경고 등이 사라짐)
+            scene_warnings = slot.warnings if origin in ("llm", "llm_retry") else chk.warnings
+            fields = {k: chk.scene[k] for k in EXPLAINER_FIELDS[chk.scene["template"]] if k in chk.scene}
+            scenes.append({"section": section, "title": chk.scene["title"], "template": chk.scene["template"],
+                           "bullets": chk.scene["bullets"], **fields, "theme": THEME, "role": slot.role,
+                           "target_chars": target_chars(slot.role, len(pts)), "source_text": source})  # fmt: skip
+            add_guide(scenes[-1], ctx.section_titles)
+            codes = [w["code"] for w in scene_warnings]
+            if truncated:
+                codes.append("source_text_truncated")
+            if origin == "fallback" and slot.violations:
+                codes.append("fallback_" + slot.violations[0]["code"])
+            rows.append({"scene": len(scenes), "role": slot.role, "template": chk.scene["template"], "origin": origin,
+                         "points": [p.id for p in pts], "sources": ctx.cited_ids(pts) if slot.role == "body" else [],
+                         "icons": chk.scene.get("icons"), "source_chars": len(source), "warnings": codes})  # fmt: skip
+            for w in scene_warnings:
+                warnings.append({"scene": len(scenes), **w})
+            if truncated:
+                warnings.append({"scene": len(scenes), "code": "source_text_truncated", "chars": SOURCE_TEXT_MAX_CHARS})
+    templates = [sc["template"] for sc in scenes]
+    for i in range(len(templates) - REPEAT_LIMIT + 1):
+        if len(set(templates[i : i + REPEAT_LIMIT])) == 1 and (i == 0 or templates[i - 1] != templates[i]):
+            run = REPEAT_LIMIT
+            while i + run < len(templates) and templates[i + run] == templates[i]:
+                run += 1
+            warnings.append({"scene": i + 1, "code": "template_repeat", "template": templates[i], "count": run})
+    return scenes, rows, warnings
+
+
+def add_guide(scene: dict, section_titles: list[str]) -> bool:
+    """대본 지시(script_gen guide): 도입이 섹션 목록이면 preview, 정리는 recap. 바뀌었으면 True.
+
+    도입 대본이 "본론으로 이어 갑니다"(role:intro)를 따라 첫 섹션을 자세히 풀다 마커를 빠뜨린 실호출 결과(2026-10-23) 때문이다.
+    """
+    want = None
+    if scene["role"] == "intro" and all(b in section_titles for b in scene["bullets"]):
+        want = "preview"
+    elif scene["role"] == "outro":
+        want = "recap"
+    if scene.get("guide") == want:
+        return False
+    if want is None:
+        scene.pop("guide", None)
+    else:
+        scene["guide"] = want
+    return True
+
+
+MARKER_KINDS = frozenset({"marker_set", "marker_order", "marker_duplicate", "marker_format"})
+
+
+def simplify_scene(ctx: Context, scene: dict) -> dict | None:
+    """대본 마커 위반으로 실패한 도입·정리 장면을 항목 1개 explain_lines 로 (도입 = 주제, 정리 = 강의 제목). 못 하면 None."""
+    o = ctx.outline
+    if scene["role"] == "intro":
+        title, text = scene["title"], (o.get("topic") or o.get("title") or "").strip()
+    elif scene["role"] == "outro":
+        title, text = scene["title"], (o.get("title") or o.get("topic") or "").strip()
+    else:
+        return None
+    new = lines_scene(title, [text]) if text else None
+    if new is None or check_explainer("explain_lines", new).error is not None:
+        return None
+    keep = {k: scene[k] for k in ("theme", "role", "target_chars", "source_text") if k in scene}
+    return {"section": scene["section"], "title": new["title"], "template": "explain_lines", "bullets": new["bullets"],
+            "icons": new["icons"], "marks": new["marks"], **keep}  # fmt: skip
+
+
+def build_mock(ctx: Context) -> list[Slot]:
+    slots = mock_slots(ctx)
+    for s in slots:
+        s.scene, s.origin = rule_scene(ctx, s), "rule"
+    return slots
+
+
+# ---------------------------------------------------------------- 프롬프트
+
+
+def load_prompt_sections() -> dict[str, str]:
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in PROMPT_PATH.read_text(encoding="utf-8").splitlines():
+        m = re.fullmatch(r"<!-- (\S+) -->", line.strip())
+        if m:
+            current = m.group(1)
+            sections[current] = []
+        elif current is not None:
+            sections[current].append(line)
+    return {k: "\n".join(v).strip() for k, v in sections.items()}
+
+
+def _fill(template: str, values: dict[str, str]) -> str:
+    return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
+
+
+def _system(sec: dict[str, str]) -> str:
+    catalog = "\n".join(f"{name} {', '.join(kos)}" for name, kos in icon_pick.catalog())
+    return "\n\n".join([sec["system"], _fill(sec["rules"], {"CATALOG": catalog})])
+
+
+def _chunks_block(ctx: Context, ids: list[str]) -> str:
+    return "\n\n".join(f"[{cid}]\n{ctx.chunk_text(cid)}" for cid in ids)
+
+
+def build_prompts(ctx: Context, invalid_json: bool = False) -> tuple[str, str]:
+    sec = load_prompt_sections()
+    o = ctx.outline
+    sources = (sec["sources:list"] + "\n" + _chunks_block(ctx, ctx.cited_ids())) if ctx.grounded else sec["sources:none"]
+    user = _fill(sec["user"], {
+        "TITLE": o.get("title") or o.get("topic") or "",
+        "OBJECTIVES": "\n".join(f"- {t}" for t in o.get("objectives", [])) or "- (없음)",
+        "SECTION_COUNT": str(len(ctx.section_titles)),
+        "SECTIONS": "\n".join(f"{i}. {t}" for i, t in enumerate(ctx.section_titles, 1)),
+        "POINT_COUNT": str(len(ctx.points)),
+        "POINTS": "\n".join(f"{p.id} | {p.section_title} | {p.text} | {', '.join(p.sources) or '-'}" for p in ctx.points),
+        "SOURCES": sources,
+    })  # fmt: skip
+    if invalid_json:
+        user += "\n\n" + sec["violation:invalid_json"]
+    return _system(sec), user
+
+
+def _describe(sec: dict[str, str], v: dict) -> str:
+    if v["code"] == "contract":
+        return _fill(sec["violation:contract"], {"DETAIL": v["detail"]})
+    return _fill(sec["violation:ungrounded"], {"WORDS": ", ".join(f"'{w}'" for w in v["words"])})
+
+
+def build_retry_prompts(ctx: Context, problems: list[tuple[int, Slot]]) -> tuple[str, str]:
+    sec = load_prompt_sections()
+    blocks = []
+    for idx, slot in problems:
+        if slot.role == "body":
+            pts = "\n".join(f"- {p.id}: {p.text}" for p in slot.points)
+            src = _chunks_block(ctx, ctx.cited_ids(slot.points)) or "(없음)"
+        else:
+            pts = "(없음: 도입·정리 장면)"
+            src = (intro_source(ctx) if slot.role == "intro" else outro_source(ctx))[0]
+        blocks.append(_fill(sec["problem"], {
+            "INDEX": str(idx), "ROLE": slot.role, "POINTS": pts, "SOURCES": src,
+            "VIOLATIONS": "\n".join(_describe(sec, v) for v in slot.violations),
+            "PREVIOUS": json.dumps(slot.raw, ensure_ascii=False),
+        }))  # fmt: skip
+    user = _fill(sec["retry"], {"COUNT": str(len(problems)), "PROBLEMS": "\n\n".join(blocks)})
+    return _system(sec), user
+
+
+# ---------------------------------------------------------------- real: 응답 정리, 검증, 재요청
+
+
+def _raw(sc: SceneOut) -> dict:
+    return sc.model_dump()
+
+
+def arrange(ctx: Context, out: ScenesOut) -> tuple[list[Slot], list[dict]]:
+    """응답을 도입 / 본문(목차 순서, 핵심 내용마다 정확히 한 번) / 정리 칸으로 맞춘다.
+
+    순서가 틀리거나 겹치거나 섹션을 넘거나 3개를 넘는 장면은 버리고, 빠진 핵심 내용은 규칙 장면으로 채운다 (경고).
+    재요청하지 않는다 (목차 전체를 다시 부르지 않고 덱 구조는 코드가 지킨다).
+    """
+    warnings: list[dict] = []
+    items = list(out.scenes)
+    intro = items.pop(0) if items and items[0].role == "intro" else None
+    outro = items.pop() if items and items[-1].role == "outro" else None
+    if intro is None:
+        warnings.append({"code": "intro_missing"})
+    if outro is None:
+        warnings.append({"code": "outro_missing"})
+    order = [p.id for p in ctx.points]
+    by_id = {p.id: p for p in ctx.points}
+    pos = {pid: i for i, pid in enumerate(order)}
+    slots: list[Slot] = [Slot("intro", [], _raw(intro) if intro else None, origin="llm" if intro else "rule_fill")]
+    nxt = 0
+    for k, sc in enumerate(items):
+        ids = list(sc.points)
+        ok = (sc.role == "body" and ids and all(i in pos for i in ids) and pos[ids[0]] >= nxt
+              and ids == order[pos[ids[0]] : pos[ids[0]] + len(ids)] and len(ids) <= MAX_POINTS_PER_SCENE
+              and len({by_id[i].section for i in ids}) == 1)  # fmt: skip
+        if not ok:
+            warnings.append({"code": "scene_dropped", "index": k + 1, "points": [i for i in ids if isinstance(i, str)]})
+            continue
+        while nxt < pos[ids[0]]:
+            warnings.append({"code": "point_missing", "point": order[nxt]})
+            slots.append(Slot("body", [by_id[order[nxt]]], origin="rule_fill"))
+            nxt += 1
+        slots.append(Slot("body", [by_id[i] for i in ids], _raw(sc), origin="llm"))
+        nxt = pos[ids[0]] + len(ids)
+    while nxt < len(order):
+        warnings.append({"code": "point_missing", "point": order[nxt]})
+        slots.append(Slot("body", [by_id[order[nxt]]], origin="rule_fill"))
+        nxt += 1
+    slots.append(Slot("outro", [], _raw(outro) if outro else None, origin="llm" if outro else "rule_fill"))
+    return slots, warnings
+
+
+def validate_slot(ctx: Context, slot: Slot) -> None:
+    chk = check_scene(slot.raw or {}, hay_for(ctx, slot.role, slot.points))
+    slot.violations, slot.warnings = chk.violations, chk.warnings
+    slot.scene = chk.scene if not chk.violations else None
+
+
+@dataclass
+class GenResult:
+    slots: list[Slot]
+    calls: int
+    warnings: list[dict]
+
+
+def generate(llm: LLMProvider, ctx: Context) -> GenResult:
+    """덱 하나에 한 번 호출. 문제 있는 장면만 모아 한 번 더 (최대 2회). JSON 이 두 번 다 아니면 ScenesGenError. LLMError 는 그대로."""
+    calls = 0
+    out: ScenesOut | None = None
+    for attempt in (1, 2):
+        system, user = build_prompts(ctx, invalid_json=attempt == 2)
+        calls += 1
+        try:
+            out = llm.generate_json(system, user, ScenesOut)
+            break
+        except LLMResponseError:
+            continue
+    if out is None:
+        raise ScenesGenError("invalid_json")
+    slots, warnings = arrange(ctx, out)
+    if calls == 2:
+        warnings.append({"code": "retry_invalid_json"})
+    for s in slots:
+        if s.raw is None:
+            s.scene, s.origin = rule_scene(ctx, s), "rule_fill"
+        else:
+            validate_slot(ctx, s)
+    problems = [(i + 1, s) for i, s in enumerate(slots) if s.raw is not None and s.violations]
+    if problems and calls < 2:
+        system, user = build_retry_prompts(ctx, problems)
+        calls += 1
+        try:
+            again = llm.generate_json(system, user, ScenesOut).scenes
+        except LLMResponseError:
+            again = []
+            warnings.append({"code": "retry_invalid_json"})
+        for k, (_, slot) in enumerate(problems):
+            new = again[k] if k < len(again) else None
+            if new is None or [p for p in new.points] != [p.id for p in slot.points]:
+                if new is not None:
+                    warnings.append({"code": "retry_points_changed", "points": [p.id for p in slot.points]})
+                continue
+            first = slot.violations
+            slot.raw = _raw(new)
+            validate_slot(ctx, slot)
+            if slot.scene is not None:
+                slot.origin = "llm_retry"
+            elif not slot.violations:
+                slot.violations = first
+    for s in slots:
+        if s.raw is not None and s.scene is None:
+            s.origin = "fallback"  # finalize 가 explain_lines [핵심 내용 글] 로 대신한다
+    return GenResult(slots, calls, warnings)
+
+
+# ---------------------------------------------------------------- 예상 (dry-run, real 확인)
+
+
+def estimate(ctx: Context, model: str, max_tokens: int, max_input_chars: int) -> dict:
+    system, user = build_prompts(ctx)
+    chars = len(system) + len(user)
+    n_scenes = len(ctx.points) + 2
+    out_chars = OUTPUT_CHARS_PER_SCENE * n_scenes
+    lo_t, hi_t = TOKENS_PER_CHAR
+    in_tok = (round(chars * lo_t), round(chars * hi_t))
+    out_tok = (round(out_chars * lo_t), min(max_tokens, round(out_chars * hi_t)))
+    retry_chars = len(system) + out_chars + 3000  # 재요청: 문제 장면 + 근거 글 + 이전 응답 (전부 문제일 때의 근사)
+    costs = {}
+    for m in PRICE_PER_MTOK:
+        lo = estimate_cost(in_tok[0], out_tok[0], m)
+        hi = estimate_cost(in_tok[1], max_tokens, m) + estimate_cost(round(retry_chars * hi_t), max_tokens, m)
+        costs[m] = {"min_usd": round(lo, 5), "max_usd": round(hi, 5), "price_note": PRICE_NOTES.get(m)}
+    return {"input_chars": chars, "max_input_chars": max_input_chars, "exceeded": chars > max_input_chars,
+            "retry_input_chars": retry_chars, "input_tokens": list(in_tok), "output_tokens": list(out_tok),
+            "max_tokens": max_tokens, "calls": 1, "calls_max": 2, "model": model, "costs": costs,
+            "tokens_per_char": list(TOKENS_PER_CHAR)}  # fmt: skip
+
+
+def format_estimate(est: dict) -> list[str]:
+    lines = [
+        f"장면 구성 프롬프트 {est['input_chars']:,}자 / 상한 {est['max_input_chars']:,}자"
+        + (" → 상한 초과, 호출하지 않음" if est["exceeded"] else "") + f" (재요청 때 약 {est['retry_input_chars']:,}자)",
+        f"예상 토큰 (추정, 글자당 {est['tokens_per_char'][0]}~{est['tokens_per_char'][1]}토큰): 입력 {est['input_tokens'][0]:,}~"
+        f"{est['input_tokens'][1]:,}, 출력 {est['output_tokens'][0]:,}~{est['output_tokens'][1]:,} (max_tokens {est['max_tokens']:,})",
+        f"Claude 장면 구성 호출 {est['calls']}회 (재요청 포함 최대 {est['calls_max']}회), 모델 {est['model']}",
+    ]  # fmt: skip
+    for m, c in est["costs"].items():
+        note = f", {c['price_note']}" if c["price_note"] else ""
+        mark = " ← 사용" if m == est["model"] else ""
+        lines.append(f"  {m}: 약 ${c['min_usd']}~${c['max_usd']} (추정{note}){mark}")
+    return lines
+
+
+def cli_confirm() -> bool:
+    if not sys.stdin or not sys.stdin.isatty():
+        raise ScenesAborted("비대화형이라 확인할 수 없습니다. 실행하려면 --yes 를 붙이세요 (호출 0회)")
+    try:
+        answer = input("계속할까요? [y/N] ")
+    except EOFError:
+        return False
+    return answer.strip().lower() in ("y", "yes")
+
+
+def make_scenes_llm(settings: Settings, model: str, *, http_post=None, cost_log_path: Path | None = None) -> ClaudeLLM:
+    """이 단계에서만 입력·출력 상한을 올린 ClaudeLLM. 전체 설정(LLM_MAX_INPUT_CHARS 등)은 그대로."""
+    key = settings.anthropic_api_key if http_post is None else "replay-no-key"
+    return ClaudeLLM(key, model=model, max_tokens=settings.llm_scenes_max_tokens,
+                     max_input_chars=settings.llm_scenes_max_input_chars,
+                     http_post=http_post, cost_log_path=cost_log_path)  # fmt: skip
+
+
+# ---------------------------------------------------------------- 실행
+
+
+def scene_rows_text(scenes: list[dict], rows: list[dict]) -> list[str]:
+    """터미널 표 (화면 글은 앞부분만)."""
+    out = []
+    for sc, r in zip(scenes, rows, strict=True):
+        head = sc.get("hub") or sc.get("badge")
+        text = " / ".join(sc["bullets"])
+        text = (f"[{head}] " if head else "") + (text if len(text) <= 40 else text[:39] + "…")
+        out.append(f"  {r['scene']:2d}. {sc['template']:<15} {r['origin']:<9} {','.join(r['points']) or r['role']:<14} {text}")
+    return out
+
+
+def build_plan(ctx: Context, scenes: list[dict], rows: list[dict], warnings: list[dict], llm_info: dict) -> dict:
+    o = ctx.outline
+    return {
+        "version": SCHEMA_VERSION,
+        "outline": {"title": o.get("title"), "content_sha256": o["review"]["content_sha256"], "grounding": o.get("grounding")},
+        "sources_sha256": ctx.sources.sha256 if ctx.sources else None,
+        "llm": llm_info,
+        "constants": {"target_chars": TARGET_CHARS, "merged_chars_per_point": MERGED_CHARS_PER_POINT,
+                      "max_target_chars": MAX_TARGET_CHARS, "source_text_max_chars": SOURCE_TEXT_MAX_CHARS, "theme": THEME},
+        "scenes": rows,
+        "warnings": warnings,
+        "summary": {"scenes": len(scenes), "points": len(ctx.points), "sections": len(ctx.section_titles),
+                    "templates": dict(sorted(Counter(sc["template"] for sc in scenes).items())),
+                    "origins": dict(sorted(Counter(r["origin"] for r in rows).items())),
+                    "warnings": dict(sorted(Counter(w["code"] for w in warnings).items()))},
+    }  # fmt: skip
+
+
+def write_outputs(out_dir: Path, scenes: list[dict], plan: dict) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stale = out_dir / "errors.json"
+    if stale.exists():
+        stale.unlink()
+    (out_dir / "scenes_input.json").write_text(json.dumps({"scenes": scenes}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def make_scenes(ctx: Context, llm: LLMProvider | None, model_label: str = "mock") -> tuple[list[dict], dict]:
+    """(scenes_input 장면들, plan dict). 파일을 쓰지 않는다. llm=None 이면 mock."""
+    if llm is None:
+        slots, gen_warnings, llm_info = build_mock(ctx), [], {"mode": "mock", "model": "mock", "calls": 0}
+    else:
+        gen = generate(llm, ctx)
+        slots, gen_warnings, llm_info = gen.slots, gen.warnings, {"mode": "real", "model": model_label, "calls": gen.calls}
+    scenes, rows, warnings = finalize(ctx, slots)
+    return scenes, build_plan(ctx, scenes, rows, gen_warnings + warnings, llm_info)
+
+
+def run_outline_to_scenes(
+    *,
+    outline_path: Path,
+    out_dir: Path,
+    sources_path: Path | None = None,
+    llm: LLMProvider | None = None,
+    model_label: str = "mock",
+    max_input_chars: int | None = None,
+    max_tokens: int | None = None,
+    confirm: Callable[[], bool] | None = None,
+    yes: bool = False,
+    dry_run: bool = False,
+    say: Callable[[str], None] = print,
+) -> dict:
+    """llm=None 이면 mock. 성공하면 plan dict (dry_run 이면 예상 dict, 파일 안 씀)."""
+    ctx = load_context(outline_path, sources_path)
+    settings = get_settings()
+    max_input_chars = max_input_chars or settings.llm_scenes_max_input_chars
+    max_tokens = max_tokens or settings.llm_scenes_max_tokens
+    est_model = model_label if model_label in PRICE_PER_MTOK else settings.llm_model
+    est = estimate(ctx, est_model, max_tokens, max_input_chars)
+    if dry_run:
+        scenes, plan = make_scenes(ctx, None)
+        say(f"[dry-run] 외부 호출 0회, 파일 안 씀. 핵심 내용 {len(ctx.points)}개 → mock 장면 {len(scenes)}개")
+        for line in scene_rows_text(scenes, plan["scenes"]):
+            say(f"[dry-run] {line}")
+        for line in format_estimate(est):
+            say(f"[dry-run] {line}")
+        return {"dry_run": True, "scenes": len(scenes), "estimate": est}
+    out_dir = Path(out_dir)
+    if llm is not None:
+        for line in format_estimate(est):
+            say(line)
+        if est["exceeded"]:
+            raise ScenesLimitError(f"프롬프트 {est['input_chars']:,}자가 상한 {max_input_chars:,}자를 넘어 호출하지 않았습니다 "
+                                   "(LLM_SCENES_MAX_INPUT_CHARS 또는 --max-input-chars)")  # fmt: skip
+        if not yes and not (confirm or cli_confirm)():
+            raise ScenesAborted("사용자가 취소했습니다 (호출 0회)")
+    try:
+        scenes, plan = make_scenes(ctx, llm, model_label)
+    except (ScenesGenError, LLMError) as e:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        err = {"code": "llm_error" if isinstance(e, LLMError) else ("invalid_json" if str(e) == "invalid_json" else "scene_failed")}
+        if isinstance(e, LLMError):
+            err.update({k: getattr(e, k) for k in ("status", "error_type", "request_id") if getattr(e, k, None)})
+        (out_dir / "errors.json").write_text(json.dumps(err, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        if isinstance(e, LLMError):
+            raise ScenesGenError(f"Claude 호출 실패로 중단했습니다 (errors.json): {type(e).__name__}") from e
+        if str(e) == "invalid_json":
+            raise ScenesGenError("두 번 모두 JSON 형식이 아니어서 장면을 만들지 못했습니다 (errors.json)") from None
+        raise
+    write_outputs(out_dir, scenes, plan)
+    return plan
+
+
+def _replay_post(url: str, headers: dict, body: bytes) -> tuple[int, bytes]:
+    raise LLMError("캐시 없음: --replay 는 호출하지 않습니다. 목차·자료·모델·상한이 처음과 같아야 캐시를 찾습니다")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="pipeline.outline_to_scenes", description="승인된 outline.json -> scenes_input.json (설명형)")
+    ap.add_argument("--outline", type=Path, required=True, help="승인된 outline.json (pipeline.outline_md apply --approve)")
+    ap.add_argument("--sources", type=Path, help="목차를 승인할 때 쓴 sources.json (자료로 만든 목차면 필수)")
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--llm", choices=["mock", "real"], default="mock", help="real 은 실제 API 호출(비용)")
+    ap.add_argument("--model", help="모델 ID (기본: 설정 LLM_MODEL)")
+    ap.add_argument("--max-input-chars", type=int, help="프롬프트 글자 수 상한 (기본: LLM_SCENES_MAX_INPUT_CHARS, 2만)")
+    ap.add_argument("--dry-run", action="store_true", help="mock 장면 목록과 예상 호출·비용만 (외부 호출 0회, 파일 안 씀)")
+    ap.add_argument("--yes", action="store_true", help="real 확인 프롬프트를 건너뜀 (비대화형 실행에 필요)")
+    ap.add_argument("--replay", action="store_true", help="캐시된 응답만 사용 (호출 불가, 키 불필요)")
+    args = ap.parse_args(argv)
+    settings = get_settings()
+    model = args.model or settings.llm_model
+    llm: LLMProvider | None = None
+    label = "mock"
+    try:
+        if args.replay:
+            llm, label = make_scenes_llm(settings, model, http_post=_replay_post, cost_log_path=Path(os.devnull)), model
+        elif args.llm == "real" and not args.dry_run:
+            llm, label = make_scenes_llm(settings, model), model
+        plan = run_outline_to_scenes(outline_path=args.outline, out_dir=args.out, sources_path=args.sources, llm=llm,
+                                     model_label=label if not args.dry_run else model, max_input_chars=args.max_input_chars,
+                                     yes=args.yes or args.replay, dry_run=args.dry_run)  # fmt: skip
+    except (OutlineNotApproved, ScenesInputError, ScenesLimitError, ScenesAborted, ScenesGenError, LLMError) as e:
+        if isinstance(e.__cause__, LLMError):
+            print(f"error: {e.__cause__}", file=sys.stderr)
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    if args.dry_run:
+        return 0
+    s = plan["summary"]
+    print(f"핵심 내용 {s['points']}개 → 장면 {s['scenes']}개, 호출 {plan['llm']['calls']}회, 경고 {len(plan['warnings'])}개")
+    print("템플릿: " + ", ".join(f"{k} {v}" for k, v in s["templates"].items()))
+    for w in plan["warnings"]:
+        print(f"⚠ 장면 {w.get('scene', '-')} {w['code']}")
+    print(f"wrote {args.out / 'scenes_input.json'}, {args.out / 'plan.json'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
