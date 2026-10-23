@@ -2,6 +2,7 @@ import { interpolate } from "remotion";
 import { EX } from "../theme/explainer";
 import { FPS } from "../theme/tokens";
 import { fadeUp, type validCues } from "../layouts/TitleBullets";
+import { useSlideIn } from "./SlideTransition";
 
 // 설명형 템플릿 공용: 제목 블록, 요소가 나타나는 프레임, 밑줄이 그려지는 핵심어.
 type ValidCues = ReturnType<typeof validCues>;
@@ -22,8 +23,10 @@ export const dimmed = (dim: number) => 1 - (1 - EX.dimOpacity) * dim;
 // 0~1 진행도: start 부터 frames 프레임 동안
 export const progress = (frame: number, start: number, frames: number) => interpolate(frame, [start, start + frames], [0, 1], clampOpts);
 
+// 들어오기가 켜져 있으면 제목은 처음부터 보인다(캔버스와 함께 밀려 들어옴). fadeUp 은 15프레임이라 시작을 -15 로 당기면
+// 프레임 0 부터 끝난 상태(opacity 1, translateY(0px))이고, 그 뒤 프레임의 스타일은 원래와 같다.
 export const ExTitle = ({ title, frame, point }: { title: string; frame: number; point: string }) => (
-  <div style={{ ...fadeUp(frame, 0) }}>
+  <div style={{ ...fadeUp(frame, useSlideIn() ? -15 : 0) }}>
     <div style={{ width: EX.titleBarW, height: EX.titleBarH, borderRadius: EX.titleBarH / 2, backgroundColor: point, marginBottom: EX.titleBarGap }} />
     <h1
       style={{
