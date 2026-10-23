@@ -1,0 +1,34 @@
+{
+  "template": "explain_flow",
+  "title": "API 요청은 이렇게 흘러가요",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "bullets": [
+    "앱이 요청",
+    "서버가 처리",
+    "데이터 응답"
+  ],
+  "icons": [
+    "smartphone",
+    "server",
+    "database"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

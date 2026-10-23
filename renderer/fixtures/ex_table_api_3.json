@@ -1,0 +1,51 @@
+{
+  "template": "explain_table",
+  "title": "API 방식 비교",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "columns": [
+    "REST",
+    "GraphQL",
+    "gRPC"
+  ],
+  "bullets": [
+    "브라우저에서 바로 호출",
+    "필요한 필드만 받기",
+    "실시간 양방향 통신"
+  ],
+  "cells": [
+    [
+      "check",
+      "check",
+      "x"
+    ],
+    [
+      "x",
+      "check",
+      "none"
+    ],
+    [
+      "x",
+      "none",
+      "check"
+    ]
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

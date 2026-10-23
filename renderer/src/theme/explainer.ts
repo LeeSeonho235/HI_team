@@ -1,6 +1,6 @@
 import { COLORS } from "./tokens";
 
-// 설명형(explainer) 템플릿(explain_lines, explain_fanout)의 토큰. 흰 배경 + 포인트 색 하나(theme.primary) + 경고만 빨강.
+// 설명형(explainer) 템플릿(explain_lines, explain_fanout, explain_table, explain_flow, explain_callout)의 토큰. 흰 배경 + 포인트 색 하나(theme.primary) + 경고만 빨강.
 // 포인트 색은 팔레트에서 읽는다 (강의 하나에 팔레트 하나: 기본 권장 navy, burgundy·orange 는 경고 빨강과 가까워 비권장).
 // 글 길이 한도와 글자 크기 단계는 explainer/textBudget.ts (서버 계약도 같은 계산을 써야 한다).
 export const EX = {
@@ -8,6 +8,7 @@ export const EX = {
   text: COLORS.text, // #1A1A1A, 흰 배경 대비 17.4
   subText: "#5B6270", // 대비 6.13
   warn: "#C81E1E", // 경고(아이콘, 화살표, 밑줄). 대비 5.74
+  rule: "#D5D9E0", // 표의 행 구분선 (글자가 아닌 선이라 대비 기준 없음)
   padX: 160,
   safeTop: 140,
   safeBottom: 940,

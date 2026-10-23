@@ -365,6 +365,54 @@ erDiagram
 > **임시 분리, 서버 PR에서 통합**: 두 템플릿은 `Scene.tsx`의 `LAYOUTS`가 아니라 `src/explainer/layouts.tsx`의 `EXPLAINER_LAYOUTS`에 있고 `Scene`이 `LAYOUTS[name] ?? EXPLAINER_LAYOUTS[name]`로 찾는다. `test_templates`의 "`LAYOUTS` 키 = `RENDERABLE`" 확인을 지키기 위한 임시 분리이며, 서버 계약(`TEMPLATES`, `RENDERABLE`)에 두 템플릿을 넣는 서버 PR에서 두 표를 합치고 `test_templates`를 함께 고친다. 그 전까지 서버는 이 템플릿을 모르므로 렌더 전에 거절한다.
 > **회귀 확인 (explainer, 같은 방식)**: 편집 전 기준값(`Scene` fixture 27개 + `props.example` + `TitleBullets` ID 4개 = 32개 렌더, 3,420프레임, `tmp/c_check/ex_base1`)은 두 번 렌더해 3420/3420 일치(결정적). 첫 구현 후와 글자 크기 단계 수정 후 모두 3420/3420 일치(32/32 렌더). 새 fixture 12개(`ex_*`, 2,190프레임)를 두 번 렌더해 2190/2190 일치, 전 프레임에서 안전 영역(x 160~1760, y 140~940) 밖 픽셀 0. 중심 상자 테두리 안쪽과 글자 사이는 최소 38px(요구 28), 항목 글 끝과 안전 영역 오른쪽 끝 사이는 최소 62px(요구 40). 대표 프레임과 비교 시트는 `tmp/c_check/frames/ex_*`, `ex_contact_sheet.png`, 고치기 전후 비교 `ex_fix_before_after.png`. `renderer/src`가 바뀌었으므로 **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 모든 씬이 다시 렌더된다** (의도된 동작, 오류 아님).
 
+> **설명형 장면 3개와 아이콘 목록 확장 (explainer 2차, 렌더러만, 2026-10-23)**: 1차와 같은 규칙(`EXPLAINER_LAYOUTS`에 등록, `bullets` = 큐 항목 e1..eN, 추가 정보는 같은 길이의 선택 배열, 글자 크기 단계 2~3개와 "가장 작은 단계로 들어가는지" 한도, 흐림 1.0, 경고만 빨강, `interpolate`만).
+> - `explain_table`(체크 표): `columns` 열 이름 2~4개(마커 없음, 제목과 함께 보임), `bullets` 행 이름 2~4개(e1..eN), `cells` 행 x 열의 `"check" | "x" | "none"`, `tones` 행마다(warn 이면 그 행의 엑스가 빨강). 행이 자기 큐에 나타나고 칸 표시(체크 = 포인트 색 `circle-check`, 엑스 = 회색 `circle-x`, 빈칸)가 왼쪽부터 4프레임 간격으로 커지며 나타난다. 행 이름 칸 620px, 열 칸 {2: 320, 3: 280, 4: 240}px, 머리 줄 80, 행 높이 {2: 160, 3: 140, 4: 120}(4행이면 아래 끝 y 876). **`checklist`와 다른 점**: checklist 는 목록 하나를 차례로 체크해 가는 진행 표시(결국 모든 칸이 체크), explain_table 은 행 x 열 비교로 칸마다 체크·엑스·빈칸이 데이터로 정해진다.
+> - `explain_flow`(흐름): `bullets` 단계 2~4개, `icons`, `tones`(warn 이면 테두리·들어오는 화살표·아이콘 `triangle-alert`가 빨강). 단계 상자 {2: 520, 3: 440, 4: 320}px(테두리 4, 안쪽 여백 28, 위 아이콘 64, 아래 글 2줄 이내)가 간격 96 으로 가로 가운데 정렬. 첫 단계는 큐에 나타나고, 다음 단계부터는 큐에 앞 단계에서 오는 화살표가 12프레임 동안 그려진 뒤 6프레임 후 단계가 나타난다. 지금 단계는 글자가 포인트 색, 상자 아래 막대. **`steps`와 다른 점**: steps 는 번호 붙은 채움 카드가 정해진 간격으로 나타나는 순서 목록, explain_flow 는 말에 맞춰 화살표가 먼저 그려지고 다음 단계가 나타나는 흐름(데이터 이동, 원인 -> 결과)이고 번호 대신 아이콘을 쓰는 선 스타일이다.
+> - `explain_callout`(강조): `badge` 큰 강조 라벨("중요", "주의", 마커 없음), `bullets` 문장 1~2개, `marks` 밑줄 핵심어, `tone` 장면 단위 `"warn" | "info"`(기본 info: 포인트 색 + `info`, warn: 빨강 + `triangle-alert`). **`label`을 쓰지 않는 이유**: `label`은 제목 위 작은 섹션 라벨(`section_title`의 "SECTION n · 이름")이라 서버가 장면마다 섹션 라벨을 채우면 강조 라벨 자리에 섹션 이름이 크게 나올 수 있다. 상자는 본문 폭 전체(x 160~1760, 테두리 4, 안쪽 여백 40), 첫 줄 아이콘 80 + 라벨, 그 아래 문장(라벨 글자 시작 위치에 맞춤, 글 폭 1384px)이 큐에 나타나고 8프레임 뒤 밑줄.
+>
+> | 위치 | 글 폭 | 단계 (글자 크기/줄 높이) | 들어가는 조건 | 계약 한도 |
+> |---|---|---|---|---|
+> | `explain_table` 행 이름 | 560px | 48/70 -> 44/70 -> 40/70 | 장면의 모든 행 이름이 한 줄 (40px 14em = 띄어쓰기 없는 한글 15자) | 40px 에서 위 조건, 행 2~4개, 열 2~4개, `cells` 모양과 값 |
+> | `explain_table` 열 이름 | {2: 264, 3: 224, 4: 184}px | 40/48 -> 36/44 -> 32/40 | 장면의 모든 열 이름이 한 줄 (32px 에서 4열 6자, 3열 7자, 2열 9자) | 32px 에서 위 조건 |
+> | `explain_flow` 단계 | {2: 456, 3: 376, 4: 256}px | 48/60 -> 44/56 -> 40/52 | 모든 단계가 2줄 이하이고 가장 긴 띄어쓰기 덩어리가 한 줄 폭 이하 (40px 에서 낱말 4단계 7자, 3단계 10자, 2단계 12자) | 40px 에서 위 조건, 단계 2~4개 |
+> | `explain_callout` 라벨 `badge` | 720px | 80/96 -> 72/86 -> 64/77 | 한 줄 (64px 11.25em = 12자), 비어 있지 않음 | 64px 에서 위 조건 |
+> | `explain_callout` 문장 | 1384px | 56/80 -> 48/70 (넘으면 40/58 로 덜 넘치게만) | 문장당 2줄, 합계 4줄 (48px 한 줄 28.8em = 32자) | 48px 에서 위 조건, 문장 1~2개 |
+>
+> 예시 입력과 기대값 (`tableStep`, `flowStep`, `calloutBadgeStep`, `calloutStep`, 서버 PR 의 테스트로 옮긴다. "한글 n자"는 띄어쓰기 없는 한글 n자):
+>
+> | 함수 | 입력 | 기대값 |
+> |---|---|---|
+> | `tableStep` 행 이름 | 한글 13자 / 14자 / 15자 / 16자 | 48 / 44 / 40 / ok false |
+> | `tableStep` 열 이름 (4열) | 한글 5자 / 6자 / 7자 | 40 / 32 / ok false |
+> | `tableStep` 열 이름 (3열, 2열) | 7자 / 8자, 9자 / 10자 | ok / false, ok / false |
+> | `tableStep` | 행 1개 / 열 5개 / `cells` 길이가 열 수와 다름 / 칸 값 `"yes"` | ok false |
+> | `flowStep` (4단계) | 낱말 7자 / 8자 | 40px 1줄 ok / ok false |
+> | `flowStep` (3단계, 2단계) | 낱말 10자 / 11자, 12자 / 13자 | ok / false, ok / false |
+> | `flowStep` | 1단계 / 5단계 | ok false |
+> | `calloutBadgeStep` | "주의", 10자 / 11자 / 12자 / 13자 / 빈 값 | 80 / 72 / 64 / ok false (64px 2줄) / ok false |
+> | `calloutStep` | 28자 / 29자 | 56px [1] / 56px [2], ok |
+> | `calloutStep` | 64자 + 64자 | 48px [2, 2], ok |
+> | `calloutStep` | 65자 + 1자 / 문장 3개 | ok false (40px 로 그림) |
+>
+> **아이콘 목록 226개** (기존 45개 이름과 경로 데이터는 바이트까지 그대로): 기준은 개수가 아니라 "그 분야에서 뜻이 확실히 통하는 것". 이름·분야·뜻은 `src/icons/catalog.json`(서버가 아이콘을 고를 때 쓰는 기준)이고, `src/icons/lucide.ts`는 손으로 고치지 않고 `node scripts/extract-lucide.mjs <lucide-static 1.54.0 패키지 폴더>`로 다시 만든다(원본 받는 방법은 스크립트 머리). 스크립트는 원본 버전이 1.54.0 이 아님, 목록 이름이 원본에 없음, 허용 밖 태그(`polygon` 등), 이름 중복, 기존 45개 누락 중 하나라도 있으면 아무것도 쓰지 않고 종료 코드 1로 끝난다. 1.54.0 에서 이름이 바뀐 것은 새 이름을 쓴다(`building`, `trash`, `fingerprint-pattern`, `face-slightly-smiling`, `face-slightly-frowning`, `rotate-ccw-clock`, `waves-horizontal`), `navigation`은 `polygon` 태그라 뺐다. 확인용 한 장: `tmp/c_check/frames/ex2_icons_sheet.png`.
+>
+> | 분야 | 수 | 아이콘 뜻 |
+> |---|---|---|
+> | 사람과 조직 | 15 | `user` 사람, `users` 사람들, `user-plus` 가입, `contact` 연락처, `id-card` 신분증, `building` 회사, `briefcase` 업무, `handshake` 협력, `crown` 리더, `award` 수상, `baby` 아기, `accessibility` 접근성, `hand-heart` 봉사, `landmark` 기관, `network` 네트워크 |
+> | 시간과 일정 | 12 | `clock` 시간, `calendar` 일정, `calendar-check` 예약, `calendar-clock` 마감, `calendar-days` 달력, `alarm-clock` 알람, `hourglass` 대기, `timer` 타이머, `rotate-ccw-clock` 이력, `repeat` 반복, `sunrise` 아침, `moon` 밤 |
+> | 돈과 비즈니스 | 22 | `credit-card` 결제, `shopping-cart` 장바구니, `chart-column` 통계, `wallet` 지갑, `banknote` 현금, `coins` 동전, `piggy-bank` 저축, `receipt` 영수증, `store` 상점, `trending-up` 상승, `trending-down` 하락, `chart-pie` 비율, `chart-line` 추이, `dollar-sign` 달러, 외화, `percent` 퍼센트, `tag` 가격, `package` 상품, `truck` 배송, `factory` 공장, `gift` 선물, `calculator` 계산, `presentation` 발표 |
+> | 문서와 학습 | 18 | `book-open` 책, `graduation-cap` 졸업, `file-text` 문서, `folder` 폴더, `lightbulb` 아이디어, `notebook-pen` 필기, `pencil` 작성, `clipboard-list` 목록, `library` 도서관, `bookmark` 책갈피, `file-check` 검토완료, `files` 파일들, `school` 학교, `quote` 인용, `highlighter` 강조, `ruler` 측정, `file-spreadsheet` 표, `languages` 언어 |
+> | 과학과 의료 | 19 | `flask-conical` 실험, `microscope` 현미경, `atom` 원자, `dna` 유전자, `test-tube` 시험관, `brain` 뇌, `heart-pulse` 심박, `stethoscope` 진찰, `pill` 약, `syringe` 주사, `hospital` 병원, `activity` 신호, `thermometer` 온도, `magnet` 자석, `telescope` 망원경, `radiation` 방사능, `bone` 뼈, `ambulance` 구급차, `bandage` 치료 |
+> | 자연과 환경 | 21 | `cloud-sun` 날씨, `sun` 해, `cloud-rain` 비, `cloud-lightning` 번개, `snowflake` 눈, `wind` 바람, `leaf` 친환경, `tree-pine` 나무, `sprout` 성장, `flower` 꽃, `mountain` 산, `waves-horizontal` 바다, `droplet` 물, `flame` 불, `zap` 전기, `recycle` 재활용, `earth` 지구, `fish` 물고기, `bird` 새, `paw-print` 동물, `umbrella` 우산 |
+> | 이동과 장소 | 17 | `map-pin` 위치, `map` 지도, `compass` 방향, `car` 자동차, `bus` 버스, `train-front` 기차, `plane` 비행기, `ship` 배, `bike` 자전거, `footprints` 걸음, `route` 경로, `signpost` 이정표, `house` 집, `hotel` 숙박, `fuel` 주유, `luggage` 여행, `circle-parking` 주차 |
+> | 기기와 IT | 38 | `smartphone` 스마트폰, `monitor` 모니터, `server` 서버, `database` 데이터베이스, `cloud` 클라우드, `globe` 인터넷, `wifi` 와이파이, `settings` 설정, `code` 코드, `terminal` 터미널, `plug` 연결, `laptop` 노트북, `tablet` 태블릿, `keyboard` 키보드, `mouse` 마우스, `printer` 프린터, `cpu` 프로세서, `hard-drive` 저장장치, `router` 공유기, `bluetooth` 블루투스, `battery` 배터리, `usb` USB, `camera` 카메라, `headphones` 헤드폰, `bot` 인공지능, `app-window` 앱, `qr-code` QR코드, `git-branch` 브랜치, `save` 저장, `trash` 삭제, `copy` 복사, `download` 다운로드, `upload` 업로드, `refresh-cw` 새로고침, `link` 링크, `search` 검색, `arrow-right-left` 교환, `bug` 버그 |
+> | 보안 | 18 | `lock` 잠금, `key` 열쇠, `shield-check` 보안, `lock-open` 잠금해제, `shield` 보호, `shield-alert` 위협, `shield-x` 차단, `fingerprint-pattern` 지문, `eye` 보기, `eye-off` 숨김, `scan-face` 얼굴인식, `key-round` 비밀번호, `user-lock` 계정잠금, `cctv` 감시, `file-lock` 기밀, `log-in` 로그인, `log-out` 로그아웃, `siren` 비상 |
+> | 소통 | 18 | `message-circle` 메시지, `mail` 메일, `bell` 알림, `send` 보내기, `phone` 전화, `video` 영상, `megaphone` 공지, `messages-square` 대화, `at-sign` 이메일주소, `share-2` 공유, `thumbs-up` 좋아요, `thumbs-down` 싫어요, `heart` 좋아함, `face-slightly-smiling` 만족, `face-slightly-frowning` 불만, `mic` 말하기, `inbox` 받은편지함, `message-square-text` 댓글 |
+> | 상태와 경고 | 20 | `info` 정보, `triangle-alert` 경고, `circle-check` 완료, `circle-x` 실패, `check` 확인, `x` 취소, `circle-alert` 주의, `octagon-alert` 위험, `circle-question-mark` 질문, `ban` 금지, `circle-plus` 추가, `circle-minus` 제거, `star` 중요, `flag` 표시, `loader` 진행중, `circle-pause` 일시정지, `circle-play` 시작, `sparkles` 새기능, `trophy` 성공, `rocket` 출시 |
+> | 생각과 구조 | 8 | `target` 목표, `list-checks` 체크리스트, `puzzle` 구성요소, `layers` 계층, `workflow` 작업흐름, `split` 나누기, `merge` 합치기, `scale` 공정 |
+>
+> **회귀 확인 (explainer 2차, 같은 방식)**: 편집 전 기준값(`Scene` fixture 39개(기존 27 + 설명형 12) + `props.example` + `TitleBullets` ID 4개 = 44개 렌더, 5,610프레임, `tmp/c_check/ex2_base_a`, `ex2_base_b`)은 두 번 렌더해 5610/5610 일치(결정적, 1차 PR 의 기준값과도 5610/5610 일치). 편집 후 44/44 렌더, 5610/5610 프레임이 기준과 일치(`tmp/c_check/ex2_final`). 새 fixture 13개(2,280프레임)를 두 번 렌더해 2280/2280 일치, 전 프레임에서 안전 영역 밖 픽셀 0. 안쪽 여백 최소: 표 행 이름·열 이름 28px, 흐름 상자 테두리 안쪽과 내용 35px, 강조 상자 44px(요구 28). 글자·아이콘 끝과 안전 영역 사이 최소 오른쪽 57px, 아래 99px(요구 40). 선과 테두리는 안전 영역 끝까지 쓸 수 있다(강조 상자 테두리는 x 160~1760, 흐름 4단계 상자는 x 176~1744. 4행 표의 마지막 구분선은 y 876 으로 안전 영역 아래와 64px). 대표 프레임과 비교 시트는 `tmp/c_check/frames/ex2_*`, `ex2_contact_sheet.png`. `Scene.tsx`, `TitleBullets.tsx`, `Root.tsx`는 diff 0줄. `renderer/src`가 바뀌었으므로 **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 모든 씬이 다시 렌더된다** (의도된 동작, 오류 아님).
+
 ```
 renderer/                      # Node + Remotion
 ├─ src/Root.tsx                # Composition 등록: Scene

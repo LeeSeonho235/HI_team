@@ -1,0 +1,21 @@
+{
+  "template": "explain_callout",
+  "title": "기억할 한 가지",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 4,
+  "badge": "중요",
+  "bullets": [
+    "API는 정해진 규칙대로 요청하고 응답을 받는 창구예요"
+  ],
+  "marks": [
+    "정해진 규칙"
+  ],
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    }
+  ]
+}

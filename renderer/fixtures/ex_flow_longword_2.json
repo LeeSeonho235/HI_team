@@ -1,0 +1,23 @@
+{
+  "template": "explain_flow",
+  "title": "띄어쓰기 없는 긴 단계 이름",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "bullets": [
+    "관계형데이터베이스시스템",
+    "분산트랜잭션처리구조설계"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}
