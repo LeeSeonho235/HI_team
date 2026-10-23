@@ -28,8 +28,20 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from core.config import get_settings
+from media import icon_pick
+from media import text_budget as tb
+from media.explainer import check_explainer, is_explainer
 from media.images import ALLOWED_EXTS, ImageRefError, copy_into, resolve_in
-from media.templates import DEFAULT_TEMPLATE, MAX_ITEMS, MAX_LABEL_CHARS, PALETTE_IDS, TEMPLATES, max_item_chars
+from media.templates import (
+    DEFAULT_TEMPLATE,
+    EXPLAINER_DEFAULT_THEME,
+    EXPLAINER_FIELDS,
+    MAX_ITEMS,
+    MAX_LABEL_CHARS,
+    PALETTE_IDS,
+    TEMPLATES,
+    max_item_chars,
+)
 from pipeline.script_gen import (
     DEFAULT_MAX_SCENES,
     MAX_BULLET_CHARS,
@@ -40,6 +52,9 @@ from pipeline.script_gen import (
 from providers.base import LLMProvider
 from providers.factory import get_llm
 from providers.llm.claude import LLMError, LLMResponseError
+
+ICON_LLM_MAX_INPUT_CHARS = 8000  # 아이콘 고르기 한 번의 입력 (허용 목록 226줄 약 2.8천 자 + 항목)
+ICON_LLM_MAX_TOKENS = 1500
 
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "keywords.md"
 
@@ -104,6 +119,21 @@ CODE_MIN_UNITS = 3  # 코드 단위가 이 개수 이상이고
 CODE_MIN_RATIO = 0.5  # 본문 전체 단위 중 비율이 이 이상이면 code_slide
 
 TARGET_CHARS = {"intro": 230, "body": 200, "outro": 230}
+
+# 스타일 (--style). classic 은 기존 8종 그대로. explainer 는 classic 이 고른 템플릿을 아래 표대로 설명형으로 옮긴다.
+STYLES = ("classic", "explainer")
+EXPLAINER_MAP = {  # classic 템플릿 -> 설명형 후보 (순서대로 시도). 안 맞으면 classic 그대로 + 이유 코드
+    "title_bullets": ("explain_lines",),
+    "checklist": ("explain_lines",),
+    "cards": ("explain_fanout", "explain_lines"),
+    "steps": ("explain_flow",),
+    "definition": ("explain_lines",),
+    "big_statement": ("explain_callout",),
+}
+EXPLAINER_KEEP = (IMAGE_TEMPLATE, "section_title")  # 설명형에 대응하는 것이 없어 그대로 둔다
+CALLOUT_BADGES = {"info": "핵심", "warn": "주의"}  # big_statement -> explain_callout 의 강조 라벨 (tone 별)
+WARN_SIGNALS = ("주의", "경고")  # 제목에 있거나 보조 접두어가 "주의"로 시작하면 warn
+ICON_TEMPLATES = ("explain_lines", "explain_fanout", "explain_flow")  # 항목마다 아이콘을 받는 설명형
 COVER_MAX_ELEMENTS = 5  # 표지가 될 수 있는 글 요소 수 (라벨, 제목, 부제 등. 3 에서 5 로 완화, 글자 수 상한 COVER_MAX_CHARS 는 그대로)
 COVER_MAX_CHARS = 120
 MAX_TITLE_CHARS = 80
@@ -337,6 +367,7 @@ class Cand:
     template: str
     bullets: list[str]
     shortened: list[dict] = field(default_factory=list)  # {bullet, from_chars, to_chars, method} (scene 번호 없음)
+    extra: dict = field(default_factory=dict)  # 설명형 추가 필드 (hub, marks, badge, tone). classic 은 비어 있다
 
 
 @dataclass
@@ -348,6 +379,14 @@ class SceneMeta:
     rejects: list[str] = field(default_factory=list)  # 신호는 있으나 자격 미달인 사유 코드 (본문 없음)
     last_cand: Cand | None = None  # 마지막 씬이 되면 checklist(last_slide_short)로 승격할 후보
     checklist_block: str | None = None  # checklist 자격 미달 사유 (자격이면 None)
+    # 설명형(--style explainer)이 쓰는 원문. classic 출력에는 쓰지 않는다
+    originals: list[str] = field(default_factory=list)  # 줄이기 전 항목 원문 (문단형은 고른 문장 전체)
+    def_line: str | None = None  # definition: "용어: 정의" 원문 한 줄
+    term: str | None = None  # definition: 용어
+    statement: str | None = None  # big_statement: 문장
+    warn: bool = False  # 주의 신호 (제목 또는 보조 접두어)
+    prose: bool = False
+    ex_cands: list[Cand] = field(default_factory=list)  # 설명형 후보 (연속 방지가 이 안에서만 바꾼다)
 
 
 @dataclass
@@ -383,6 +422,12 @@ class SlideOutcome:
     cover: bool = False  # 표지 section_title 씬 (섹션 정규화와 SECTION 번호에서 제외)
     section_deferred: bool = False  # title_only 구분 씬: section 을 다음 씬의 section 으로 채운다 (자기 제목은 section 이 아니다)
     meta: dict[int, SceneMeta] = field(default_factory=dict)  # 씬 순번 -> 템플릿 선택 기록 (없으면 후처리가 바꾸지 않는 씬)
+    corpus: list[str] = field(default_factory=list)  # 원문 (정규화). 설명형 글도 이 부분 문자열이어야 한다
+    # 설명형 기록 (plan.json 용, 코드와 이름만). 씬마다
+    ex_from: list[str | None] = field(default_factory=list)  # classic 이 고른 템플릿
+    ex_rejects: list[list[str]] = field(default_factory=list)  # 설명형 후보가 안 맞은 이유 코드
+    ex_adjust: list[str | None] = field(default_factory=list)  # 설명형 연속 방지 조정
+    icon_source: list[str | None] = field(default_factory=list)  # rule | llm | rule_fallback | None (아이콘 없는 템플릿)
 
     def skip(self, reason: str, **warn: int) -> "SlideOutcome":
         self.action, self.reason, self.scenes = "skipped", reason, []
@@ -1046,6 +1091,7 @@ def analyze_slide(
 
     section = (label_name or "").strip() or title  # 구분 씬의 section 은 convert_deck 이 다음 씬의 것으로 바꾼다 (아래 divider)
     corpus = [norm(e.get("text", "")) for e in elements if e.get("type") == "text"] + [norm(slide.get("notes") or "")]
+    out.corpus = corpus
     if divider:  # source_text 는 노트. label 은 convert_deck 이 붙인다. 뒤따르는 슬라이드의 section 은 바꾸지 않는다
         out.notes_used, out.section_deferred = bool(notes_sents), not (label_name or "").strip()
         out.scenes.append(
@@ -1081,6 +1127,7 @@ def analyze_slide(
     for gi, group in enumerate(groups):
         chunk = notes_sents[gi * len(notes_sents) // n : (gi + 1) * len(notes_sents) // n]
         kws: list[str] = []
+        originals: list[str] = []  # 설명형용 원문 (줄이지 않음)
         if template == "definition" and choice.pair:  # [용어, 정의]: 콜론 앞뒤의 원문 그대로 (줄이지 않는다)
             kws = list(choice.pair)
         elif template == "big_statement" and choice.statement:  # 한 문장을 그대로
@@ -1090,11 +1137,11 @@ def analyze_slide(
             aux_count += aux
             out.shortened.extend({"scene": len(out.scenes), **d} for d in short)
         if prose:  # 글머리가 없는 한 문단: 문장 후보에서 최대 3개를 고른다 (규칙, 또는 LLM 이 번호만 고름)
-            pool: list[tuple[str, str, int]] = []  # (어구, 방법, 원문 글자 수)
+            pool: list[tuple[str, str, int, str]] = []  # (어구, 방법, 원문 글자 수, 문장)
             for sent in [*sent_source, *chunk]:
                 ph, m = sentence_phrase(sent)
                 if len(ph) >= 2 and all(ph != q[0] for q in pool):
-                    pool.append((ph, m, len(sent.strip().rstrip(".!?。！？ "))))
+                    pool.append((ph, m, len(sent.strip().rstrip(".!?。！？ ")), norm(sent)))
             if pool:
                 need = min(PROSE_MAX_ITEMS, len(pool))
                 idx, how = chooser.choose(title, [q[0] for q in pool], need)
@@ -1102,6 +1149,7 @@ def analyze_slide(
                 from_sentences += need
                 for i in idx:
                     kws.append(pool[i][0])
+                    originals.append(pool[i][3])
                     if pool[i][1] != "as_is":
                         out.shortened.append(
                             {"scene": len(out.scenes), "bullet": len(kws) - 1, "from_chars": pool[i][2],
@@ -1110,6 +1158,7 @@ def analyze_slide(
             else:  # 쓸 만한 문장 어구가 없으면 문단 전체를 줄여 항목 1개로
                 kw, method = shorten(items[0].kw_source)
                 kws.append(kw)
+                originals.append(norm(items[0].kw_source))
                 if method != "as_is":
                     out.shortened.append(
                         {"scene": len(out.scenes), "bullet": 0, "from_chars": len(norm(items[0].kw_source)),
@@ -1119,7 +1168,12 @@ def analyze_slide(
         if gi == 0 and extras:
             details = " ".join([*extras, details]).strip()
         source = " ".join(p for p in (" ".join(chunk), details) if p)
-        out.meta[len(out.scenes)] = _scene_meta(choice, group, kws, prose)
+        meta = out.meta[len(out.scenes)] = _scene_meta(choice, group, kws, prose)
+        meta.originals = originals if prose else [_item_base(it) for it in group]
+        meta.prose, meta.statement = prose, choice.statement
+        if choice.pair:
+            meta.term, meta.def_line = choice.pair[0], _item_base(group[0])
+        meta.warn = any(k in title for k in WARN_SIGNALS) or any(norm(it.kw_source).startswith("주의") for it in group)
         out.scenes.append(
             {"section": section, "title": title, "template": template, "bullets": kws, "source_text": source}
         )
@@ -1335,6 +1389,185 @@ def diversify(outcomes: list["SlideOutcome"], scenes: list[dict], owner: list[tu
                 break
 
 
+# ---------------------------------------------------------------- 설명형 스타일 (--style explainer)
+
+
+def _ex_try(template: str, scene: dict, bullets: list[str], extra: dict, corpus: list[str]) -> tuple[Cand | None, str | None]:
+    """설명형 후보 하나를 만들어 계약(check_explainer)과 원문 보존을 확인한다. (후보, None) 또는 (None, 이유 코드)."""
+    if not tb.title_fits(scene["title"]):
+        return None, "title_too_long"
+    if not all(any(norm(b) in c for c in corpus) for b in bullets):
+        return None, "not_in_source"
+    if template == "explain_fanout" and not tb.hub_step(extra["hub"])["ok"]:
+        return None, "hub_too_long"
+    spec = TEMPLATES[template]
+    if not spec.min_items <= len(bullets) <= spec.max_items:
+        return None, "item_count"
+    chk = check_explainer(template, {"title": scene["title"], "bullets": bullets, **extra})
+    if chk.error:
+        return None, {"explain_lines": "lines_too_long", "explain_fanout": "fanout_item_too_long",
+                      "explain_flow": "flow_too_long", "explain_callout": "callout_too_long"}[template]  # fmt: skip
+    return Cand(template, bullets, [], chk.fields), None
+
+
+def _ex_map(classic: str, scene: dict, meta: SceneMeta, corpus: list[str]) -> tuple[list[Cand], list[str]]:
+    """classic 템플릿 하나를 EXPLAINER_MAP 순서로 옮긴다. (맞는 설명형 후보, 안 맞은 이유 코드). 원문은 자르지 않는다."""
+    cands: list[Cand] = []
+    codes: list[str] = []
+    for target in EXPLAINER_MAP.get(classic, ()):
+        bullets, extra = list(meta.originals), {}
+        if classic == "definition" and meta.def_line:
+            bullets = [meta.def_line]
+            extra = {"marks": [tb.valid_mark(meta.def_line, meta.term)]}  # 용어를 밑줄 핵심어로 (12자 넘으면 밑줄 없음)
+        elif classic == "big_statement" and meta.statement:
+            tone = "warn" if meta.warn else "info"
+            bullets, extra = [meta.statement], {"badge": CALLOUT_BADGES[tone], "tone": tone}
+        elif classic == "steps":
+            bullets = [strip_number_prefix(b)[0] for b in bullets]
+        if target == "explain_fanout":
+            extra = {"hub": scene["title"]}  # 중심 개념 = 슬라이드 제목 (한도에 맞을 때만)
+        cand, code = _ex_try(target, scene, bullets, extra, corpus)
+        if cand is not None:
+            cands.append(cand)
+        elif code:
+            code = "prose_too_long" if code == "lines_too_long" and meta.prose else code
+            codes.append(code)
+    return cands, codes
+
+
+def _ex_scene(scene: dict, cand: Cand) -> dict:
+    """설명형 씬 dict: section, title, template, bullets, <추가 필드(EXPLAINER_FIELDS 순서)>, 나머지 키."""
+    head = {"section": scene["section"], "title": scene["title"], "template": cand.template, "bullets": list(cand.bullets)}
+    fields = {k: cand.extra[k] for k in EXPLAINER_FIELDS[cand.template] if k in cand.extra}
+    rest = {k: v for k, v in scene.items() if k not in head and k not in fields and k not in EXPLAINER_FIELDS.get(scene["template"], ())}
+    return {**head, **fields, **rest}
+
+
+def _ex_apply(owner: list[tuple["SlideOutcome", int]], scenes: list[dict], i: int, cand: Cand, how: str | None) -> None:
+    oc, j = owner[i]
+    if not is_explainer(scenes[i]["template"]):  # 설명형 글은 줄이지 않았으므로 classic 의 줄인 기록을 지운다
+        oc.shortened = [e for e in oc.shortened if e["scene"] != j]
+    scenes[i] = _ex_scene(scenes[i], cand)
+    if how:
+        oc.ex_adjust[j] = how
+
+
+def explainerize(outcomes: list["SlideOutcome"], scenes: list[dict], owner: list[tuple["SlideOutcome", int]]) -> None:
+    """classic 이 고른 템플릿(연속 방지까지 끝난 것)을 설명형으로 옮긴다 (결정적).
+
+    씬마다 지금 템플릿을 EXPLAINER_MAP 으로 옮기고, 안 맞으면 classic 그대로 두고 이유 코드만 남긴다.
+    다른 classic 후보(SceneMeta.cands)를 옮긴 것은 설명형 연속 방지(diversify_explainer)의 후보가 된다.
+    image_focus, section_title 은 그대로다.
+    """
+    for oc in outcomes:
+        n = len(oc.scenes)
+        oc.ex_from, oc.ex_rejects, oc.ex_adjust, oc.icon_source = [None] * n, [[] for _ in range(n)], [None] * n, [None] * n
+    for i in range(len(scenes)):
+        oc, j = owner[i]
+        classic = scenes[i]["template"]
+        oc.ex_from[j] = classic
+        meta = oc.meta.get(j)
+        if classic in EXPLAINER_KEEP or meta is None:
+            continue
+        primary, codes = _ex_map(classic, scenes[i], meta, oc.corpus)
+        pool = list(primary)
+        for c in meta.cands:  # 연속 방지용: 다른 classic 후보를 옮긴 것 (키워드는 같은 원문)
+            if c.template != classic:
+                more, _ = _ex_map(c.template, scenes[i], meta, oc.corpus)
+                pool.extend(more)
+        meta.ex_cands = [c for k, c in enumerate(pool) if all(c.template != d.template for d in pool[:k])]
+        oc.ex_rejects[j] = codes
+        if primary:
+            _ex_apply(owner, scenes, i, primary[0], None)
+
+
+def diversify_explainer(outcomes: list["SlideOutcome"], scenes: list[dict], owner: list[tuple["SlideOutcome", int]]) -> None:
+    """설명형 연속 방지 (결정적). 규칙은 같은 템플릿 RUN_LIMIT 연속(swap_run)만이다 (카드형·어두운 화면 규칙은 설명형에 없다).
+
+    1) 한 슬라이드에서 나뉜 씬이 모두 lines/fanout 후보를 가지면 첫 씬을 기준으로 번갈아 (split_alternate).
+    2) 같은 설명형 템플릿 RUN_LIMIT 연속이면 그 창 안의 씬 하나를 설명형 후보 안에서 바꾼다 (새 연속을 만들면 거절).
+    강한 신호(steps, 요약 checklist), 순서형 슬라이드, classic 으로 남은 씬은 바꾸지 않는다.
+    """
+    pair = ("explain_lines", "explain_fanout")
+
+    def cand_of(i: int, template: str) -> Cand | None:
+        oc, j = owner[i]
+        meta = oc.meta.get(j)
+        return next((c for c in meta.ex_cands if c.template == template), None) if meta else None
+
+    def swappable(i: int) -> bool:
+        oc, j = owner[i]
+        meta = oc.meta.get(j)
+        return (meta is not None and not meta.strong and not oc.ordered and is_explainer(scenes[i]["template"])
+                and len(meta.ex_cands) > 1)  # fmt: skip
+
+    for oc in outcomes:  # 1) 나뉜 씬 번갈아
+        idxs = [i for i, (o, _) in enumerate(owner) if o is oc]
+        if len(idxs) < 2 or not all(swappable(i) and scenes[i]["template"] in pair and all(cand_of(i, t) for t in pair) for i in idxs):
+            continue
+        base = scenes[idxs[0]]["template"]
+        for k, i in enumerate(idxs):
+            want = base if k % 2 == 0 else pair[1 - pair.index(base)]
+            if scenes[i]["template"] != want:
+                _ex_apply(owner, scenes, i, cand_of(i, want), "split_alternate")
+
+    def runs(templates: list[str]) -> list[int]:
+        return [s for s in range(len(templates) - RUN_LIMIT + 1)
+                if len(set(templates[s : s + RUN_LIMIT])) == 1 and is_explainer(templates[s])]  # fmt: skip
+
+    for i in range(len(scenes)):  # 2) 같은 템플릿 연속
+        templates = [s["template"] for s in scenes]
+        found = [s for s in runs(templates) if s + RUN_LIMIT - 1 == i]
+        if not found:
+            continue
+        before = runs(templates)
+        window = range(found[0], found[0] + RUN_LIMIT)
+        order = sorted((c for c in window if swappable(c)), key=lambda c: (owner[c][0].reasons[owner[c][1]] != "default", -c))
+        done = False
+        for c in order:
+            oc, j = owner[c]
+            for cand in oc.meta[j].ex_cands:
+                if cand.template == templates[c]:
+                    continue
+                after = runs([*templates[:c], cand.template, *templates[c + 1 :]])
+                if len(after) < len(before) and set(after) <= set(before):
+                    _ex_apply(owner, scenes, c, cand, "swap_run")
+                    done = True
+                    break
+            if done:
+                break
+
+
+def assign_icons_rule(scenes: list[dict], owner: list[tuple["SlideOutcome", int]]) -> None:
+    """아이콘을 받는 설명형 씬의 항목마다 규칙(media/icon_pick.rule_icon)으로 고른다. 확실하지 않으면 null."""
+    for i, sc in enumerate(scenes):
+        if sc["template"] in ICON_TEMPLATES:
+            oc, j = owner[i]
+            sc_new = dict(sc)
+            sc_new["icons"] = [icon_pick.rule_icon(b) for b in sc["bullets"]]
+            scenes[i] = _ex_scene(sc_new, Cand(sc["template"], sc["bullets"], [], {k: sc_new[k] for k in EXPLAINER_FIELDS[sc["template"]] if k in sc_new}))
+            oc.icon_source[j] = "rule"
+
+
+def icon_items(scenes: list[dict]) -> list[tuple[str, str, str]]:
+    """LLM 아이콘 고르기 입력: (id "씬번호.항목번호"(1부터), 제목, 항목 글)."""
+    return [(f"{i + 1}.{k + 1}", sc["title"], b) for i, sc in enumerate(scenes) if sc["template"] in ICON_TEMPLATES
+            for k, b in enumerate(sc["bullets"])]  # fmt: skip
+
+
+def explainer_summary(scenes: list[dict], rejects_by_scene: list[list[str]]) -> dict:
+    """설명형으로 바뀐 씬 수와 classic 으로 남은 씬 수(이유 코드별). image_focus, section_title 은 *_kept 코드."""
+    reasons: dict[str, int] = {}
+    n_ex = 0
+    for sc, codes in zip(scenes, rejects_by_scene, strict=True):
+        if is_explainer(sc["template"]):
+            n_ex += 1
+            continue
+        code = f"{sc['template']}_kept" if sc["template"] in EXPLAINER_KEEP else (codes[0] if codes else "no_mapping")
+        reasons[code] = reasons.get(code, 0) + 1
+    return {"explainer_scenes": n_ex, "classic_scenes": len(scenes) - n_ex, "classic_reasons": dict(sorted(reasons.items()))}
+
+
 def template_runs(scenes: list[dict]) -> list[dict]:
     """같은 템플릿이 RUN_LIMIT 개 이상 연속된 구간(section_title 은 제외), 카드형이 서로 다른 템플릿으로 RUN_LIMIT 개 이상 이어진 구간,
     big_statement 가 어두운 씬과 인접한 쌍. 씬 번호는 0부터."""
@@ -1360,9 +1593,11 @@ def template_runs(scenes: list[dict]) -> list[dict]:
 
 
 def convert_deck(
-    data: object, chooser: Chooser, base_dir: Path | None = None
+    data: object, chooser: Chooser, base_dir: Path | None = None, style: str = "classic"
 ) -> tuple[list[SlideOutcome], list[dict]]:
-    """(슬라이드별 결과, 역할·분량이 채워진 씬 목록)."""
+    """(슬라이드별 결과, 역할·분량이 채워진 씬 목록). style="explainer" 이면 classic 결과를 설명형으로 옮기고 theme 을 하나로."""
+    if style not in STYLES:
+        raise SlidesInputError(f"style 은 {'|'.join(STYLES)} 중 하나여야 합니다")
     if not isinstance(data, dict) or not isinstance(data.get("slides"), list) or not data["slides"]:
         raise SlidesInputError("입력은 비어 있지 않은 'slides' 배열을 가진 slides.json 이어야 합니다")
     outcomes: list[SlideOutcome] = []
@@ -1386,9 +1621,16 @@ def convert_deck(
     resolve_divider_sections(scenes, owner)
     promote_last_checklist(scenes, owner)
     diversify(outcomes, scenes, owner)
+    if style == "explainer":
+        explainerize(outcomes, scenes, owner)
+        diversify_explainer(outcomes, scenes, owner)
+        assign_icons_rule(scenes, owner)
     normalize_sections(scenes, owner)
     label_dividers(scenes, owner)
     assign_themes(scenes, owner)
+    if style == "explainer":  # 강의 전체(표지, 구분 씬 포함)에 색 하나
+        for sc in scenes:
+            sc["theme"] = EXPLAINER_DEFAULT_THEME
     for oc in outcomes:
         if oc.cover_text:  # 표지 title 이 너무 길어 씬이 되지 못한 경우: 첫 씬 source_text 앞에 합친다
             if scenes:
@@ -1469,8 +1711,9 @@ def assign_themes(scenes: list[dict], owner: list[tuple[SlideOutcome, int]]) -> 
         oc.section_nos[j] = n
 
 
-def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict) -> dict:
+def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict, style: str = "classic") -> dict:
     slides = []
+    explainer = style == "explainer"
     cursor = 0
     for oc in outcomes:
         n = len(oc.scenes)
@@ -1493,6 +1736,13 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
             entry["template_candidates"] = [[c.template for c in m.cands] if m else [scenes[idxs[j]]["template"]]
                                             for j, m in enumerate(metas)]
             entry["notes_used"] = oc.notes_used
+            if explainer:  # 설명형 기록 (코드와 아이콘 이름만, 본문 없음)
+                entry["explainer_from"] = oc.ex_from
+                entry["explainer_rejects"] = oc.ex_rejects
+                entry["explainer_candidates"] = [[c.template for c in m.ex_cands] if m else [] for m in metas]
+                entry["explainer_adjust"] = oc.ex_adjust
+                entry["icons"] = [scenes[i].get("icons") if scenes[i]["template"] in ICON_TEMPLATES else None for i in idxs]
+                entry["icon_source"] = oc.icon_source
         if oc.image:
             entry["image"] = oc.image
         entry["warnings"] = oc.warnings
@@ -1507,7 +1757,7 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
     if trailing:
         warnings.append({"code": "trailing_divider_skipped", "count": trailing})
     warnings.extend(template_runs(scenes))
-    return {
+    plan = {
         "constants": {
             "skip_empty_shape_threshold": SKIP_EMPTY_SHAPE_THRESHOLD,
             "max_bullets_per_scene": MAX_ITEMS,
@@ -1570,6 +1820,57 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict)
         "warnings": warnings,
         "slides": slides,
     }
+    if explainer:  # classic plan.json 은 바이트까지 그대로 (이 키들이 없다)
+        plan["style"] = "explainer"
+        plan["constants"]["explainer"] = {
+            "map": {k: list(v) for k, v in EXPLAINER_MAP.items()},
+            "keep": list(EXPLAINER_KEEP),
+            "theme": EXPLAINER_DEFAULT_THEME,
+            "callout_badges": CALLOUT_BADGES,
+            "warn_signal_count": len(WARN_SIGNALS),
+            "run_limit": RUN_LIMIT,
+            "icon_rule": {"min_ko_chars": icon_pick.MIN_KO_CHARS, "ambiguous_ko_count": len(icon_pick.AMBIGUOUS_KO)},
+        }
+        rejects: list[list[str]] = []
+        for oc in outcomes:
+            rejects.extend(oc.ex_rejects[: len(oc.scenes)])
+        plan["summary"]["explainer"] = explainer_summary(scenes, rejects)
+    return plan
+
+
+def relabel_icons_with_llm(out_dir: Path, llm: LLMProvider, say: Callable[[str], None] = print) -> dict:
+    """설명형 scenes_input.json 의 아이콘을 LLM 한 번 호출로 다시 고르고 plan.json 의 icons, icon_source 도 고친다.
+
+    이름은 허용 목록 안에서만 (밖이면 null). 호출이 실패하면 규칙 결과를 그대로 두고 icon_source 를 rule_fallback 으로.
+    반환: {"icon_calls", "icon_items", "icon_outside_catalog", "icon_fallback"} (plan.json llm 에도 같은 값).
+    """
+    scenes_path, plan_path = Path(out_dir) / "scenes_input.json", Path(out_dir) / "plan.json"
+    scenes = json.loads(scenes_path.read_text(encoding="utf-8"))["scenes"]
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    items = icon_items(scenes)
+    info = {"icon_calls": 0, "icon_items": len(items), "icon_outside_catalog": 0, "icon_fallback": False}
+    if items:
+        info["icon_calls"] = 1
+        try:
+            picks, outside = icon_pick.llm_icons(llm, items)
+            info["icon_outside_catalog"] = outside
+            source = "llm"
+        except LLMError as e:
+            say(f"아이콘 고르기 호출 실패, 규칙 결과를 씀 ({type(e).__name__})")
+            picks, source, info["icon_fallback"] = None, "rule_fallback", True
+        for i, sc in enumerate(scenes):
+            if sc["template"] in ICON_TEMPLATES and picks is not None:
+                sc["icons"] = [picks.get(f"{i + 1}.{k + 1}") for k in range(len(sc["bullets"]))]
+        for entry in plan["slides"]:
+            for j, i in enumerate(entry.get("scene_indexes", [])):
+                if scenes[i]["template"] in ICON_TEMPLATES:
+                    entry["icons"][j] = scenes[i]["icons"]
+                    entry["icon_source"][j] = source
+    plan["llm"].update(info)
+    validate_slides({"scenes": scenes})
+    scenes_path.write_text(json.dumps({"scenes": scenes}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return info
 
 
 def run_slides_to_scenes(
@@ -1580,8 +1881,13 @@ def run_slides_to_scenes(
     model_label: str,
     max_calls: int | None = DEFAULT_MAX_SCENES,
     say: Callable[[str], None] = print,
+    style: str = "classic",
+    icon_llm: LLMProvider | None = None,
 ) -> dict:
-    """llm=None 이면 규칙 기반만 (외부 호출 0회). max_calls: LLM 후보 고르기 호출 상한 (슬라이드 수 기준)."""
+    """llm=None 이면 규칙 기반만 (외부 호출 0회). max_calls: LLM 후보 고르기 호출 상한 (슬라이드 수 기준).
+
+    style="explainer": 설명형으로 옮긴다. icon_llm 이 있으면 아이콘을 덱 하나에 한 번 호출로 고른다 (없으면 규칙).
+    """
     try:
         data = json.loads(Path(input_path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -1589,7 +1895,7 @@ def run_slides_to_scenes(
 
     base_dir = Path(input_path).parent  # 그림(media/...)은 slides.json 옆에 있다
     dry = Chooser(dry=True)
-    convert_deck(data, dry, base_dir)  # 호출 없이 LLM 이 필요한 슬라이드 수만 센다
+    convert_deck(data, dry, base_dir, style)  # 호출 없이 LLM 이 필요한 슬라이드 수만 센다
     n_slides = len(data["slides"])
     if llm is None:
         say(f"슬라이드 {n_slides}장, 모델 mock(규칙 기반), 외부 호출 0회")
@@ -1599,9 +1905,11 @@ def run_slides_to_scenes(
                 f"LLM 후보 고르기 {dry.eligible}회가 상한 {max_calls}회를 넘어 호출하지 않았습니다 (--max-scenes로 변경)"
             )
         say(f"슬라이드 {n_slides}장, 모델 {model_label}, 후보 고르기 예상 호출 {dry.eligible}회")
+    if style == "explainer" and icon_llm is not None:
+        say("설명형: 아이콘 고르기 예상 호출 1회")
 
     chooser = Chooser(llm)
-    outcomes, scenes = convert_deck(data, chooser, base_dir)
+    outcomes, scenes = convert_deck(data, chooser, base_dir, style)
     for oc in outcomes:
         extra = ""
         if oc.reason == "complex_shapes":
@@ -1616,7 +1924,7 @@ def run_slides_to_scenes(
     if not scenes:
         raise SlidesInputError("변환된 씬이 없습니다 (모든 슬라이드를 건너뜀)")
 
-    plan = build_plan(outcomes, scenes, {"model": model_label, "calls": chooser.calls, "eligible": chooser.eligible})
+    plan = build_plan(outcomes, scenes, {"model": model_label, "calls": chooser.calls, "eligible": chooser.eligible}, style)
     out_dir.mkdir(parents=True, exist_ok=True)
     for sc in scenes:  # 그림은 이 단계의 <out>/media/ 로 복사하고 JSON 에는 상대경로만 둔다
         if sc.get("image"):
@@ -1626,7 +1934,18 @@ def run_slides_to_scenes(
     )
     (out_dir / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     validate_slides({"scenes": scenes})  # script_gen 입력 검증 (실패하면 예외)
+    if style == "explainer" and icon_llm is not None:
+        relabel_icons_with_llm(out_dir, icon_llm, say)
+        plan = json.loads((out_dir / "plan.json").read_text(encoding="utf-8"))
     return plan
+
+
+def icon_settings(settings):  # noqa: ANN001, ANN201
+    """아이콘 고르기 호출용 설정: 허용 목록이 들어가므로 입력·출력 상한만 넓힌다 (모델, 캐시는 같다)."""
+    return settings.model_copy(update={
+        "llm_max_input_chars": max(settings.llm_max_input_chars, ICON_LLM_MAX_INPUT_CHARS),
+        "llm_max_tokens": max(settings.llm_max_tokens, ICON_LLM_MAX_TOKENS),
+    })  # fmt: skip
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1635,6 +1954,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--llm", choices=["mock", "real"], default="mock", help="real 은 실제 API 호출(비용)")
     ap.add_argument("--model", help="모델 ID (기본: 설정 LLM_MODEL)")
+    ap.add_argument("--style", choices=STYLES, default="classic", help="explainer 는 설명형 템플릿으로 옮긴다 (기본 classic)")
     ap.add_argument(
         "--max-scenes", type=int, default=DEFAULT_MAX_SCENES, help="real 모드 LLM 후보 고르기 호출 상한 (기본 10)"
     )
@@ -1646,9 +1966,11 @@ def main(argv: list[str] | None = None) -> int:
                 settings = settings.model_copy(update={"llm_model": args.model})
             llm: LLMProvider | None = get_llm(settings)
             label, limit = settings.llm_model, args.max_scenes
+            icon_llm = get_llm(icon_settings(settings)) if args.style == "explainer" else None
         else:
-            llm, label, limit = None, "mock", None
-        run_slides_to_scenes(args.input, args.out, llm=llm, model_label=label, max_calls=limit)
+            llm, label, limit, icon_llm = None, "mock", None, None
+        run_slides_to_scenes(args.input, args.out, llm=llm, model_label=label, max_calls=limit, style=args.style,
+                             icon_llm=icon_llm)  # fmt: skip
     except (SlidesInputError, SlidesLimitError, ScriptInputError, LLMError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
