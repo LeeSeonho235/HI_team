@@ -15,7 +15,8 @@
 | ClaudeLLM Provider | 완료 (11-2) | `server/providers/llm/claude.py` |
 | ElevenLabsTTS Provider | 완료 (11-1) | `server/providers/tts/elevenlabs.py` |
 | IMPORT: PPTX → JSON | 완료 | `server/media/pptx_parse.py`, `server/pipeline/import_.py` |
-| IMPORT: PPTX → PNG | **미구현** (서버에 LibreOffice·poppler 없음, 관리자 설치 요청 중) | – |
+| IMPORT: PPTX → PNG | **미구현** (도구는 이제 서버에 있음: LibreOffice Impress·Draw, `pdftoppm`. Writer 는 없음) | – |
+| 참고 자료 읽기 (SOURCES: TXT·MD·PDF·PPTX → 출처를 가리킬 수 있는 조각, 2026-10-23, 11-7) | 완료 (외부 호출 없음. 목차·대본 만들기는 다음 PR) | `server/pipeline/sources.py`, `server/media/source_parse.py`, `samples/sources/` |
 | 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 쓸 만한 그림이 있으면 `image_focus` 씬, S2: 템플릿 8종 선택 규칙과 후보 목록 연속 방지, D2-S: 섹션 번호로 팔레트 ID `theme` 배정, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
 | 대본 생성 (SCRIPT) | 완료 (문장 수 기반 분량 지시, 11-3) | `server/pipeline/script_gen.py`, `server/prompts/script.md` |
 | 큐 계산 (마커 파싱·시각 계산·해시) | 완료 (5-1) | `server/media/cues.py` |
@@ -47,6 +48,12 @@ server/.venv/bin/python -m pipeline.deck_to_video samples/good_deck.pptx --out t
 server/.venv/bin/python -m pipeline.deck_to_video samples/good_deck.pptx --out tmp/deck_run --dry-run # 1~2단계만: 씬 목록과 예상 호출, 외부 호출 0회
 ```
 
+참고 자료를 조각으로 정리하는 단계 (주제 + 참고 자료 → PPT·영상 경로의 첫 단계, 외부 호출 없음, 11-7):
+
+```bash
+server/.venv/bin/python -m pipeline.sources samples/sources/security_rules.md samples/sources/security_rules_cp949.txt samples/sources/security_rules.pdf --out tmp/sources   # → tmp/sources/sources.json
+```
+
 `slides_to_scenes`, `script_gen`은 `--llm mock|real`, `lecture`, `scene`은 `--tts mock|real`(`--voice`)을 받는다. real은 실제 API 비용이 든다.
 
 ### 서버 환경 제약 (dev-server-01)
@@ -56,7 +63,9 @@ server/.venv/bin/python -m pipeline.deck_to_video samples/good_deck.pptx --out t
 | Python 3.12, Node 22, npm, pnpm(corepack) | 있음 | – |
 | `uv` | 없음 | `python3 -m venv server/.venv` + pip 사용 |
 | `ffmpeg`, `ffprobe` | 없음 | Remotion 내장 도구 사용: `npx remotion ffprobe`, `npx remotion ffmpeg` |
-| LibreOffice, `pdftoppm`, `fontconfig` | 없음 | 관리자 설치 필요. 그 전까지 PNG 변환(IMPORT 2단계) 불가 |
+| LibreOffice (`soffice`, Impress·Draw만, **Writer 없음**) | 있음 (2026-10-23 확인, 24.2) | 문서(.txt·.docx)는 변환 못 함. PPTX → PDF 는 가능. 시험용 PDF 는 PPTX 를 거쳐 만든다 (11-7) |
+| poppler `pdftotext`, `pdfinfo`, `pdftoppm` | 있음 (24.02) | `pdftotext` 는 참고 자료 PDF 읽기(11-7)에 쓴다. PNG 변환(IMPORT 2단계)은 아직 미구현 |
+| `fontconfig`, 한글 폰트(Nanum, Noto CJK) | 있음 | 렌더러는 여전히 `renderer/public/fonts`의 Pretendard 를 직접 로드 |
 | Chrome Headless Shell | Remotion이 자동으로 내려받아 사용 가능 (확인됨) | – |
 | 한글 폰트 | 시스템엔 없음 | `renderer/public/fonts`의 Pretendard를 렌더러가 직접 로드 |
 
@@ -1075,6 +1084,95 @@ DB를 쓰지 않는 이유: 상태의 원천이 이미 `status.json`이고, 작�
 - 슬라이드 60장이면 mock이어도 렌더가 수십 분 걸릴 수 있고(good_deck 7장·강의 232초에 약 3분) 중간에 시간 제한은 없다.
 - `progress`는 실행 중인 프로세스의 메모리에만 있다. 서버를 다시 띄우면 `status.json`의 단계 상태만 남는다.
 - 영상 파일은 서버가 만든 mock 음성(MockTTS)이다. real 음성·대본은 이 API로 만들 수 없다.
+
+### 11-7. 참고 자료 읽기 `sources` (`server/pipeline/sources.py`, `server/media/source_parse.py`, 2026-10-23)
+
+기업과 정한 "주제와 참고 자료를 넣으면 AI가 PPT와 영상까지 만든다"의 첫 단계. 참고 자료를 읽어 **나중에 목차와 장면이 출처로 가리킬 수 있는 조각**으로 정리한다. 외부 호출 없음. 목차·대본 만들기는 범위 밖(다음 PR). 기존 PPT 경로(`import_`, `slides_to_scenes`)는 건드리지 않는다 (good·bad·ch8·api_adult 출력 바이트 동일 확인).
+
+```bash
+server/.venv/bin/python -m pipeline.sources <파일...> --out <dir> [--root <dir>]   # → <dir>/sources.json
+```
+
+`--root`(기본: 저장소 루트) 밖의 파일은 읽지 않는다. 읽은 자료가 하나도 없으면 종료 코드 1.
+
+#### 형식과 조각 나누기
+
+| 형식 | 읽는 법 | 구역(항상 끊는 경계) | `heading` | `loc` |
+|------|---------|----------------------|-----------|-------|
+| TXT | UTF-8(BOM 허용) → CP949 → EUC-KR 순서. 쓴 인코딩은 `encoding`, UTF-8 이 아니면 `encoding_fallback` 경고. NUL 이 있으면 글 파일이 아님 | 한 줄짜리 짧은 문단(40자 이하, `.?!,:;…。`로 끝나지 않음)을 제목으로 봄 | 그 제목 (본문 없는 '제목'은 글로 남김) | `line` |
+| Markdown | TXT 와 같은 디코딩 | `#`~`######` 제목 줄 (코드 블록 안은 제외) | 상위 제목을 ` > `로 이은 경로 | `line` |
+| PDF | `pdfinfo`로 쪽 수, `pdftotext -enc UTF-8`(기본 읽기 순서 모드, 셸 없이, 30초 제한). `\f`로 쪽 구분 | 쪽 | 쪽 첫 줄이 제목처럼 보이면 | `page` |
+| PPTX | 웹 업로드와 같은 `validate_pptx`(PK 시그니처, zip 항목 수, 해제 총 크기, 슬라이드 수. 상한은 `ApiSettings`) 후 `media.pptx_parse.parse_pptx` | 슬라이드마다 본문(`origin: body`, 표는 행마다 ` \| `로 이음)과 노트(`origin: notes`) | 화면에서 가장 위에 있는 글 요소의 첫 줄 | `slide` |
+
+- 구역 안에서는 빈 줄로 문단을 나누고 순서대로 **800자**까지 묶는다(문단 사이 빈 줄 하나). 800자를 넘는 문단은 문장 끝(`.?!` 뒤 공백)에서 자르고, 그래도 긴 문장은 800자에서 자른다. 문장 사이 공백은 원문 그대로이고 자른 자리의 앞뒤 공백만 뗀다.
+- 원문 글자는 고치지 않는다 (줄 끝 공백과 줄바꿈 문자 `\r\n`만 정리). MD·TXT 의 제목 줄은 조각 글에 넣지 않고 `heading`에 둔다. PDF·PPTX 는 글을 그대로 두고 `heading`은 이름표다.
+- 짧은 조각을 따로 합치지 않는다. 구역 안에서는 순서대로 꽉 채우므로 짧은 조각은 구역 경계(제목·쪽·슬라이드)에서만 생기고, 경계를 넘어 합치면 출처가 흐려진다.
+
+#### `sources.json`
+
+```json
+{ "version": 1,
+  "limits": {"max_files": 10, "max_file_bytes": {"txt": 2097152, "md": 2097152, "pdf": 31457280, "pptx": 31457280},
+             "max_total_chars": 50000, "chunk_max_chars": 800, "pdf_max_pages": 200, "scan_min_chars_per_page": 20},
+  "total_chars": 8055,
+  "sources": [{
+    "id": "sd9c7d9aa", "file": "security_rules.md", "kind": "md", "sha256": "…", "encoding": "utf-8",
+    "truncated": false, "char_count": 1850,
+    "chunks": [{"id": "sd9c7d9aa:l20:1", "loc": {"line": 20}, "heading": "모래시계소프트(가상) 정보 보안 수칙 > 2. 계정과 비밀번호 > 2.2 비밀번호 바꾸기와 전달",
+                "origin": "body", "text": "…", "char_count": 200}]
+  }],
+  "warnings": [{"code": "encoding_fallback", "file": "security_rules_cp949.txt", "source": "s0d3a1be9", "detail": "…"}] }
+```
+
+| 필드 | 뜻 |
+|------|----|
+| 자료 `id` | `"s"` + 파일 바이트 sha256 앞 8자리. 이름·입력 순서가 바뀌어도 같고, 내용이 바뀌면 달라진다 (출처가 가리키는 글이 바뀐 것) |
+| 조각 `id` | `{자료id}:{위치}:{순번}`. 위치 `p3`(PDF 쪽), `s5`(슬라이드), `l12`(TXT·MD 시작 줄). 순번은 같은 위치 안에서 1부터 (한 문단이 길어 잘리면 2, 3…, PPTX 노트는 보통 `:2`). 시각·난수를 쓰지 않아 다시 실행해도 같다 (`sources.json` 바이트 동일, 테스트) |
+| `file` | 표시용 이름 (`api.uploads.display_name`: 경로 부분·제어문자 제거, 80자). 경로는 남기지 않는다 |
+| `kind` | `txt` / `md` / `pdf` / `pptx` (확장자 기준) |
+| 형식별 | `encoding`(TXT·MD), `pages`(PDF 전체 쪽 수), `slides`(PPTX) |
+| `truncated` | 전체 글자 상한으로 이 자료의 뒤쪽 조각이 빠졌는지 |
+| `char_count` | 조각 글의 `len` (공백·줄바꿈 포함). 자료는 조각 합, `total_chars`는 전체 합 |
+| 순서 | `sources`는 입력 순서, `chunks`는 원문 순서 |
+
+#### 상한과 경고 코드 (조용히 버리지 않는다)
+
+| 코드 | 언제 | 결과 |
+|------|------|------|
+| `too_many_files` | 파일 10개 초과 | 입력 순서로 앞 10개만. `file`에 빠진 이름들 |
+| `path_rejected` | 심볼릭 링크, 일반 파일이 아님(폴더·없음), `--root` 밖으로 풀리는 경로 | 건너뜀 |
+| `unsupported_kind` | `.txt .md .markdown .pdf .pptx` 밖 | 건너뜀 |
+| `file_too_large` | TXT·MD 2MB, PDF·PPTX 30MB 초과 | 건너뜀 |
+| `duplicate_source` | 앞 자료와 바이트가 같음 | 건너뜀 (`detail`에 앞 자료 이름) |
+| `encoding_fallback` | TXT·MD 가 UTF-8 이 아님 | 읽음 (`encoding` 기록) |
+| `decode_failed` | 세 인코딩 모두 실패, 또는 NUL 포함 | 건너뜀 |
+| `empty_source` | 읽을 글이 없음 (빈 파일, 공백만, 글 없는 PPTX) | 건너뜀 |
+| `pdf_unreadable` | `%PDF-` 시그니처 없음, `pdfinfo`·`pdftotext` 실패·없음·30초 초과 | 건너뜀 |
+| `pdf_no_text` | 쪽당 평균 글자(공백 제외) 20자 미만 = 스캔본으로 보임 (OCR 없음) | 건너뜀 |
+| `pdf_pages_truncated` | 200쪽 초과 | 200쪽까지만 읽음 |
+| `pptx_invalid` | `validate_pptx` 실패. `detail`은 웹과 같은 코드(`not_a_pptx`, `zip_too_large`, `too_many_slides`) | 건너뜀 |
+| `total_chars_truncated` | 전체 5만 자를 넘기는 첫 조각 | 그 조각부터 그 자료의 나머지를 넣지 않음. `chunk`에 첫 빠진 조각 id, `detail`에 빠진 조각 수·글자 수 |
+| `source_skipped_limit` | 전체 상한에 닿은 뒤의 자료 | 건너뜀 |
+
+경고는 `{code, file, source, [chunk], detail}`. 파일 단계에서 거절돼 id 가 없으면 `source`는 `null`.
+
+#### 시험 자료 (`samples/sources/`, 직접 쓴 가상 회사 자료)
+
+| 파일 | 내용 |
+|------|------|
+| `security_rules.md` | 모래시계소프트(가상) 정보 보안 수칙, 제목 6절. 회사만의 규칙: 비밀번호 90일·'모래톡' 전송 금지·'모래금고', 노란 스티커 USB, 게스트망 `MS-GUEST`, 파쇄함 B(파란 뚜껑), 외부 메일 제목의 팀장 승인 번호, 30분 안 내선 7700 신고 |
+| `security_rules_cp949.txt` | 위 내용 일부 요약, CP949 저장 |
+| `security_rules.pdf` | 위 MD 를 절마다 한 쪽(7쪽)으로 만든 글 있는 PDF. 만드는 법: `server/.venv/bin/python server/scripts/make_sample_pdf.py` (python-pptx 로 A4 세로 슬라이드를 만들고 Impress 로 PDF. 서버 LibreOffice 에 Writer 가 없어서) |
+
+테스트(`tests/test_sources.py`)의 영문 PDF·스캔본 흉내 PDF 는 테스트 안에서 작은 PDF 를 직접 써서 만든다 (의존성·바이너리 없음). `pdftotext`가 없으면 PDF 테스트는 건너뛴다.
+
+#### 알려진 한계
+
+- LibreOffice 로 만든 한글 PDF 는 `pdftotext`가 한글과 문장부호·숫자 사이에 공백을 넣는다 ("규정이다 .", "12 자"). 한 글꼴(NanumGothic)로 맞춰도 같다. 원문 보존 원칙에 따라 고치지 않고 읽힌 그대로 둔다. 같은 내용이어도 PDF 의 `char_count`가 MD 보다 크다.
+- 스캔본 PDF 는 OCR 없이 건너뛴다. 이미지·도형 속 글자, PPTX 의 그림 속 글자도 읽지 않는다.
+- TXT 의 제목 판정은 휴리스틱이다 (짧은 한 줄 문단). 틀려도 글은 `heading`이나 본문 어딘가에 남는다.
+- EUC-KR 바이트는 상위 집합인 CP949 로 먼저 읽히므로 `encoding`이 `euc-kr`로 기록되는 경우는 사실상 없다 (같은 글).
+- HWP, DOCX 는 지원하지 않는다 (`unsupported_kind`).
 
 ---
 
