@@ -67,14 +67,18 @@ export type ChecklistProps = SceneBaseProps & { template: "checklist"; bullets: 
 // icons: 허용 목록(icons/lucide.ts) 이름, 목록 밖·빈 값·null 이면 아이콘 없음. marks: 밑줄 칠 핵심어(그 문장 안의 부분 문자열, 12자 이하).
 // tones: "warn" 이면 경고 아이콘과 빨강(밑줄·화살표).
 export type ExplainTone = "normal" | "warn";
-export type ExplainLinesProps = SceneBaseProps & {
+// 장면 사이 전환 (explainer/SlideTransition.tsx). 둘 다 생략하면 켬. slideIn=false 면 제자리에서 시작(전환 전과 같음),
+// slideOut=false 면 기존 마지막 8프레임 페이드 아웃. 서버는 덱 안에서 앞(뒤) 씬이 설명형이 아니거나 없으면 slideIn(slideOut)을
+// false 로 넘긴다(서버 PR). 강의 경계로 정하지 않는다: 강의 조립은 다시 렌더하지 않는다(규칙 9).
+export type ExplainSlideProps = { slideIn?: boolean; slideOut?: boolean };
+export type ExplainLinesProps = SceneBaseProps & ExplainSlideProps & {
   template: "explain_lines";
   bullets: string[]; // 문장 1~4개
   icons?: (string | null)[];
   marks?: (string | null)[];
   tones?: ExplainTone[];
 };
-export type ExplainFanoutProps = SceneBaseProps & {
+export type ExplainFanoutProps = SceneBaseProps & ExplainSlideProps & {
   template: "explain_fanout";
   hub: string; // 중심 개념 (마커 없음)
   bullets: string[]; // 항목 2~4개
@@ -83,20 +87,20 @@ export type ExplainFanoutProps = SceneBaseProps & {
 };
 // 한도는 explainer/textBudget.ts (tableStep, flowStep, calloutBadgeStep, calloutStep).
 export type ExplainCell = "check" | "x" | "none";
-export type ExplainTableProps = SceneBaseProps & {
+export type ExplainTableProps = SceneBaseProps & ExplainSlideProps & {
   template: "explain_table";
   columns: string[]; // 열 이름 2~4개 (마커 없음)
   bullets: string[]; // 행 이름 2~4개
   cells: ExplainCell[][]; // 행 x 열. 모르는 값이나 빠진 칸은 빈칸으로 그린다
   tones?: ExplainTone[]; // 행마다. warn 이면 그 행의 엑스가 빨강
 };
-export type ExplainFlowProps = SceneBaseProps & {
+export type ExplainFlowProps = SceneBaseProps & ExplainSlideProps & {
   template: "explain_flow";
   bullets: string[]; // 단계 2~4개
   icons?: (string | null)[];
   tones?: ExplainTone[];
 };
-export type ExplainCalloutProps = SceneBaseProps & {
+export type ExplainCalloutProps = SceneBaseProps & ExplainSlideProps & {
   template: "explain_callout";
   badge: string; // 강조 라벨 ("중요", "주의"). 마커 없음. label(제목 위 섹션 라벨)과 다른 키
   bullets: string[]; // 문장 1~2개
