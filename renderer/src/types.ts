@@ -10,6 +10,9 @@
 //   - checklist    : 체크 항목 2~4개 (각 24자 이내), 큐가 시작되면 칸에 체크가 그려지고 유지된다
 //   - explain_lines : 설명형. 문장 1~4개(e1..eN), 한도는 줄 수(문장당 2줄, 합계 6줄, explainer/textBudget.ts)
 //   - explain_fanout: 설명형. 중심 개념 hub(마커 없음) + 항목 2~4개(e1..eN, 각 한 줄 14em)
+//   - explain_table : 설명형. 열 이름 columns 2~4개(마커 없음) + 행 이름 2~4개(e1..eN) + 칸 cells(check·x·none)
+//   - explain_flow  : 설명형. 단계 2~4개(e1..eN)가 왼쪽에서 오른쪽으로 화살표로 이어짐
+//   - explain_callout: 설명형. 강조 라벨 badge(마커 없음) + 문장 1~2개(e1..eN)
 
 import type { PaletteId } from "./theme/palettes";
 
@@ -26,7 +29,10 @@ export type TemplateName =
   | "definition"
   | "checklist"
   | "explain_lines"
-  | "explain_fanout";
+  | "explain_fanout"
+  | "explain_table"
+  | "explain_flow"
+  | "explain_callout";
 
 export type SceneImage = { src: string; width: number; height: number };
 
@@ -75,6 +81,28 @@ export type ExplainFanoutProps = SceneBaseProps & {
   icons?: (string | null)[];
   tones?: ExplainTone[];
 };
+// 한도는 explainer/textBudget.ts (tableStep, flowStep, calloutBadgeStep, calloutStep).
+export type ExplainCell = "check" | "x" | "none";
+export type ExplainTableProps = SceneBaseProps & {
+  template: "explain_table";
+  columns: string[]; // 열 이름 2~4개 (마커 없음)
+  bullets: string[]; // 행 이름 2~4개
+  cells: ExplainCell[][]; // 행 x 열. 모르는 값이나 빠진 칸은 빈칸으로 그린다
+  tones?: ExplainTone[]; // 행마다. warn 이면 그 행의 엑스가 빨강
+};
+export type ExplainFlowProps = SceneBaseProps & {
+  template: "explain_flow";
+  bullets: string[]; // 단계 2~4개
+  icons?: (string | null)[];
+  tones?: ExplainTone[];
+};
+export type ExplainCalloutProps = SceneBaseProps & {
+  template: "explain_callout";
+  badge: string; // 강조 라벨 ("중요", "주의"). 마커 없음. label(제목 위 섹션 라벨)과 다른 키
+  bullets: string[]; // 문장 1~2개
+  marks?: (string | null)[];
+  tone?: "warn" | "info"; // 장면 단위, 기본 info
+};
 
 // Scene 컴포지션이 받는 props. template 이 없으면 title_bullets.
 export type SceneProps =
@@ -87,4 +115,7 @@ export type SceneProps =
   | DefinitionProps
   | ChecklistProps
   | ExplainLinesProps
-  | ExplainFanoutProps;
+  | ExplainFanoutProps
+  | ExplainTableProps
+  | ExplainFlowProps
+  | ExplainCalloutProps;

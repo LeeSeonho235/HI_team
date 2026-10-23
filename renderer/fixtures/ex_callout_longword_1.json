@@ -1,0 +1,21 @@
+{
+  "template": "explain_callout",
+  "title": "띄어쓰기 없는 긴 낱말",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 4,
+  "badge": "보안점검필수항목",
+  "bullets": [
+    "관계형데이터베이스관리시스템접근권한설정과정기적인비밀번호변경은 꼭 지켜요"
+  ],
+  "marks": [
+    "접근권한설정"
+  ],
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    }
+  ]
+}

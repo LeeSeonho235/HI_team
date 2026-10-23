@@ -1,0 +1,101 @@
+import { AbsoluteFill, Audio, interpolate, useCurrentFrame } from "remotion";
+import { FONT_FAMILY } from "../theme/fonts";
+import { EX, EX_BODY_TOP } from "../theme/explainer";
+import { useTheme } from "../theme/ThemeContext";
+import { Icon } from "../icons/Icon";
+import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
+import { ExTitle, MarkedText, appearFrame, dimmed, progress } from "./common";
+import { TEXT_W, calloutBadgeStep, calloutStep, validMark } from "./textBudget";
+
+import type { ExplainCalloutProps } from "../types";
+
+export type { ExplainCalloutProps };
+
+// 설명형: 강조. 테두리 상자 안 첫 줄에 아이콘과 큰 강조 라벨(badge, 마커 없음), 그 아래 문장 1~2개(e1..eN)가 자기 큐 시각에 나타나고
+// 8프레임 뒤 핵심어(marks)에 밑줄이 그려진다. tone 은 장면 단위: "warn" 이면 테두리·아이콘(triangle-alert)·라벨·밑줄이 빨강, "info"(기본)면 포인트 색과 info 아이콘.
+// 글자 크기는 textBudget.ts: 라벨 80 -> 72 -> 64px 한 줄(calloutBadgeStep), 문장 56 -> 48px 문장당 2줄·합계 4줄(calloutStep, 넘으면 40px).
+const PAD = 40; // 안쪽 여백 (테두리 안쪽과 내용 사이)
+const ICON = 80;
+const ICON_GAP = 28;
+const BADGE_GAP = 36; // 라벨 줄과 첫 문장 사이
+const ROW_GAP = 28; // 문장 사이
+const ENTER_STAGGER = 15;
+const UNDERLINE_DELAY = 8;
+const UNDERLINE_FRAMES = 12;
+
+export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, durationInSeconds, cues }: ExplainCalloutProps) => {
+  const theme = useTheme();
+  const frame = useCurrentFrame();
+  const n = bullets.length;
+  const valid = validCues(cues, n, durationInSeconds);
+  const state = cueState(frame, n, valid);
+  const warn = tone === "warn";
+  const color = warn ? EX.warn : theme.primary;
+  const label = typeof badge === "string" ? badge : "";
+  const badgeStep = calloutBadgeStep(label);
+  const body = calloutStep(bullets, marks);
+  const rowH = Math.max(ICON, badgeStep.lines * badgeStep.lineH); // 넘는 라벨(계약 위반)은 줄 수만큼 높인다
+  const boxEnter = fadeUp(frame, 6);
+  const iconScale = interpolate(frame, [6, 18], [0.6, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  return (
+    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
+      <Audio src={resolveAudio(audioSrc)} />
+      <ExTitle title={title} frame={frame} point={theme.primary} />
+      <div
+        style={{
+          position: "absolute",
+          left: EX.padX,
+          top: EX_BODY_TOP,
+          boxSizing: "border-box",
+          width: 1600,
+          padding: PAD,
+          border: `${EX.lineStroke}px solid ${color}`,
+          borderRadius: 24,
+          ...boxEnter,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: ICON_GAP, height: rowH }}>
+          <div style={{ width: ICON, height: ICON, flexShrink: 0, transform: `scale(${iconScale.toFixed(4)})` }}>
+            <Icon name={warn ? "triangle-alert" : "info"} size={ICON} color={color} strokePx={EX.iconStrokePx} />
+          </div>
+          <div
+            style={{
+              width: TEXT_W.badge,
+              fontSize: badgeStep.size,
+              lineHeight: `${badgeStep.lineH}px`,
+              fontWeight: 700,
+              color,
+              wordBreak: "keep-all",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {label}
+          </div>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: ROW_GAP, marginTop: BADGE_GAP, paddingLeft: ICON + ICON_GAP }}>
+          {bullets.map((text, i) => {
+            const start = appearFrame(valid, i, 24 + i * ENTER_STAGGER);
+            const enter = fadeUp(frame, start);
+            return (
+              <div
+                key={i}
+                style={{
+                  width: TEXT_W.callout,
+                  fontSize: body.size,
+                  lineHeight: `${body.lineH}px`,
+                  color: EX.text,
+                  wordBreak: "keep-all",
+                  overflowWrap: "anywhere",
+                  opacity: enter.opacity * dimmed(state.dim[i]),
+                  transform: enter.transform,
+                }}
+              >
+                <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};

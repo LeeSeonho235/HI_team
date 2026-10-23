@@ -1,0 +1,29 @@
+{
+  "template": "explain_callout",
+  "title": "가장 작은 단계에 딱 맞는 라벨과 문장",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "badge": "가나다라마바사아자차카타",
+  "tone": "warn",
+  "bullets": [
+    "라마바사아자차카타파하거너더러머버서어저처커터퍼허고노도로모보소오조초코토포호가나다라마바사아자차카타파하거너더러머버서어저처커",
+    "아자차카타파하거너더러머버서어저처커터퍼허고노도로모보소오조초코토포호가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고"
+  ],
+  "marks": [
+    "카타파하거",
+    "서어저처커터"
+  ],
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 3.0,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

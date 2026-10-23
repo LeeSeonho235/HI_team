@@ -1,0 +1,41 @@
+{
+  "template": "explain_flow",
+  "title": "한도를 넘는 입력 (서버가 거절)",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 7,
+  "bullets": [
+    "요청메시지작성과 서버로전송",
+    "인증토큰검증과 권한확인",
+    "데이터베이스 조회와집계",
+    "요청횟수초과 접근차단"
+  ],
+  "icons": [
+    "send",
+    "shield-check",
+    "database",
+    "ban"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.5,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

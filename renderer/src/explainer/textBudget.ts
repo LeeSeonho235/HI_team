@@ -45,7 +45,12 @@ export const longestWordEm = (text: string, mark?: string | null) => Math.max(0,
 //  explain_lines: 아이콘 열(64 + 36) 오른쪽 글 폭 1360px. 본문 시작 y 316, 안전 영역 940 까지 624px.
 //  explain_fanout: 중심 상자 폭 520px = 테두리 4 x 2 + 안쪽 여백 28 x 2 + 글 폭 456px.
 //                  항목 칸 = 아이콘 64 + 간격 36 + 글 폭 576px + 오른쪽 여백 40 (글 끝과 안전 영역 오른쪽 끝 1760 사이).
-export const TEXT_W = { lines: 1360, hub: 456, item: 576, title: 1600 } as const;
+//  explain_table: 행 이름 칸 620px = 안쪽 여백 28 + 글 폭 560px + 32. 열 칸 {2: 320, 3: 280, 4: 240}px = 안쪽 여백 28 x 2 + 글 폭 (TABLE_COL_TEXT_W).
+//  explain_flow: 단계 상자 {2: 520, 3: 440, 4: 320}px = 테두리 4 x 2 + 안쪽 여백 28 x 2 + 글 폭 (FLOW_TEXT_W).
+//  explain_callout: 상자 1600px = 테두리 4 + 안쪽 여백 40 + 아이콘 80 + 간격 28 + 글 폭 1384px + 오른쪽 64 (그중 테두리 4 + 여백 40). 강조 라벨(badge) 글 폭 720px.
+export const TEXT_W = { lines: 1360, hub: 456, item: 576, title: 1600, tableRow: 560, callout: 1384, badge: 720 } as const;
+export const TABLE_COL_TEXT_W: Record<number, number> = { 2: 264, 3: 224, 4: 184 };
+export const FLOW_TEXT_W: Record<number, number> = { 2: 456, 3: 376, 4: 256 };
 
 // 글자 크기 단계 (큰 것부터). 줄 높이는 단계마다 정수로 고정한다.
 export const STEPS = {
@@ -53,14 +58,22 @@ export const STEPS = {
   lines: [ { size: 48, lineH: 70 } ],
   hub: [ { size: 56, lineH: 70 }, { size: 48, lineH: 60 }, { size: 42, lineH: 53 } ],
   item: [ { size: 48, lineH: 70 }, { size: 44, lineH: 70 }, { size: 40, lineH: 70 } ], // 항목 줄 높이는 같게 (행 간격 고정)
+  tableRow: [ { size: 48, lineH: 70 }, { size: 44, lineH: 70 }, { size: 40, lineH: 70 } ],
+  tableCol: [ { size: 40, lineH: 48 }, { size: 36, lineH: 44 }, { size: 32, lineH: 40 } ],
+  flow: [ { size: 48, lineH: 60 }, { size: 44, lineH: 56 }, { size: 40, lineH: 52 } ],
+  badge: [ { size: 80, lineH: 96 }, { size: 72, lineH: 86 }, { size: 64, lineH: 77 } ],
+  callout: [ { size: 56, lineH: 80 }, { size: 48, lineH: 70 } ],
 } as const;
 // 계약 위반(서버가 거절할 입력)일 때 렌더러가 덜 넘치게 쓰는 크기. 계약 판정에는 쓰지 않는다.
-export const OVER = { lines: { size: 40, lineH: 58 } } as const;
+export const OVER = { lines: { size: 40, lineH: 58 }, callout: { size: 40, lineH: 58 } } as const;
 
 export const LIMITS = {
   title: { size: 60, maxLines: 1 },
   lines: { maxLinesEach: 2, maxLinesTotal: 6, minItems: 1, maxItems: 4, markMaxChars: 12 },
   fanout: { hubMaxLines: 2, itemMaxLines: 1, minItems: 2, maxItems: 4 },
+  table: { rowMaxLines: 1, colMaxLines: 1, minRows: 2, maxRows: 4, minCols: 2, maxCols: 4 },
+  flow: { maxLines: 2, minItems: 2, maxItems: 4 },
+  callout: { badgeMaxLines: 1, maxLinesEach: 2, maxLinesTotal: 4, minItems: 1, maxItems: 2 },
 } as const;
 
 const cap = (textW: number, size: number) => textW / size;
@@ -102,6 +115,68 @@ export const itemStep = (items: string[]) => {
     if (items.every((t) => estimateLines(t, cap(TEXT_W.item, s.size)) <= LIMITS.fanout.itemMaxLines)) return { ...s, ok: countOk };
   }
   return { ...STEPS.item[STEPS.item.length - 1], ok: false };
+};
+
+// explain_table 칸 값. 모르는 값이나 빠진 칸은 빈칸으로 그린다 (계약에서는 거절).
+export const CELL_VALUES = ["check", "x", "none"] as const;
+export type CellValue = (typeof CELL_VALUES)[number];
+export const cellAt = (cells: unknown, r: number, c: number): CellValue => {
+  const row = Array.isArray(cells) ? cells[r] : undefined;
+  const v = Array.isArray(row) ? row[c] : undefined;
+  return v === "check" || v === "x" ? v : "none";
+};
+const inRange = (n: number, min: number, max: number) => n >= min && n <= max;
+const lastOf = <T>(steps: readonly T[]) => steps[steps.length - 1];
+
+// explain_table: 행 이름은 모두 한 줄에 들어가는 가장 큰 단계(48 -> 44 -> 40, 글 폭 560px), 열 이름은 모두 한 줄에 들어가는 가장 큰 단계
+// (40 -> 36 -> 32, 글 폭은 열 수에 따라 TABLE_COL_TEXT_W). 계약 = 가장 작은 단계에서 모두 한 줄, 행 2~4개, 열 2~4개, cells 가 행 x 열 모양이고 값이 check·x·none.
+export const tableStep = (rows: string[], columns: string[], cells?: unknown) => {
+  const L = LIMITS.table;
+  const shapeOk =
+    inRange(rows.length, L.minRows, L.maxRows) &&
+    inRange(columns.length, L.minCols, L.maxCols) &&
+    Array.isArray(cells) &&
+    cells.length === rows.length &&
+    cells.every((r) => Array.isArray(r) && r.length === columns.length && r.every((v) => (CELL_VALUES as readonly unknown[]).includes(v)));
+  const colW = TABLE_COL_TEXT_W[columns.length] ?? TABLE_COL_TEXT_W[L.maxCols];
+  const row = STEPS.tableRow.find((s) => rows.every((t) => estimateLines(t, cap(TEXT_W.tableRow, s.size)) <= L.rowMaxLines));
+  const col = STEPS.tableCol.find((s) => columns.every((t) => estimateLines(t, cap(colW, s.size)) <= L.colMaxLines));
+  return { row: row ?? lastOf(STEPS.tableRow), col: col ?? lastOf(STEPS.tableCol), ok: shapeOk && row !== undefined && col !== undefined };
+};
+
+// explain_flow: 모든 단계가 2줄 안에 들어가고 단어 중간에서 끊기지 않는 가장 큰 단계 하나를 장면 전체에 쓴다 (48 -> 44 -> 40, 글 폭은 단계 수에 따라 FLOW_TEXT_W).
+// 계약 = 가장 작은 단계(40)에서 그렇게 되는 것, 단계 2~4개. lines 는 가장 줄이 많은 단계의 줄 수 (상자 높이를 맞춘다).
+export const flowStep = (steps: string[]) => {
+  const L = LIMITS.flow;
+  const countOk = inRange(steps.length, L.minItems, L.maxItems);
+  const w = FLOW_TEXT_W[steps.length] ?? FLOW_TEXT_W[L.maxItems];
+  const linesAt = (size: number) => Math.max(1, ...steps.map((t) => estimateLines(t, cap(w, size))));
+  for (const s of STEPS.flow) {
+    const c = cap(w, s.size);
+    if (steps.every((t) => estimateLines(t, c) <= L.maxLines && longestWordEm(t) <= c)) return { ...s, lines: linesAt(s.size), ok: countOk };
+  }
+  const s = lastOf(STEPS.flow);
+  return { ...s, lines: linesAt(s.size), ok: false };
+};
+
+// explain_callout 강조 라벨(badge, 마커 없음): 한 줄에 들어가는 가장 큰 단계 (80 -> 72 -> 64, 글 폭 720px). 계약 = 64px 에서 한 줄이고 비어 있지 않음.
+export const calloutBadgeStep = (badge: string) => {
+  const s = STEPS.badge.find((st) => estimateLines(badge, cap(TEXT_W.badge, st.size)) <= LIMITS.callout.badgeMaxLines);
+  const used = s ?? lastOf(STEPS.badge);
+  return { ...used, lines: estimateLines(badge, cap(TEXT_W.badge, used.size)), ok: s !== undefined && badge.trim().length > 0 };
+};
+
+// explain_callout 문장: 문장당 2줄, 합계 4줄 안에 들어가는 가장 큰 단계 (56 -> 48, 글 폭 1384px). 계약 = 48px 에서 그렇게 되는 것, 문장 1~2개.
+// 넘는 입력은 40px 로 줄여 덜 넘치게만 한다 (explain_lines 와 같은 방식).
+export const calloutStep = (bullets: string[], marks?: (string | null)[]) => {
+  const L = LIMITS.callout;
+  const count = (size: number) => bullets.map((b, i) => estimateLines(b, cap(TEXT_W.callout, size), validMark(b, marks?.[i])));
+  const countOk = inRange(bullets.length, L.minItems, L.maxItems);
+  for (const s of STEPS.callout) {
+    const each = count(s.size);
+    if (countOk && each.every((n) => n <= L.maxLinesEach) && each.reduce((a, b) => a + b, 0) <= L.maxLinesTotal) return { ...s, lines: each, ok: true };
+  }
+  return { ...OVER.callout, lines: count(OVER.callout.size), ok: false };
 };
 
 export const titleFits = (title: string) => estimateLines(title, cap(TEXT_W.title, LIMITS.title.size)) <= LIMITS.title.maxLines;

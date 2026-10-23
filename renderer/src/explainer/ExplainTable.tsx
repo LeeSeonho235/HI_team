@@ -1,0 +1,127 @@
+import { AbsoluteFill, Audio, interpolate, interpolateColors, useCurrentFrame } from "remotion";
+import { FONT_FAMILY } from "../theme/fonts";
+import { EX, EX_BODY_TOP } from "../theme/explainer";
+import { useTheme } from "../theme/ThemeContext";
+import { Icon } from "../icons/Icon";
+import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
+import { ExTitle, appearFrame, dimmed, toneAt } from "./common";
+import { TEXT_W, cellAt, tableStep } from "./textBudget";
+
+import type { ExplainTableProps } from "../types";
+
+export type { ExplainTableProps };
+
+// 설명형: 체크 표. 행 2~4개(e1..eN)는 자기 큐 시각에 나타나고, 그 행의 칸 표시가 왼쪽부터 차례로 커지며 나타난다. 열 이름 2~4개는 제목과 함께 처음부터 보인다.
+// 칸은 check(포인트 색 circle-check), x(회색 circle-x, tones 가 warn 인 행은 빨강), none(빈칸). 지금 말하는 행의 이름은 포인트 색.
+// 글자 크기는 textBudget.ts 의 tableStep: 행 이름 48 -> 44 -> 40px 한 줄, 열 이름 40 -> 36 -> 32px 한 줄 (장면 전체에 한 크기).
+const LABEL_W = 28 + TEXT_W.tableRow + 32; // 620: 안쪽 여백 28 + 글 폭 + 32
+const LABEL_PAD = 28;
+const COL_W: Record<number, number> = { 2: 320, 3: 280, 4: 240 };
+const HEAD_H = 80;
+const ROW_H: Record<number, number> = { 2: 160, 3: 140, 4: 120 }; // 4행이면 아래 끝 y 876 (안전 영역까지 64)
+const MARK = 56;
+const HEAD_RULE = 4;
+const ROW_RULE = 2;
+const ENTER_STAGGER = 15;
+const CELL_DELAY = 6; // 행이 나타난 뒤 첫 칸까지
+const CELL_STAGGER = 4;
+const CELL_FRAMES = 8;
+const clampOpts = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+
+export const ExplainTable = ({ title, columns, bullets, cells, tones, audioSrc, durationInSeconds, cues }: ExplainTableProps) => {
+  const theme = useTheme();
+  const frame = useCurrentFrame();
+  const n = bullets.length;
+  const k = columns.length;
+  const valid = validCues(cues, n, durationInSeconds);
+  const state = cueState(frame, n, valid);
+  const step = tableStep(bullets, columns, cells);
+  const colW = COL_W[k] ?? Math.floor((1600 - LABEL_W) / Math.max(k, 1));
+  const rowH = ROW_H[n] ?? 120;
+  const tableW = LABEL_W + k * colW;
+  const rowTop = (r: number) => EX_BODY_TOP + HEAD_H + r * rowH;
+  const headEnter = fadeUp(frame, 6);
+  return (
+    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
+      <Audio src={resolveAudio(audioSrc)} />
+      <ExTitle title={title} frame={frame} point={theme.primary} />
+      <div style={{ position: "absolute", left: EX.padX, top: EX_BODY_TOP, width: tableW, height: HEAD_H, display: "flex", ...headEnter }}>
+        <div style={{ width: LABEL_W, flexShrink: 0 }} />
+        {columns.map((name, c) => (
+          <div
+            key={c}
+            style={{
+              width: colW,
+              flexShrink: 0,
+              boxSizing: "border-box",
+              padding: `0 ${LABEL_PAD}px`,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              textAlign: "center",
+              fontSize: step.col.size,
+              lineHeight: `${step.col.lineH}px`,
+              fontWeight: 700,
+              color: EX.text,
+              wordBreak: "keep-all",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {name}
+          </div>
+        ))}
+      </div>
+      {/* 머리 줄 아래 선: 표 왼쪽 끝이 안전 영역 끝(x 160)과 같아서, 움직이는 층 밖에서 불투명도만 바꾼다 (이동 중 안티앨리어싱이 x 159 로 번지지 않게) */}
+      <div style={{ position: "absolute", left: EX.padX, top: EX_BODY_TOP + HEAD_H - HEAD_RULE, width: tableW, height: HEAD_RULE, backgroundColor: theme.primary, opacity: headEnter.opacity }} />
+      {bullets.map((text, r) => {
+        const start = appearFrame(valid, r, 24 + r * ENTER_STAGGER);
+        const enter = fadeUp(frame, start);
+        const h = state.highlight[r];
+        const warn = toneAt(tones, r) === "warn";
+        const color = warn ? EX.warn : theme.primary;
+        return (
+          <div key={r} style={{ position: "absolute", left: EX.padX, top: rowTop(r), width: tableW, height: rowH, display: "flex", opacity: dimmed(state.dim[r]) }}>
+            <div
+              style={{
+                width: LABEL_W,
+                flexShrink: 0,
+                boxSizing: "border-box",
+                padding: `0 32px 0 ${LABEL_PAD}px`,
+                display: "flex",
+                alignItems: "center",
+                fontSize: step.row.size,
+                lineHeight: `${step.row.lineH}px`,
+                fontWeight: 700,
+                color: interpolateColors(h, [0, 1], [EX.text, color]),
+                wordBreak: "keep-all",
+                overflowWrap: "anywhere",
+                ...enter,
+              }}
+            >
+              {text}
+            </div>
+            {columns.map((_, c) => {
+              const v = cellAt(cells, r, c);
+              if (v === "none") return <div key={c} style={{ width: colW, flexShrink: 0 }} />;
+              const s0 = start + CELL_DELAY + c * CELL_STAGGER;
+              const p = interpolate(frame, [s0, s0 + CELL_FRAMES], [0, 1], clampOpts);
+              return (
+                <div key={c} style={{ width: colW, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <div style={{ opacity: p, transform: `scale(${interpolate(p, [0, 1], [0.6, 1]).toFixed(4)})` }}>
+                    <Icon
+                      name={v === "check" ? "circle-check" : "circle-x"}
+                      size={MARK}
+                      color={v === "check" ? theme.primary : warn ? EX.warn : EX.subText}
+                      strokePx={EX.iconStrokePx}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+            <div style={{ position: "absolute", left: 0, bottom: 0, width: tableW, height: ROW_RULE, backgroundColor: EX.rule, opacity: enter.opacity }} />
+          </div>
+        );
+      })}
+    </AbsoluteFill>
+  );
+};
