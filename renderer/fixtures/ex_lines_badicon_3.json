@@ -1,0 +1,34 @@
+{
+  "template": "explain_lines",
+  "title": "아이콘 이름이 틀린 경우",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "bullets": [
+    "목록에 없는 아이콘 이름은 그리지 않아요",
+    "빈 문자열도 아이콘 없이 그려요",
+    "목록에 있는 이름만 아이콘이 보여요"
+  ],
+  "icons": [
+    "weather-sunny",
+    "",
+    "database"
+  ],
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 4.0,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

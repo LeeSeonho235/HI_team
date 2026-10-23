@@ -1,0 +1,48 @@
+{
+  "template": "explain_fanout",
+  "title": "가장 작은 단계에 딱 맞는 중심 개념과 항목",
+  "theme": "navy",
+  "hub": "관계형데이터베이스시스템 분산트랜잭션처리구조",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "bullets": [
+    "온라인결제승인처리서비스요청접수",
+    "사용자인증토큰발급과갱신처리절차",
+    "실시간위치정보조회와경로안내기능",
+    "요청횟수초과시서비스접근차단안내"
+  ],
+  "icons": [
+    "credit-card",
+    "lock",
+    "map-pin",
+    null
+  ],
+  "tones": [
+    "normal",
+    "normal",
+    "normal",
+    "warn"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.5,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

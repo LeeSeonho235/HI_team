@@ -1,0 +1,66 @@
+import { AbsoluteFill, Audio, useCurrentFrame } from "remotion";
+import { FONT_FAMILY } from "../theme/fonts";
+import { EX, EX_BODY_TOP } from "../theme/explainer";
+import { useTheme } from "../theme/ThemeContext";
+import { Icon, isIconName } from "../icons/Icon";
+import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
+import { ExTitle, MarkedText, appearFrame, dimmed, progress, toneAt } from "./common";
+import { TEXT_W, linesStep, validMark } from "./textBudget";
+
+import type { ExplainLinesProps } from "../types";
+
+export type { ExplainLinesProps };
+
+// 설명형: 짧은 문장 1~4개가 말하는 순서대로(자기 큐 e{i+1} 시각에) 하나씩 나타나고, 문장 옆에 선 아이콘(선택).
+// 큐가 시작되면 그 문장의 핵심어(marks)에 밑줄이 그려지고 남는다. tones 가 warn 인 문장은 경고 아이콘과 밑줄이 빨강.
+// 글자 크기는 textBudget.ts 의 linesStep (지금은 48px 한 단계, 계약: 문장당 2줄, 합계 6줄).
+// 넘는 입력(계약 위반)은 40px 로 줄여 덜 넘치게만 한다.
+const ROW_GAP = 48;
+const ENTER_STAGGER = 15; // 큐가 없을 때 예비 등장 간격
+const UNDERLINE_DELAY = 8;
+const UNDERLINE_FRAMES = 12;
+
+export const ExplainLines = ({ title, bullets, icons, marks, tones, audioSrc, durationInSeconds, cues }: ExplainLinesProps) => {
+  const theme = useTheme();
+  const frame = useCurrentFrame();
+  const n = bullets.length;
+  const valid = validCues(cues, n, durationInSeconds);
+  const state = cueState(frame, n, valid);
+  const { size: fontSize, lineH } = linesStep(bullets, marks);
+  const iconAt = (i: number) => (toneAt(tones, i) === "warn" ? "triangle-alert" : icons?.[i]);
+  const iconColumn = bullets.some((_, i) => isIconName(iconAt(i))); // 하나라도 있으면 열을 두어 글 시작 위치를 맞춘다
+  return (
+    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
+      <Audio src={resolveAudio(audioSrc)} />
+      <ExTitle title={title} frame={frame} point={theme.primary} />
+      <div style={{ position: "absolute", top: EX_BODY_TOP, left: EX.padX, display: "flex", flexDirection: "column", gap: ROW_GAP }}>
+        {bullets.map((text, i) => {
+          const start = appearFrame(valid, i, 20 + i * ENTER_STAGGER);
+          const enter = fadeUp(frame, start);
+          const color = toneAt(tones, i) === "warn" ? EX.warn : theme.primary;
+          return (
+            <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: EX.iconGap, opacity: enter.opacity * dimmed(state.dim[i]), transform: enter.transform }}>
+              {iconColumn ? (
+                <div style={{ width: EX.iconBox, height: lineH, display: "flex", alignItems: "center", flexShrink: 0 }}>
+                  <Icon name={iconAt(i)} size={EX.iconBox} color={color} strokePx={EX.iconStrokePx} />
+                </div>
+              ) : null}
+              <div
+                style={{
+                  width: TEXT_W.lines,
+                  fontSize,
+                  lineHeight: `${lineH}px`,
+                  color: EX.text,
+                  wordBreak: "keep-all",
+                  overflowWrap: "anywhere",
+                }}
+              >
+                <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </AbsoluteFill>
+  );
+};
