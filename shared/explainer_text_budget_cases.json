@@ -1,0 +1,992 @@
+{
+ "note": "설명형 화면 글 한도의 예시 입력과 기대값 (docs/Architecture.md 7장 표). renderer/src/explainer/textBudget.ts 와 server/media/text_budget.py 가 같은 결과를 내야 한다. expect 가 객체면 그 키만 비교(부분 일치), 숫자는 1e-9 이내. 확인: server 의 tests/test_text_budget_shared.py, node renderer/scripts/check-text-budget.mjs. 둘 다 --dump 로 전체 결과를 같은 형식으로 쓴다.",
+ "cases": [
+  {
+   "id": "lines_cap_32",
+   "fn": "estimateLines",
+   "args": [
+    "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+    28.333333333333332
+   ],
+   "expect": 1
+  },
+  {
+   "id": "lines_cap_33",
+   "fn": "estimateLines",
+   "args": [
+    "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+    28.333333333333332
+   ],
+   "expect": 2
+  },
+  {
+   "id": "lines_api_sentence",
+   "fn": "estimateLines",
+   "args": [
+    "API는 프로그램끼리 정해진 규칙대로 주고받는 창구예요",
+    28.333333333333332
+   ],
+   "expect": 1
+  },
+  {
+   "id": "longest_word",
+   "fn": "longestWordEm",
+   "args": [
+    "관계형데이터베이스시스템 분산트랜잭션처리구조"
+   ],
+   "expect": 10.56
+  },
+  {
+   "id": "hub_API",
+   "fn": "hubStep",
+   "args": [
+    "API"
+   ],
+   "expect": {
+    "size": 56,
+    "lines": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "hub_결제 API",
+   "fn": "hubStep",
+   "args": [
+    "결제 API"
+   ],
+   "expect": {
+    "size": 56,
+    "lines": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "hub_관계형데이터베이스",
+   "fn": "hubStep",
+   "args": [
+    "관계형데이터베이스"
+   ],
+   "expect": {
+    "size": 56,
+    "lines": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "hub_two_lines",
+   "fn": "hubStep",
+   "args": [
+    "클라우드 서비스 모델 세 가지 비교"
+   ],
+   "expect": {
+    "size": 56,
+    "lines": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "hub_12",
+   "fn": "hubStep",
+   "args": [
+    "관계형데이터베이스시스템"
+   ],
+   "expect": {
+    "size": 42,
+    "lines": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "hub_two_long",
+   "fn": "hubStep",
+   "args": [
+    "관계형데이터베이스시스템 분산트랜잭션처리구조"
+   ],
+   "expect": {
+    "size": 42,
+    "lines": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "hub_13_reject",
+   "fn": "hubStep",
+   "args": [
+    "관계형데이터베이스관리체계"
+   ],
+   "expect": {
+    "size": 42,
+    "ok": false
+   }
+  },
+  {
+   "id": "item_api3",
+   "fn": "itemStep",
+   "args": [
+    [
+     "날씨 앱",
+     "지도",
+     "결제"
+    ]
+   ],
+   "expect": {
+    "size": 48,
+    "ok": true
+   }
+  },
+  {
+   "id": "item_12",
+   "fn": "itemStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가",
+     "지도"
+    ]
+   ],
+   "expect": {
+    "size": 48,
+    "ok": true
+   }
+  },
+  {
+   "id": "item_13",
+   "fn": "itemStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가",
+     "지도"
+    ]
+   ],
+   "expect": {
+    "size": 48,
+    "ok": true
+   }
+  },
+  {
+   "id": "item_14",
+   "fn": "itemStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가",
+     "지도"
+    ]
+   ],
+   "expect": {
+    "size": 44,
+    "ok": true
+   }
+  },
+  {
+   "id": "item_16",
+   "fn": "itemStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가",
+     "지도"
+    ]
+   ],
+   "expect": {
+    "size": 40,
+    "ok": true
+   }
+  },
+  {
+   "id": "item_17_reject",
+   "fn": "itemStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가",
+     "지도"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "item_one_reject",
+   "fn": "itemStep",
+   "args": [
+    [
+     "날씨 앱"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "lines_fit_6",
+   "fn": "linesStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+    ]
+   ],
+   "expect": {
+    "size": 48,
+    "lines": [
+     2,
+     2,
+     1,
+     1
+    ],
+    "ok": true
+   }
+  },
+  {
+   "id": "lines_65_reject",
+   "fn": "linesStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "lines_33_reject",
+   "fn": "linesStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "lines_5_reject",
+   "fn": "linesStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_row_13",
+   "fn": "tableStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가",
+     "지도"
+    ],
+    [
+     "가능",
+     "불가"
+    ],
+    [
+     [
+      "check",
+      "x"
+     ],
+     [
+      "x",
+      "check"
+     ]
+    ]
+   ],
+   "expect": {
+    "row": {
+     "size": 48
+    },
+    "ok": true
+   }
+  },
+  {
+   "id": "table_row_14",
+   "fn": "tableStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가",
+     "지도"
+    ],
+    [
+     "가능",
+     "불가"
+    ],
+    [
+     [
+      "check",
+      "x"
+     ],
+     [
+      "x",
+      "check"
+     ]
+    ]
+   ],
+   "expect": {
+    "row": {
+     "size": 44
+    },
+    "ok": true
+   }
+  },
+  {
+   "id": "table_row_15",
+   "fn": "tableStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가",
+     "지도"
+    ],
+    [
+     "가능",
+     "불가"
+    ],
+    [
+     [
+      "check",
+      "x"
+     ],
+     [
+      "x",
+      "check"
+     ]
+    ]
+   ],
+   "expect": {
+    "row": {
+     "size": 40
+    },
+    "ok": true
+   }
+  },
+  {
+   "id": "table_row_16_reject",
+   "fn": "tableStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가",
+     "지도"
+    ],
+    [
+     "가능",
+     "불가"
+    ],
+    [
+     [
+      "check",
+      "x"
+     ],
+     [
+      "x",
+      "check"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_col4_5",
+   "fn": "tableStep",
+   "args": [
+    [
+     "행 하나",
+     "행 둘"
+    ],
+    [
+     "가가가가가",
+     "나",
+     "다",
+     "라"
+    ],
+    [
+     [
+      "check",
+      "x",
+      "none",
+      "check"
+     ],
+     [
+      "check",
+      "x",
+      "none",
+      "check"
+     ]
+    ]
+   ],
+   "expect": {
+    "col": {
+     "size": 40
+    },
+    "ok": true
+   }
+  },
+  {
+   "id": "table_col4_6",
+   "fn": "tableStep",
+   "args": [
+    [
+     "행 하나",
+     "행 둘"
+    ],
+    [
+     "가가가가가가",
+     "나",
+     "다",
+     "라"
+    ],
+    [
+     [
+      "check",
+      "x",
+      "none",
+      "check"
+     ],
+     [
+      "check",
+      "x",
+      "none",
+      "check"
+     ]
+    ]
+   ],
+   "expect": {
+    "col": {
+     "size": 32
+    },
+    "ok": true
+   }
+  },
+  {
+   "id": "table_col4_7_reject",
+   "fn": "tableStep",
+   "args": [
+    [
+     "행 하나",
+     "행 둘"
+    ],
+    [
+     "가가가가가가가",
+     "나",
+     "다",
+     "라"
+    ],
+    [
+     [
+      "check",
+      "x",
+      "none",
+      "check"
+     ],
+     [
+      "check",
+      "x",
+      "none",
+      "check"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_col3_7",
+   "fn": "tableStep",
+   "args": [
+    [
+     "행 하나",
+     "행 둘"
+    ],
+    [
+     "가가가가가가가",
+     "나",
+     "다"
+    ],
+    [
+     [
+      "check",
+      "x",
+      "none"
+     ],
+     [
+      "check",
+      "x",
+      "none"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "id": "table_col3_8_reject",
+   "fn": "tableStep",
+   "args": [
+    [
+     "행 하나",
+     "행 둘"
+    ],
+    [
+     "가가가가가가가가",
+     "나",
+     "다"
+    ],
+    [
+     [
+      "check",
+      "x",
+      "none"
+     ],
+     [
+      "check",
+      "x",
+      "none"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_col2_9",
+   "fn": "tableStep",
+   "args": [
+    [
+     "행 하나",
+     "행 둘"
+    ],
+    [
+     "가가가가가가가가가",
+     "나"
+    ],
+    [
+     [
+      "check",
+      "x"
+     ],
+     [
+      "x",
+      "check"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "id": "table_col2_10_reject",
+   "fn": "tableStep",
+   "args": [
+    [
+     "행 하나",
+     "행 둘"
+    ],
+    [
+     "가가가가가가가가가가",
+     "나"
+    ],
+    [
+     [
+      "check",
+      "x"
+     ],
+     [
+      "x",
+      "check"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_one_row_reject",
+   "fn": "tableStep",
+   "args": [
+    [
+     "행 하나"
+    ],
+    [
+     "가능",
+     "불가"
+    ],
+    [
+     [
+      "check",
+      "x"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_five_cols_reject",
+   "fn": "tableStep",
+   "args": [
+    [
+     "행 하나",
+     "행 둘"
+    ],
+    [
+     "가",
+     "나",
+     "다",
+     "라",
+     "마"
+    ],
+    [
+     [
+      "x",
+      "x",
+      "x",
+      "x",
+      "x"
+     ],
+     [
+      "x",
+      "x",
+      "x",
+      "x",
+      "x"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_cells_len_reject",
+   "fn": "tableStep",
+   "args": [
+    [
+     "행 하나",
+     "행 둘"
+    ],
+    [
+     "가능",
+     "불가"
+    ],
+    [
+     [
+      "check"
+     ],
+     [
+      "x",
+      "check"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_cell_value_reject",
+   "fn": "tableStep",
+   "args": [
+    [
+     "행 하나",
+     "행 둘"
+    ],
+    [
+     "가능",
+     "불가"
+    ],
+    [
+     [
+      "yes",
+      "x"
+     ],
+     [
+      "x",
+      "check"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "flow4_7",
+   "fn": "flowStep",
+   "args": [
+    [
+     "가가가가가가가",
+     "나",
+     "다",
+     "라"
+    ]
+   ],
+   "expect": {
+    "size": 40,
+    "lines": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "flow4_8_reject",
+   "fn": "flowStep",
+   "args": [
+    [
+     "가가가가가가가가",
+     "나",
+     "다",
+     "라"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "flow3_10",
+   "fn": "flowStep",
+   "args": [
+    [
+     "가가가가가가가가가가",
+     "나",
+     "다"
+    ]
+   ],
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "id": "flow3_11_reject",
+   "fn": "flowStep",
+   "args": [
+    [
+     "가가가가가가가가가가가",
+     "나",
+     "다"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "flow2_12",
+   "fn": "flowStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가",
+     "나"
+    ]
+   ],
+   "expect": {
+    "ok": true
+   }
+  },
+  {
+   "id": "flow2_13_reject",
+   "fn": "flowStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가",
+     "나"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "flow1_reject",
+   "fn": "flowStep",
+   "args": [
+    [
+     "가"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "flow5_reject",
+   "fn": "flowStep",
+   "args": [
+    [
+     "가",
+     "나",
+     "다",
+     "라",
+     "마"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "badge_short",
+   "fn": "calloutBadgeStep",
+   "args": [
+    "주의"
+   ],
+   "expect": {
+    "size": 80,
+    "ok": true
+   }
+  },
+  {
+   "id": "badge_10",
+   "fn": "calloutBadgeStep",
+   "args": [
+    "가가가가가가가가가가"
+   ],
+   "expect": {
+    "size": 80,
+    "ok": true
+   }
+  },
+  {
+   "id": "badge_11",
+   "fn": "calloutBadgeStep",
+   "args": [
+    "가가가가가가가가가가가"
+   ],
+   "expect": {
+    "size": 72,
+    "ok": true
+   }
+  },
+  {
+   "id": "badge_12",
+   "fn": "calloutBadgeStep",
+   "args": [
+    "가가가가가가가가가가가가"
+   ],
+   "expect": {
+    "size": 64,
+    "ok": true
+   }
+  },
+  {
+   "id": "badge_13_reject",
+   "fn": "calloutBadgeStep",
+   "args": [
+    "가가가가가가가가가가가가가"
+   ],
+   "expect": {
+    "size": 64,
+    "lines": 2,
+    "ok": false
+   }
+  },
+  {
+   "id": "badge_empty_reject",
+   "fn": "calloutBadgeStep",
+   "args": [
+    ""
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "callout_28",
+   "fn": "calloutStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+    ]
+   ],
+   "expect": {
+    "size": 56,
+    "lines": [
+     1
+    ],
+    "ok": true
+   }
+  },
+  {
+   "id": "callout_29",
+   "fn": "calloutStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+    ]
+   ],
+   "expect": {
+    "size": 56,
+    "lines": [
+     2
+    ],
+    "ok": true
+   }
+  },
+  {
+   "id": "callout_64_64",
+   "fn": "calloutStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+    ]
+   ],
+   "expect": {
+    "size": 48,
+    "lines": [
+     2,
+     2
+    ],
+    "ok": true
+   }
+  },
+  {
+   "id": "callout_65_1_reject",
+   "fn": "calloutStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+     "가"
+    ]
+   ],
+   "expect": {
+    "size": 40,
+    "ok": false
+   }
+  },
+  {
+   "id": "callout_3_reject",
+   "fn": "calloutStep",
+   "args": [
+    [
+     "가",
+     "나",
+     "다"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  }
+ ]
+}

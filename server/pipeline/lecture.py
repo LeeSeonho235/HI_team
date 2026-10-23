@@ -1,6 +1,7 @@
 """씬 여러 개 -> 강의 mp4: python -m pipeline.lecture <input.json> --out <dir>
 
 입력 {"scenes": [{section, title, bullets, script, voice_id}, ...]} -> 씬별 run_scene 렌더
+(설명형 씬은 렌더 전에 덱 순서로 slideIn·slideOut 을 정해 in.json 에 넣는다: slide_flags)
 -> 상한 길이 안에서 section 단위로 묶기 -> lecture_N.mp4 (concat, 가능하면 -c copy) + lectures.json
 
 묶는 규칙 (늘리지 않는다):
@@ -20,6 +21,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from media.explainer import is_explainer
 from media.images import ImageRefError, copy_into, resolve_in
 from media.templates import DEFAULT_TEMPLATE
 from providers.base import TTSProvider
@@ -203,6 +205,23 @@ def plan_lectures(scenes: list[dict], max_s: float, min_s: float) -> dict:
     return {"lectures": lectures, "rules": rules, "warnings": warnings}
 
 
+def slide_flags(templates: list[str]) -> list[dict]:
+    """설명형 씬의 장면 전환: 덱(입력) 순서에서 앞 씬이 설명형이면 slideIn, 뒤 씬이 설명형이면 slideOut.
+
+    강의 경계는 보지 않는다 (강의 나누기는 렌더 뒤라서, 경계로 정하면 다시 렌더해야 한다. 규칙 9).
+    설명형이 아닌 씬은 빈 dict (props 에 키를 넣지 않는다).
+    """
+    out = []
+    for i, t in enumerate(templates):
+        if not is_explainer(t):
+            out.append({})
+            continue
+        prev_ex = i > 0 and is_explainer(templates[i - 1])
+        next_ex = i + 1 < len(templates) and is_explainer(templates[i + 1])
+        out.append({"slideIn": prev_ex, "slideOut": next_ex})
+    return out
+
+
 def scene_boundaries(durations: list[float], titles: list[str], idxs: list[int]) -> list[dict]:
     """강의 안 씬별 시작/끝 시각 (누적 길이). scene 은 1-based (scenes/NN 폴더와 같은 번호)."""
     out, t = [], 0.0
@@ -357,8 +376,11 @@ def run_lecture(
                 raise SceneInputError(f"씬 {n}: {e}") from None
 
     # 1) 씬별 렌더 (캐시: TTS 는 provider 캐시, 클립은 지문)
+    flags = slide_flags([s.get("template", DEFAULT_TEMPLATE) for s in scenes])
     scene_infos: list[dict] = []
     for n, s in enumerate(scenes, 1):
+        if flags[n - 1]:  # 설명형: 입력에 있던 값은 덱 순서로 정한 값으로 덮어쓴다
+            s = {**s, **flags[n - 1]}
         sdir = out_dir / "scenes" / f"{n:02d}"
         sdir.mkdir(parents=True, exist_ok=True)
         in_path = sdir / "in.json"

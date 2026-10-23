@@ -1,0 +1,96 @@
+{
+  "scenes": [
+    {
+      "section": "API 이해하기",
+      "title": "API는 무엇일까",
+      "template": "explain_lines",
+      "theme": "navy",
+      "role": "intro",
+      "target_chars": 160,
+      "bullets": [
+        "API는 프로그램끼리 정해진 규칙대로 주고받는 창구예요",
+        "사람이 쓰는 화면이 아니라 프로그램이 쓰는 통로예요",
+        "정해 둔 규칙대로만 요청과 응답을 주고받아요"
+      ],
+      "icons": ["app-window", "plug", "arrow-right-left"],
+      "marks": ["창구", "통로", "요청과 응답"],
+      "source_text": "API는 Application Programming Interface의 약자로, 응용 프로그램이 다른 프로그램과 소통하는 창구다. 사람이 직접 쓰는 화면이 아니라 프로그램끼리 기능과 데이터를 주고받는 통로이며, 미리 정해 둔 규칙대로만 요청과 응답을 주고받는다."
+    },
+    {
+      "section": "API 이해하기",
+      "title": "요청에 담기는 세 가지",
+      "template": "explain_fanout",
+      "theme": "navy",
+      "role": "body",
+      "target_chars": 140,
+      "hub": "API 요청",
+      "bullets": ["메서드", "주소", "인증 키"],
+      "icons": ["settings", "link", "key"],
+      "source_text": "요청에는 메서드, 주소, 인증 키가 담긴다. 메서드는 서버에게 무엇을 할지 알려 준다(GET은 조회). 주소는 어디에 무엇을 요청할지 정한다. 인증 키는 이 요청을 누가 보냈는지 증명한다."
+    },
+    {
+      "section": "API 이해하기",
+      "title": "레스토랑으로 보는 API",
+      "template": "explain_flow",
+      "theme": "navy",
+      "role": "body",
+      "target_chars": 140,
+      "bullets": ["손님(앱)", "웨이터(API)", "주방(서버)"],
+      "icons": ["smartphone", "arrow-right-left", "server"],
+      "source_text": "레스토랑 비유: 손님인 앱은 주방에 직접 들어가지 않고 웨이터에게 메뉴판대로 주문을 전달한다. 웨이터 역할의 API가 주문을 주방에 전달하고 결과를 가져와 손님에게 돌려준다. 주방에 해당하는 것이 서버다. 손님은 주방 안을 몰라도 정해진 규칙만 알면 원하는 결과를 받는다."
+    },
+    {
+      "section": "API를 쓰는 이유",
+      "title": "API를 쓰는 이유",
+      "template": "section_title",
+      "label": "SECTION 2 · API를 쓰는 이유",
+      "theme": "navy",
+      "role": "body",
+      "target_chars": 80,
+      "bullets": [],
+      "source_text": "기업들이 API를 쓰는 이유와 API 키를 다룰 때 지킬 점을 살펴본다."
+    },
+    {
+      "section": "API를 쓰는 이유",
+      "title": "빌려 쓸 때와 공개할 때",
+      "template": "explain_table",
+      "theme": "navy",
+      "role": "body",
+      "target_chars": 140,
+      "columns": ["빌려 쓸 때", "공개할 때"],
+      "bullets": ["개발 기간과 비용 절약", "내부는 감추고 필요한 것만", "연결이 곧 수익"],
+      "cells": [["check", "none"], ["none", "check"], ["none", "check"]],
+      "source_text": "이미 검증된 기능을 API로 빌려 쓰면 개발 기간과 비용이 줄어든다. 내 기능을 공개할 때는 내부 시스템은 감추고 허용한 기능만 열어 두니 안전하다. 내 기능을 API로 공개하면 그 연결 자체가 수익이 되기도 한다."
+    },
+    {
+      "section": "API를 쓰는 이유",
+      "title": "API 키 다루기",
+      "template": "explain_callout",
+      "theme": "navy",
+      "role": "body",
+      "target_chars": 140,
+      "badge": "주의",
+      "tone": "warn",
+      "bullets": ["API 키는 비밀번호와 똑같이 다뤄야 해요", "코드나 메신저에 그대로 붙여 넣지 마세요"],
+      "marks": ["비밀번호", "그대로 붙여 넣지"],
+      "source_text": "API를 쓰려면 API 키라는 고유한 열쇠를 발급받는다. 이 키는 비밀번호와 똑같이 다뤄야 한다. 코드나 문서, 메신저에 그대로 붙여 넣지 않는다. 키가 새어 나가면 다른 사람이 내 계정으로 요청을 보내고 유료 비용까지 내가 떠안게 된다."
+    },
+    {
+      "section": "API를 쓰는 이유",
+      "title": "오늘의 정리",
+      "template": "explain_lines",
+      "theme": "navy",
+      "role": "outro",
+      "target_chars": 170,
+      "bullets": [
+        "API는 프로그램끼리 주고받는 정해진 창구예요",
+        "요청을 보내면 상태 코드와 데이터가 돌아와요",
+        "API 키는 비밀번호처럼 지켜야 해요"
+      ],
+      "icons": ["app-window", "message-circle", "key-round"],
+      "marks": ["창구", "상태 코드", "비밀번호"],
+      "tones": ["normal", "normal", "warn"],
+      "source_text": "API는 프로그램끼리 정해진 규칙대로 주고받는 창구다. 요청을 보내면 상태 코드와 데이터가 담긴 응답이 돌아온다. API 키는 비밀번호와 똑같이 다뤄야 하고, 권한과 사용량도 관리해야 한다."
+    }
+  ]
+}
