@@ -35,6 +35,7 @@ PRICE_PER_CHAR = {
 _FALLBACK_PRICE = 0.00008
 
 _VOICE_SETTING_KEYS = ("stability", "similarity_boost", "style", "speed", "use_speaker_boost")
+_CONTEXT_KEYS = ("previous_text", "next_text")  # 본문 최상위 필드 (캐시 키에도 들어간다)
 
 # (url, headers, body) -> (status, response_bytes)
 HttpPost = Callable[[str, dict, bytes], tuple[int, bytes]]
@@ -61,6 +62,9 @@ def request_body(text: str, settings: dict, model_id: str) -> dict:
     vs = {k: settings[k] for k in _VOICE_SETTING_KEYS if k in settings}
     if vs:
         body["voice_settings"] = vs
+    for k in _CONTEXT_KEYS:
+        if settings.get(k):
+            body[k] = settings[k]
     return body
 
 
