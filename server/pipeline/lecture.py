@@ -25,7 +25,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from core.config import get_settings
+from core.config import get_settings, resolve_voice
 from media.cues import CueMarkerError, parse_markers
 from media.explainer import is_explainer
 from media.images import ImageRefError, copy_into, resolve_in
@@ -33,6 +33,7 @@ from media.speech import to_speech
 from media.templates import DEFAULT_TEMPLATE
 from providers.base import TTSProvider
 from providers.tts.elevenlabs import TTSError, is_cached
+from providers.tts.voice_config import tts_settings
 
 from pipeline.scene import (
     RENDERER_DIR,
@@ -355,6 +356,12 @@ def validate_lecture_input(data: dict) -> list[dict]:
     return scenes
 
 
+def neighbor_speech(scenes: list[dict]) -> list[tuple[str | None, str | None]]:
+    """씬마다 (앞 씬 음성 글자, 뒤 씬 음성 글자). 앞뒤 글 전달(ELEVENLABS_CONTEXT_CHARS>0)에만 쓴다."""
+    texts = [to_speech(parse_markers(s["script"])).text for s in scenes]
+    return [(texts[i - 1] if i > 0 else None, texts[i + 1] if i + 1 < len(texts) else None) for i in range(len(texts))]
+
+
 def run_lecture(
     input_path: Path,
     out_dir: Path,
@@ -389,6 +396,7 @@ def run_lecture(
 
     # 1) 씬별 렌더 (캐시: TTS 는 provider 캐시, 클립은 지문)
     flags = slide_flags([s.get("template", DEFAULT_TEMPLATE) for s in scenes])
+    neighbors = neighbor_speech(scenes) if tts_mode == "real" and get_settings().elevenlabs_context_chars > 0 else None
     scene_infos: list[dict] = []
     for n, s in enumerate(scenes, 1):
         if flags[n - 1]:  # 설명형: 입력에 있던 값은 덱 순서로 정한 값으로 덮어쓴다
@@ -399,7 +407,8 @@ def run_lecture(
         if s.get("image") is not None:  # 그림은 씬 폴더의 media/ 로 복사해 in.json 기준 상대경로로 둔다
             s = {**s, "image": copy_into(base_dir, s["image"], sdir)}
         in_path.write_text(json.dumps(s, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        res = run_scene(in_path, sdir, tts=tts, render=cached_render, tts_mode=tts_mode, voice_id=voice_id)
+        res = run_scene(in_path, sdir, tts=tts, render=cached_render, tts_mode=tts_mode, voice_id=voice_id,
+                        **({"context": neighbors[n - 1]} if neighbors else {}))
         clip = sdir / "clip.mp4"
         info = probe(clip)
         vdur = round((info.get("video") or {}).get("duration") or res["duration_sec"], 3)
@@ -484,6 +493,7 @@ def speech_plan(scenes: list[dict], tts_mode: str, voice_id: str | None) -> dict
     """씬별 음성 글자 수(ElevenLabs 가 세는 글자)와 캐시 적중. 호출하지 않는다 (키도 필요 없다)."""
     settings = get_settings()
     rows = []
+    neighbors = neighbor_speech(scenes) if tts_mode == "real" and settings.elevenlabs_context_chars > 0 else None
     for n, s in enumerate(scenes, 1):
         try:
             parsed = parse_markers(s["script"])
@@ -496,7 +506,8 @@ def speech_plan(scenes: list[dict], tts_mode: str, voice_id: str | None) -> dict
             if not isinstance(voice, str) or voice.strip() in ("", "mock"):
                 raise SceneInputError("real 모드에서는 --voice로 실제 보이스 ID를 지정하세요")
             cached = is_cached(speech.text, voice, model_id=settings.elevenlabs_model_id,
-                               output_format=settings.elevenlabs_output_format)  # fmt: skip
+                               output_format=settings.elevenlabs_output_format,
+                               settings=tts_settings(settings, *(neighbors[n - 1] if neighbors else (None, None))))  # fmt: skip
         rows.append({"scene": n, "template": s.get("template", DEFAULT_TEMPLATE), "clean_chars": len(parsed.clean_text),
                      "speech_chars": len(speech.text), "words": [r.word for r in speech.replacements],
                      "cached": cached})  # fmt: skip
@@ -556,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("input", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--tts", choices=["mock", "real"], default="mock", help="real 은 실제 API 호출(비용)")
-    ap.add_argument("--voice", help="보이스 ID (씬 JSON의 voice_id보다 우선). real 모드에서는 필수")
+    ap.add_argument("--voice", help="보이스 ID (씬 JSON의 voice_id보다 우선). real 모드에서는 필수 (없으면 ELEVENLABS_DEFAULT_VOICE_ID)")
     ap.add_argument("--max-seconds", type=float, default=DEFAULT_MAX_SECONDS, help="한 강의의 상한(목표 아님)")
     ap.add_argument("--min-seconds", type=float, default=DEFAULT_MIN_SECONDS, help="마지막 강의가 이보다 짧을 때만 조정")
     ap.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS,
@@ -566,10 +577,11 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         check_params(args.max_seconds, args.min_seconds)
-        preflight(args.input, args.tts, args.voice, args.max_chars, args.dry_run, args.yes)
+        voice = resolve_voice(args.voice)
+        preflight(args.input, args.tts, voice, args.max_chars, args.dry_run, args.yes)
         if args.dry_run:
             return 0
-        result = run_lecture(args.input, args.out, args.max_seconds, args.min_seconds, args.tts, args.voice)
+        result = run_lecture(args.input, args.out, args.max_seconds, args.min_seconds, args.tts, voice)
     except LectureAborted as e:
         print(f"중단: {e}", file=sys.stderr)
         return 2

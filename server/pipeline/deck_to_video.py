@@ -19,7 +19,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from core.config import Settings
+from core.config import Settings, get_settings, resolve_voice
 from pipeline.import_ import import_pptx
 from pipeline.lecture import (
     DEFAULT_MAX_SECONDS,
@@ -45,6 +45,7 @@ from providers.base import LLMProvider, TTSProvider
 from providers.factory import get_llm, get_tts
 from providers.llm.claude import LLMError
 from providers.tts.elevenlabs import TTSError
+from providers.tts.voice_config import fingerprint as tts_fingerprint
 from providers.tts.mock import SEC_PER_CHAR as MOCK_SEC_PER_CHAR
 
 STAGES = ("import", "scenes", "script", "lecture")
@@ -466,7 +467,8 @@ def run_deck_to_video(
     keys = {"import": _key(input_sha)}
     keys["scenes"] = _key(keys["import"], "rules", "explainer") if explainer else _key(keys["import"], "rules")
     keys["script"] = _key(keys["scenes"], llm_mode, model if llm_mode == "real" else "", allow_length_warning)
-    keys["lecture"] = _key(keys["script"], tts_mode, voice if tts_mode == "real" else "")
+    keys["lecture"] = _key(keys["script"], tts_mode, voice if tts_mode == "real" else "",
+                           *([fp] if (fp := tts_fingerprint(get_settings(), tts_mode)) else []))  # 목소리 설정이 기본이면 키가 예전과 같다
     outputs = {
         "import": lambda: (dirs["import"] / "slides.json").is_file(),
         "scenes": lambda: (dirs["scenes"] / "scenes_input.json").is_file() and (dirs["scenes"] / "plan.json").is_file(),
@@ -712,7 +714,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--llm", choices=["mock", "real"], default="mock", help="real 은 Claude API 호출(비용)")
     ap.add_argument("--tts", choices=["mock", "real"], default="mock", help="real 은 ElevenLabs 호출(크레딧). --voice 필수")
-    ap.add_argument("--voice", help="보이스 ID (--tts real 에 필수)")
+    ap.add_argument("--voice", help="보이스 ID (--tts real 에 필수, 없으면 ELEVENLABS_DEFAULT_VOICE_ID)")
     ap.add_argument("--max-scenes", type=int, default=DEFAULT_MAX_SCENES, help=f"real 일 때 씬 수 상한 (기본 {DEFAULT_MAX_SCENES})")
     ap.add_argument("--max-lectures", type=int, help="예상 강의 수 상한 (real 일 때, 글자 수 기준 근사)")
     ap.add_argument("--max-chars", type=int, help=f"real TTS 일 때 ElevenLabs 예상 글자 수 상한 (기본 {DEFAULT_MAX_CHARS})")
@@ -721,6 +723,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="1~2단계만 돌려 씬 목록과 예상 호출을 보여 줌 (외부 호출 0회)")
     ap.add_argument("--style", choices=STYLES, default="classic", help="explainer 는 설명형 템플릿으로 (기본 classic)")
     args = ap.parse_args(argv)
+    args.voice = resolve_voice(args.voice)
     settings = DeckSettings()
     try:
         result = run_deck_to_video(
