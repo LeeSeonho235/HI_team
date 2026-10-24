@@ -19,6 +19,7 @@
 | 참고 자료 읽기 (SOURCES: TXT·MD·PDF·PPTX → 출처를 가리킬 수 있는 조각, 2026-10-23, 11-7) | 완료 (외부 호출 없음. 목차·대본 만들기는 다음 PR) | `server/pipeline/sources.py`, `server/media/source_parse.py`, `samples/sources/` |
 | 강의 목차 (OUTLINE: 주제 + 자료 조각 → outline.json·outline.md, 핵심 내용마다 출처 조각 id, 사람이 outline.md 를 고쳐 apply·승인, 2026-10-23, 11-8) | 완료 (mock·가짜 응답으로만 시험, real 은 실행하지 않음. 장면 만들기는 다음 PR) | `server/pipeline/outline.py`, `server/pipeline/outline_md.py`, `server/prompts/outline.md`, `server/scripts/check_outline_rules.py` |
 | 목차 → 설명형 장면 → 영상 (OUTLINE→SCENES→VIDEO: 승인된 목차만 받아 도입(섹션 미리 보기)·본문(핵심 내용마다)·정리 장면, 섹션 구분 장면 없음, navy, 장면마다 인용 조각을 대본 근거로, real 은 덱당 1회 호출 + 문제 장면만 1회 재요청, 2026-10-23, 11-9) | 완료 (mock 으로 끝까지 확인, real 은 가짜 응답으로만 시험) | `server/pipeline/outline_to_scenes.py`, `server/pipeline/outline_to_video.py`, `server/prompts/scenes_from_outline.md`, `server/scripts/check_video_rules.py` |
+| 설명형 장면 → PPTX (SCENES→PPTX: 장면 하나 = 슬라이드 하나, 노트 = 대본(마커 제거), 글상자·도형·표·자유형 아이콘으로 고칠 수 있게, 기본 글꼴 맑은 고딕, `outline_to_video --pptx`, 2026-10-24, 11-10) | 완료 (외부 호출 없음. 다시 올리면 표 슬라이드는 건너뜀) | `server/pipeline/scenes_to_pptx.py`, `server/media/pptx_icons.py` |
 | 슬라이드 → 씬 변환 | 완료 (규칙 기반 + LLM 번호 선택, 쓸 만한 그림이 있으면 `image_focus` 씬, S2: 템플릿 8종 선택 규칙과 후보 목록 연속 방지, D2-S: 섹션 번호로 팔레트 ID `theme` 배정, 11-4) | `server/pipeline/slides_to_scenes.py`, `server/prompts/keywords.md` |
 | 대본 생성 (SCRIPT) | 완료 (문장 수 기반 분량 지시, 11-3) | `server/pipeline/script_gen.py`, `server/prompts/script.md` |
 | 큐 계산 (마커 파싱·시각 계산·해시) | 완료 (5-1) | `server/media/cues.py` |
@@ -1339,6 +1340,58 @@ cd server
 - mock 은 핵심 내용 글을 그대로 화면 문장으로 쓰고 fanout·flow·table 을 고르지 않는다. 화면 다양성은 real 결과로 확인해야 한다.
 - 근거 점검은 "글자가 있는지"만 본다 (11-8 한계와 같음). 뜻을 바꾼 문장은 사람이 봐야 한다.
 - real 장면 구성은 가짜 응답으로만 시험했다(실호출 전). 출력 토큰 예상(장면당 약 420자)은 실측으로 보정한다.
+
+### 11-10. 설명형 장면 → PPTX (`server/pipeline/scenes_to_pptx.py`, `server/media/pptx_icons.py`, 2026-10-24)
+
+승인된 목차로 만든 설명형 장면(대본 포함)을 사람이 PowerPoint 에서 열어 고칠 수 있는 PPTX 로 내보낸다. 외부 호출 없음. 기존 경로 출력은 그대로다 (11-9 목록에 `outline_to_video` mock 끝까지(가짜 렌더)와 `deck_to_video --style explainer --dry-run` 을 더한 278개 파일, 고치기 전후 같음).
+
+```bash
+cd server
+.venv/bin/python -m pipeline.scenes_to_pptx <outline_to_video --out 폴더 | 2_script 폴더 | scenes.json> --out <파일.pptx> [--font 이름]
+.venv/bin/python -m pipeline.outline_to_video ... --pptx        # 대본 단계 뒤 <out>/deck.pptx, video_result.json 에 "pptx"
+```
+
+- 장면 하나 = 슬라이드 하나(16:9, 13.333x7.5in). 슬라이드 노트 = 그 장면의 대본에서 마커를 뺀 글(`cues.parse_markers().clean_text`, 발음 사전 적용 전). 설명형 5종만 받고, 계약(`check_explainer`)을 통과하지 못한 장면이 하나라도 있으면 아무것도 쓰지 않는다.
+- 좌표는 렌더러(`renderer/src/explainer/*.tsx`, 1920x1080)와 같다: 1px = 6350 EMU = 0.5pt. 흰 배경, 포인트 색 하나(`theme` 의 primary, 기본 navy `#1E3A8A`), 경고만 빨강 `#C81E1E`.
+- `--pptx` 를 주지 않으면 `outline_to_video` 의 코드 경로와 출력(`status.json` 단계 목록 포함)은 그대로다. PPTX 는 대본 단계 뒤 매번 다시 만들고(몇 초), 음성·렌더가 실패해도 남는다. 실패하면 오류 이름 `pptx_failed`.
+
+| 템플릿 | 슬라이드 구성 (그림 없음, 모두 고칠 수 있는 개체) |
+|---|---|
+| 공통 | 제목 막대(포인트 색 도형) + 제목 글상자(맨 위 글: 다시 가져올 때 제목 자리) |
+| lines | 문장마다 글상자 하나. 밑줄 핵심어(`marks`)는 굵게 + 포인트 색(경고 문장은 빨강). 아이콘이 있으면 아이콘이 글머리 자리, 없으면 글머리 문단 |
+| fanout | 중심 상자(둥근 사각형, 글 포함) + 항목 글상자(글머리 문단) + 곡선 연결선(화살표 끝) |
+| flow | 단계 상자(둥근 사각형, 글 포함, 위에 아이콘) + 직선 연결선. 경고 단계는 테두리·들어오는 화살표·아이콘이 빨강 |
+| table | 진짜 표. 칸은 글자 ✓(포인트 색) / ✕(회색, 경고 행은 빨강) / 빈칸, 가로 구분선만 |
+| callout | 테두리 상자 + 아이콘(info / triangle-alert) + 라벨 글상자 + 문장 글상자(글머리 문단) |
+
+- **아이콘**: Lucide 경로(`renderer/src/icons/lucide.ts`, 226개)를 자유형 도형 경로(DrawingML `custGeom`)로 옮긴다. **아이콘 하나의 모든 경로 = 도형 하나**(색·크기를 PowerPoint 에서 바꿀 수 있음). 호·원·타원·둥근 사각형은 90도 이하 조각의 3차 베지어로 근사하고, `fill="currentColor"` 노드(점)만 채운다. 새 의존성 없음. 226개 모두 LibreOffice 로 그려 렌더러 시트(`tmp/c_check/frames/ex2_icons_sheet.png`)와 눈으로 비교했고 곡선이 깨진 것은 없었다(`tmp/c_check/frames/px_icons_1.png`, `px_icons_2.png`).
+- **글꼴**: 기본 `맑은 고딕`(Windows 기본, Mac Office 동봉. 이름만 지정하므로 배포 라이선스 문제 없음), `--font` 로 바꾼다(예: `Pretendard`). `a:latin`, `a:ea` 둘 다 지정. python-pptx 는 글꼴을 파일에 넣지 못하므로 받는 사람 컴퓨터에 없으면 PowerPoint 가 대체한다.
+- **글꼴 여유**: 렌더러 글자 크기 단계는 Pretendard(한글 0.864em, 계산 0.88em) 기준이다. PPTX 는 더 넓은 글꼴로 열릴 수 있어 한글 0.94em(나눔고딕 실측)으로 다시 세고, 줄 수 한도(렌더러와 같음)를 넘으면 2px 씩 줄인다(최소 28px). 글상자 폭은 안전 영역 오른쪽 끝(x 1760)까지 넓힌다. 둥근 사각형은 글 영역이 모서리 반지름 x 0.293 만큼 안쪽이라 여백에서 그만큼 뺀다. 줄인 곳 수는 결과의 `shrunk`, 줄여도 넘칠 수 있는 곳은 `unfit`(지금까지 0).
+- **결정성**: `core.xml` 시각을 고정해 같은 입력이면 zip 안 모든 파일이 같다(zip 항목 시각만 다를 수 있다).
+
+#### 확인 (2026-10-24, LibreOffice 로 PDF -> PNG, 확인용 대체 글꼴 나눔고딕)
+
+- 이 서버에는 맑은 고딕이 없어 확인용 fontconfig 에서 `맑은 고딕` -> 나눔고딕(한글 0.94em, 계산 기준보다 넓음)으로 바꿔 그렸다. 낱말 위치(`pdftotext -bbox`)를 각 글상자·도형·표 칸과 비교했다. 세로 1.7px 은 고정 줄 높이보다 글꼴 ascent+descent 가 조금 큰 만큼이다(줄이 하나 더 생기면 40px 이상).
+
+| 덱 | 슬라이드 | 낱말 | 가로로 상자 밖 | 세로로 4px 넘게 밖 | 안전 영역 밖 | 글자 줄임 |
+|---|---|---|---|---|---|---|
+| `tmp/otv_real` 장면 | 14 | 242 | 0 | 0 (최대 1.7px) | 0 | 1곳 |
+| 한도 끝까지 채운 시험 장면(템플릿마다 계약 한도 끝, 13장) | 13 | 320 | 0 | 0 (최대 1.7px) | 0 | 16곳 |
+
+- 그림: `tmp/c_check/frames/px_contact_sheet.png`(14장), `px_stress_contact_sheet.png`(13장), 각 장 `px_NN.png`. LibreOffice 는 한글과 숫자·영문 사이에 간격을 자동으로 넣어("12 자", "기기 ,") 실제보다 조금 넓게 그린다(PowerPoint 에는 이 동작이 없다).
+
+#### 다시 올리기 (`import_` -> `slides_to_scenes --style explainer`, mock)
+
+- 제목은 모두 맨 위 글로 읽히고, 노트는 모두 대본 근거 글(`source_text`)로 들어간다. 다시 읽은 제목·화면 글·노트는 원래 장면과 모두 같다(`pptx_parse`).
+- 글 없는 도형(빈 도형) 수는 아이콘 하나를 도형 하나로 만들어 슬라이드당 최대 9개(아이콘 4개 fanout = 막대 1 + 아이콘 4 + 연결선 4)이고, 건너뛰기 기준 10개에 닿지 않는다(`complex_shapes` 0건).
+- `tmp/otv_real` 14장 -> 씬 13개: lines 5장은 lines, callout 5장은 lines(문장 = 항목, 라벨은 근거 글), fanout(도입) -> flow, flow 2장 -> fanout(상자 3개가 열 배치로 읽힘), lines 1장 -> fanout, 표 1장은 건너뜀.
+
+#### 한계
+
+- **표 슬라이드는 다시 올리면 건너뛴다** (`slides_to_scenes`의 `table_slide`). 표는 진짜 표로 내보내는 것이 사람이 고치기 좋아서 그대로 두었다. 다시 올렸을 때 표를 `explain_table`로 읽는 것은 PPT 분석 개선(⑤ 영역, `slide_image` 과제)과 함께 `slides_to_scenes`에서 한다.
+- 2단계 flow 는 다시 올리면 두 상자가 한 줄(행 배치)로 읽혀 둘째 단계가 항목에서 빠진다(노트에는 남음). 3~4단계는 열 배치로 읽혀 fanout 이 된다. 연결선은 순서 신호로 읽지 않는다.
+- 줄 수는 글자 폭 추정으로 센다(글꼴 실측 아님). 맑은 고딕 실측은 맑은 고딕이 있는 컴퓨터에서 PowerPoint 로 열어 확인해야 한다.
+- 화면에서 차례로 나타나기(큐), 밑줄 애니메이션, 장면 전환은 PPTX 에 넣지 않는다.
 
 ---
 
