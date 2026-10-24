@@ -1069,9 +1069,14 @@ def analyze_slide(
             arrows += 1
     if greetings:
         out.warnings.append({"code": "greeting_removed", "count": greetings})
-    body, dup = _drop_title_duplicates(body, [title, *filter(None, [screen_title(title_paras[0], body)])])
+    top_text = title  # 위치상 첫 글. 진짜 제목으로 바뀌어도 section 은 이것을 쓴다 (강의 묶기가 바뀌지 않게)
+    real_title = screen_title(title_paras[0], body)
+    body, dup = _drop_title_duplicates(body, [title, *filter(None, [real_title])])
     if dup:
         out.warnings.append({"code": "title_duplicate_removed", "count": dup})
+    if real_title and len(real_title) <= MAX_TITLE_CHARS:  # 작은 소제목 아래의 큰 글이 화면 제목이다
+        title = real_title
+        out.warnings.append({"code": "eyebrow_title_replaced", "count": 1})
     divider = not body and pics.chosen is None  # 제목만 있는 슬라이드 -> section_title 구분 씬
     if divider and (greetings or (len(title) <= GREETING_MAX_CHARS and GREETING_RE.search(title))):
         return out.skip("greeting_only")
@@ -1089,7 +1094,7 @@ def analyze_slide(
         out.warnings.append({"code": "greeting_removed_notes", "count": n_removed})
     notes_sents = split_sentences(notes_clean)
 
-    section = (label_name or "").strip() or title  # 구분 씬의 section 은 convert_deck 이 다음 씬의 것으로 바꾼다 (아래 divider)
+    section = (label_name or "").strip() or top_text  # 구분 씬의 section 은 convert_deck 이 다음 씬의 것으로 바꾼다 (아래 divider)
     corpus = [norm(e.get("text", "")) for e in elements if e.get("type") == "text"] + [norm(slide.get("notes") or "")]
     out.corpus = corpus
     if divider:  # source_text 는 노트. label 은 convert_deck 이 붙인다. 뒤따르는 슬라이드의 section 은 바꾸지 않는다
