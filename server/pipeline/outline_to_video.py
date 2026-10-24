@@ -1,10 +1,11 @@
-"""승인된 목차 -> 강의 영상: python -m pipeline.outline_to_video --outline <outline.json> [--sources <sources.json>] --out <폴더> [--llm mock|real] [--tts mock|real] [--voice ID]
+"""승인된 목차 -> 강의 영상: python -m pipeline.outline_to_video --outline <outline.json> [--sources <sources.json>] --out <폴더> [--llm mock|real] [--tts mock|real] [--voice ID] [--pptx]
 
 단계: scenes -> script -> lecture (출력 폴더 1_scenes, 2_script, 3_lecture). 각 단계는 기존 함수를 그대로 부른다
 (pipeline.outline_to_scenes, pipeline.script_gen, pipeline.lecture). 안전장치는 pipeline.deck_to_video 와 같다:
 기본은 전부 mock(무료), real 은 호출 전에 예상 호출을 보여 주고 확인을 받는다(--yes), 상한(--max-scenes, --max-chars),
 --allow-length-warning, --dry-run(외부 호출 0회, 파일 안 씀).
 status.json(진행)과 video_result.json(결과)에는 대본·자료 본문·키·절대경로를 쓰지 않는다.
+--pptx: 대본 단계가 끝나면 <폴더>/deck.pptx 도 만든다 (pipeline.scenes_to_pptx, 외부 호출 없음). 없으면 출력은 그대로다.
 """
 
 import argparse
@@ -54,6 +55,7 @@ from pipeline.outline_to_scenes import (
     add_guide,
 )
 from pipeline.scene import Renderer, remotion_render
+from pipeline.scenes_to_pptx import ScenesPptxError, build_pptx
 from pipeline.script_gen import ScriptGenError, run_script_gen
 from providers.base import LLMProvider, TTSProvider
 from providers.factory import get_llm, get_tts
@@ -63,8 +65,10 @@ STAGES = ("scenes", "script", "lecture")
 STAGE_DIRS = {"scenes": "1_scenes", "script": "2_script", "lecture": "3_lecture"}
 STATUS_VERSION = 1
 RESULT_VERSION = 1
+PPTX_NAME = "deck.pptx"
 COPYRIGHT_NOTICE = "목차와 참고 자료 내용이 외부 API(Anthropic, ElevenLabs)로 전송됩니다. 저작권 자료가 아닌지 확인하세요"
-ERROR_IDS = {ScenesGenError: "scenes_failed", ScenesInputError: "scenes_input_invalid", OutlineNotApproved: "outline_not_approved"}
+ERROR_IDS = {ScenesGenError: "scenes_failed", ScenesInputError: "scenes_input_invalid", OutlineNotApproved: "outline_not_approved",
+             ScenesPptxError: "pptx_failed"}  # fmt: skip
 
 ProgressFn = Callable[[str, str, dict], None]
 ConfirmFn = Callable[[dict], bool]
@@ -160,6 +164,7 @@ def run_outline_to_video(
     allow_length_warning: bool = False,
     yes: bool = False,
     dry_run: bool = False,
+    pptx: bool = False,
     confirm: ConfirmFn | None = None,
     on_progress: ProgressFn | None = None,
     say: Callable[[str], None] = print,
@@ -175,6 +180,7 @@ def run_outline_to_video(
 
     실패: DeckAborted(확인 안 함, 종료 코드 2), DeckError·OutlineNotApproved·기존 단계 예외(종료 코드 1).
     llm(대본)·scenes_llm(장면 구성)·tts 를 주면 만들지 않고 그대로 쓴다 (테스트의 가짜 provider).
+    pptx=True 면 대본 단계 뒤 <out>/deck.pptx 를 만들고 결과에 "pptx" 를 더한다 (음성·렌더가 실패해도 PPTX 는 남는다).
     """
     started = time.monotonic()
     emit = on_progress or (lambda stage, state, info: None)
@@ -373,6 +379,11 @@ def run_outline_to_video(
         chars = sum(len(sc.get("script", "")) for sc in script_scenes)
         if chars > max_chars:
             raise DeckError("max_chars_exceeded", f"대본 {chars:,}자가 상한 {max_chars:,}자를 넘어 음성을 만들지 않았습니다 (--max-chars)")
+    pptx_info = None
+    if pptx:  # 대본 단계 결과로 매번 다시 만든다 (외부 호출 없음, 몇 초)
+        res_pptx = build_pptx(script_scenes, out_dir / PPTX_NAME)
+        pptx_info = {"file": PPTX_NAME, **{k: res_pptx[k] for k in ("slides", "templates", "font", "shrunk", "unfit")}}
+        say(f"PPTX: {out_dir / PPTX_NAME} (슬라이드 {pptx_info['slides']}장)")
 
     # --- 9) 3단계: 음성 + 렌더 + 강의 조립
     rendered = {"n": 0}
@@ -416,6 +427,8 @@ def run_outline_to_video(
         "reused_stages": reused,
         "elapsed_sec": round(time.monotonic() - started, 1),
     }  # fmt: skip
+    if pptx_info is not None:
+        result["pptx"] = pptx_info
     _write_json_atomic(out_dir / "video_result.json", result)
     return result
 
@@ -440,6 +453,8 @@ def format_result(result: dict, out_dir: Path) -> list[str]:
         (f"재사용한 단계: {', '.join(result['reused_stages'])}" if result["reused_stages"] else "재사용한 단계 없음") + f", 소요 {result['elapsed_sec']}초",
         f"결과 파일: {Path(out_dir) / 'video_result.json'}",
     ]  # fmt: skip
+    if "pptx" in result:
+        lines.append(f"PPTX: {Path(out_dir) / result['pptx']['file']} (슬라이드 {result['pptx']['slides']}장, 글꼴 {result['pptx']['font']})")
     return lines
 
 
@@ -456,13 +471,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--allow-length-warning", action="store_true", help="분량·문장 길이 위반만 남은 씬을 경고로 통과 (script_gen 에 그대로 전달)")
     ap.add_argument("--yes", action="store_true", help="real 확인 프롬프트를 건너뜀 (비대화형 실행에 필요)")
     ap.add_argument("--dry-run", action="store_true", help="mock 장면 목록과 예상 호출만 (외부 호출 0회, 파일 안 씀)")
+    ap.add_argument("--pptx", action="store_true", help=f"대본 단계 뒤 고칠 수 있는 PPTX(<out>/{PPTX_NAME})도 만든다 (외부 호출 없음)")
     args = ap.parse_args(argv)
     settings = DeckSettings()
     try:
         result = run_outline_to_video(
             args.outline, args.out, sources_path=args.sources, llm_mode=args.llm, tts_mode=args.tts, voice=args.voice,
             max_scenes=args.max_scenes, max_chars=args.max_chars, allow_length_warning=args.allow_length_warning,
-            yes=args.yes, dry_run=args.dry_run, settings=settings,
+            yes=args.yes, dry_run=args.dry_run, pptx=args.pptx, settings=settings,
         )  # fmt: skip
     except DeckAborted as e:
         print(f"중단: {_scrub(str(e), settings)}", file=sys.stderr)

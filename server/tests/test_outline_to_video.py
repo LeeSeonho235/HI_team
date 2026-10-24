@@ -207,3 +207,26 @@ def test_simplified_intro_failing_again_stops(tmp_path, outline_path, sources_pa
     llm = TitleScriptLLM(tmp_path / "out" / "1_scenes" / "scenes_input.json", lambda sc: sc["role"] == "intro")
     with pytest.raises(ScriptGenError):
         run(tmp_path, outline_path, sources_path, llm_mode="real", llm=llm, scenes_llm=FakeLLM(good_response()), yes=True)
+
+
+def test_pptx_option_writes_deck_and_result_key(tmp_path, outline_path, sources_path):  # noqa: F811
+    res, _ = run(tmp_path, outline_path, sources_path, pptx=True)
+    out = tmp_path / "out"
+    assert (out / "deck.pptx").is_file() and res["pptx"]["file"] == "deck.pptx" and res["pptx"]["slides"] == 9
+    assert json.loads((out / "video_result.json").read_text())["pptx"]["slides"] == 9
+    from media.pptx_parse import parse_pptx
+
+    slides = parse_pptx(out / "deck.pptx").data["slides"]
+    script_scenes = json.loads((out / "2_script" / "scenes.json").read_text())["scenes"]
+    assert [s["notes"] for s in slides] == [o2v_notes(sc) for sc in script_scenes]
+
+
+def test_without_pptx_option_no_deck_no_key(tmp_path, outline_path, sources_path):  # noqa: F811
+    res, _ = run(tmp_path, outline_path, sources_path)
+    assert "pptx" not in res and not (tmp_path / "out" / "deck.pptx").exists()
+
+
+def o2v_notes(sc):
+    from pipeline.scenes_to_pptx import notes_text
+
+    return notes_text(sc)
