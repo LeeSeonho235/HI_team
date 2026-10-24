@@ -16,6 +16,8 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
+from core.config import get_settings, resolve_voice
+
 from pipeline.deck_to_video import (
     DEFAULT_MAX_CHARS,
     DEFAULT_MAX_SCENES,
@@ -60,6 +62,7 @@ from pipeline.script_gen import ScriptGenError, run_script_gen
 from providers.base import LLMProvider, TTSProvider
 from providers.factory import get_llm, get_tts
 from providers.llm.claude import LLMError
+from providers.tts.voice_config import fingerprint as tts_fingerprint
 
 STAGES = ("scenes", "script", "lecture")
 STAGE_DIRS = {"scenes": "1_scenes", "script": "2_script", "lecture": "3_lecture"}
@@ -277,7 +280,8 @@ def run_outline_to_video(
     dirs = {s: out_dir / d for s, d in STAGE_DIRS.items()}
     keys = {"scenes": _key(input_key, llm_mode, model if llm_mode == "real" else "")}
     keys["script"] = _key(keys["scenes"], llm_mode, model if llm_mode == "real" else "", allow_length_warning)
-    keys["lecture"] = _key(keys["script"], tts_mode, voice if tts_mode == "real" else "")
+    keys["lecture"] = _key(keys["script"], tts_mode, voice if tts_mode == "real" else "",
+                           *([fp] if (fp := tts_fingerprint(get_settings(), tts_mode)) else []))  # 목소리 설정이 기본이면 키가 예전과 같다
     outputs = {
         "scenes": lambda: (dirs["scenes"] / "scenes_input.json").is_file() and (dirs["scenes"] / "plan.json").is_file(),
         "script": lambda: (dirs["script"] / "scenes.json").is_file() and (dirs["script"] / "result.json").is_file(),
@@ -465,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--llm", choices=["mock", "real"], default="mock", help="real 은 Claude API 호출(비용)")
     ap.add_argument("--tts", choices=["mock", "real"], default="mock", help="real 은 ElevenLabs 호출(크레딧). --voice 필수")
-    ap.add_argument("--voice", help="보이스 ID (--tts real 에 필수)")
+    ap.add_argument("--voice", help="보이스 ID (--tts real 에 필수, 없으면 ELEVENLABS_DEFAULT_VOICE_ID)")
     ap.add_argument("--max-scenes", type=int, default=DEFAULT_MAX_SCENES, help=f"real 일 때 씬 수 상한 (기본 {DEFAULT_MAX_SCENES})")
     ap.add_argument("--max-chars", type=int, help=f"real TTS 일 때 ElevenLabs 글자 수 상한 (기본 {DEFAULT_MAX_CHARS})")
     ap.add_argument("--allow-length-warning", action="store_true", help="분량·문장 길이 위반만 남은 씬을 경고로 통과 (script_gen 에 그대로 전달)")
@@ -473,6 +477,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="mock 장면 목록과 예상 호출만 (외부 호출 0회, 파일 안 씀)")
     ap.add_argument("--pptx", action="store_true", help=f"대본 단계 뒤 고칠 수 있는 PPTX(<out>/{PPTX_NAME})도 만든다 (외부 호출 없음)")
     args = ap.parse_args(argv)
+    args.voice = resolve_voice(args.voice)
     settings = DeckSettings()
     try:
         result = run_outline_to_video(

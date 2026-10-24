@@ -35,6 +35,16 @@ class Settings(BaseSettings):
     tts_max_chars: int = 500
     elevenlabs_model_id: str = "eleven_multilingual_v2"
     elevenlabs_output_format: str = "mp3_44100_128"
+    # 목소리 설정 (ELEVENLABS_STABILITY 등). 비우면(None) 요청에 넣지 않아 지금과 같은 요청이 나간다
+    elevenlabs_stability: float | None = None
+    elevenlabs_similarity_boost: float | None = None
+    elevenlabs_style: float | None = None
+    elevenlabs_speed: float | None = None
+    elevenlabs_use_speaker_boost: bool | None = None
+    # 씬 사이 톤 이어 주기: 앞 씬 끝·뒤 씬 앞 글자 수(previous_text, next_text). 0이면 끔(기본)
+    elevenlabs_context_chars: int = 0
+    # 기본 보이스 ID: 명령에 --voice 가 없을 때만 쓴다
+    elevenlabs_default_voice_id: str | None = None
 
     # 렌더: Remotion 동시 작업 수 (Chrome 탭 수). 비우면 min(2, 코어 수). Remotion 기본값(코어의 절반, 최대 8)은 쓰지 않는다
     render_concurrency: int | None = None
@@ -42,3 +52,10 @@ class Settings(BaseSettings):
 
 def get_settings() -> Settings:
     return Settings()
+
+
+def resolve_voice(arg: str | None) -> str | None:
+    """--voice 가 우선, 없으면 설정(ELEVENLABS_DEFAULT_VOICE_ID). 둘 다 없으면 None."""
+    if arg:
+        return arg
+    return get_settings().elevenlabs_default_voice_id or None

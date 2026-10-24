@@ -14,7 +14,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from core.config import get_settings
+from core.config import get_settings, resolve_voice
 from media.cues import compute_cues, parse_markers
 from media.explainer import check_explainer, describe_warning, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
@@ -30,8 +30,9 @@ from media.templates import (
 )
 from providers.base import CharTimestamp, TTSProvider
 from providers.factory import get_tts
-from providers.tts.elevenlabs import TTSError
+from providers.tts.elevenlabs import DEFAULT_MODEL, TTSError
 from providers.tts.mock import MockTTS
+from providers.tts.voice_config import tts_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RENDERER_DIR = REPO_ROOT / "renderer"
@@ -215,7 +216,9 @@ def run_scene(
     render: Renderer = remotion_render,
     tts_mode: str = "mock",
     voice_id: str | None = None,
+    context: tuple[str | None, str | None] = (None, None),
 ) -> dict:
+    """context: (앞 씬 음성 글자, 뒤 씬 음성 글자). 설정 ELEVENLABS_CONTEXT_CHARS>0 이고 real 일 때만 요청에 들어간다."""
     data = json.loads(Path(input_path).read_text(encoding="utf-8"))
     validate_input(data)
     template = data.get("template", DEFAULT_TEMPLATE)
@@ -246,7 +249,9 @@ def run_scene(
 
     parsed = parse_markers(data["script"])
     speech = to_speech(parsed)  # 발음 사전으로 바꾼 음성 글자 (걸리는 단어가 없으면 clean_text 그대로)
-    tts_result = tts.synthesize(speech.text, voice, {})  # 마커 제거본만
+    # 목소리 설정·앞뒤 글: real 에서 설정을 바꿨을 때만 값이 있다 (기본은 {} 라 요청이 예전과 같다)
+    tts_opts = tts_settings(get_settings(), *context) if tts_mode == "real" else {}
+    tts_result = tts.synthesize(speech.text, voice, tts_opts)  # 마커 제거본만
     cue_result = compute_cues(speech.parsed, tts_result.char_timestamps)  # 마커는 음성 글자 위치로 옮긴 것
 
     ext = audio_ext(tts_result.audio_bytes)
@@ -310,6 +315,9 @@ def run_scene(
            if image_props else {}),
         "audio_duration_source": source,  # measured | estimated | mock
         "note": "글자 수가 같아도 내용이 다른 경우는 감지하지 못한다",
+        # 목소리 설정을 바꿨을 때만 기록 (기본이면 키가 없어 예전 result.json 과 같다)
+        **({"tts_options": {"voice_id": voice, "model_id": getattr(tts, "model_id", DEFAULT_MODEL), **tts_opts}}
+           if tts_opts or (tts_mode == "real" and getattr(tts, "model_id", DEFAULT_MODEL) != DEFAULT_MODEL) else {}),
     }
     (out_dir / "result.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -328,10 +336,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("input", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--tts", choices=["mock", "real"], default="mock", help="real 은 실제 API 호출(비용)")
-    ap.add_argument("--voice", help="보이스 ID (입력 JSON의 voice_id보다 우선). real 모드에서는 필수")
+    ap.add_argument("--voice", help="보이스 ID (입력 JSON의 voice_id보다 우선). real 모드에서는 필수 (없으면 ELEVENLABS_DEFAULT_VOICE_ID)")
     args = ap.parse_args(argv)
     try:
-        result = run_scene(args.input, args.out, tts_mode=args.tts, voice_id=args.voice)
+        result = run_scene(args.input, args.out, tts_mode=args.tts, voice_id=resolve_voice(args.voice))
     except (SceneInputError, RenderError, TTSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
