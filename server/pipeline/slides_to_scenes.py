@@ -62,6 +62,12 @@ PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "keywords.md"
 # 주의: 샘플 두 개에 맞춘 약한 신호다 (good_deck 정상 슬라이드 최대 8개, bad_deck 5번 11개). 실제 PPT 로 다시 맞출 것.
 SKIP_EMPTY_SHAPE_THRESHOLD = 10
 
+# 표 슬라이드: 2열의 짧은 표(이름 | 값 목록)만 줄마다 항목으로 바꾼다. 그 밖의 표는 건너뛴다 (table_slide).
+# 첫 줄은 열 이름으로 보고 화면 항목에서 뺀다 (PPT 의 머리글 표시는 대개 꺼져 있다). 대본 근거(source_text)에는 남는다.
+TABLE_ITEM_COLS = 2
+TABLE_ITEM_MIN_ROWS, TABLE_ITEM_MAX_ROWS = 2, 12  # 열 이름 줄을 뺀 내용 줄 수
+TABLE_ITEM_MAX_CELL_CHARS = 30
+
 # 문단형 슬라이드(글머리 없는 한 문단)에서 문장 후보로 만드는 글머리의 최대 개수
 PROSE_MAX_ITEMS = 3
 # 쓸 만한 그림의 기준. 주의: 샘플 한 개(ch8)에 맞춘 약한 신호다. 실제 PPT 로 다시 맞출 것.
@@ -603,6 +609,27 @@ class PictureReport:
         }
 
 
+def table_items(elements: list[dict]) -> tuple[list[Item], str] | None:
+    """2열 짧은 표 하나 -> (줄마다 항목, 열 이름 문장). 조건에 맞지 않으면 None (건너뛰기).
+
+    항목 키워드 원문은 "이름 · 값", source_text 조각은 "이름: 값" (대본에는 항상 줄 전체가 남는다).
+    한 줄이라도 "이름 · 값"이 MAX_BULLET_CHARS 를 넘으면 표 전체를 "이름"만 화면에 쓴다
+    (줄이기가 쉼표에서 잘라 "개선 · 정민서"처럼 값 일부만 보이는 것을 막는다. 값은 대본으로 말한다).
+    """
+    tables = [e for e in elements if e.get("type") == "table"]
+    if len(tables) != 1:
+        return None
+    rows = [[norm(str(c or "")) for c in r] for r in tables[0].get("rows") or []]
+    header, body = (rows[0], rows[1:]) if rows else ([], [])
+    if not TABLE_ITEM_MIN_ROWS <= len(body) <= TABLE_ITEM_MAX_ROWS:
+        return None
+    if any(len(r) != TABLE_ITEM_COLS or not all(r) or any(len(c) > TABLE_ITEM_MAX_CELL_CHARS for c in r) for r in rows):
+        return None
+    joined = all(len(f"{k} · {v}") <= MAX_BULLET_CHARS for k, v in body)
+    items = [Item(f"{k} · {v}" if joined else k, [f"{k}: {v}."], origin="row") for k, v in body]
+    return items, f"{' / '.join(header)}."
+
+
 def _file_sha(base_dir: Path | None, path: str) -> str | None:
     if base_dir is None:
         return None
@@ -978,7 +1005,8 @@ def analyze_slide(
     images = sum(1 for e in elements if e.get("type") == "image") or int(stats.get("image_count", 0))
     if empty_shapes >= SKIP_EMPTY_SHAPE_THRESHOLD:
         return out.skip("complex_shapes", empty_shape_count=empty_shapes, threshold=SKIP_EMPTY_SHAPE_THRESHOLD)
-    if tables:
+    from_table = table_items(elements) if tables else None
+    if tables and from_table is None:
         return out.skip("table_slide")
 
     texts = sorted(
@@ -1077,14 +1105,20 @@ def analyze_slide(
     if real_title and len(real_title) <= MAX_TITLE_CHARS:  # 작은 소제목 아래의 큰 글이 화면 제목이다
         title = real_title
         out.warnings.append({"code": "eyebrow_title_replaced", "count": 1})
-    divider = not body and pics.chosen is None  # 제목만 있는 슬라이드 -> section_title 구분 씬
+    divider = not body and not from_table and pics.chosen is None  # 제목만 있는 슬라이드 -> section_title 구분 씬
     if divider and (greetings or (len(title) <= GREETING_MAX_CHARS and GREETING_RE.search(title))):
         return out.skip("greeting_only")
     is_code, code_n, other_n = looks_like_code([p for e in body for p in e.paras])
     if is_code:
         return out.skip("code_slide", code_units=code_n, other_paragraphs=other_n)
 
-    items, extras, prose, wide_n = _extract_items(body, ((slide_size or {}).get("canvas") or CANVAS)[0]) if body else ([], [], False, 0)
+    if from_table:  # 표의 줄이 항목이다. 열 이름과 표 밖의 글은 화면에 올리지 않고 source_text 앞에만 둔다
+        items, header = from_table
+        extras = [header, *(p.text for e in body for p in e.paras)]
+        prose, wide_n = False, 0
+        out.warnings.append({"code": "table_to_items", "count": len(items)})
+    else:
+        items, extras, prose, wide_n = _extract_items(body, ((slide_size or {}).get("canvas") or CANVAS)[0]) if body else ([], [], False, 0)
     if wide_n:
         out.warnings.append({"code": "wide_text_to_source", "count": wide_n})
 
@@ -1096,6 +1130,8 @@ def analyze_slide(
 
     section = (label_name or "").strip() or top_text  # 구분 씬의 section 은 convert_deck 이 다음 씬의 것으로 바꾼다 (아래 divider)
     corpus = [norm(e.get("text", "")) for e in elements if e.get("type") == "text"] + [norm(slide.get("notes") or "")]
+    if from_table:  # 표의 줄(칸 사이는 " · ")도 원문이다
+        corpus += [norm(it.kw_source) for it in from_table[0]]
     out.corpus = corpus
     if divider:  # source_text 는 노트. label 은 convert_deck 이 붙인다. 뒤따르는 슬라이드의 section 은 바꾸지 않는다
         out.notes_used, out.section_deferred = bool(notes_sents), not (label_name or "").strip()

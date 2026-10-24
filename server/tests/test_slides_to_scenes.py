@@ -710,6 +710,53 @@ def test_other_skip_rules_still_win_over_pictures(tmp_path, kind):
     assert by_index(plan)[2]["reason"] == reason and len(scenes) == 2
 
 
+def table(rows):
+    return {"type": "table", "box": [800, 300, 900, 600], "rows": rows}
+
+
+ROLE_ROWS = [["파트", "담당"], ["웹 화면", "윤서"], ["대본", "은석"], ["자막", "찬민"]]
+
+
+def test_short_two_column_table_becomes_items(tmp_path):
+    """2열 짧은 표: 첫 줄은 열 이름(화면에서 뺀다), 나머지 줄은 "이름 · 값" 항목. 표 밖의 글과 열 이름은 source_text 로."""
+    d = deck(plain(1), slide(2, [tx("역할 배분", 60), tx("역할을 나누어 개발", 200), table(ROLE_ROWS)]), plain(3))
+    plan, scenes, _ = run(d, tmp_path)
+    s = by_index(plan)[2]
+    assert s["action"] == "converted" and {"code": "table_to_items", "count": 3} in s["warnings"]
+    sc = scenes[1]
+    assert sc["title"] == "역할 배분" and sc["bullets"] == ["웹 화면 · 윤서", "대본 · 은석", "자막 · 찬민"]
+    assert sc["source_text"].startswith("파트 / 담당. 역할을 나누어 개발")
+    assert "웹 화면: 윤서." in sc["source_text"] and "자막: 찬민." in sc["source_text"]
+
+
+def test_long_row_makes_the_whole_table_show_names_only(tmp_path):
+    """한 줄이라도 "이름 · 값"이 15자를 넘으면 모든 줄을 이름만 화면에 쓴다 (값 일부만 잘려 보이지 않게). 값은 source_text 에."""
+    rows = [["파트", "담당"], ["슬라이드 분석 후 개선", "정민서, 조한울"], ["대본", "은석"]]
+    plan, scenes, _ = run(deck(plain(1), slide(2, [tx("역할 배분", 60), table(rows)]), plain(3)), tmp_path)
+    assert scenes[1]["bullets"] == ["슬라이드 분석 후 개선", "대본"]
+    assert "슬라이드 분석 후 개선: 정민서, 조한울." in scenes[1]["source_text"]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [["구분", "TCP", "UDP"], ["연결", "확인", "바로"], ["속도", "느림", "빠름"]],  # 3열 비교표
+        [["파트", "담당"], ["웹", "윤서"]],  # 내용 1줄
+        [["파트", "담당"], ["웹", ""], ["대본", "은석"]],  # 빈 칸
+        [["파트", "담당"], ["웹", "가" * 31], ["대본", "은석"]],  # 긴 칸
+        [["파트", "담당"]] + [[f"항목 {i}", "값"] for i in range(13)],  # 13줄
+    ],
+)
+def test_other_tables_are_still_skipped(tmp_path, rows):
+    plan, _, _ = run(deck(plain(1), slide(2, [tx("제목", 60), table(rows)]), plain(3)), tmp_path)
+    assert by_index(plan)[2]["action"] == "skipped" and by_index(plan)[2]["reason"] == "table_slide"
+
+
+def test_two_tables_are_still_skipped(tmp_path):
+    plan, _, _ = run(deck(plain(1), slide(2, [tx("제목", 60), table(ROLE_ROWS), table(ROLE_ROWS)]), plain(3)), tmp_path)
+    assert by_index(plan)[2]["reason"] == "table_slide"
+
+
 def test_picture_slide_without_title_is_still_skipped(tmp_path):
     plan, _, _ = run(deck(plain(1), slide(2, [img(tmp_path, "f.png")]), plain(3)), tmp_path)
     assert by_index(plan)[2]["action"] == "skipped" and by_index(plan)[2]["reason"] == "no_text"

@@ -833,6 +833,7 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
 | `image_without_text` | 본문과 노트가 모두 없는 그림 씬 (낮은 `target_chars`) |
 | `repeated_footer` | 덱 전체에서 반복되는 푸터·쪽 번호 글 요소를 본문에서 뺀 개수 |
 | `title_duplicate_removed` | 제목과 같거나 제목 앞부분인 본문 문단을 뺀 개수 |
+| `table_to_items` | 2열 짧은 표(내용 2~12줄, 칸 30자 이내, 표 1개)를 줄마다 항목으로 바꾼 줄 수. 첫 줄은 열 이름으로 보고 화면에서 뺀다. "이름 · 값"이 한 줄이라도 15자를 넘으면 표 전체를 이름만 화면에 쓴다. 열 이름, 표 밖의 글, 줄 전체("이름: 값")는 `source_text`에 남는다. 그 밖의 표는 `table_slide`로 건너뜀 |
 | `eyebrow_title_replaced` | 작은 소제목 아래의 화면 제목(`screen_title`)을 씬 `title`로 쓴 경우 1 (`section`은 소제목 그대로) |
 | `wide_text_to_source` | 열 배치에서 폭이 넓고 긴 글을 항목으로 만들지 않고 `source_text`에만 남긴 요소 수 |
 
