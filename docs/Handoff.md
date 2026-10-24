@@ -1,215 +1,206 @@
 # Handoff.md — 작업 인수인계 / 현재 상태
 
-> v0.9 · 2026-10-23. 세션이 끝날 때마다 **"현재 상태"와 "다음 할 일"을 갱신**한다.
+> v1.0 · 2026-10-24. 세션이 끝날 때마다 **"현재 상태"와 "다음 할 일"을 갱신**한다.
 > 이 파일은 팀 전원이 건드려서 충돌이 가장 많이 난다. **조장만 수정**하고, 고치기 전에 `git pull`, 고친 뒤엔 바로 올린다.
 > 팀원용 시작 안내(필독 규칙, 작업 방식, 영역별 요청문)는 노션 **"8팀 개발 가이드 (팀원 필독)"**에 있다.
 
 ---
 
-## 현재 상태 (2026-10-23)
+## 현재 상태 (2026-10-24)
 
-**제품 흐름이 끝까지 동작한다.** PPT를 올리면 기존 템플릿으로 영상이 나오고(웹은 mock, 진짜 음성은 CLI), 장면 JSON을 넣으면 새 **설명형 스타일**로 진짜 대본과 진짜 목소리까지 영상이 나온다.
+**계획한 기능이 모두 동작한다(CLI 기준).** 두 가지 흐름이 있다.
 
-- 테스트: pytest **1326개** 통과, 1개 skip (`cd server && .venv/bin/pytest -q`). 테스트는 실제 API를 부르지 않는다.
-- **설명형 스타일(새로 추가)**: 흰 배경, 강의 하나에 색 하나(기본 navy), 선 아이콘, 말하는 순서대로 문장과 도식이 하나씩 나타나고, 장면 사이가 옆으로 이어진다. 템플릿 5종이 렌더러와 서버 모두에 있다.
-- **기존 템플릿 8종은 그대로 둔다.** PPT 업로드 경로는 아직 기존 템플릿만 쓴다(설명형을 고르는 규칙은 다음 PR). 그림 화면(`image_focus`)과 표지/섹션 화면(`section_title`)은 설명형에 대응하는 것이 없다.
-- 진짜 호출로 만든 결과: `good_deck`(7씬), 팀 덱(10씬, 262.3초, 웹 예시 등록), **설명형 예시**(`samples/explainer_example.json`, 7씬, 134.6초). 설명형 예시에서 마커 자리에 단어가 빠진 경우는 0이었다.
-- **웹은 항상 mock으로만 돈다.** 진짜 음성은 CLI로 만든 폴더를 "예시 결과"로 등록해 보여 준다.
+```
+[흐름 A] PPT 업로드  → 슬라이드 분석 → (classic 또는 설명형) 장면 → 대본 → 음성 → 영상
+[흐름 B] 주제 + 참고 자료 → 목차(출처 표시) → 사람이 확인하고 승인 → 설명형 장면 → 대본 → 음성 → 영상 + 고칠 수 있는 PPT
+```
+
+- 테스트: pytest **1519개** 통과, 1개 skip (`cd server && .venv/bin/pytest -q`). 테스트는 실제 API를 부르지 않는다.
+- **흐름 B 진짜 실행**: 가상 회사 보안 수칙(시험 자료) → 승인된 목차 12개 → 14씬, 강의 2편 263.5초, 설명형 5종이 고르게 섞임. 회사만의 규칙 8개가 화면과 대본에 모두 들어감(8/8), 자료에 없는 숫자 0개.
+- **흐름 A 설명형**: 팀 덱(10장)을 `--style explainer`로 진짜 실행 → 10씬, 255.1초. classic(262.3초)보다 화면이 낫다는 피드백.
+- **가장 큰 남은 문제는 목소리**: 말끝 억양이 어색하고, 뒤로 갈수록 톤이 이상해진다는 피드백. 빠르기는 좋음.
+- **웹 화면은 아직 흐름 A(classic, mock)만** 연결돼 있다. 설명형 스타일과 흐름 B는 CLI로만 된다.
 
 ### 만들어진 것
 
 | 영역 | 파일 | 한 줄 설명 |
 |------|------|-----------|
-| PPTX 가져오기 | `server/media/pptx_parse.py`, `pipeline/import_.py` | 글, 표, 그림, 노트, 글자 크기를 `slides.json`으로 |
-| 슬라이드 → 씬 | `pipeline/slides_to_scenes.py` | 규칙 기반 템플릿 선택(기존 8종), 연속 방지, 섹션, 팔레트, 푸터와 제목 중복 제거 |
-| 템플릿 계약 | `server/media/templates.py`, `server/media/explainer.py`, `server/media/text_budget.py` | 13종(기존 8 + 설명형 5). 설명형 글 길이 한도는 "가장 작은 글자 단계로 들어가는지" |
-| 대본 생성 | `pipeline/script_gen.py`, `prompts/script.md` | Claude 대본, 마커 `{{e1}}..{{eN}}`. 설명형 규칙은 파일 끝 새 섹션. `--dry-run` 있음 |
-| 발음 사전 | `server/media/pronunciation_ko.json`, `server/media/speech.py` | 음성으로 보낼 때만 영어 약어를 한글 발음으로(GET 겟, JSON 제이슨, HTTP 에이치티티피 등). 대본과 자막용 글자는 그대로 |
-| 큐 계산 | `server/media/cues.py` | 마커 위치 × 음성 글자별 시각 = 강조 시각(발음 사전은 위치를 옮겨서 넣음, `cues.py` 자체는 그대로) |
-| 씬 렌더 | `pipeline/scene.py`, `renderer/` | Remotion. 기존 8종(`LAYOUTS`) + 설명형 5종(`renderer/src/explainer/`, `EXPLAINER_LAYOUTS`). 씬마다 `timing.json` |
-| 강의 조립 | `pipeline/lecture.py` | 섹션 우선, 4분 상한, 렌더 캐시. 설명형 들어오기/나가기 계산. `--dry-run`, 진짜 음성 전 확인 |
-| 한 줄 실행 | `pipeline/deck_to_video.py` | PPTX → 영상. `status.json`, `deck_result.json`, 안전장치, `--dry-run` |
-| 웹 | `server/api/`, `src/` | 업로드, 진행, 결과 재생, 예시 결과, 최근 작업. 항상 mock |
-| 아이콘 | `renderer/src/icons/` | Lucide 1.54.0에서 226개만 저장소에 넣음(의존성 없음). `catalog.json`(이름, 분야, 뜻)이 기준 |
-| 공용 기대값 | `shared/explainer_text_budget_cases.json` | 렌더러(TypeScript)와 서버(Python)의 글 길이 계산이 같은지 56개 예시로 확인 |
+| PPTX 가져오기 | `server/media/pptx_parse.py`, `pipeline/import_.py` | 글, 표, 그림, 노트, 글자 크기 |
+| 슬라이드 → 씬 | `pipeline/slides_to_scenes.py` | 규칙 기반. `--style classic|explainer`(기본 classic). explainer면 설명형으로 옮기고(안 맞으면 원문을 자르지 않고 classic 유지), 강의 전체 navy, 아이콘 선택 |
+| 아이콘 고르기 | `server/media/icon_pick.py`, `prompts/icons.md` | mock은 `catalog.json` 뜻으로 규칙 선택, real은 덱당 Claude 1회. 애매하면 없음 |
+| 참고 자료 읽기 | `pipeline/sources.py`, `server/media/source_parse.py` | TXT(UTF-8/CP949/EUC-KR), MD, 글이 있는 PDF, PPTX → 출처 조각 `sources.json` |
+| 목차 | `pipeline/outline.py`, `pipeline/outline_md.py`, `prompts/outline.md` | 주제와 자료 → 목차(핵심 내용마다 출처 조각 id) → `outline.md`를 사람이 고치고 `apply --approve` |
+| 목차 → 장면 → 영상 | `pipeline/outline_to_scenes.py`, `pipeline/outline_to_video.py`, `prompts/scenes_from_outline.md` | 승인된 목차만 받음. 덱당 Claude 1회로 설명형 장면 구성, 장면마다 인용 조각을 대본 근거로 |
+| PPT 내보내기 | `pipeline/scenes_to_pptx.py`, `server/media/pptx_icons.py` | 장면 하나 = 슬라이드 하나, 노트 = 대본. 글상자, 도형, 표(그림 0개), 아이콘은 자유형 도형 |
+| 템플릿 계약 | `server/media/templates.py`, `explainer.py`, `text_budget.py` | 13종(기존 8 + 설명형 5). 글 길이 한도 = 가장 작은 글자 단계로 들어가는지 |
+| 대본 | `pipeline/script_gen.py`, `prompts/script.md` | Claude 대본, 마커 `{{eN}}`. 설명형 규칙과 도입(`guide:preview`), 정리(`guide:recap`) 규칙은 파일 끝 새 섹션 |
+| 발음 사전 | `server/media/pronunciation_ko.json`, `speech.py` | 음성으로 보낼 때만 영어 약어를 한글 발음으로. 자막용 `timing.json` |
+| 렌더와 조립 | `pipeline/scene.py`, `pipeline/lecture.py`, `renderer/` | Remotion. 설명형 전환(덱 안 앞뒤가 설명형일 때만). `RENDER_CONCURRENCY`(기본 2) |
+| 한 줄 실행 | `pipeline/deck_to_video.py`, `pipeline/outline_to_video.py` | `--dry-run`, 진짜 호출 전 확인, `--max-scenes`, `--max-chars` |
+| 점검 도구 | `scripts/check_outline_rules.py`, `scripts/check_video_rules.py` | 시험 자료의 회사 규칙 8개가 목차와 영상에 들어갔는지, 근거에 없는 숫자 후보 |
+| 웹 | `server/api/`, `src/` | 업로드, 진행, 재생, 예시 결과. 항상 mock, classic만 |
 
 ### 설명형 템플릿 5종
 
 | 템플릿 | 화면 | 항목(큐) | 추가 필드 |
 |--------|------|----------|-----------|
-| `explain_lines` | 짧은 문장이 하나씩, 옆에 아이콘, 핵심어 밑줄 | 문장 1~4개(문장당 2줄, 합계 6줄) | `icons`, `marks`, `tones` |
-| `explain_fanout` | 중심 개념에서 항목으로 화살표가 뻗음 | 항목 2~4개 | `hub`(마커 없음), `icons`, `tones` |
-| `explain_table` | 행 × 열 비교 표, 칸은 체크/엑스/빈칸 | 행 2~4개 | `columns`(마커 없음), `cells`, `tones` |
-| `explain_flow` | 단계가 화살표로 이어짐, 화살표가 먼저 그려짐 | 단계 2~4개 | `icons`, `tones` |
-| `explain_callout` | 큰 라벨(중요, 주의)과 문장, 핵심어 밑줄 | 문장 1~2개 | `badge`(마커 없음), `marks`, `tone` |
+| `explain_lines` | 짧은 문장이 하나씩, 아이콘, 핵심어 밑줄 | 문장 1~4개(합계 6줄) | `icons`, `marks`, `tones` |
+| `explain_fanout` | 중심 개념에서 항목으로 화살표 | 항목 2~4개 | `hub`(마커 없음), `icons`, `tones` |
+| `explain_table` | 행 × 열 비교 표(체크/엑스/빈칸) | 행 2~4개 | `columns`(마커 없음), `cells`, `tones` |
+| `explain_flow` | 단계가 화살표로 이어짐 | 단계 2~4개 | `icons`, `tones` |
+| `explain_callout` | 큰 라벨(핵심, 주의)과 문장 | 문장 1~2개 | `badge`(마커 없음), `marks`, `tone` |
 
-- 글자 크기는 단계 2~3개(예: 중심 개념 56 → 48 → 42px)이고, 한도를 넘는 입력은 서버가 거절한다. 여백은 안쪽 28px 이상, 글 끝과 안전 영역 끝 사이 40px 이상.
-- 목록 밖 아이콘 이름과 문장 안에 없는 밑줄 핵심어는 거절하지 않고 null과 경고(`icon_unknown`, `mark_dropped`).
-- 장면 사이 전환: 씬 끝에 내용이 왼쪽으로 밀려 나가고(18프레임), 다음 씬은 오른쪽에서 들어온다(18프레임). **덱 안에서 앞뒤 씬이 설명형일 때만** 켠다(강의 경계는 보지 않음). 이웃이 기존 템플릿이면 기존 페이드.
-- 대본 규칙(설명형): 화면 문장을 그대로 읽지 말고 풀어 말한다. 마커 바로 뒤에 밑줄 핵심어(없으면 가장 중요한 낱말)를 직접 말한다. 마커 뒤에 조사만 오면 안 된다.
+- 대본 규칙: 화면 문장을 그대로 읽지 말고 풀어 말한다. 마커 바로 뒤에 밑줄 핵심어(없으면 가장 중요한 낱말)를 직접 말한다. 마커 뒤 조사만 금지.
+- 목록 밖 아이콘과 문장에 없는 밑줄 핵심어는 null과 경고(거절하지 않음).
 
 ### 실행 방법 (저장소 루트에서, 기본은 전부 mock = 무료)
 
 ```bash
 P=server/.venv/bin/python
-# PPTX 하나를 영상으로(기존 템플릿)
-$P -m pipeline.deck_to_video samples/good_deck.pptx --out tmp/dtv_good --dry-run
-$P -m pipeline.deck_to_video samples/good_deck.pptx --out tmp/dtv_good
-# 장면 JSON으로(설명형 포함)
-$P -m pipeline.script_gen samples/explainer_example.json --out tmp/ex/script --dry-run
-$P -m pipeline.script_gen samples/explainer_example.json --out tmp/ex/script
-$P -m pipeline.lecture tmp/ex/script/scenes.json --out tmp/ex/lecture --dry-run
-$P -m pipeline.lecture tmp/ex/script/scenes.json --out tmp/ex/lecture
-# 진짜 호출(키 관리자만). lecture와 deck_to_video는 실행 전에 글자 수를 보여 주고 확인을 받는다
-$P -m pipeline.script_gen <scenes.json> --out <폴더> --llm real --allow-length-warning
-$P -m pipeline.lecture <scenes.json> --out <폴더> --tts real --voice JBFqnCBsd6RMkjVDRZzb
+# 흐름 A: PPT → 영상
+$P -m pipeline.deck_to_video <pptx> --out tmp/a --style explainer --dry-run
+$P -m pipeline.deck_to_video <pptx> --out tmp/a --style explainer
+# 흐름 B: 주제 + 자료 → 목차 → 승인 → 영상과 PPT  (server 폴더에서 실행하는 예)
+cd server
+.venv/bin/python -m pipeline.sources <자료 파일...> --out ../tmp/b_src
+.venv/bin/python -m pipeline.outline --topic "주제" --sources ../tmp/b_src/sources.json --audience "대상" --minutes 5 --out ../tmp/b_outline
+#   ../tmp/b_outline/outline.md 를 사람이 읽고 고친 뒤 승인
+.venv/bin/python -m pipeline.outline_md apply ../tmp/b_outline/outline.md --sources ../tmp/b_src/sources.json --approve --by 이름
+.venv/bin/python -m pipeline.outline_to_video --outline ../tmp/b_outline/outline.json --sources ../tmp/b_src/sources.json --out ../tmp/b_video --pptx --dry-run
+# 진짜 호출(키 관리자만): --llm real --tts real --voice <보이스ID> --allow-length-warning, 씬이 12개를 넘으면 --max-scenes
+# PPT만(음성과 렌더 없이): outline_to_scenes → script_gen → scenes_to_pptx <scenes.json 또는 폴더> --out x.pptx
+# 점검: scripts/check_outline_rules.py, scripts/check_video_rules.py
 ```
 
-- 같은 `--out`으로 다시 실행하면 완료된 단계와 캐시를 재사용한다. 코드를 고친 뒤 다시 볼 때는 새 폴더를 쓴다.
-- 안전: 진짜 음성은 `--voice` 필수, 확인 질문(`--yes` 없이 비대화형이면 종료), 글자 상한 `--max-chars`(기본 2,500).
-- 렌더 동시 작업 수: 환경 변수 `RENDER_CONCURRENCY`(기본 min(2, 코어 수)). 프레임은 동시 작업 수와 상관없이 같다.
-- **웹 화면 보기**: 터미널 1 `cd server && .venv/bin/python -m api.serve`(8000), 터미널 2 `npm run dev`(3007). VS Code Ports에서 3007만 Forward(Private). Public 금지.
-- 진짜 음성 결과를 웹 "예시 결과"로 등록: `$P -m api.register_result "$PWD/<결과 폴더>" --name "표시 이름"`(서버에서만). 지우기: `--remove <job_id>`.
-- 렌더러 글 길이 계산 확인: `node renderer/scripts/check-text-budget.mjs`(공용 기대값과 비교).
+- 자료 없이 주제만 넣어도 된다. 그러면 핵심 내용이 "출처 없음(AI 지식)"으로 표시되고 사람 확인이 더 중요해진다.
+- 승인 뒤 `outline.md`나 자료가 바뀌면 다음 단계가 거절한다(해시 확인). 사람이 고친 `outline.md`는 `--force` 없이 덮어쓰지 않는다.
+- 같은 `--out`으로 다시 실행하면 끝난 단계와 캐시를 재사용한다. **Claude 응답도 캐시되므로, 실패한 실행을 같은 입력으로 다시 돌리면 같은 실패가 나온다.** 원인을 고친 뒤에 다시 돌린다.
+- 웹: 터미널 1 `cd server && .venv/bin/python -m api.serve`, 터미널 2 `npm run dev`, Ports에서 3007만 Private으로 전달.
 
-### 공용 서버 사용 규칙 (10/23 사고 뒤 정함)
+### 공용 서버 사용 규칙
 
-`dev-server-01`은 팀이 같이 쓰고, **계정마다 CPU 3개(`cpu.max`), 메모리 `memory.high` 5 GiB, `memory.max` 8 GiB 상한**이 있다. 상한에 닿으면 강제 감속으로 load가 수십까지 오르고 SSH와 VS Code 연결이 끊긴다(10/23 load 53).
+`dev-server-01`은 팀이 같이 쓰고 **계정마다 CPU 3개, 메모리 `memory.high` 5 GiB 상한**이 있다. 상한에 닿으면 load가 수십까지 오르고 SSH와 VS Code가 끊긴다(10/23 load 53).
 
-1. **렌더는 한 번에 1개.** 여러 개를 동시에 띄우지 않는다. 렌더와 pytest, typecheck도 동시에 돌리지 않는다.
-2. 렌더를 많이 하는 확인 작업(프레임 해시 비교 등)은 명령 앞에 `nice -n 15 ionice -c3`, 프레임은 `/dev/shm/<계정>_<작업>`에 쓰고 해시를 뽑은 뒤 바로 지운다. 대표 프레임만 `tmp/`로 복사.
-3. 시작 전에 1분 load(`uptime` 첫 숫자) 16 이하, 프로그램 메모리(`memory.stat`의 `anon`) 3 GiB 이하, 전체(`memory.current`) 4.5 GiB 이하인지 본다. `memory.current`에는 비울 수 있는 파일 캐시가 들어 있어 실제보다 크게 나온다.
-4. VS Code 설정 **Remote [SSH: cheonan]** 탭에서 `Files: Watcher Exclude`에 `**/tmp/**`를 넣는다(렌더 사진을 감시하느라 느려지는 것 방지). Mac 쪽 **User** 탭에서 `Remote.SSH: Connect Timeout`을 60으로.
-5. **연결이 끊기면**: Mac 터미널에서 `ssh cheonan` → `uptime`. 내 렌더가 원인이면 **이전 Claude부터** 끈다(`pkill -u <계정> -x claude`, 연결이 끊겨도 서버의 Claude는 계속 일하며 렌더를 다시 띄운다). 그다음 내 렌더(`pkill -9 -u <계정> -f "render_all|xargs -P|remotion-cli.js render|chrome-headless-shell"`). 다시 붙으면 Claude Code 탭을 닫고 사이드바 세션 목록에서 대화를 다시 연다.
-6. 명령은 프롬프트가 `user07@dev-server-01`(서버)인지 확인하고 입력한다. Mac 터미널에서는 `ssh cheonan`이 먼저다.
+1. **렌더는 한 번에 1개.** 렌더와 pytest, typecheck를 동시에 돌리지 않는다.
+2. 렌더를 많이 하는 확인 작업은 `nice -n 15 ionice -c3`, 프레임은 `/dev/shm/<계정>_<작업>`에 쓰고 해시 뒤 바로 지운다.
+3. 시작 전 1분 load 16 이하, `memory.stat`의 `anon` 3 GiB 이하, `memory.current` 4.5 GiB 이하.
+4. VS Code Remote 설정 `Files: Watcher Exclude`에 `**/tmp/**`, Mac 쪽 `Remote.SSH: Connect Timeout` 60.
+5. **연결이 끊기면**: Mac 터미널에서 `ssh cheonan` → `uptime`. 내 렌더가 원인이면 이전 Claude부터(`pkill -u <계정> -x claude`), 그다음 렌더를 끈다. 노트북이 잠들어도 끊긴다. 다시 붙으면 Claude Code 탭을 닫고 세션 목록에서 다시 연다.
+6. **git 명령은 저장소 루트(`~/Team-project$`)에서.** `server` 안에서 `git add server/...`를 치면 아무것도 안 올라간다(10/24 빈 PR 사례).
 
 ## 비용과 키 규칙
 
 | 항목 | 상태 |
 |------|------|
-| ElevenLabs | 무료 플랜 월 10,000크레딧. 10/21 잔액 5,413자 실측 뒤 설명형 예시 약 995자와 씬 다시 만들기 약 150자 사용 → **약 4,250자(추정, 사이트에서 확인)**. 같은 음성 글자는 캐시를 쓴다 |
-| ElevenLabs 요금제 | Starter(첫 달 1달러, 이후 월 6달러)는 목소리 복제와 약 세 배 분량. 실제 강의를 많이 만드는 달에 검토. 상업 이용(Udemy) 조건은 결제 전에 약관 확인. 기업 규모(하루 60장, 월 약 36만 자)는 더 큰 플랜이 필요 |
-| Claude API | 선불 5달러, 누적 약 $0.1 미만(추정). 기본 모델 `claude-haiku-5-5` |
-| Claude Code 사용량 | 세션 한도가 있다(10/23 한도 도달). 대화가 길어지면 다시 읽는 양이 커지니 **PR 하나마다 새 대화**, 요청문에 "답은 짧게" |
-| 음성 글자당 시간 | 진짜 약 0.135초, mock 0.18초 |
+| ElevenLabs | **Starter 플랜(10/23 가입, 첫 달 1달러, 이후 월 6달러 자동 결제)**. 10/23 잔액 33,622자, 흐름 B 진짜 실행 약 2,000자 사용 → **약 31,600자(추정)**. 목소리 복제 가능. 상업 이용 조건은 약관 확인 필요 |
+| Claude API | 선불, 누적 약 $0.2 미만(추정). 기본 모델 `claude-haiku-5-5`. 흐름 B 한 편에 약 26회 호출 |
+| Claude Code | 세션 사용량 한도가 있다. **PR 하나마다 새 대화**, 요청문에 "답은 짧게" |
+| 규모 추정 | 60장 한 편: Claude 약 $0.1~0.3, ElevenLabs 약 12,000자. 하루 한 편이면 월 약 36만 자 → 더 큰 플랜 필요 |
 
-1. **키는 서버 루트 `.env`에만.** 채팅, 스크린샷, Claude Code 대화에 붙이지 않는다.
-2. **진짜 호출(`--llm real`, `--tts real`)은 조장만.** 팀원은 mock. 웹 API는 항상 mock.
-3. 키가 노출되면 폐기하고 새로 발급. 진짜 호출 전에 `--dry-run`. 자동 충전은 끈다.
-4. 저작권 자료(교재 PPT, 인터넷 이미지)는 저장소와 외부 API에 넣지 않는다. 시험 자료는 직접 만든 것만.
-5. 저장소에 올리지 않는 것: `.env`, `tmp/`, `samples/media/`, `server/uv.lock`(각자 `.git/info/exclude`에 넣어 숨김), `.claude/`, 팀 덱 원본(`tmp/decks/`).
+1. 키는 서버 루트 `.env`에만. 채팅, 스크린샷, Claude Code 대화에 붙이지 않는다.
+2. **진짜 호출은 조장만.** 팀원은 mock. 웹은 항상 mock.
+3. 진짜 호출 전에 `--dry-run`. 자동 충전은 끈다.
+4. 저작권 자료는 저장소와 외부 API에 넣지 않는다. 시험 자료는 직접 만든 것만(`samples/sources/`는 가상 회사 "모래시계소프트" 자료이고, 모래톡, 모래금고, MS-GUEST 등은 지어낸 이름).
+5. 올리지 않는 것: `.env`, `tmp/`, `samples/media/`, `server/uv.lock`, `.claude/`, 팀 덱 원본.
 
-## 기업과 정한 것 (10/23)
+## 기업과 정한 것
 
 | 질문 | 답 |
 |------|----|
-| PPT는 누가 만드나 | **AI가 PPT까지 만들어 주는 방향.** 주제(와 참고 자료)를 넣으면 PPT와 영상을 만든다 |
-| 참고 자료 | **넣을 수 있는 구조로 만든다.** 시험 자료는 우리가 임의로 준비(저작권 없는 직접 쓴 자료) |
-| 예시 자료 | 기업이 줄 수 있는 것은 인터뷰 때 받은 예시 영상뿐 |
-| 수정 기능 | 우리 도구로 만든 영상을 웹 "최근 작업"에서 다시 열어 장면 단위로 고친다. 다른 곳에서 만든 mp4는 고칠 수 없다 |
+| PPT는 누가 만드나 | AI가 PPT까지 만들어 주는 방향 → **흐름 B로 구현(CLI)** |
+| 참고 자료 | 넣을 수 있는 구조로, 시험 자료는 우리가 임의로 준비 → 구현 |
+| 수정 기능 | 우리 도구로 만든 영상을 "최근 작업"에서 다시 열어 장면 단위로 고침. 다른 곳의 mp4는 불가 |
+| 영상 방식 질문에 대한 답 | 영상은 Remotion(오픈소스)으로 서버에서 직접 만들고, 외부 API는 대본(Claude)과 음성(ElevenLabs)만 |
 
 ## 막힌 것 / 확인 필요
 
-| 항목 | 상태 | 영향 |
-|------|------|------|
-| 평가 방식, 서버 외부 접속 | 미확인 | 결과 제출 방식 |
-| Remotion 라이선스 | 미확인 | 영리 목적 사용 시 유료일 수 있음 |
-| ElevenLabs 상업 이용 | 약관 확인 필요 | Udemy 업로드 전 |
-| 작업 보관 기간 | 서버는 작업을 최대 100개 보관 | 수정 기능에서 "예전 영상 다시 열기"를 약속하려면 정책 필요 |
+| 항목 | 상태 |
+|------|------|
+| Remotion 라이선스 | 미확인. 영리 기업 사용 시 유료일 수 있음 |
+| ElevenLabs 상업 이용 | Starter 약관 확인 필요(Udemy 업로드 전) |
+| 작업 보관 기간 | 서버는 작업 최대 100개. 수정 기능에서 다시 열기를 약속하려면 정책 필요 |
+| 평가 방식, 서버 외부 접속 | 미확인 |
 
 ### 알려진 한계
 
-- **PPT 업로드 경로는 설명형을 아직 안 쓴다.** 서버 2 PR에서 고르는 규칙을 만든다.
-- 표와 도형이 많은 슬라이드는 영상에서 빠지거나 글만 남는다(`slide_image` 미구현, ⑤ 영역). 화살표 위 짧은 글자가 카드가 되고, 위쪽 작은 소제목이 제목으로 잡힌다.
-- 대본: 길이 흔들림(재요청 많음), 문장 사이 띄어쓰기 누락("감추고필요한"), 기존 템플릿 프롬프트에는 마커 단어 누락 방지 규칙이 없다(설명형에만 있음). 표 장면에서 마커 뒤가 행 이름이 아닌 경우가 있다. 강의 1편짜리에도 "다음 강의에서 만나요"로 끝날 수 있다. → ⑥ 영역
-- 영어 약어 발음은 사전에 있는 것만 고쳐진다. 이상하게 들리는 단어를 찾으면 `pronunciation_ko.json`에 추가한다.
-- 어두운 섹션 화면과 흰 설명형 화면 사이는 컷으로 넘어간다(선택 과제).
-- 제품 렌더 경로는 씬마다 webpack 번들을 새로 만든다(씬당 약 2초). 재사용은 이득이 작아 보류.
-- 흰 배경 기존 템플릿은 팔레트가 바뀌어도 포인트 색만 바뀐다. `TitleBullets.tsx`(레거시)와 `Root.tsx`는 수정 금지.
-- 웹: 인증 없음(Private 전달만), 동시 실행 1개, 섹션 이름이 응답에 포함, 같은 이름 작업 구분이 어려움.
-- emf/wmf 그림 미지원, 코드 슬라이드는 임시 휴리스틱.
-
-### 렌더러 FFmpeg 제약 (Remotion 내장 빌드)
-
-- 없는 것: `subtitles`, `drawtext`, `overlay`, `xfade`, `fade` → 자막은 Remotion 화면 위에 얹고, 씬 사이 크로스 디졸브는 없다.
-- 서버에 FFmpeg가 따로 없어 `npx remotion ffmpeg`, `npx remotion ffprobe`를 쓴다.
+- **목소리(가장 시급)**: 지금 보이스 `JBFqnCBsd6RMkjVDRZzb`는 영어권 기본 목소리로 보이며 한국어 말끝이 어색하다. 씬마다 따로 만들어 씬 사이 톤이 이어지지 않는다. 발음이 이상한 단어: "파쇄함 B", "넣으면" 등.
+- **흐름 B**: 목차가 분량을 1~2개 넘기기도 한다(경고만). 장면 구성 첫 응답이 JSON이 아니어서 재요청되는 경우가 있다. 도입과 정리 장면은 마커 위반이면 단순화된 장면으로 대체된다. 낱말 점검은 글자가 있는지만 보므로 뜻을 뒤집은 문장은 사람이 발췌와 비교해야 한다. 설명형에는 섹션 이름 표시가 없다(섹션 구분 장면 없이 진행).
+- **흐름 A 설명형**: 작은 소제목("01 · 정의")이 제목으로 잡혀 fanout 가운데 상자에 나온다(⑤ 제목 고르기). 한도에 안 맞는 슬라이드는 classic으로 남아 흰 화면 사이에 낀다.
+- **PPT 내보내기**: 다시 올리면 템플릿이 일부 바뀐다(callout은 lines, flow와 fanout이 서로 바뀜). 표 슬라이드는 다시 올리면 건너뛴다. 맑은 고딕에서의 실제 모양은 PowerPoint로 직접 확인 필요(서버에 글꼴 없음). LibreOffice 그림에서는 한글과 숫자 사이에 빈칸이 보인다.
+- 표와 도형이 많은 PPT 슬라이드는 영상에서 빠진다(`slide_image` 미구현, ⑤).
+- 대본: 길이 흔들림, 띄어쓰기 누락, 기존 템플릿 프롬프트에는 마커 단어 누락 방지 규칙이 없다(⑥).
+- 어두운 섹션 화면과 흰 설명형 화면 사이는 컷.
+- 웹: 인증 없음, 설명형과 흐름 B 미연결, 같은 이름 작업 구분이 어려움.
 
 ## 팀 역할 (7개 영역)
 
 | # | 영역 | 담당 | 비고 |
 |---|------|------|------|
-| ① | 웹 화면 꾸미기 | | `src/`. 진행바 폭, 같은 이름 작업 구분 등 |
-| ② | 영상 템플릿 개선 + 텍스트로 PPT 만들기 | **조장** | 설명형 스타일, 생성 경로 |
-| ③ | 수정 기능 | | 장면 단위 다시 만들기, 웹 편집 화면, 보관 정책 |
-| ④ | 자막 | | 켜고 끄기. `timing.json`(원래 글자별 시각)을 쓴다. 설명형은 기본 끔 |
-| ⑤ | PPT 분석 개선 | | `slide_image`, 제목 글자 크기, 화살표 글자 |
-| ⑥ | 대본 품질 | | 띄어쓰기, 길이, 기존 템플릿 마커 규칙, 발음 사전 늘리기 |
-| ⑦ | 점검 보고서와 회귀 세트 | | 여러 덱을 한 번에 비교 |
+| ① | 웹 화면 꾸미기 | | 진행바 폭, 스타일 선택, 흐름 B 화면(③과 협의) |
+| ② | 영상 템플릿 + 텍스트로 PPT 만들기 | **조장** | 설명형, 흐름 B 완료. 다음은 목소리 |
+| ③ | 수정 기능 | | 장면 단위 다시 만들기, 보관 정책 |
+| ④ | 자막 | | `timing.json` 사용, 설명형은 기본 끔 |
+| ⑤ | PPT 분석 개선 | | `slide_image`, 글자 크기로 진짜 제목 고르기(설명형 fanout 문제와 연결) |
+| ⑥ | 대본 품질 | | 띄어쓰기, 길이, 기존 템플릿 마커 규칙, 발음 사전 늘리기. `script.md`의 새 섹션(설명형, guide)도 알아 둘 것 |
+| ⑦ | 점검 보고서와 회귀 세트 | | `check_*_rules.py`를 일반화할 수 있음 |
 
-- 겹치는 파일: `Scene.tsx`, `types.ts`, `templates.py`(②④⑤), `lecture.py`(③④), `src/`(①③⑦). 먼저 끝난 PR이 Merge된 뒤 다음 사람이 `main`을 받는다.
-- 이름은 노션 가이드의 표에 적는다.
+겹치는 파일: `Scene.tsx`, `types.ts`, `templates.py`(②④⑤), `lecture.py`(③④), `script.md`와 `script_gen.py`(②⑥), `src/`(①③⑦).
 
 ## 다음 할 일
 
-**② 조장 (순서대로)**
-1. [ ] 서버 2: PPT 업로드 경로에서 설명형 장면 고르기, 아이콘 자동 선택(`catalog.json` 안에서만), 강의 하나에 색 하나
-2. [ ] 생성 1: 참고 자료 읽기(TXT, MD, 글이 있는 PDF, PPTX, 분량 상한)
-3. [ ] 생성 2: 주제와 자료 → 목차(출처 표시) → 사람 확인
-4. [ ] 생성 3: 목차 → 설명형 장면 → 기존 대본, 음성, 렌더로 영상
-5. [ ] 생성 4: PPT 파일 내보내기
-6. [ ] 선택: 어두운 화면과 흰 화면 사이 전환, 설명형용 그림 화면과 섹션 화면
+**② 조장**
+1. [ ] **목소리 다듬기**: 한국어 목소리 2~3개를 씬 하나씩 비교(또는 목소리 복제), 씬 사이 톤 이어 주기(ElevenLabs 앞뒤 문장 전달 기능 확인), 안정성 설정, 발음 사전 추가
+2. [ ] 흐름 B를 한 명령으로 묶기(자료 읽기 + 목차까지, 승인은 그대로 멈춤)
+3. [ ] 설명형 화면에 작은 섹션 이름 표시(렌더러)
+4. [ ] 웹 연결(스타일 선택, 흐름 B): ①③과 나눠서
 
-**팀원 영역(①, ③~⑦)**: 노션 영역별 페이지의 요청문으로 시작. 렌더하는 작업은 위 공용 서버 규칙을 요청문에 넣는다.
-
-**코드 외**: Udemy 요건 조사, ElevenLabs 요금제와 상업 이용, Remotion 라이선스, 시험용 참고 자료 작성(가상 회사 매뉴얼 등, 비전공 팀원 추천).
+**코드 외**: Udemy 요건, ElevenLabs 약관, Remotion 라이선스, Starter 자동 결제 날짜 확인, 맑은 고딕 PPT를 PowerPoint로 열어 확인.
 
 ## 결정된 사항
 
 | 날짜 | 결정 | 이유 |
 |------|------|------|
-| 10/17 | 씬 단위 파이프라인, 강의 4분 상한, 섹션을 쪼개지 않음 | 부분 수정 요구, 챕터 단위 |
-| 10/17 | 분량은 문장 수로 지시, 슬라이드 → 씬은 규칙 기반 | 모델이 글자 수를 못 셈, 원문 밖 내용 방지 |
-| 10/17 | 렌더 검증은 프레임 PNG sha256 비교(편집 전에 기준 저장) | mp4 바이트는 매번 다름 |
-| 10/18 | `--allow-length-warning`: 길이 위반만 경고 통과, 마커 위반은 중단 | 한 씬 실패로 덱 전체가 멈추는 것 방지 |
-| 10/19~20 | 기존 템플릿 8종, 섹션별 팔레트 | 다양성, 챕터 경계 |
-| 10/21 | 웹은 항상 mock, 진짜 음성은 예시 결과로 등록 | 비용 사고 방지 |
-| 10/21 | 실제 덱 문제(표지, 3연속, 푸터, 제목 중복, 폭 넓은 문장)까지 고치고 `slide_image` 보류 | 기능 우선 |
-| 10/23 | **설명형 스타일 추가, 기존 8종은 유지**(삭제 대신 나중에 스타일 선택) | 그림과 섹션 화면은 설명형에 없음, 업로드 경로 보호 |
-| 10/23 | 강의 하나에 색 하나(기본 navy). burgundy, orange는 경고 빨강과 가까워 설명형에 비권장 | 참고 영상처럼 통일감 |
-| 10/23 | 아이콘은 Lucide 1.54.0에서 쓸 것만 저장소에(226개), 뜻이 확실한 것만. 목록 밖은 null | 결정성, 라이선스 단순, 뜻이 틀린 아이콘 방지 |
-| 10/23 | 글 길이 한도 = 가장 작은 글자 단계로 들어가는지. 렌더러와 서버는 공용 예시 파일로 같은 결과 확인 | 넘침 방지, 두 구현의 어긋남 방지 |
-| 10/23 | 전환은 덱 안 앞뒤 씬이 설명형인지로 정함(강의 경계 무시) | 강의 조립은 다시 렌더하지 않는 규칙 유지 |
-| 10/23 | 발음은 음성으로 보낼 때만 사전으로 바꿈, 자막용 `timing.json`은 항상 씀 | 대본과 자막은 원래 글자 유지, 자막 담당이 쓰기 쉽게 |
-| 10/23 | 렌더 동시 작업 수 기본 2, `lecture`도 진짜 음성 전 확인과 글자 상한 | 공용 서버 상한, 비용 사고 방지 |
-| 10/23 | AI가 PPT까지 생성, 참고 자료를 넣을 수 있는 구조. 생성 경로는 처음부터 설명형 장면을 만든다 | 기업 요구, PPT를 거꾸로 읽는 손실 제거 |
+| 10/17 | 씬 단위, 강의 4분 상한, 섹션을 쪼개지 않음 | 부분 수정, 챕터 단위 |
+| 10/17 | 렌더 검증은 프레임 sha256 비교 | mp4 바이트는 매번 다름 |
+| 10/18 | `--allow-length-warning`: 길이만 경고 통과, 마커 위반은 중단 | 한 씬 때문에 전체가 멈추지 않게 |
+| 10/21 | 웹은 항상 mock | 비용 사고 방지 |
+| 10/23 | 설명형 추가, 기존 8종 유지, 강의 하나에 색 하나(navy) | 그림과 표지 화면은 설명형에 없음 |
+| 10/23 | 글 길이 한도 = 가장 작은 단계, 렌더러와 서버는 공용 예시로 같은 결과 확인 | 넘침과 두 구현의 어긋남 방지 |
+| 10/23 | 전환은 덱 안 앞뒤가 설명형인지로 | 강의 조립은 다시 렌더하지 않음 |
+| 10/23 | 발음은 음성으로 보낼 때만, 자막용 `timing.json` 항상 | 대본과 자막은 원래 글자 유지 |
+| 10/23 | `--style` 기본 classic, 설명형은 선택 | 기존 결과 바이트 유지 |
+| 10/23 | 자료 조각 id는 파일 내용 해시로 | 다시 읽어도 출처가 안 꼬임 |
+| 10/23 | 목차는 사람이 `outline.md`를 고치고 승인, 승인 해시로 바뀐 목차 거절 | 확인한 목차와 쓰는 목차가 같게 |
+| 10/23 | 근거 점검: 숫자, 따옴표 낱말, 영어 낱말이 인용 조각에 있는지(공백 무시, "7700번"처럼 번호 접미사는 숫자만) | AI가 지어내는 건 주로 구체적인 값 |
+| 10/23 | 흐름 B는 섹션 구분 장면 없이, 도입 장면이 섹션 미리보기 | 옆으로 이어지는 전환 유지 |
+| 10/24 | PPT는 고칠 수 있는 글상자, 도형, 표로. 아이콘은 하나에 도형 하나. 기본 글꼴 맑은 고딕 | 사람이 고쳐 쓰는 용도, 다시 올려도 건너뛰지 않게 |
 
 ## 팀 협업 규칙
 
-1. **main에서 작업하지 않는다.** 작업 전 `git checkout main`, `git pull`, 새 브랜치 `feature/이름-내용`. 한 브랜치 = 한 작업.
+1. **main에서 작업하지 않는다.** `git checkout main`, `git pull`, 새 브랜치 `feature/이름-내용`.
 2. 의존성이 바뀌면 `cd server && .venv/bin/pip install -e '.[dev]'`, `cd renderer && pnpm install`, 루트 `npm install`.
 3. 작업 중 main이 바뀌면 `git fetch origin` 후 `git merge origin/main`. **force push 금지.**
-4. **commit 전 `git status`로 확인, `git add .` 금지(경로 지정).** VS Code의 파란 Commit 버튼은 누르지 않는다(모든 변경을 커밋할 수 있음).
-5. **PR은 올리고 Merge는 조장.** Merge 후 `git checkout main`, `git pull`, `git branch -d`.
-6. **Claude Code**: PR 하나마다 새 대화, "계획부터", 보호 테스트(골든, 프롬프트 해시, `test_three_item_compat`, `test_templates`, `test_cues`, `test_pptx_parse`, 렌더러 프레임 해시)가 깨지면 멈추고 보고. 보고의 숫자는 내 터미널에서 직접 확인한다(이전 대화가 실행하지 않은 확인 결과를 문서에 적은 일이 있었음).
-7. 렌더러를 고칠 때는 편집 전에 기준 프레임 해시를 저장하고, 바뀌면 안 되는 렌더가 전부 같은지 숫자로 확인한다.
-8. `script.md`는 기존 섹션 문구를 바꾸지 않고 파일 끝에 새 섹션을 추가한다(프롬프트 해시 테스트).
-9. 렌더를 하는 작업은 위 **공용 서버 사용 규칙**을 요청문에 넣는다.
-10. **Handoff.md는 조장만 수정한다.**
+4. **commit 전 `git status`, `git add .` 금지(경로 지정), 저장소 루트에서.** VS Code의 파란 Commit 버튼은 누르지 않는다.
+5. PR은 올리고 Merge는 조장. Merge 후 `git checkout main`, `git pull`, `git branch -d`.
+6. **Claude Code**: PR 하나마다 새 대화, "계획부터", 보호 테스트(골든, 프롬프트 해시 30개, `test_three_item_compat`, `test_templates`, `test_cues`, `test_pptx_parse`, 렌더러 프레임 해시)가 깨지면 멈추고 보고. 보고의 숫자는 직접 확인.
+7. 렌더러를 고칠 때는 편집 전에 기준 프레임 해시를 저장.
+8. `script.md`는 기존 섹션을 바꾸지 않고 끝에 새 섹션만 추가.
+9. 렌더하는 작업은 공용 서버 사용 규칙을 요청문에 넣는다.
+10. 진짜 호출은 커밋 전에 한 번 돌려 본다. 실제로 돌려야만 나오는 문제가 있다(10/23 도입 장면 마커 부족).
+11. **Handoff.md는 조장만 수정한다.**
 
 ---
 
 ## 작업 로그
 
+### 2026-10-23 ~ 10-24
+- 흐름 A에 설명형 스타일(`--style explainer`), 아이콘 자동 선택
+- 흐름 B: 참고 자료 읽기, 목차와 사람 승인, 목차로 장면과 영상, PPT 내보내기
+- 흐름 B 진짜 실행으로 회사 규칙 8/8, 첫 실행의 도입 장면 실패를 찾아 고침
+- ElevenLabs Starter 가입, 목소리 피드백 수집
+
 ### 2026-10-22 ~ 10-23
-- 역할을 7개 영역으로 나누고 노션 가이드(필독 규칙, 작업 방식, 영역별 요청문) 작성
-- 설명형 스타일: 렌더러 템플릿 5종과 아이콘 226개, 글 길이 계산, 장면 사이 옆으로 이동 전환
-- 서버: 설명형 계약 등록, 대본 규칙, 전환 계산, 예시 강의를 진짜 대본과 음성으로 생성(7씬, 134.6초)
-- 발음 사전, `timing.json`, 렌더 동시 작업 수 설정, `lecture` 안전장치
-- 공용 서버 부하 사고(load 53): 원인(계정 CPU 3개, 메모리 상한, 동시 렌더)을 찾아 렌더 규칙을 정함
-- 기업 확인: AI가 PPT까지 생성, 참고 자료를 넣는 구조
+- 역할 7개 영역, 노션 가이드. 설명형 렌더러 5종, 아이콘 226개, 전환. 서버 등록, 발음 사전, 렌더 설정. 공용 서버 부하 사고와 규칙
 
-### 2026-10-21
-- `deck_to_video`, 웹 API와 웹 화면, 팀 덱 실제 시험(표지, 3연속, 푸터, 제목 중복, 폭 넓은 문장 수정), 팀 덱 진짜 음성 영상
-
-### 2026-10-17 ~ 10-20
-- 파이프라인 뼈대, PPTX 가져오기, Remotion 렌더러, 강조 큐, 진짜 대본과 음성 연결, 강의 조립, 기존 템플릿 8종과 팔레트
+### 2026-10-17 ~ 10-21
+- 파이프라인 뼈대, 기존 템플릿 8종, 진짜 대본과 음성 연결, `deck_to_video`, 웹, 팀 덱 실제 시험
