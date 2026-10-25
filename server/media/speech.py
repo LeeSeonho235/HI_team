@@ -1,4 +1,4 @@
-"""음성으로 보낼 글자(speech text) 만들기: 발음 사전(`pronunciation_ko.json`)으로 영어 단어만 바꾼다.
+"""음성으로 보낼 글자(speech text) 만들기: 발음 사전(`pronunciation_ko.json`)으로 영어 단어와 한국어 구절을 바꾼다.
 
 대본·clean_text 는 그대로 두고 TTS 에 보낼 때만 바꾼다. 바꾼 구간을 남겨 두어
 (1) 마커 위치를 음성 글자 위치로 옮겨 큐를 계산하고 (2) 원래 글자별 시각(timing.json)을 만든다.
@@ -16,6 +16,8 @@ from providers.base import CharTimestamp
 
 DICTIONARY_PATH = Path(__file__).with_name("pronunciation_ko.json")
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+_HANGUL = re.compile(r"[가-힣ㄱ-ㅎㅏ-ㅣ]")
+_PHRASE = re.compile(r"\S+(?: \S+)*")  # 앞뒤 공백 없고 사이는 띄어쓰기 한 칸
 TIMING_VERSION = 1
 
 
@@ -50,16 +52,49 @@ def check_dictionary(data: object) -> dict[str, str]:
     return dict(words)
 
 
+def check_phrases(data: object) -> dict[str, str]:
+    """선택 키 "phrases": 한국어가 든 구절 -> 발음. 없으면 {}."""
+    phrases = data.get("phrases", {}) if isinstance(data, dict) else None
+    if not isinstance(phrases, dict):
+        raise PronunciationError('"phrases" 는 {"구절": "발음", ...} 형식이어야 합니다')
+    for k, v in phrases.items():
+        if not _HANGUL.search(k) or not _PHRASE.fullmatch(k) or "{" in k or "}" in k:
+            raise PronunciationError(f"구절 {k!r}: 한글이 들어가고, 앞뒤 공백 없이 띄어쓰기는 한 칸만 됩니다")
+        if not isinstance(v, str) or not v.strip() or "{" in v or "}" in v:
+            raise PronunciationError(f"구절 {k!r}: 발음은 비어 있지 않은 문자열이고 {{ }} 를 넣을 수 없습니다")
+    return dict(phrases)
+
+
 @lru_cache(maxsize=1)
 def load_dictionary(path: Path = DICTIONARY_PATH) -> dict[str, str]:
     return check_dictionary(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
-def _pattern(words: dict[str, str]) -> re.Pattern | None:
-    if not words:
-        return None
-    alts = "|".join(re.escape(w) for w in sorted(words, key=lambda w: (-len(w), w)))  # 긴 단어 먼저
-    return re.compile(rf"(?<![A-Za-z0-9])(?:{alts})(?![A-Za-z0-9])")  # 대소문자 구분, 영어 단어 경계만
+@lru_cache(maxsize=1)
+def load_phrases(path: Path = DICTIONARY_PATH) -> dict[str, str]:
+    return check_phrases(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def _alt(w: str) -> str:
+    """영어 단어는 앞뒤가 영어·숫자가 아닐 때만. 한국어 구절은 어절 첫머리에서만 (뒤에 조사·어미가 붙어도 됨),
+    구절이 영어·숫자로 끝나면 뒤에 영어·숫자가 이어지지 않을 때만 (파쇄함 B -> 파쇄함 BC 는 그대로)."""
+    if not _HANGUL.search(w):
+        return re.escape(w)
+    tail = "(?![A-Za-z0-9])" if re.match(r"[A-Za-z0-9]", w[-1]) else ""
+    return rf"(?<![가-힣ㄱ-ㅎㅏ-ㅣA-Za-z0-9]){re.escape(w)}{tail}"
+
+
+def _pattern(words: dict[str, str], phrases: dict[str, str] | None = None) -> re.Pattern | None:
+    if not phrases:
+        if not words:
+            return None
+        alts = "|".join(re.escape(w) for w in sorted(words, key=lambda w: (-len(w), w)))  # 긴 단어 먼저
+        return re.compile(rf"(?<![A-Za-z0-9])(?:{alts})(?![A-Za-z0-9])")  # 대소문자 구분, 영어 단어 경계만
+    # 한국어 구절이 있으면 단어마다 경계를 붙여 한 패턴으로 (긴 항목 먼저, 영어 단어 경계는 위와 같음)
+    eng = "(?<![A-Za-z0-9])(?:{})(?![A-Za-z0-9])"
+    alts = [eng.format(_alt(w)) if w in words else _alt(w)
+            for w in sorted({**words, **phrases}, key=lambda w: (-len(w), w))]  # fmt: skip
+    return re.compile("|".join(alts))
 
 
 def to_speech_index(k: int, replacements: tuple[Replacement, ...]) -> int:
@@ -75,9 +110,12 @@ def to_speech_index(k: int, replacements: tuple[Replacement, ...]) -> int:
     return k + shift
 
 
-def to_speech(parsed: ParsedScript, words: dict[str, str] | None = None) -> Speech:
+def to_speech(parsed: ParsedScript, words: dict[str, str] | None = None,
+              phrases: dict[str, str] | None = None) -> Speech:  # fmt: skip
     words = load_dictionary() if words is None else words
-    pat = _pattern(words)
+    phrases = load_phrases() if phrases is None else phrases
+    table = {**words, **phrases}  # 구절에는 한글이 있어 영어 단어와 겹치지 않는다
+    pat = _pattern(words, phrases)
     clean = parsed.clean_text
     matches = list(pat.finditer(clean)) if pat else []
     if not matches:
@@ -86,7 +124,7 @@ def to_speech(parsed: ParsedScript, words: dict[str, str] | None = None) -> Spee
     for m in matches:
         parts.append(clean[pos : m.start()])
         out_len += m.start() - pos
-        say = words[m.group(0)]
+        say = table[m.group(0)]
         reps.append(Replacement(m.group(0), say, (m.start(), m.end()), (out_len, out_len + len(say))))
         parts.append(say)
         out_len += len(say)

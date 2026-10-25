@@ -17,8 +17,10 @@ from media.speech import (
     DICTIONARY_PATH,
     PronunciationError,
     check_dictionary,
+    check_phrases,
     clean_char_times,
     load_dictionary,
+    load_phrases,
     timing_record,
     to_speech,
     to_speech_index,
@@ -139,6 +141,104 @@ def test_clean_char_times_identity_without_replacements_and_none_on_mismatch():
     assert times == [[round(x.start, 3), round(x.end, 3)] for x in stamps]
     assert clean_char_times(s, s.text, None) == (None, "타임스탬프 없음")
     assert clean_char_times(s, s.text, stamps[:-1])[0] is None
+
+
+# ---------------------------------------------------------------- 한국어 구절 (phrases)
+
+PHRASES = {"넣으면": "너으면", "파쇄함 B": "파쇄함 비"}
+
+
+def test_dictionary_file_phrases():
+    assert load_phrases() == PHRASES
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"words": {}, "phrases": []}, {"words": {}, "phrases": {"GET": "겟"}}, {"words": {}, "phrases": {" 넣으면": "너"}},
+     {"words": {}, "phrases": {"파쇄함  B": "비"}}, {"words": {}, "phrases": {"파쇄함\nB": "비"}},
+     {"words": {}, "phrases": {"넣으면": ""}}, {"words": {}, "phrases": {"넣으면": "{{e1}}너"}},
+     {"words": {}, "phrases": {"{{e1}}넣으면": "너"}}, {"words": {}, "phrases": {"넣으면": 1}}],  # fmt: skip
+)
+def test_bad_phrases_rejected(bad):
+    with pytest.raises(PronunciationError):
+        check_phrases(bad)
+
+
+def test_phrases_key_is_optional():
+    assert check_phrases({"words": {}}) == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("넣으면 안 돼요.", "너으면 안 돼요."),
+        ("A에 넣으면서", "A에 너으면서"),  # 뒤에 어미가 붙어도 바꾼다
+        ("(넣으면)", "(너으면)"),
+        ("집어넣으면 돼요.", "집어넣으면 돼요."),  # 더 긴 낱말 안쪽은 그대로
+        ("파쇄함 B에 넣어요.", "파쇄함 비에 넣어요."),
+        ("파쇄함 BC", "파쇄함 BC"),  # 영어로 끝나는 구절 뒤에 영어·숫자가 이어지면 그대로
+        ("파쇄함 B2", "파쇄함 B2"),
+        ("파쇄함  B", "파쇄함  B"),  # 띄어쓰기가 다르면 그대로
+        ("파쇄함B", "파쇄함B"),
+        ("새파쇄함 B", "새파쇄함 B"),
+        ("GET은 파쇄함 B에 넣으면 돼요", "겟은 파쇄함 비에 너으면 돼요"),
+    ],
+)
+def test_phrase_boundaries(text, want):
+    assert to_speech(parse_markers(text), WORDS, PHRASES).text == want
+
+
+def test_longest_entry_first_across_words_and_phrases():
+    s = to_speech(parse_markers("넣으면 돼요. 넣으면 안 돼요."), {}, {"넣으면": "너으면", "넣으면 돼요": "너으면 되요"})
+    assert s.text == "너으면 되요. 너으면 안 돼요."
+    s = to_speech(parse_markers("GET 요청과 GET"), WORDS, {"GET 요청": "겟 리퀘스트"})
+    assert [r.word for r in s.replacements] == ["GET 요청", "GET"] and s.text == "겟 리퀘스트과 겟"
+
+
+def test_empty_phrases_is_same_as_before():
+    p = parse_markers("{{e1}}넣으면 {{e2}}파쇄함 B에 GET")
+    s = to_speech(p, WORDS, {})
+    assert s.text == "넣으면 파쇄함 B에 겟" and [r.word for r in s.replacements] == ["GET"]
+    q = parse_markers("{{e1}}조회와 {{e2}}생성")
+    assert to_speech(q, WORDS, {}).parsed is q
+
+
+def test_phrase_markers_cues_and_timing():
+    clean = "파쇄함 B에 넣으면 돼요"
+    s = to_speech(parse_markers("{{e1}}파쇄함 {{e2}}B에 {{e3}}넣으면 {{e4}}돼요"), {}, PHRASES)
+    assert s.text == "파쇄함 비에 너으면 돼요"
+    assert [(r.word, r.clean, r.speech) for r in s.replacements] == [
+        ("파쇄함 B", (0, 5), (0, 5)), ("넣으면", (7, 10), (7, 10))]  # fmt: skip
+    got = {m.id: m.char_index for m in s.parsed.markers}
+    assert got == {"e1": 0, "e2": 0, "e3": 7, "e4": 11}  # 구절 안쪽 마커(e2)는 구절 음성 시작
+    stamps = synth(s.text).char_timestamps
+    r = compute_cues(s.parsed, stamps)
+    assert [c["t"] for c in r.cues] == [0.0, 0.0, round(7 * SEC_PER_CHAR, 3), round(11 * SEC_PER_CHAR, 3)]
+    rec = timing_record(s, clean, stamps, "mock")
+    t = SEC_PER_CHAR
+    assert len(rec["chars"]) == len(clean) and rec["clean_text"] == clean
+    assert rec["chars"][0] == rec["chars"][4] == [0.0, round(5 * t, 3)]  # 파쇄함 B = 음성 0~5 전체
+    assert rec["chars"][5] == [round(5 * t, 3), round(6 * t, 3)]  # 에
+    assert rec["chars"][7] == rec["chars"][9] == [round(7 * t, 3), round(10 * t, 3)]
+    assert rec["replacements"][0] == {"word": "파쇄함 B", "say": "파쇄함 비", "clean": [0, 5], "speech": [0, 5]}
+
+
+def test_phrase_with_different_length_shifts_positions():
+    s = to_speech(parse_markers("가 넣으면 {{e1}}나"), {}, {"넣으면": "넣-으면"})
+    assert s.text == "가 넣-으면 나" and s.parsed.markers[0].char_index == s.text.index("나")
+    times, _ = clean_char_times(s, "가 넣으면 나", synth(s.text).char_timestamps)
+    assert times[-1] == [round(7 * SEC_PER_CHAR, 3), round(8 * SEC_PER_CHAR, 3)]
+
+
+def test_scene_sends_phrase_and_keeps_original_in_timing(tmp_path):
+    tts = SpyTTS()
+    res = run_scene(_scene_input(tmp_path, "{{e1}}파쇄함 B에 {{e2}}넣으면 돼요."), tmp_path / "o", tts=tts,
+                    render=lambda *a: None)  # fmt: skip
+    assert tts.texts == ["파쇄함 비에 너으면 돼요."]
+    assert res["clean_text"] == "파쇄함 B에 넣으면 돼요."
+    timing = json.loads((tmp_path / "o" / "timing.json").read_text(encoding="utf-8"))
+    assert timing["clean_text"] == res["clean_text"] and timing["speech_text"] == tts.texts[0]
+    assert [r["word"] for r in timing["replacements"]] == ["파쇄함 B", "넣으면"]
 
 
 # ---------------------------------------------------------------- 씬: 음성 요청, result, timing.json
