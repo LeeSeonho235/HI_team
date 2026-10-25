@@ -300,6 +300,7 @@ action 종류: `appear`, `highlight`, `zoom`, `dim_others`, `chart_grow`
   | `replacements` | `[{"word": "GET", "say": "겟", "clean": [a, b], "speech": [c, d]}]` (`clean_text[a:b]`, `speech_text[c:d]`, 끝 미포함). 없으면 `[]` |
 
   자막은 `clean_text`를 문장(또는 줄)으로 나눈 뒤 첫 글자의 `chars[i][0]`부터 마지막 글자의 `chars[j][1]`까지 보여 주면 된다. 공백 글자도 시각을 가진다. 시각은 씬 클립 기준(0초 = 씬 시작)이고, 강의 안의 시각은 `lectures.json`의 `scene_boundaries[].start`를 더한다. 렌더 캐시 지문에는 들어가지 않는다.
+- **문장 사이 쉼 실험 (2026-10-24, 쓰지 않음, 코드 없음)**: 마침표 뒤 쉼이 짧다는 피드백으로 (A) 문장 끝 `<break time="0.35s" />`, (B) 문장마다 따로 만들어 무음을 넣고 잇기(`previous_text`/`next_text`, 여운·숨소리 유지와 빌리기, 바탕 소리까지)를 씬 2로 들어 봤으나 모두 부자연스러워 코드를 뺐다. 측정에서 알게 된 것: ElevenLabs 문장 조각은 끝 여운(-47~-61dB) 길이가 0~0.48초로 제각각이고, 여운 없이 말소리에서 끊기거나 말소리로 바로 시작하는 조각이 있다. 남긴 것: 설명형 대본 끊어 읽기 규칙(`script.md` 끝 `rules:explain_pace`: 쉼표·마침표 없이 30자 넘게 쓰지 않기, 짧은 낱말은 쉼표만으로 3개 넘게 나열하지 않기. `script_gen.pace_violations`가 soft `run_too_long`, `comma_list`로 기록만 하고 재요청하지 않는다).
 - **렌더 동시 작업 수**: `remotion render`에 `--concurrency=N`을 붙인다. `N`은 환경변수 `RENDER_CONCURRENCY`(설정 `render_concurrency`), 없으면 `min(2, 코어 수)`. 코어 수(`scene.cpu_limit`)는 Remotion과 같이 CPU 친화도와 cgroup v2 `cpu.max` 할당량(위로 올라가며 가장 작은 값) 중 작은 값이다. 1~코어 수 밖이면 TTS 전에 `RenderError`(Remotion도 코어 수보다 큰 값은 거절한다). dev-server-01은 계정 할당량이 3 CPU(`user-1008.slice/cpu.max` = `300000 100000`)라 Remotion 기본값도 2이고 최대 3이다. 동시 작업 수는 프레임을 바꾸지 않아 렌더 캐시 지문에 넣지 않는다. 측정 (2026-10-23, `explain_fanout` fixture 20초 600프레임 PNG, 번들 1회, nice 15): 1개 43.4초, 2개 21.2초, 3개 14.6초. 렌더 중 anon 증가는 0.25, 0.29, 0.35 GiB이고, 600프레임 sha256은 세 값과 2개 재실행이 모두 같았다. 번들(webpack)은 씬마다 다시 만들며 1회 약 2초, anon +0.5 GiB(캐시가 있을 때).
 - **`pipeline.lecture` 실행 전 확인 (2026-10-23)**: `--dry-run`은 씬별 대본 글자, 음성 글자(사전 적용 후), 바꾼 단어, (real이면) 음성 캐시 적중을 표로 보여 주고 끝난다(외부 호출 0회, 키 불필요, 파일 안 씀). `--tts real`은 같은 표를 보여 준 뒤 확인을 받는다: `--yes`가 없고 터미널이 아니면 종료 코드 2, 거절도 2. 캐시 미스 글자 합계가 `--max-chars`(기본 2,500, `deck_to_video`와 같음)를 넘으면 호출 전에 종료 코드 2. mock은 표를 보여 주지 않고 예전처럼 바로 실행한다. 이미 있는 대본(`scenes.json`)에서 일부 씬만 다시 음성을 만들 때 쓴다(같은 음성 글자는 캐시 적중이라 0자).
 
@@ -586,6 +587,7 @@ class TTSProvider(Protocol):
 - 모델별 글자 수 제한은 확인한 페이지에 없음 → 우리 쪽 상한만 적용.
 - 안전장치: `PROVIDER_MODE=real`에서만 factory가 ElevenLabsTTS를 줌 / 한 번 호출 상한 `TTS_MAX_CHARS`(기본 500, 초과 시 호출 없이 `TTSLimitError`) / 디스크 캐시 `tmp/tts_cache/`(키 = 텍스트+보이스+모델+설정+출력형식) / 호출마다 `tmp/cost_log.jsonl` 한 줄 (`ts, provider, chars, cached, status, cost_usd_estimate, estimated=true`; 텍스트·키는 기록 안 함)
 - 수동 확인: `server/.venv/bin/python server/scripts/try_tts.py "텍스트"` (실제 1회 호출)
+- **쉼과 속도 (확인 2026-10-24, `best-practices/prompting/controls`, `convert-with-timestamps`)**: `<break time="x.xs" />`는 3초까지, eleven_v3·v4는 지원하지 않고, 너무 많으면 불안정할 수 있다. 대신 줄표(-, --)는 짧은 쉼, 줄임표(...)는 머뭇거림(덜 일정함). 표준 구두점이 자연스러운 리듬을 준다. 쉼표, 마침표, 문장 길이에 대한 구체적 지침은 없다. `previous_text`·`next_text`는 "여러 생성을 이어 붙일 때 이어짐을 좋게" 하는 필드(과금 여부는 문서에 없음). speed는 기본 1.0, 0.7~1.2, "끝값은 품질에 영향을 줄 수 있다". stability 기본 0.5(높으면 단조로울 수 있음), similarity_boost 0.75, style 0(0이 아니면 지연 증가). 쉼 실험은 5-2 끝에 기록.
 
 ---
 
