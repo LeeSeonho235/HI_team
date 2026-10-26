@@ -31,6 +31,7 @@ from pydantic import BaseModel
 from core.config import get_settings
 from media import icon_pick
 from media import text_budget as tb
+from media.cue_align import target_words
 from media.explainer import check_explainer, is_explainer
 from media.images import ALLOWED_EXTS, ImageRefError, copy_into, resolve_in
 from media.templates import (
@@ -904,6 +905,29 @@ def screen_title(title_para: _Para, body: list["_El"]) -> str | None:
     return cand.text if cand.font_pt >= title_para.font_pt * EYEBROW_FONT_RATIO else None
 
 
+def split_notes(notes_sents: list[str], groups: list[list[Item]]) -> tuple[list[list[str]], bool]:
+    """나뉜 씬마다 노트 문장. (씬별 문장, 옛 동작과 다르게 항목으로 나눴는지).
+
+    문장에 어느 씬의 항목 낱말(그 씬에만 있는 낱말)이 나오면 그 씬으로 보낸다. 순서는 지킨다: 앞 씬으로 돌아가지 않고,
+    항목을 언급하지 않는 문장은 바로 앞 문장과 같은 씬이다. 어떤 문장도 항목을 언급하지 않으면 옛 동작(개수로 고르게).
+    """
+    n, total = len(groups), len(notes_sents)
+    even = [notes_sents[gi * total // n : (gi + 1) * total // n] for gi in range(n)]
+    if n <= 1 or not notes_sents:
+        return even, False
+    words = [{w for it in g for w in target_words(_item_base(it))} for g in groups]
+    shared = {w for i, ws in enumerate(words) for w in ws if any(w in o for j, o in enumerate(words) if j != i)}
+    words = [ws - shared for ws in words]
+    out: list[list[str]] = [[] for _ in groups]
+    current, hit = 0, False
+    for sent in notes_sents:
+        later = [g for g in range(current, n) if any(w in sent for w in words[g])]
+        if later:
+            current, hit = later[0], True
+        out[current].append(sent)
+    return (out, True) if hit and out != even else (even, False)  # 결과가 옛 동작과 같으면 기록하지 않는다
+
+
 def balanced_sizes(n: int, limit: int = MAX_ITEMS) -> list[int]:
     """n개를 씬당 limit 개 이하로, 크기가 고르게 나눈다 (큰 묶음이 앞). 5 -> [3, 2], 7 -> [4, 3], 9 -> [3, 3, 3]."""
     groups = -(-n // limit)
@@ -1315,8 +1339,11 @@ def analyze_slide(
 
     aux_count = from_sentences = 0
     selected_by: set[str] = set()
+    chunks, by_items = split_notes(notes_sents, groups) if not prose else ([notes_sents], False)
+    if by_items:  # 노트 문장을 그 문장이 말하는 항목이 있는 씬으로 (화면과 대본 근거를 맞춘다)
+        out.warnings.append({"code": "notes_split_by_items", "count": n})
     for gi, group in enumerate(groups):
-        chunk = notes_sents[gi * len(notes_sents) // n : (gi + 1) * len(notes_sents) // n]
+        chunk = chunks[gi]
         kws: list[str] = []
         originals: list[str] = []  # 설명형용 원문 (줄이지 않음)
         if template == "definition" and choice.pair:  # [용어, 정의]: 콜론 앞뒤의 원문 그대로 (줄이지 않는다)
