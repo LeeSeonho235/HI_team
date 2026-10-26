@@ -62,6 +62,10 @@ SCREEN_KIND_TEMPLATES = ("big_statement", "definition", "checklist")  # 프롬�
 # 설명형 5종도 섹션 이름이 템플릿 이름이다. markers: 뒤에 공통 규칙 markers:explain_common 을 붙이고,
 # 마커 없는 추가 글(hub, columns, badge)은 items:explain_* 줄로 키워드 목록 앞에 넣는다.
 TABLE_CELL_MARKS = {"check": "✓", "x": "✗", "none": "-"}  # 프롬프트 items:explain_table 의 범례와 같은 기호
+# 설명형만: 끊어 읽기 규칙 (script.md 끝 rules:explain_pace). 위반은 soft 로 기록만 한다 (재요청 안 함)
+MAX_RUN_CHARS = 30  # 쉼표·마침표 없이 이어지는 글자 수 상한
+MAX_COMMA_ITEMS = 3  # 쉼표로만 잇는 짧은 낱말 수 상한
+SHORT_ITEM_CHARS = 8  # 이보다 길지 않은 쉼표 사이 구간을 "짧은 낱말"로 본다
 
 # 분량은 문장 수로 지시한다 (모델이 글자 수를 직접 세지 못함. Architecture.md 11-3 측정 근거).
 AVG_SENTENCE_CHARS = 40
@@ -94,6 +98,7 @@ IMAGE_NOTE = (
 _PARTICLE_AFTER_MARKER = re.compile(r"(?:이라고|라고|이라는|라는|이라며|이라면|에서|에게|으로|[이가은는을를의도로와과만])(?=[\s.,?!]|$)")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.?!。！？])\s*")
 _PLACEHOLDER = re.compile(r"\{\{([A-Z0-9_]+)\}\}")
+_RUN_SPLIT = re.compile(r"[,.?!。！？，]")
 
 
 class ScriptInputError(ValueError):
@@ -354,6 +359,29 @@ def soft_violations(
     return out
 
 
+def pace_violations(script: str) -> list[Violation]:
+    """설명형 끊어 읽기 (soft): 쉼표·마침표 없이 30자 초과(run_too_long), 쉼표로만 짧은 낱말 4개 이상(comma_list)."""
+    try:
+        clean = parse_markers(script).clean_text
+    except CueMarkerError:
+        return []
+    out: list[Violation] = []
+    for n, sentence in enumerate(split_sentences(clean), start=1):
+        for run in _RUN_SPLIT.split(sentence):
+            if len(run.strip()) > MAX_RUN_CHARS:
+                out.append(Violation("run_too_long", {"sentence": n, "chars": len(run.strip()), "max": MAX_RUN_CHARS}, soft=True))
+        # 쉼표 사이 구간이 모두 짧으면 한 나열로 본다: 나열 항목 수 = 연속한 짧은 가운데 구간 수 + 2
+        parts = sentence.split(",")
+        best = streak = 0
+        for mid in parts[1:-1]:
+            streak = streak + 1 if len(mid.strip()) <= SHORT_ITEM_CHARS else 0
+            best = max(best, streak)
+        items = best + 2 if best else 0
+        if items > MAX_COMMA_ITEMS:
+            out.append(Violation("comma_list", {"sentence": n, "items": items, "max": MAX_COMMA_ITEMS}, soft=True))
+    return out
+
+
 def describe_numbers(v: Violation) -> str:
     """터미널용 한 줄 요약. 숫자와 종류만 (대본 본문 없음)."""
     d = v.detail
@@ -465,7 +493,9 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
         sec["rules"],
         {
             "MARKER_RULES": _fill(
-                sec[f"markers:{kind}"] + ("\n   " + sec["markers:explain_common"] if is_explainer(kind) else ""), count_values
+                sec[f"markers:{kind}"]
+                + ("\n   " + sec["markers:explain_common"] + "\n   " + sec["rules:explain_pace"] if is_explainer(kind) else ""),
+                count_values,
             ),
             "TARGET": str(scene["target_chars"]),
             "MIN": f"{lo:.0f}",
@@ -874,9 +904,12 @@ def run_script_gen(
                 "soft": [
                     v.as_dict()
                     for v in soft_violations(script, scene["role"], scene["target_chars"], len(scene_markers(scene)), bool(scene.get("image")))
+                    + (pace_violations(script) if is_explainer(scene["template"]) else [])
                 ],
             }
         )
+        if is_explainer(scene["template"]) and (pace := pace_violations(script)):
+            say(f"참고: 씬 {i} 끊어 읽기 규칙 위반 {len(pace)}개 ({', '.join(v.kind for v in pace)}, result.json soft)")
 
     (out_dir / "scenes.json").write_text(
         json.dumps({"scenes": out_scenes}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
