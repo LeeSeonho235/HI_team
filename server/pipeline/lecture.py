@@ -30,6 +30,7 @@ from media.cues import CueMarkerError, parse_markers
 from media.explainer import is_explainer
 from media.images import ImageRefError, copy_into, resolve_in
 from media.speech import to_speech
+from media.subtitles import SUBTITLE_MODES, lecture_cues, scene_subtitles, to_srt, to_vtt
 from media.templates import DEFAULT_TEMPLATE
 from providers.base import TTSProvider
 from providers.tts.elevenlabs import TTSError, is_cached
@@ -244,6 +245,26 @@ def scene_boundaries(durations: list[float], titles: list[str], idxs: list[int])
     return out
 
 
+def write_subtitle_files(out_dir: Path, li: int, idxs: list[int], durations: list[float]) -> dict:
+    """강의 하나의 lecture_N.srt, lecture_N.vtt. 씬마다 in.json(마커 위치), timing.json(글자별 시각), result.json(길이)을 읽어
+    씬 자막을 만들고 씬 시작 시각(scene_boundaries)을 더한다. 다시 렌더하지 않는다(규칙 9). lectures.json 강의 항목에 넣을 dict."""
+    parts, warnings = [], []
+    for b in scene_boundaries(durations, [""] * len(durations), idxs):
+        sdir = out_dir / "scenes" / f"{b['scene']:02d}"
+        timing = json.loads((sdir / "timing.json").read_text(encoding="utf-8"))
+        res = json.loads((sdir / "result.json").read_text(encoding="utf-8"))
+        markers = parse_markers(json.loads((sdir / "in.json").read_text(encoding="utf-8"))["script"]).markers
+        sub = scene_subtitles(timing["clean_text"], [m.char_index for m in markers], timing["chars"],
+                              res["audio_duration_sec"], res["duration_sec"])  # fmt: skip
+        parts.append((b["start"], b["end"], sub.cues))
+        warnings += [f"씬 {b['scene']}: 자막: {w}" for w in sub.warnings]
+    cues = lecture_cues(parts)
+    srt, vtt = f"lecture_{li}.srt", f"lecture_{li}.vtt"
+    (out_dir / srt).write_text(to_srt(cues), encoding="utf-8")
+    (out_dir / vtt).write_text(to_vtt(cues), encoding="utf-8")
+    return {"subtitles": {"srt": srt, "vtt": vtt, "cue_count": len(cues), "warnings": warnings}}
+
+
 # ---------------------------------------------------------------- ffprobe / ffmpeg
 
 
@@ -373,8 +394,11 @@ def run_lecture(
     render: Renderer = remotion_render,
     probe: Callable[[Path], dict] = probe_media,
     concat: Concat = ffmpeg_concat,
+    subtitles: str = "off",  # off | file(강의 SRT·VTT) | burn(파일 + 화면). off 면 결과가 예전과 같다
 ) -> dict:
     check_params(max_seconds, min_seconds)  # 렌더 전에
+    if subtitles not in SUBTITLE_MODES:
+        raise LectureParamError(f"subtitles 는 {'|'.join(SUBTITLE_MODES)} 중 하나여야 합니다 (현재: {subtitles!r})")
     data = json.loads(Path(input_path).read_text(encoding="utf-8"))
     scenes = validate_lecture_input(data)
     out_dir = Path(out_dir)
@@ -406,6 +430,8 @@ def run_lecture(
         in_path = sdir / "in.json"
         if s.get("image") is not None:  # 그림은 씬 폴더의 media/ 로 복사해 in.json 기준 상대경로로 둔다
             s = {**s, "image": copy_into(base_dir, s["image"], sdir)}
+        if subtitles == "burn":  # 화면 자막: 씬 렌더에 전달 (slideIn·slideOut 처럼 in.json 에 넣는다)
+            s = {**s, "burnSubtitles": True}
         in_path.write_text(json.dumps(s, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         res = run_scene(in_path, sdir, tts=tts, render=cached_render, tts_mode=tts_mode, voice_id=voice_id,
                         **({"context": neighbors[n - 1]} if neighbors else {}))
@@ -470,6 +496,7 @@ def run_lecture(
             "concat_method": method,
             "measured": measured,
             "warnings": lec_warnings,
+            **(write_subtitle_files(out_dir, li, idxs, durations) if subtitles != "off" else {}),
         })  # fmt: skip
 
     result = {

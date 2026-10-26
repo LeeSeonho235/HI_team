@@ -19,6 +19,8 @@ from media.cues import compute_cues, parse_markers
 from media.explainer import check_explainer, describe_warning, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
 from media.speech import timing_record, to_speech
+from media.speech import clean_char_times
+from media.subtitles import scene_subtitles
 from media.templates import (
     DEFAULT_TEMPLATE,
     EXPLAINER_DEFAULT_THEME,
@@ -217,6 +219,7 @@ def run_scene(
     tts_mode: str = "mock",
     voice_id: str | None = None,
     context: tuple[str | None, str | None] = (None, None),
+    subtitles: bool = False,  # 자막을 화면에 그림. pipeline.lecture 는 in.json 의 burnSubtitles 로 켠다
 ) -> dict:
     """context: (앞 씬 음성 글자, 뒤 씬 음성 글자). 설정 ELEVENLABS_CONTEXT_CHARS>0 이고 real 일 때만 요청에 들어간다."""
     data = json.loads(Path(input_path).read_text(encoding="utf-8"))
@@ -283,6 +286,12 @@ def run_scene(
     if explainer is not None:
         warnings += [describe_warning(w) for w in explainer.warnings]
         theme = theme or EXPLAINER_DEFAULT_THEME  # 설명형은 theme 이 없으면 navy
+    burn = subtitles or data.get("burnSubtitles") is True  # 자막 (기본 꺼짐: 꺼져 있으면 props·result 가 예전과 바이트까지 같다)
+    if burn:
+        sub = scene_subtitles(parsed.clean_text, [m.char_index for m in parsed.markers],
+                              clean_char_times(speech, parsed.clean_text, tts_result.char_timestamps)[0],
+                              tts_result.duration_sec, duration)  # fmt: skip
+        warnings += [f"자막: {w}" for w in sub.warnings]
     props = {
         "template": template,
         "title": data["title"],
@@ -296,6 +305,7 @@ def run_scene(
         # 장면 전환 (설명형만): 이웃 씬은 pipeline.lecture 가 덱 순서로 정해 넣는다. 씬 하나만 렌더하면 이웃이 없어 false
         **({k: bool(data.get(k, False)) for k in ("slideIn", "slideOut")} if explainer is not None else {}),
         "cues": cues,
+        **({"subtitles": sub.cues} if burn else {}),  # 자막 [{start, end, lines}] (renderer subtitle/Subtitle.tsx)
     }
     props_path = out_dir / "props.json"
     props_path.write_text(json.dumps(props, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
