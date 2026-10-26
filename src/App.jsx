@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createJob, getConfig, getJob, listJobs } from './api'
-import ExamplesPanel from './components/ExamplesPanel'
+import Gallery from './components/Gallery'
 import ProgressPanel from './components/ProgressPanel'
-import RecentJobs from './components/RecentJobs'
+import TopNav from './components/TopNav'
 import ResultPanel from './components/ResultPanel'
 import UploadPanel from './components/UploadPanel'
 import { TERMINAL_STATES, errorText, jobHash, parseJobHash } from './lib/format'
 
 const POLL_MS = 2000
 
-// 한 페이지, 상태에 따라 영역 전환: (작업 없음) 업로드 → (진행/실패) 진행 → (완료) 결과. 예시·최근 작업은 항상 아래에 둔다.
+// 한 페이지, 상태에 따라 영역 전환: (작업 없음) 업로드 → (진행/실패) 진행 → (완료) 결과. 예시·최근 작업 갤러리는 항상 아래에 둔다.
 // 이 파일은 상태와 흐름만 다룬다. 보이는 모양은 components/ 와 styles.css.
 export default function App() {
   const [config, setConfig] = useState(null)
@@ -147,12 +147,21 @@ export default function App() {
   }
 
   return (
-    <div className="app">
-      <h1 className="app-title">교육영상 생성</h1>
-      {isExample && <p className="muted">예시 결과를 보는 중입니다 (웹이 만든 영상이 아닙니다)</p>}
-      {main}
-      <ExamplesPanel examples={examples} selectedId={jobId} onSelect={select} />
-      <RecentJobs jobs={uploads} selectedId={jobId} onSelect={select} />
-    </div>
+    <>
+      <TopNav onNew={startNew} />
+      <main className="app">
+        {!jobId && (
+          <div className="hero">
+            <h1 className="hero-title">
+              <span className="rise">PPT를 올리면,</span>
+              <span className="rise rise-2">강의 영상이 돼요</span>
+            </h1>
+          </div>
+        )}
+        {isExample && <p className="muted focus-width">예시 결과를 보는 중입니다 (웹이 만든 영상이 아닙니다)</p>}
+        {main}
+        <Gallery examples={examples} uploads={uploads} selectedId={jobId} onSelect={select} />
+      </main>
+    </>
   )
 }
