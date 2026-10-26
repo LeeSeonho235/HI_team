@@ -757,6 +757,103 @@ def test_two_tables_are_still_skipped(tmp_path):
     assert by_index(plan)[2]["reason"] == "table_slide"
 
 
+COMPARE_ROWS = [["", "우리 앱", "A사", "B사"], ["예약 기능", "O", "X", "O"], ["실시간 알림", "○", "○", "×"], ["포인트 적립", "✓", "", "-"]]
+
+
+def compare_deck(rows=COMPARE_ROWS):
+    return deck(plain(1), slide(2, [tx("경쟁 서비스 비교", 60), table(rows)]), plain(3))
+
+
+def test_ox_compare_table_becomes_row_items_in_classic(tmp_path):
+    """O/X 비교표: 행 이름이 항목, 칸 원문은 source_text 로 (classic 화면에는 표시가 없고 대본이 말한다)."""
+    plan, scenes, _ = run(compare_deck(), tmp_path)
+    s, sc = by_index(plan)[2], scenes[1]
+    assert s["action"] == "converted" and {"code": "table_compare", "count": 3} in s["warnings"]
+    assert sc["bullets"] == ["예약 기능", "실시간 알림", "포인트 적립"]
+    assert sc["source_text"].startswith("우리 앱 / A사 / B사. 예약 기능: 우리 앱 O, A사 X, B사 O.")
+    assert "포인트 적립: 우리 앱 ✓, A사 -, B사 -." in sc["source_text"]
+
+
+def test_ox_compare_table_becomes_explain_table_in_explainer():
+    outcomes, scenes = s2s.convert_deck(compare_deck(), s2s.Chooser(), style="explainer")
+    sc = scenes[1]
+    assert sc["template"] == "explain_table" and sc["bullets"] == ["예약 기능", "실시간 알림", "포인트 적립"]
+    assert sc["columns"] == ["우리 앱", "A사", "B사"]
+    assert sc["cells"] == [["check", "x", "check"], ["check", "check", "x"], ["check", "none", "none"]]
+    assert outcomes[1].ex_from == ["cards"] and outcomes[1].ex_rejects == [[]]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [["", "우리", "A사"], ["예약", "O", "△"], ["알림", "O", "X"]],  # O/X 가 아닌 표시
+        [["", "우리", "A사"], ["예약", "", "-"], ["알림", "-", ""]],  # 모두 빈칸
+        [["", "우리", "A사"]] + [[f"기능 {i}", "O", "X"] for i in range(5)],  # 5행 (explain_table 최대 4행)
+        [["", "가", "나", "다", "라", "마"], ["예약", "O", "X", "O", "X", "O"], ["알림", "O", "X", "O", "X", "O"]],  # 값 열 5개
+        [["", "우리", ""], ["예약", "O", "X"], ["알림", "O", "X"]],  # 열 이름 빈칸
+    ],
+)
+def test_other_compare_like_tables_are_still_skipped(tmp_path, rows):
+    plan, _, _ = run(compare_deck(rows), tmp_path)
+    assert by_index(plan)[2]["reason"] == "table_slide"
+
+
+# ---------------------------------------------------------------- 아이콘 그림 (주인공 그림에서 뺀다)
+
+ICON_BOX = (100, 400, 450, 450)  # 슬라이드 면적의 약 9.8% (면적 기준 8%는 넘고 아이콘 기준 15% 미만)
+
+
+def icon(tmp_path, name, w=256, h=256, transparent=True, box=ICON_BOX, color=(20, 120, 200)):
+    """가운데에 색 도형이 있고 배경이 투명한(또는 흰) png."""
+    from PIL import Image, ImageDraw
+
+    (tmp_path / "media").mkdir(parents=True, exist_ok=True)
+    im = Image.new("RGBA" if transparent else "RGB", (w, h), (0, 0, 0, 0) if transparent else (255, 255, 255))
+    ImageDraw.Draw(im).ellipse((w // 4, h // 4, w * 3 // 4, h * 3 // 4), fill=color)
+    im.save(tmp_path / "media" / name)
+    return {"type": "image", "name": name, "box": list(box), "path": f"media/{name}", "pixel_size": [w, h],
+            "display_size_emu": [1, 1]}  # fmt: skip
+
+
+def test_transparent_square_icon_is_not_the_main_picture(tmp_path):
+    plan, scenes, _ = run(deck(plain(1), content(2, "장바구니", PLAIN, icon(tmp_path, "cart.png")), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert scenes[1]["template"] != "image_focus" and "image" not in scenes[1]
+    assert s["image"]["image_icon_like"] == 1 and s["image"]["usable"] == 0
+    assert {"code": "image_not_usable", "count": 1} in s["warnings"]
+
+
+def test_opaque_single_small_square_picture_is_still_used(tmp_path):
+    """배경이 있는 그림 한 장은 아이콘인지 알 수 없으므로 옛 동작 (작은 사진일 수 있다)."""
+    pic = icon(tmp_path, "photo.png", transparent=False)
+    plan, scenes, _ = run(deck(plain(1), content(2, "사진", PLAIN, pic), plain(3)), tmp_path)
+    assert scenes[1]["template"] == "image_focus" and "image_icon_like" not in by_index(plan)[2]["image"]
+
+
+def test_two_small_square_pictures_are_icons(tmp_path):
+    pics = [icon(tmp_path, "a.png", transparent=False, color=(1, 1, 1)),
+            icon(tmp_path, "b.png", transparent=False, color=(2, 2, 2), box=(900, 400, 450, 450))]  # fmt: skip
+    plan, scenes, _ = run(deck(plain(1), content(2, "기능 두 개", PLAIN, *pics), plain(3)), tmp_path)
+    assert scenes[1]["template"] != "image_focus" and by_index(plan)[2]["image"]["image_icon_like"] == 2
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [{"box": (0, 0, 600, 600)},  # 면적 17%: 크게 놓인 그림
+     {"w": 512, "h": 256, "box": (0, 0, 600, 300)}],  # 가로로 긴 그림 (다이어그램)
+)  # fmt: skip
+def test_large_or_wide_transparent_picture_is_still_used(tmp_path, kw):
+    plan, scenes, _ = run(deck(plain(1), content(2, "그림", PLAIN, icon(tmp_path, "d.png", **kw)), plain(3)), tmp_path)
+    assert scenes[1]["template"] == "image_focus"
+
+
+def test_icon_next_to_a_real_picture_leaves_the_real_picture(tmp_path):
+    pics = [icon(tmp_path, "cam.png"), img(tmp_path, "photo.png")]
+    plan, scenes, _ = run(deck(plain(1), content(2, "카메라", PLAIN, *pics), plain(3)), tmp_path)
+    assert scenes[1]["image"] == {"path": "media/photo.png"}
+    assert by_index(plan)[2]["image"]["image_icon_like"] == 1 and by_index(plan)[2]["image"]["usable"] == 1
+
+
 def test_picture_slide_without_title_is_still_skipped(tmp_path):
     plan, _, _ = run(deck(plain(1), slide(2, [img(tmp_path, "f.png")]), plain(3)), tmp_path)
     assert by_index(plan)[2]["action"] == "skipped" and by_index(plan)[2]["reason"] == "no_text"

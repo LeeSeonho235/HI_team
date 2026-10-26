@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from PIL import Image
 from pydantic import BaseModel
 
 from core.config import get_settings
@@ -67,6 +68,14 @@ SKIP_EMPTY_SHAPE_THRESHOLD = 10
 TABLE_ITEM_COLS = 2
 TABLE_ITEM_MIN_ROWS, TABLE_ITEM_MAX_ROWS = 2, 12  # 열 이름 줄을 뺀 내용 줄 수
 TABLE_ITEM_MAX_CELL_CHARS = 30
+# O/X 비교표: 첫 줄은 열 이름(맨 왼쪽 칸은 비어도 된다), 첫 열은 행 이름, 나머지 칸은 모두 O/X/빈칸 표시인 표 (table_compare).
+# 행 이름이 항목이 되고, 설명형(--style explainer)에서는 explain_table(행 x 열, 체크/엑스/빈칸)로 옮긴다.
+# 행 수와 값 열 수는 explain_table 한도(text_budget LIMITS["table"])와 같다. 표시 기호는 소문자로 비교한다.
+COMPARE_MARKS = {
+    "check": frozenset({"o", "○", "◯", "●", "✓", "✔", "v", "y", "yes", "예", "있음", "가능", "지원"}),
+    "x": frozenset({"x", "×", "✕", "✗", "✘", "n", "no", "아니오", "없음", "불가", "미지원"}),
+    "none": frozenset({"", "-", "–", "—"}),
+}
 
 # 문단형 슬라이드(글머리 없는 한 문단)에서 문장 후보로 만드는 글머리의 최대 개수
 PROSE_MAX_ITEMS = 3
@@ -75,6 +84,11 @@ IMAGE_MIN_SHORT_PX = 120  # 짧은 변이 이보다 작으면 image_too_small_si
 IMAGE_MIN_AREA_RATIO = 0.08  # 슬라이드 면적 대비 표시 면적이 이보다 작으면 image_too_small_area
 IMAGE_LOGO_MIN_SLIDES = 3  # 같은 바이트가 이 장수 이상에 나오면 로고로 보고 제외
 IMAGE_MAX_CAPTIONS = 3  # image_focus 캡션 최대 개수 (항목이 더 많으면 pick_even 으로 고름)
+# 아이콘 그림: 표시 면적이 IMAGE_ICON_MAX_AREA 미만이고 가로세로 비가 IMAGE_ICON_ASPECT 안(정사각형에 가까움)인 그림이
+# 배경이 투명(네 모서리 alpha 0)하거나 같은 슬라이드에 2장 이상이면 아이콘으로 보고 주인공 그림에서 뺀다 (image_icon_like).
+# 주의: 실제 PPT(중간발표 3·4쪽 장바구니·카메라 아이콘) 보고를 바탕으로 정한 약한 신호다. 실제 PPT 로 다시 맞출 것.
+IMAGE_ICON_MAX_AREA = 0.15
+IMAGE_ICON_ASPECT = (0.8, 1.25)
 # 반복 글(푸터, 쪽 번호) 제외. 같은 글(숫자열은 #으로 바꿔 비교)이 거의 같은 위치에 이 장수 이상 나오면 본문이 아니다.
 # 제목과 본문 숫자(통계 등)를 지키려고 슬라이드 아래쪽 띠에 있는 짧은 글만 대상으로 한다. 주의: 샘플 한 개(api_adult)에 맞춘 약한 값이다.
 FOOTER_MIN_SLIDES = IMAGE_LOGO_MIN_SLIDES  # 로고 그림 규칙과 같은 장수
@@ -84,6 +98,19 @@ FOOTER_BAND_TOP_RATIO = 0.85  # box 세로 중심이 캔버스 높이의 이 비
 # 제목 중복 제거: 본문 문단이 제목과 같거나 제목의 앞부분(이 글자 수 이상)이면 뺀다. 소제목 위에 있는 진짜 제목 판정은 크기 비율로 한다.
 TITLE_PREFIX_MIN_CHARS = 6
 EYEBROW_FONT_RATIO = 1.5  # 첫 글 요소(소제목)보다 이 배 이상 큰 단일 문단이 바로 아래에 있으면 그것이 화면 제목이다
+# 번호·소제목 라벨: 항목 내용이 아니라 항목 앞에 붙은 표지다 ("첫 번째", "STEP 02", "현 상황").
+# 긴 항목을 줄일 때 구두점 앞 라벨 조각은 건너뛰고, 라벨만 있는 글은 바로 뒤 글을 항목 제목으로 쓴다 (label_as_item_head).
+# 순서 라벨(ordinal)은 steps 의 번호 신호로 센다. 일반 소제목 목록은 실제 PPT 로 늘려 갈 것.
+_ORDINAL_LABEL = re.compile(
+    r"(?:(?:첫|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*번?째|(?:step|part)\s*0*\d{1,2}|\d{1,2}\s*단계|0\d|[①-⑳])\s*[.:：)]?",
+    re.IGNORECASE,
+)
+GENERIC_LABELS = frozenset(  # 공백을 뺀 글자로 비교한다
+    {"현상황", "현황", "문제", "문제점", "원인", "해결", "해결책", "해결방안", "목표", "목적", "배경", "결과", "개요",
+     "방법", "효과", "기대효과", "결론", "요약", "특징", "장점", "단점", "예시", "사례", "이유"}
+)  # fmt: skip
+# 글머리 기능 대신 손으로 친 글머리 기호 ("- 항목", "• 항목"). 기호와 뒤 공백을 뗀다 (manual_bullet_removed)
+_MANUAL_BULLET = re.compile(r"^[-–—•·∙◦▪▫■□●○◆◇►▸✓✔➢➤*]\s+(?=\S)")
 # 열 배치에서 슬라이드 폭 전체를 쓰는 긴 글(요약, 참고 문장)은 열이 아니다: 항목에서 빼고 source_text 에만 남긴다 (wide_text_to_source).
 # 주의: 샘플 한 개(api_adult)에 맞춘 약한 값이다. 그 덱의 정상 열 요소는 폭 43% 이하, 문제 요소는 87% 이상이었다.
 WIDE_TEXT_MIN_WIDTH_RATIO = 0.6  # box 폭 / 캔버스 폭 이 이 값 이상이고
@@ -202,16 +229,25 @@ def split_aux(text: str) -> tuple[bool, str]:
     return False, norm(text)
 
 
+def label_kind(text: str) -> str | None:
+    """번호·소제목 라벨이면 "ordinal"(첫 번째, STEP 02, 01, ①) 또는 "generic"(현 상황, 문제점 등), 아니면 None."""
+    t = norm(text)
+    if _ORDINAL_LABEL.fullmatch(t):
+        return "ordinal"
+    return "generic" if re.sub(r"\s+", "", t).rstrip(".:：") in GENERIC_LABELS else None
+
+
 def shorten(text: str, limit: int = MAX_BULLET_CHARS) -> tuple[str, str]:
     """(키워드, 방법). 키워드는 항상 정규화한 원문의 연속 부분 문자열이다.
 
     방법: as_is | before_punct | tail_window | hard_cut
+    구두점 앞 조각이 번호·소제목 라벨("첫 번째, …", "STEP 02. …", "현 상황: …")이면 건너뛰고 뒤 조각을 쓴다.
     """
     t = norm(text)
     if len(t) <= limit:
         return t, "as_is"
-    segs = [s.strip() for s in _SEG_SPLIT.split(t)]
-    seg = next((s for s in segs if len(s) >= 2), t)
+    segs = [s.strip() for s in _SEG_SPLIT.split(t) if len(s.strip()) >= 2]
+    seg = next((s for s in segs if not label_kind(s)), segs[0] if segs else t)
     if len(seg) <= limit:
         return seg, "before_punct"
     words = seg.split(" ")
@@ -360,6 +396,8 @@ class Item:
     parts: list[str]  # source_text 에 들어갈 원문 조각 (요소·문단 단위, 서로 이어 붙이지 않고 따로 검사한다)
     origin: str = "bullet"  # bullet | para | column | row | prose  (항목이 나온 배치. 템플릿 선택에 쓴다)
     auto_num: bool = False  # PPT 자동 번호 글머리
+    num_label: bool = False  # 앞에 순서 라벨("첫 번째", "STEP 02")이 따로 붙어 있었다 (steps 번호 신호)
+    label_head: bool = False  # 라벨 대신 바로 뒤 글을 제목(kw_source)으로 썼다 (label_as_item_head)
 
     @property
     def detail(self) -> str:
@@ -393,6 +431,7 @@ class SceneMeta:
     warn: bool = False  # 주의 신호 (제목 또는 보조 접두어)
     prose: bool = False
     ex_cands: list[Cand] = field(default_factory=list)  # 설명형 후보 (연속 방지가 이 안에서만 바꾼다)
+    table: tuple[list[str], list[list[str]]] | None = None  # O/X 비교표: (열 이름, 이 씬 행들의 칸 표시) -> explain_table 후보
 
 
 @dataclass
@@ -525,8 +564,36 @@ def is_wide_text(el: _El, canvas_w: float) -> bool:
     return canvas_w > 0 and el.w >= canvas_w * WIDE_TEXT_MIN_WIDTH_RATIO and len(el.text) >= WIDE_TEXT_MIN_CHARS
 
 
+def _label_head(texts: list[str]) -> tuple[str, bool] | None:
+    """글 목록의 첫 글이 라벨이고 바로 뒤 글이 라벨이 아니면 (뒤 글, 순서 라벨인지). 아니면 None."""
+    if len(texts) < 2:
+        return None
+    kind = label_kind(texts[0])
+    if kind is None or label_kind(texts[1]):
+        return None
+    return texts[1], kind == "ordinal"
+
+
+def _merge_label_paras(texts: list[str], origin: str) -> list[Item]:
+    """문단 목록에서 라벨만 있는 문단은 바로 뒤 문단과 한 항목으로 묶는다 (키워드는 뒤 문단, 원문 조각은 둘 다)."""
+    items: list[Item] = []
+    i = 0
+    while i < len(texts):
+        head = _label_head(texts[i : i + 2])
+        if head:
+            items.append(Item(head[0], [texts[i], texts[i + 1]], origin, num_label=head[1], label_head=True))
+            i += 2
+        else:
+            items.append(Item(texts[i], [texts[i]], origin))
+            i += 1
+    return items
+
+
 def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[Item], list[str], bool, int]:
-    """(항목, 항목이 아닌 문장들, 문단형 여부, 열 배치에서 항목을 만들지 않고 extras 로 보낸 폭 넓은 글 수)."""
+    """(항목, 항목이 아닌 문장들, 문단형 여부, 열 배치에서 항목을 만들지 않고 extras 로 보낸 폭 넓은 글 수).
+
+    라벨만 있는 글("첫 번째", "STEP 02", "현 상황")은 항목 제목이 되지 않고 바로 뒤 글이 제목이 된다 (_label_head).
+    """
     if any(p.bullet for el in body for p in el.paras):
         items: list[Item] = []
         extras: list[str] = []
@@ -538,11 +605,15 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
                     items[-1].parts.append(p.text)
                 else:
                     extras.append(p.text)
+        for it in items:  # 라벨 글머리 아래 하위 글머리가 내용이면 하위 글이 제목이다
+            head = _label_head(it.parts)
+            if head:
+                (it.kw_source, it.num_label), it.label_head = head, True
         return items, extras, False, 0
     if len(body) == 1:
         paras = body[0].paras
         if len(paras) >= 2:
-            return [Item(p.text, [p.text], "para") for p in paras], [], False, 0
+            return _merge_label_paras([p.text for p in paras], "para"), [], False, 0
         text = paras[0].text
         if len(split_sentences(text)) >= 2:
             return [Item(text, [text], "prose")], [], True, 0
@@ -561,7 +632,11 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
         items = []
         for c in sorted(cols, key=lambda c: min(e.x for e in cols[c])):
             els = sorted(cols[c], key=lambda e: e.y)
-            items.append(Item(els[0].text, [e.text for e in els], "column"))
+            it = Item(els[0].text, [e.text for e in els], "column")
+            head = _label_head([p.text for e in els for p in e.paras][:2])  # 카드 맨 위 라벨 (같은 상자의 다음 문단이나 다음 상자)
+            if head:
+                (it.kw_source, it.num_label), it.label_head = head, True
+            items.append(it)
         return items, [e.text for e in wide], False, len(wide)
     ys = _cluster([el.y for el in narrow], 25)  # 행 배치: 행마다 항목 하나, 왼쪽 요소가 제목
     rows: dict[int, list[_El]] = {}
@@ -570,8 +645,11 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
     items = []
     for r in sorted(rows, key=lambda r: min(e.y for e in rows[r])):
         els = sorted(rows[r], key=lambda e: e.x)
-        head = next((h for h in (_LEADING_NUMBER.sub("", e.text) for e in els) if h), els[0].text)
-        items.append(Item(head, [e.text for e in els], "row"))
+        heads = [h for h in (_LEADING_NUMBER.sub("", e.text) for e in els) if h]
+        head = heads[0] if heads else els[0].text
+        label = _label_head(heads)  # 왼쪽 요소가 라벨("STEP 02")이면 그 오른쪽 요소가 제목
+        items.append(Item(label[0] if label else head, [e.text for e in els], "row", num_label=bool(label and label[1]),
+                          label_head=bool(label)))
     return items, [e.text for e in wide], False, len(wide)
 
 
@@ -585,11 +663,12 @@ class PictureReport:
     logo: int = 0  # 같은 바이트가 IMAGE_LOGO_MIN_SLIDES 장 이상에 반복
     small_side: int = 0
     small_area: int = 0
+    icon: int = 0  # 작고 정사각형에 가까운 아이콘 그림 (IMAGE_ICON_*)
     candidates: list[dict] = field(default_factory=list)  # 쓸 만한 그림: path, area, pixels, order
 
     @property
     def not_usable(self) -> int:
-        return self.missing + self.logo + self.small_side + self.small_area
+        return self.missing + self.logo + self.small_side + self.small_area + self.icon
 
     @property
     def chosen(self) -> dict | None:
@@ -606,6 +685,7 @@ class PictureReport:
             "image_repeated_logo": self.logo,
             "image_too_small_side": self.small_side,
             "image_too_small_area": self.small_area,
+            **({"image_icon_like": self.icon} if self.icon else {}),  # 아이콘이 없으면 키를 쓰지 않는다 (기존 plan.json 바이트 유지)
         }
 
 
@@ -630,6 +710,38 @@ def table_items(elements: list[dict]) -> tuple[list[Item], str] | None:
     return items, f"{' / '.join(header)}."
 
 
+def compare_mark(cell: str) -> str | None:
+    """칸 글 -> "check" | "x" | "none". O/X 표시가 아니면 None."""
+    t = norm(cell).lower()
+    return next((k for k, vs in COMPARE_MARKS.items() if t in vs), None)
+
+
+def compare_table(elements: list[dict]) -> tuple[list[Item], str, list[str], list[list[str]]] | None:
+    """O/X 비교표 하나 -> (행마다 항목, 열 이름 문장, 열 이름, 칸 표시). 조건에 맞지 않으면 None (건너뛰기).
+
+    항목 키워드 원문은 행 이름, source_text 조각은 "행 이름: 열1 O, 열2 X." (칸 원문 그대로, 빈칸은 "-").
+    """
+    tables = [e for e in elements if e.get("type") == "table"]
+    if len(tables) != 1:
+        return None
+    rows = [[norm(str(c or "")) for c in r] for r in tables[0].get("rows") or []]
+    lim = tb.LIMITS["table"]
+    if not rows or not lim["minRows"] <= len(rows) - 1 <= lim["maxRows"]:
+        return None
+    header, body = rows[0], rows[1:]
+    columns = header[1:]
+    if not lim["minCols"] <= len(columns) <= lim["maxCols"] or any(len(r) != len(header) for r in body):
+        return None
+    if not all(c and len(c) <= TABLE_ITEM_MAX_CELL_CHARS for c in [*columns, *(r[0] for r in body)]):
+        return None
+    cells = [[compare_mark(v) for v in r[1:]] for r in body]
+    if any(v is None for r in cells for v in r) or all(v == "none" for r in cells for v in r):
+        return None
+    items = [Item(r[0], [f"{r[0]}: " + ", ".join(f"{c} {v or '-'}" for c, v in zip(columns, r[1:], strict=True)) + "."],
+                  origin="row") for r in body]  # fmt: skip
+    return items, f"{' / '.join(filter(None, header))}.", columns, cells  # type: ignore[return-value]
+
+
 def _file_sha(base_dir: Path | None, path: str) -> str | None:
     if base_dir is None:
         return None
@@ -637,6 +749,21 @@ def _file_sha(base_dir: Path | None, path: str) -> str | None:
         return hashlib.sha256(resolve_in(base_dir, {"path": path}).read_bytes()).hexdigest()
     except (ImageRefError, OSError):
         return None
+
+
+def _transparent_corners(base_dir: Path | None, path: str) -> bool:
+    """그림 네 모서리가 모두 완전히 투명한가 (배경 없는 아이콘). 파일을 읽지 못하면 False."""
+    if base_dir is None:
+        return False
+    try:
+        with Image.open(resolve_in(base_dir, {"path": path})) as im:
+            if "A" not in im.getbands() and "transparency" not in im.info:
+                return False
+            alpha = im.convert("RGBA").getchannel("A")
+    except (ImageRefError, OSError, ValueError):
+        return False
+    w, h = alpha.size
+    return all(alpha.getpixel(xy) == 0 for xy in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)))
 
 
 def _display_ratio(e: dict, slide_size: dict | None) -> float | None:
@@ -655,8 +782,12 @@ def _display_ratio(e: dict, slide_size: dict | None) -> float | None:
 def classify_pictures(
     elements: list[dict], *, base_dir: Path | None, repeated: frozenset[str] | set[str], slide_size: dict | None
 ) -> PictureReport:
-    """그림을 쓸 만한 것과 아닌 것으로 나눈다. 사유는 한 그림에 하나만 센다: 형식 -> 파일 -> 로고 -> 짧은 변 -> 면적."""
+    """그림을 쓸 만한 것과 아닌 것으로 나눈다. 사유는 한 그림에 하나만 센다: 형식 -> 파일 -> 로고 -> 짧은 변 -> 면적 -> 아이콘.
+
+    아이콘: 면적 IMAGE_ICON_MAX_AREA 미만, 가로세로 비 IMAGE_ICON_ASPECT 안인 그림 중 배경이 투명하거나 그런 그림이 2장 이상인 것.
+    """
     rep = PictureReport()
+    icon_like: list[tuple[dict, str]] = []  # (후보, path): 작고 정사각형에 가까운 그림
     for order, e in enumerate(el for el in elements if el.get("type") == "image"):
         rep.total += 1
         path = str(e.get("path") or "")
@@ -678,7 +809,14 @@ def classify_pictures(
         if area is None or area < IMAGE_MIN_AREA_RATIO:
             rep.small_area += 1
             continue
-        rep.candidates.append({"path": path, "area": area, "pixels": px[0] * px[1], "order": order})
+        cand = {"path": path, "area": area, "pixels": px[0] * px[1], "order": order}
+        rep.candidates.append(cand)
+        if area < IMAGE_ICON_MAX_AREA and IMAGE_ICON_ASPECT[0] <= px[0] / px[1] <= IMAGE_ICON_ASPECT[1]:
+            icon_like.append((cand, path))
+    icons = [c for c, path in icon_like if len(icon_like) >= 2 or _transparent_corners(base_dir, path)]
+    if icons:
+        rep.icon = len(icons)
+        rep.candidates = [c for c in rep.candidates if all(c is not i for i in icons)]
     return rep
 
 
@@ -809,7 +947,7 @@ def _legacy_choice(title: str, items: list[Item], prose: bool, arrows: int = 0) 
     if prose or n == 0:
         return DEFAULT_TEMPLATE, "default", False
     auto = sum(it.auto_num for it in items) >= 2
-    prefix = sum(strip_number_prefix(norm(split_aux(it.kw_source)[1] or it.kw_source))[1] for it in items) >= 2
+    prefix = sum(it.num_label or strip_number_prefix(norm(split_aux(it.kw_source)[1] or it.kw_source))[1] for it in items) >= 2
     keyword = any(k in title for k in STEPS_TITLE_KEYWORDS)
     arrow = STEPS_MIN_ITEMS <= n <= STEPS_MAX_ITEMS and arrows >= n - 1 and all(it.origin == "column" for it in items)
     ordered = auto or prefix or keyword or arrow
@@ -1006,8 +1144,11 @@ def analyze_slide(
     if empty_shapes >= SKIP_EMPTY_SHAPE_THRESHOLD:
         return out.skip("complex_shapes", empty_shape_count=empty_shapes, threshold=SKIP_EMPTY_SHAPE_THRESHOLD)
     from_table = table_items(elements) if tables else None
-    if tables and from_table is None:
+    compare = compare_table(elements) if tables and from_table is None else None
+    if tables and from_table is None and compare is None:
         return out.skip("table_slide")
+    if compare:  # 행 이름이 항목이다 (2열 짧은 표와 같은 경로)
+        from_table = compare[0], compare[1]
 
     texts = sorted(
         (e for i, e in enumerate(elements) if i not in footers and e.get("type") == "text" and norm(e.get("text", ""))),
@@ -1076,10 +1217,14 @@ def analyze_slide(
     # 본문: 인사 문장 제거, 장식(is_decoration) 제거
     greetings = 0
     arrows = 0  # 장식으로 버린 화살표 요소 수 (steps 신호 arrow_signal)
+    manual = 0  # 손으로 친 글머리 기호를 뗀 문단 수
     body: list[_El] = []
     for e in rest[1:]:
         paras: list[_Para] = []
         for p in _paragraphs(e):
+            if _MANUAL_BULLET.match(p.text):  # 글머리 기능 여부(bullet)는 바꾸지 않는다 (항목 나누기 규칙 유지)
+                p = _Para(_MANUAL_BULLET.sub("", p.text), p.bullet, p.level, p.kind, p.font_pt)
+                manual += 1
             if p.bullet:
                 if len(p.text) <= GREETING_MAX_CHARS and GREETING_RE.search(p.text):
                     greetings += 1
@@ -1097,6 +1242,8 @@ def analyze_slide(
             arrows += 1
     if greetings:
         out.warnings.append({"code": "greeting_removed", "count": greetings})
+    if manual:
+        out.warnings.append({"code": "manual_bullet_removed", "count": manual})
     top_text = title  # 위치상 첫 글. 진짜 제목으로 바뀌어도 section 은 이것을 쓴다 (강의 묶기가 바뀌지 않게)
     real_title = screen_title(title_paras[0], body)
     body, dup = _drop_title_duplicates(body, [title, *filter(None, [real_title])])
@@ -1116,11 +1263,14 @@ def analyze_slide(
         items, header = from_table
         extras = [header, *(p.text for e in body for p in e.paras)]
         prose, wide_n = False, 0
-        out.warnings.append({"code": "table_to_items", "count": len(items)})
+        out.warnings.append({"code": "table_compare" if compare else "table_to_items", "count": len(items)})
     else:
         items, extras, prose, wide_n = _extract_items(body, ((slide_size or {}).get("canvas") or CANVAS)[0]) if body else ([], [], False, 0)
     if wide_n:
         out.warnings.append({"code": "wide_text_to_source", "count": wide_n})
+    labeled = sum(it.label_head for it in items)
+    if labeled:
+        out.warnings.append({"code": "label_as_item_head", "count": labeled})
 
     # 노트: 발표자 노트는 source_text 에 우선 반영 (분할된 씬에는 문장 단위로 순서대로 나눈다)
     notes_clean, n_removed = strip_greetings(slide.get("notes") or "")
@@ -1212,6 +1362,8 @@ def analyze_slide(
         meta = out.meta[len(out.scenes)] = _scene_meta(choice, group, kws, prose)
         meta.originals = originals if prose else [_item_base(it) for it in group]
         meta.prose, meta.statement = prose, choice.statement
+        if compare:
+            meta.table = compare[2], [compare[3][next(k for k, x in enumerate(items) if x is it)] for it in group]
         if choice.pair:
             meta.term, meta.def_line = choice.pair[0], _item_base(group[0])
         meta.warn = any(k in title for k in WARN_SIGNALS) or any(norm(it.kw_source).startswith("주의") for it in group)
@@ -1447,7 +1599,8 @@ def _ex_try(template: str, scene: dict, bullets: list[str], extra: dict, corpus:
     chk = check_explainer(template, {"title": scene["title"], "bullets": bullets, **extra})
     if chk.error:
         return None, {"explain_lines": "lines_too_long", "explain_fanout": "fanout_item_too_long",
-                      "explain_flow": "flow_too_long", "explain_callout": "callout_too_long"}[template]  # fmt: skip
+                      "explain_flow": "flow_too_long", "explain_callout": "callout_too_long",
+                      "explain_table": "table_too_long"}[template]  # fmt: skip
     return Cand(template, bullets, [], chk.fields), None
 
 
@@ -1455,9 +1608,11 @@ def _ex_map(classic: str, scene: dict, meta: SceneMeta, corpus: list[str]) -> tu
     """classic 템플릿 하나를 EXPLAINER_MAP 순서로 옮긴다. (맞는 설명형 후보, 안 맞은 이유 코드). 원문은 자르지 않는다."""
     cands: list[Cand] = []
     codes: list[str] = []
-    for target in EXPLAINER_MAP.get(classic, ()):
+    for target in (("explain_table",) if meta.table else ()) + EXPLAINER_MAP.get(classic, ()):
         bullets, extra = list(meta.originals), {}
-        if classic == "definition" and meta.def_line:
+        if target == "explain_table" and meta.table:  # O/X 비교표는 행 이름 그대로 표로
+            extra = {"columns": list(meta.table[0]), "cells": [list(r) for r in meta.table[1]]}
+        elif classic == "definition" and meta.def_line:
             bullets = [meta.def_line]
             extra = {"marks": [tb.valid_mark(meta.def_line, meta.term)]}  # 용어를 밑줄 핵심어로 (12자 넘으면 밑줄 없음)
         elif classic == "big_statement" and meta.statement:
