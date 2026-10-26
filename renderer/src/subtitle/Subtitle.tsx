@@ -3,14 +3,17 @@ import { FONT_FAMILY } from "../theme/fonts";
 import type { SubtitleCue } from "../types";
 
 // 화면 아래 자막 띠. 서버(server/media/subtitles.py)가 문장을 나누고 줄바꿈까지 끝낸 lines 를 그대로 그린다(여기서는 줄을 다시 나누지 않는다).
-// 위치: 안전 영역(y 140~940) 아래 여백 안. 2줄이면 띠 윗변이 y 940 (아래 여백 36 + 위아래 안쪽 여백 8x2 + 줄 높이 44x2 = 140).
-// 모든 템플릿이 y 940 아래에 내용을 두지 않으므로 레이아웃과 겹치지 않는다. 시각은 씬 기준 초, 프레임으로 바꿔 [start, end) 구간에 보인다.
+// 위치: 서버는 자막 하나를 1줄(최대 34자)로 만든다. 1줄이면 띠 윗변이 y 968 (아래 여백 28 + 위아래 안쪽 여백 12x2 + 줄 높이 60 = 112).
+// 템플릿 내용의 아래 끝(fixture 실측, 자막 없음): image_focus 를 뺀 템플릿은 y 898 이하라 1줄 띠와 70px 이상 떨어진다.
+// image_focus 는 세로로 긴 그림이 평소 y 973, 강조 때(확대 + 그림자) 최대 y 1014 까지 내려와 띠와 겹칠 수 있다(평소 6px, 강조 때 최대 48px).
+// 그림이 자막 없이도 안전 영역(y 940)을 넘는 레이아웃 쪽 문제라 여기서는 고치지 않는다. 2줄(직접 만든 props)이면 윗변이 y 908.
+// 시각은 씬 기준 초, 프레임으로 바꿔 [start, end) 구간에 보인다.
 // 잘못된 항목(숫자가 아닌 시각, end <= start, 빈 줄)은 조용히 버리고, 3줄 이상이면 앞 2줄만 그린다.
-export const SUBTITLE_FONT_SIZE = 36;
-export const SUBTITLE_LINE_HEIGHT = 44;
-export const SUBTITLE_BOTTOM = 36;
-export const SUBTITLE_PAD_Y = 8;
-export const SUBTITLE_PAD_X = 28;
+export const SUBTITLE_FONT_SIZE = 48;
+export const SUBTITLE_LINE_HEIGHT = 60;
+export const SUBTITLE_BOTTOM = 28;
+export const SUBTITLE_PAD_Y = 12;
+export const SUBTITLE_PAD_X = 32;
 export const SUBTITLE_MAX_LINES = 2;
 
 const valid = (c: SubtitleCue): boolean =>

@@ -18,8 +18,8 @@ media/speech.clean_char_times). 마커 위치(clean_text 글자 위치)는 cues.
 import re
 from dataclasses import dataclass, field
 
-MAX_LINE_CHARS = 26
-MAX_LINES = 2
+MAX_LINE_CHARS = 34  # 48px 에서 34자 한 줄은 칸 너비가 화면의 약 66% (공백 없는 한글이면 약 76%)
+MAX_LINES = 1  # 1줄이면 띠 윗변이 y 968: image_focus 의 긴 그림(평소 y 973, 강조 때 1014)을 빼면 어느 템플릿과도 겹치지 않는다
 MERGE_GAP_SEC = 0.5
 FADE_SEC = 8 / 30  # renderer Scene.tsx FADE_OUT_FRAMES / FPS
 SUBTITLE_MODES = ("off", "file", "burn")  # off: 없음, file: 강의 SRT·VTT 만, burn: 파일 + 화면

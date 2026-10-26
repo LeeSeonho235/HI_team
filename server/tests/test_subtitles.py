@@ -11,6 +11,7 @@ from media.cues import parse_markers
 from media.subtitles import (
     FADE_SEC,
     MAX_LINE_CHARS,
+    MAX_LINES,
     WARN_ESTIMATED,
     WARN_NO_TIMING,
     lecture_cues,
@@ -98,24 +99,41 @@ def test_wrap_short_is_one_line_and_long_is_split_near_middle():
 
 
 def test_wrap_long_word_without_space_is_cut_at_line_limit():
-    word = "가" * 40
-    assert wrap(word) == ["가" * 26, "가" * 14]
-    assert wrap("가" * 30 + " 나다") == ["가" * 26, "가" * 4 + " 나다"]
+    assert MAX_LINE_CHARS == 34 and MAX_LINES == 1
+    assert wrap("가" * 50) == ["가" * 34, "가" * 16]
+    assert wrap("가" * 40, max_line=26) == ["가" * 26, "가" * 14]
+    assert wrap("가" * 30 + " 나다", max_line=26) == ["가" * 26, "가" * 4 + " 나다"]
 
 
-def test_long_sentence_becomes_several_cues_of_at_most_two_lines():
+def test_sentence_up_to_34_chars_is_one_cue_of_one_line():
+    sentence = "계층을 나누면 문제가 생긴 범위를 빨리 좁혀서 찾아요."
+    assert len(sentence) <= 34
+    assert subs(sentence, "mock").cues[0]["lines"] == [sentence]
+
+
+def test_50_char_sentence_becomes_two_one_line_cues_back_to_back():
+    sentence = "지도 학습과 비지도 학습, 강화 학습으로 나뉘는데 정답을 주는 방식이 서로 달라요."
+    assert 45 <= len(sentence) <= 50
+    res = subs(sentence, "mock")
+    assert [len(c["lines"]) for c in res.cues] == [1, 1]
+    assert all(len(c["lines"][0]) <= MAX_LINE_CHARS for c in res.cues)
+    assert " ".join(texts(res)) == sentence
+    assert res.cues[0]["end"] == res.cues[1]["start"]  # 사이 공백 한 글자 틈은 이어 붙인다
+
+
+def test_long_sentence_becomes_several_one_line_cues():
     sentence = "이 문장은 아주 길어서 한 자막에 다 들어가지 않으니까, 쉼표가 있는 곳에서 먼저 나누고 그래도 길면 공백에서 다시 나눠야 해요."
     res = subs(sentence, "mock")
-    assert len(res.cues) >= 2
+    assert len(res.cues) >= 3
     for c in res.cues:
-        assert 1 <= len(c["lines"]) <= 2 and all(len(x) <= MAX_LINE_CHARS for x in c["lines"])
-    assert " ".join(texts(res)).replace(" / ", " ") == sentence
-    assert res.cues[0]["lines"][-1].endswith(",")  # 가운데 쪽 쉼표에서 먼저 나눔
+        assert len(c["lines"]) == 1 and len(c["lines"][0]) <= MAX_LINE_CHARS
+    assert " ".join(texts(res)) == sentence
+    assert res.cues[0]["lines"][0].endswith(",")  # 가운데 쪽 쉼표에서 먼저 나눔
 
 
 def test_long_sentence_without_spaces_is_still_split():
     res = subs("가" * 120 + ".", "mock")
-    assert all(len(c["lines"]) <= 2 and all(len(x) <= MAX_LINE_CHARS for x in c["lines"]) for c in res.cues)
+    assert all(len(c["lines"]) == 1 and len(c["lines"][0]) <= MAX_LINE_CHARS for c in res.cues)
     assert "".join("".join(c["lines"]) for c in res.cues) == "가" * 120 + "."
 
 
