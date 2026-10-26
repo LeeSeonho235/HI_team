@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   computeStages, errorText, failureCode, formatBytes, formatCounts, formatDuration, formatElapsed,
-  jobHash, lectureElapsedMs, parseJobHash, validateFile,
+  jobHash, lectureElapsedMs, parseJobHash, splitDocFiles, validateDocFiles, validateFile,
 } from './format.js'
 
 const ID = 'a'.repeat(32)
@@ -68,4 +68,30 @@ test('errorText, formatCounts, job hash', () => {
   assert.equal(parseJobHash(''), null)
   assert.equal(jobHash(ID), `#job=${ID}`)
   assert.equal(jobHash(null), '')
+})
+
+test('computeStages follows the doc flow (6 stages) when flow is doc', () => {
+  const job = { flow: 'doc', stages: { sources: { state: 'done' }, outline: { state: 'done' }, review: { state: 'pending' } } }
+  const stages = computeStages(job)
+  assert.deepEqual(stages.map((s) => s.key), ['sources', 'outline', 'review', 'scenes', 'script', 'lecture'])
+  assert.deepEqual(stages.map((s) => s.label).slice(0, 3), ['문서 읽기', '목차 만들기', '목차 확인'])
+  assert.equal(computeStages({ flow: 'unknown' }).length, 4) // 모르는 흐름은 deck
+})
+
+test('validateDocFiles: optional files, extensions, count and total size', () => {
+  const doc = { extensions: ['.txt', '.md', '.markdown', '.pdf'], max_files: 2, max_upload_mb: 1 }
+  assert.equal(validateDocFiles([], doc), null)
+  assert.equal(validateDocFiles([{ name: 'a.PDF', size: 10 }, { name: 'b.md', size: 10 }], doc), null)
+  assert.match(validateDocFiles([{ name: 'a.docx', size: 10 }], doc), /a\.docx/)
+  assert.match(validateDocFiles([{ name: 'a.md', size: 1 }, { name: 'b.md', size: 1 }, { name: 'c.md', size: 1 }], doc), /2개/)
+  assert.match(validateDocFiles([{ name: 'a.pdf', size: 1024 * 1024 + 1 }], doc), /1MB/)
+})
+
+test('splitDocFiles: PPT and unsupported formats are separated for the guide', () => {
+  const names = ['a.pdf', 'b.PPTX', 'c.ppt', 'd.docx', 'e.md', 'f.hwp']
+  const { accepted, pptx, other } = splitDocFiles(names.map((name) => ({ name })))
+  assert.deepEqual(accepted.map((f) => f.name), ['a.pdf', 'e.md'])
+  assert.deepEqual(pptx.map((f) => f.name), ['b.PPTX', 'c.ppt'])
+  assert.deepEqual(other.map((f) => f.name), ['d.docx', 'f.hwp'])
+  assert.deepEqual(splitDocFiles(null), { accepted: [], pptx: [], other: [] })
 })

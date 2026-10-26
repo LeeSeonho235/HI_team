@@ -33,3 +33,14 @@ export const createJob = (file) => {
   form.append('file', file) // 서버는 file 필드 하나만 받는다
   return request('/api/jobs', { method: 'POST', body: form })
 }
+// 흐름 B: 문서 파일 1개 이상 + 주제·분량(선택) → 목차까지 만들고 확인을 기다린다 (audience 는 API 만 받고 화면은 보내지 않는다)
+export const createDocJob = ({ topic, audience, minutes, files }) => {
+  const form = new FormData()
+  if (topic) form.append('topic', topic) // 비우면 서버가 문서에서 정한다
+  if (audience) form.append('audience', audience)
+  if (minutes) form.append('minutes', String(minutes))
+  for (const f of files || []) form.append('files', f)
+  return request('/api/doc-jobs', { method: 'POST', body: form })
+}
+export const getOutline = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline`)
+export const approveJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/approve`, { method: 'POST' })

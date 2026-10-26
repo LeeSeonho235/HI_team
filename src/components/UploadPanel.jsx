@@ -12,7 +12,7 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
   }
 
   return (
-    <section className="panel" aria-labelledby="upload-title">
+    <section className="panel rise rise-3" aria-labelledby="upload-title">
       <h2 id="upload-title" className="panel-title">PPT 올리기</h2>
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
@@ -28,7 +28,7 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
         onDrop={(e) => { e.preventDefault(); setDragging(false); pick(e.dataTransfer.files) }}
       >
         <p>여기에 .pptx 파일을 끌어다 놓거나</p>
-        <button type="button" onClick={() => inputRef.current && inputRef.current.click()}>파일 선택</button>
+        <button type="button" className="hover-primary" onClick={() => inputRef.current && inputRef.current.click()}>파일 선택</button>
         <input
           ref={inputRef}
           className="file-input"
@@ -52,9 +52,11 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
       {fileError && <p className="error-text" role="alert">{fileError}</p>}
       {submitError && <p className="error-text" role="alert">{submitError}</p>}
 
-      <button type="button" className="primary" disabled={!file || !!fileError || submitting || !config} onClick={onSubmit}>
-        {submitting ? '올리는 중…' : '영상 만들기'}
-      </button>
+      <div className="actions">
+        <button type="button" className="primary" disabled={!file || !!fileError || submitting || !config} onClick={onSubmit}>
+          {submitting ? '올리는 중…' : '영상 만들기'}
+        </button>
+      </div>
     </section>
   )
 }

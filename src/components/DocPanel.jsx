@@ -1,0 +1,130 @@
+import { useRef, useState } from 'react'
+import { DOC_EXTENSIONS, formatBytes, splitDocFiles, validateDocFiles } from '../lib/format'
+
+// 문서로 만들기 (흐름 B): 문서 파일(1개 이상) + 주제(선택, 비우면 문서에서 정한다) · 분량 → "목차 만들기"
+// PPT 나 지원하지 않는 형식이 들어오면 목록에 넣지 않고 안내를 띄운다 (PPT 는 "PPT로 만들기"로 옮길 수 있다).
+export default function DocPanel({ config, configError, form, onFormChange, onSubmit, submitting, submitError, onUsePptx }) {
+  const inputRef = useRef(null)
+  const [dragging, setDragging] = useState(false)
+  const [rejected, setRejected] = useState(null) // { pptx: File[], other: File[] }
+  const doc = config && config.doc
+  const filesError = validateDocFiles(form.files, doc)
+  const topicMax = doc ? doc.topic_max_len : 100
+  const minutes = doc ? range(doc.min_minutes, doc.max_minutes) : []
+
+  const set = (key, value) => onFormChange({ ...form, [key]: value })
+  function add(list) {
+    if (!list || list.length === 0) return
+    const { accepted, pptx, other } = splitDocFiles(list, doc ? doc.extensions : DOC_EXTENSIONS)
+    setRejected(pptx.length || other.length ? { pptx, other } : null)
+    const known = new Set(form.files.map(fileKey))
+    if (accepted.length) set('files', [...form.files, ...accepted.filter((f) => !known.has(fileKey(f)))])
+  }
+  const movable = rejected && rejected.pptx.length === 1 && rejected.pptx[0].name.toLowerCase().endsWith('.pptx') ? rejected.pptx[0] : null
+  const remove = (i) => set('files', form.files.filter((_, k) => k !== i))
+
+  const canSubmit = config && !submitting && form.files.length > 0 && !filesError
+
+  return (
+    <section className="panel rise rise-3" aria-labelledby="doc-title">
+      <h2 id="doc-title" className="panel-title">문서로 만들기</h2>
+
+      {configError && <p className="error-text" role="alert">{configError}</p>}
+      {config && config.mode === 'mock' && (
+        <p className="notice">이 서버는 mock 모드: 소리가 없고 목차·대본은 문서 문장을 그대로 쓴 템플릿입니다</p>
+      )}
+
+      <div className="field">
+        <label htmlFor="doc-topic">주제 <span className="muted">선택</span></label>
+        <input
+          id="doc-topic" type="text" value={form.topic} maxLength={topicMax} placeholder="비워 두면 문서를 읽고 정해요"
+          onChange={(e) => set('topic', e.target.value)}
+        />
+      </div>
+
+      <div className="field-row">
+        <div className="field field-narrow">
+          <label htmlFor="doc-minutes">분량</label>
+          <select id="doc-minutes" value={form.minutes} onChange={(e) => set('minutes', Number(e.target.value))}>
+            {minutes.map((m) => <option key={m} value={m}>{m}분</option>)}
+          </select>
+        </div>
+      </div>
+
+      <div
+        className={`dropzone${dragging ? ' is-active' : ''}`}
+        onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => { e.preventDefault(); setDragging(false); add(e.dataTransfer.files) }}
+      >
+        <p>참고 문서(.pdf, .txt, .md)를 끌어다 놓거나</p>
+        <button type="button" className="hover-primary" onClick={() => inputRef.current && inputRef.current.click()}>파일 선택</button>
+        <input
+          ref={inputRef}
+          className="file-input"
+          type="file"
+          multiple
+          accept={(doc ? doc.extensions : DOC_EXTENSIONS).join(',')}
+          aria-label="문서 파일 선택"
+          onChange={(e) => { add(e.target.files); e.target.value = '' }}
+        />
+        {doc && <p className="muted">최대 {doc.max_files}개 · 합계 {doc.max_upload_mb}MB</p>}
+      </div>
+
+      {rejected && (
+        <div className="guide" role="alert">
+          {rejected.pptx.length > 0 && (
+            <>
+              <p className="guide-title">PPT 파일은 문서로 올릴 수 없어요</p>
+              <p>
+                {names(rejected.pptx)}은(는) 넣지 않았어요. 슬라이드를 그대로 강의 영상으로 만들려면 <strong>PPT로 만들기</strong>를 쓰세요.
+                {rejected.pptx.some((f) => !f.name.toLowerCase().endsWith('.pptx')) && ' 예전 형식(.ppt)은 PowerPoint에서 .pptx로 저장한 뒤 올려 주세요.'}
+                {rejected.pptx.length > 1 && ' PPT로 만들기는 한 번에 파일 하나만 받아요.'}
+              </p>
+            </>
+          )}
+          {rejected.other.length > 0 && (
+            <>
+              <p className="guide-title">올릴 수 없는 형식이에요</p>
+              <p>{names(rejected.other)}은(는) 넣지 않았어요. Word·한글 문서는 PDF로 저장해서 올려 주세요.</p>
+            </>
+          )}
+          <div className="row">
+            {movable && onUsePptx && (
+              <button type="button" className="primary" onClick={() => onUsePptx(movable)}>PPT로 만들기로 옮기기</button>
+            )}
+            <button type="button" onClick={() => setRejected(null)}>닫기</button>
+          </div>
+        </div>
+      )}
+
+      {form.files.length > 0 && (
+        <ul className="file-list">
+          {form.files.map((f, i) => (
+            <li key={fileKey(f)}>
+              <span><strong>{f.name}</strong> <span className="muted">({formatBytes(f.size)})</span></span>
+              <button type="button" className="chip" aria-label={`${f.name} 빼기`} onClick={() => remove(i)}>빼기</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {filesError && <p className="error-text" role="alert">{filesError}</p>}
+      {submitError && <p className="error-text" role="alert">{submitError}</p>}
+
+      <div className="actions">
+        <button type="button" className="primary" disabled={!canSubmit} onClick={onSubmit}>
+          {submitting ? '올리는 중…' : '목차 만들기'}
+        </button>
+      </div>
+    </section>
+  )
+}
+
+const fileKey = (f) => `${f.name}:${f.size}:${f.lastModified}`
+const names = (files) => files.map((f) => `'${f.name}'`).join(', ')
+
+function range(from, to) {
+  const out = []
+  for (let m = from; m <= to; m += 1) out.push(m)
+  return out
+}

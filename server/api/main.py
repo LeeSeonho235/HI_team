@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import threading
 import time
 import uuid
 from collections import defaultdict, deque
@@ -19,24 +20,41 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartException
 
-from api.jobs import INPUT_NAME, KIND_EXAMPLE, JobManager, initial_status, now_iso, sha256_file, write_json_atomic
+from api import doc_flow
+from api.jobs import (
+    FLOW_DOC,
+    INPUT_NAME,
+    KIND_EXAMPLE,
+    JobManager,
+    initial_status,
+    mock_settings,
+    now_iso,
+    sha256_file,
+    write_json_atomic,
+)
 from api.settings import ApiSettings
 from api.uploads import (
     ERROR_MESSAGES,
     STATUS_CODES,
     ApiError,
+    check_doc_extension,
     check_extension,
     display_name,
     safe_rmtree,
     save_limited,
+    validate_pdf,
     validate_pptx,
 )
+from pipeline.outline import DEFAULT_MINUTES, MAX_MINUTES, MIN_MINUTES
 from pipeline.deck_to_video import STAGE_KEYS
 
 log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
 LIST_LIMIT = 20
 ALLOWED_FORM_FIELDS = {"file"}
+DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes"}
+UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def error_response(code: str, status: int | None = None) -> JSONResponse:
@@ -48,13 +66,13 @@ class _TooLarge(Exception):
 
 
 class BodyLimit:
-    """POST /api/jobs 의 본문 크기를 읽는 도중에 끊는다 (Content-Length 가 없거나 거짓이어도)."""
+    """POST /api/jobs, /api/doc-jobs 의 본문 크기를 읽는 도중에 끊는다 (Content-Length 가 없거나 거짓이어도)."""
 
     def __init__(self, app, limit: int) -> None:  # noqa: ANN001
         self.app, self.limit = app, limit
 
     async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
-        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != "/api/jobs":
+        if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] not in UPLOAD_PATHS:
             return await self.app(scope, receive, send)
         length = dict(scope["headers"]).get(b"content-length", b"")
         if length.isdigit() and int(length) > self.limit:
@@ -113,6 +131,7 @@ def create_app(
     store = manager.store
     limiter = RateLimiter(settings.upload_rate_per_min, clock)
     max_upload = settings.max_upload_mb * 1024 * 1024
+    approve_lock = threading.Lock()  # 같은 작업의 승인을 두 번 시작하지 않게
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -167,6 +186,9 @@ def create_app(
             "max_upload_mb": settings.max_upload_mb, "max_slides": settings.max_slides,
             "max_running_jobs": settings.max_running_jobs, "upload_rate_per_min": settings.upload_rate_per_min,
             "extensions": [".pptx"], "busy": manager.is_busy(),
+            "doc": {"extensions": list(doc_flow.EXTENSIONS), "max_files": doc_flow.MAX_DOC_FILES, "max_upload_mb": settings.max_upload_mb,
+                    "topic_max_len": doc_flow.TOPIC_MAX_LEN, "audience_max_len": doc_flow.AUDIENCE_MAX_LEN,
+                    "min_minutes": MIN_MINUTES, "max_minutes": MAX_MINUTES, "default_minutes": DEFAULT_MINUTES},
         }  # fmt: skip
 
     @app.get("/api/jobs")
@@ -176,10 +198,10 @@ def create_app(
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str):
         d = store.job_dir(job_id)
-        st, meta = store.status(d), store.meta(d)
+        st, meta, flow = store.status(d), store.meta(d), store.flow(d)
         body = {
             "job_id": job_id, "name": meta.get("display_name", ""), "created_at": meta.get("created_at"),
-            "kind": store.kind(d), "state": st.get("state"), "stage": st.get("stage"), "updated_at": st.get("updated_at"),
+            "kind": store.kind(d), "flow": flow, "state": st.get("state"), "stage": st.get("stage"), "updated_at": st.get("updated_at"),
             "stages": {s: {k: v[k] for k in STAGE_KEYS if k in v} for s, v in st.get("stages", {}).items()},
             "mode": "example" if store.kind(d) == KIND_EXAMPLE else "mock",  # 예시는 서버가 돌린 작업이 아니다
         }  # fmt: skip
@@ -187,31 +209,51 @@ def create_app(
         if prog and st.get("state") == "running":
             body["progress"] = prog
         if st.get("state") == "done":
-            body["result"] = store.result_summary(job_id, d)
+            body["result"] = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
         return body
+
+    @app.get("/api/jobs/{job_id}/outline")
+    def get_outline(job_id: str):
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC:
+            raise ApiError("outline_not_found")
+        return doc_flow.outline_view(d)
+
+    @app.get("/api/jobs/{job_id}/deck.pptx")
+    def get_pptx(job_id: str):
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC:
+            raise ApiError("pptx_not_found")
+        return FileResponse(
+            doc_flow.pptx_file(d), filename="deck.pptx",
+            media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        )  # fmt: skip
 
     @app.get("/api/jobs/{job_id}/lectures/{n}/video")
     def get_video(job_id: str, n: str):
         d = store.job_dir(job_id)
         if not re.fullmatch(r"[0-9]{1,3}", n):
             raise ApiError("lecture_not_found")
-        path = store.lecture_file(d, int(n))
+        path = store.lecture_file(d, int(n), *([doc_flow.LECTURE_DIR] if store.flow(d) == FLOW_DOC else []))
         return FileResponse(  # Range 요청(206)은 FileResponse 가 처리한다
             path, media_type="video/mp4", content_disposition_type="inline", filename=f"lecture_{int(n)}.mp4"
         )
 
     # ------------------------------------------------------------ 업로드 -> 실행
-    @app.post("/api/jobs", status_code=202)
-    async def create_job(request: Request):
+    def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True) -> None:
         ip = request.client.host if request.client else "unknown"
         if not limiter.allow(ip):
             raise ApiError("rate_limited")
         if request.url.query:  # llm, tts, voice 등 어떤 쿼리도 받지 않는다 (무시가 아니라 거절)
             raise ApiError("unsupported_param")
-        if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+        if forms and not request.headers.get("content-type", "").lower().startswith(forms):
             raise ApiError("bad_form")
-        if manager.is_busy():  # 본문을 읽기 전에 빠르게 거절 (시작 시점에 한 번 더 원자적으로 확인한다)
+        if busy and manager.is_busy():  # 본문을 읽기 전에 빠르게 거절 (시작 시점에 한 번 더 원자적으로 확인한다)
             raise ApiError("busy")
+
+    @app.post("/api/jobs", status_code=202)
+    async def create_job(request: Request):
+        precheck(request)
         if len(store.all_ids()) >= settings.max_stored_jobs:
             raise ApiError("storage_full")
         try:
@@ -245,7 +287,100 @@ def create_app(
         log.info("job %s accepted", job_id)
         return {"job_id": job_id, "state": "pending"}
 
+    # ------------------------------------------------------------ 흐름 B: 문서 (+ 주제) -> 목차 (확인 대기)
+    @app.post("/api/doc-jobs", status_code=202)
+    async def create_doc_job(request: Request):
+        precheck(request, forms=("multipart/form-data", "application/x-www-form-urlencoded"))  # 자료 없이 주제만이면 파일이 없다
+        if len(store.all_ids()) >= settings.max_stored_jobs:
+            raise ApiError("storage_full")
+        try:
+            async with request.form(max_files=doc_flow.MAX_DOC_FILES + 1, max_fields=8) as form:
+                keys = {k for k, _ in form.multi_items()}
+                if not keys <= DOC_FORM_FIELDS or any(len(form.getlist(k)) > 1 for k in ("topic", "audience", "minutes")):
+                    raise ApiError("unsupported_param")
+                fields = {k: _text_field(form.get(k)) for k in ("topic", "audience", "minutes")}
+                files = form.getlist("files")
+                if not files:  # 웹은 문서가 필수다 (주제는 선택: 비우면 문서에서 정한다). 주제만으로는 CLI 에서
+                    raise ApiError("missing_doc")
+                if len(files) > doc_flow.MAX_DOC_FILES:
+                    raise ApiError("too_many_files")
+                if not all(isinstance(f, UploadFile) for f in files):
+                    raise ApiError("bad_form")
+                exts = [check_doc_extension(f.filename, doc_flow.EXTENSIONS) for f in files]
+                meta = _doc_meta(fields)
+                return await run_in_threadpool(_accept_doc, files, exts, meta)
+        except (MultiPartException, HTTPException):
+            raise ApiError("bad_form") from None
+
+    def _accept_doc(files: list[UploadFile], exts: list[str], meta: dict) -> dict:
+        job_id = uuid.uuid4().hex
+        job_dir = store.root / job_id
+        store.root.mkdir(parents=True, exist_ok=True)
+        job_dir.mkdir(mode=0o700)
+        try:
+            inputs = job_dir / doc_flow.INPUTS_DIR
+            inputs.mkdir()
+            left = max_upload  # 파일 합계 상한
+            names = []
+            for i, (f, ext) in enumerate(zip(files, exts, strict=True), 1):
+                path = inputs / f"{i:02d}{ext}"
+                left -= save_limited(f.file, path, left)
+                if ext == ".pdf":
+                    validate_pdf(path)
+                names.append(display_name(f.filename))
+            shown = meta["topic"] or Path(names[0]).stem  # 주제가 비었으면 목차가 나올 때까지 첫 파일 이름으로 보인다
+            write_json_atomic(job_dir / "job.json", {"display_name": shown, "created_at": now_iso(), "flow": FLOW_DOC,
+                                                     **meta, "files": names})  # fmt: skip
+            write_json_atomic(job_dir / "status.json", doc_flow.initial_status())
+            manager.start(job_id, doc_flow.run_until_review)
+        except BaseException:
+            safe_rmtree(job_dir, store.root)
+            raise
+        log.info("doc job %s accepted (%d files)", job_id, len(files))
+        return {"job_id": job_id, "state": "pending"}
+
+    @app.post("/api/jobs/{job_id}/approve", status_code=202)
+    def approve(request: Request, job_id: str):
+        """확인 화면의 "이 목차로 만들기". 본문 없음. review 대기 중인 흐름 B 작업만."""
+        precheck(request, forms=(), busy=False)  # busy 는 아래 start 가 확인한다 (상태 오류를 먼저 알려 준다)
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC:
+            raise ApiError("not_in_review")
+        with approve_lock:
+            doc_flow.claim_review(d)
+            try:
+                manager.start(job_id, lambda job_dir, on_progress: doc_flow.approve_and_render(
+                    job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=mock_settings()))  # fmt: skip
+            except ApiError:
+                doc_flow.release_review(d)
+                raise
+        log.info("doc job %s approved", job_id)
+        return {"job_id": job_id, "state": "running"}
+
     return app
+
+
+def _text_field(value: object) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ApiError("bad_form")
+    return value.strip()
+
+
+def _doc_meta(fields: dict[str, str]) -> dict:
+    topic, audience, minutes = fields["topic"], fields["audience"], fields["minutes"]
+    if len(topic) > doc_flow.TOPIC_MAX_LEN or _CONTROL.search(topic):  # 비어 있어도 된다 (문서에서 정한다)
+        raise ApiError("bad_topic")
+    if len(audience) > doc_flow.AUDIENCE_MAX_LEN or _CONTROL.search(audience):
+        raise ApiError("bad_audience")
+    if minutes == "":
+        n = DEFAULT_MINUTES
+    elif re.fullmatch(r"[0-9]{1,2}", minutes) and MIN_MINUTES <= int(minutes) <= MAX_MINUTES:
+        n = int(minutes)
+    else:
+        raise ApiError("bad_minutes")
+    return {"topic": topic, "audience": audience, "minutes": n}
 
 
 app = create_app()
