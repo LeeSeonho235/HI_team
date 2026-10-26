@@ -1,9 +1,19 @@
 // 화면 표시용 순수 함수 (React 없음). 테스트: format.test.js (node --test)
 
-export const STAGE_ORDER = ['import', 'scenes', 'script', 'lecture']
-export const STAGE_LABELS = { import: 'PPT 읽기', scenes: '씬 만들기', script: '대본', lecture: '영상 만들기' }
-export const STATE_LABELS = { pending: '대기', running: '진행 중', done: '완료', failed: '실패' }
+// 흐름마다 단계가 다르다: deck = PPT → 영상, doc = 문서 → 목차 → (확인) → 영상과 PPT
+export const STAGE_ORDERS = {
+  deck: ['import', 'scenes', 'script', 'lecture'],
+  doc: ['sources', 'outline', 'review', 'scenes', 'script', 'lecture'],
+}
+export const STAGE_ORDER = STAGE_ORDERS.deck
+export const STAGE_LABELS = {
+  import: 'PPT 읽기', sources: '문서 읽기', outline: '목차 만들기', review: '목차 확인',
+  scenes: '씬 만들기', script: '대본', lecture: '영상 만들기',
+}
+export const STATE_LABELS = { pending: '대기', running: '진행 중', done: '완료', failed: '실패', review: '목차 확인 대기' }
 export const TERMINAL_STATES = ['done', 'failed']
+export const WAIT_STATES = [...TERMINAL_STATES, 'review'] // 폴링을 멈추는 상태 (review 는 사람이 승인해야 넘어간다)
+export const DOC_EXTENSIONS = ['.txt', '.md', '.markdown', '.pdf'] // PPT 는 문서로 받지 않는다 (PPT로 만들기)
 
 export function formatBytes(bytes) {
   if (!Number.isFinite(bytes) || bytes < 0) return ''
@@ -38,6 +48,32 @@ export function validateFile(file, config) {
   return null
 }
 
+// 문서 칸에 들어온 파일 나누기: 받을 것 / PPT(→ PPT로 만들기 안내) / 그 밖의 형식(→ PDF로 저장 안내)
+export function splitDocFiles(list, extensions = DOC_EXTENSIONS) {
+  const out = { accepted: [], pptx: [], other: [] }
+  for (const f of Array.from(list || [])) {
+    const name = f.name.toLowerCase()
+    if (extensions.some((e) => name.endsWith(e))) out.accepted.push(f)
+    else if (name.endsWith('.pptx') || name.endsWith('.ppt')) out.pptx.push(f)
+    else out.other.push(f)
+  }
+  return out
+}
+
+// 문서 파일 목록 검사 (흐름 B): 오류 문구 또는 null. 파일이 없어도 된다 (주제만으로 만든다).
+export function validateDocFiles(files, docConfig) {
+  if (!files || files.length === 0) return null
+  const exts = (docConfig && docConfig.extensions) || DOC_EXTENSIONS
+  const bad = files.find((f) => !exts.some((e) => f.name.toLowerCase().endsWith(e)))
+  if (bad) return `${bad.name}: .txt, .md, .pdf 파일만 올릴 수 있습니다`
+  if (docConfig && files.length > docConfig.max_files) return `문서는 ${docConfig.max_files}개까지 올릴 수 있습니다`
+  const total = files.reduce((sum, f) => sum + f.size, 0)
+  if (docConfig && total > docConfig.max_upload_mb * 1024 * 1024) {
+    return `문서 합계가 업로드 상한(${docConfig.max_upload_mb}MB)을 넘습니다 (${formatBytes(total)})`
+  }
+  return null
+}
+
 // 서버 오류 코드 → 사용자 문구 (모르는 코드는 식별자를 그대로 보여 준다)
 const ERROR_TEXT = {
   busy: '다른 작업이 실행 중입니다, 잠시 후 다시 시도하세요',
@@ -50,14 +86,29 @@ const ERROR_TEXT = {
   storage_full: '저장된 작업이 너무 많습니다, 관리자에게 알려 주세요',
   job_not_found: '작업을 찾을 수 없습니다',
   network_error: '서버에 연결할 수 없습니다',
+  bad_topic: '주제는 100자 이내로 입력하세요',
+  missing_doc: '문서를 한 개 이상 올려 주세요',
+  bad_audience: '대상은 60자 이내로 입력하세요',
+  bad_minutes: '분량은 2~10분 사이로 고르세요',
+  too_many_files: '문서 파일이 너무 많습니다',
+  bad_doc_extension: '.txt, .md, .pdf 파일만 올릴 수 있습니다',
+  pptx_in_doc: 'PPT 파일은 문서로 올릴 수 없어요. PPT로 만들기에서 올려 주세요',
+  not_a_pdf: '올바른 PDF 파일이 아닙니다',
+  sources_empty: '올린 문서에서 읽을 글을 찾지 못했습니다',
+  pdf_scanned: '올린 PDF가 스캔본이라 글자를 읽지 못했어요. Acrobat 같은 프로그램에서 텍스트 인식(OCR)을 한 뒤 다시 올려 주세요',
+  not_in_review: '이미 승인했거나 목차 확인을 기다리는 작업이 아닙니다',
+  outline_not_found: '목차를 찾을 수 없습니다',
 }
 export const errorText = (code) => ERROR_TEXT[code] || `오류: ${code}`
+// 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
+export const knownErrorText = (code) => ERROR_TEXT[code] || null
 
-// 작업 응답 → 단계 4개의 표시용 목록. 서버가 단계를 주지 않아도 항상 4개를 돌려준다.
+// 작업 응답 → 단계 표시용 목록 (deck 4개, doc 6개). 서버가 단계를 주지 않아도 흐름의 단계를 모두 돌려준다.
 export function computeStages(job) {
   const stages = (job && job.stages) || {}
   const progress = job && job.progress
-  return STAGE_ORDER.map((key) => {
+  const order = STAGE_ORDERS[job && job.flow] || STAGE_ORDERS.deck
+  return order.map((key) => {
     const s = stages[key] || {}
     const state = STATE_LABELS[s.state] ? s.state : 'pending'
     const item = { key, label: STAGE_LABELS[key], state, stateLabel: STATE_LABELS[state], error: s.error || null }

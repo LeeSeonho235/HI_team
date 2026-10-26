@@ -1,0 +1,261 @@
+"""웹의 흐름 B: 문서 + 주제 → 목차 → (사람이 확인·승인) → 영상과 PPT. 항상 mock 으로만 실행한다.
+
+작업 폴더: <JOBS_DIR>/<job_id>/{job.json, status.json, inputs/, src/sources.json, outline/, video/}
+  - inputs/ 에는 올린 파일을 "<순번><확장자>" 이름으로 저장한다 (원래 이름은 job.json 의 표시용으로만).
+  - video/ 는 run_outline_to_video 의 --out 폴더다 (자기 status.json 을 따로 갖는다).
+status.json 은 deck 흐름과 같은 모양이고 단계만 다르다. 전체 state 에 "review"가 더 있다:
+자료·목차 단계가 끝나고 review 단계가 pending 이면 사람의 목차 확인을 기다리는 중이다 (서버를 다시 켜도 그대로 남는다).
+"""
+
+import logging
+from dataclasses import replace
+from collections.abc import Callable
+from pathlib import Path
+
+from api.jobs import clean_sections, now_iso, read_json, write_json_atomic
+from api.uploads import ApiError
+from pipeline import deck_to_video as d2v
+from pipeline import outline_to_video as o2v
+from pipeline.outline import load_sources, loc_label, run_outline
+from pipeline.outline_md import apply_md
+from pipeline.sources import KINDS, MAX_FILES, write_sources
+
+log = logging.getLogger("api.doc_flow")
+
+FLOW_DOC = "doc"
+STAGES = ("sources", "outline", "review", *o2v.STAGES)
+VIDEO_STAGES = o2v.STAGES
+INPUTS_DIR, SOURCES_DIR, OUTLINE_DIR, VIDEO_DIR = "inputs", "src", "outline", "video"
+LECTURE_DIR = f"{VIDEO_DIR}/{o2v.STAGE_DIRS['lecture']}"
+# .txt .md .markdown .pdf. PPTX 는 웹에서 받지 않는다: PPT 는 "PPT로 만들기"(deck 흐름)로 올린다 (파이프라인 CLI 는 그대로 받는다)
+EXTENSIONS = tuple(e for e in KINDS if e != ".pptx")
+MAX_DOC_FILES = MAX_FILES
+TOPIC_MAX_LEN, AUDIENCE_MAX_LEN = 100, 60
+TOPIC_AUTO_MAX_LEN = 40  # 문서에서 정한 주제 (화면 제목에 쓰이므로 짧게)
+APPROVED_BY = "웹 화면"
+SCANNED_CODE = "pdf_no_text"  # pipeline.sources 의 경고 코드: 쪽당 글자가 너무 적어 스캔본으로 보고 건너뛴 PDF
+ProgressFn = Callable[[str, str, dict], None]
+
+
+def initial_status() -> dict:
+    blank = {k: None for k in d2v.STAGE_KEYS}
+    blank.update(state="pending", reused=False)
+    return {"version": 1, "flow": FLOW_DOC, "stage": STAGES[0], "state": "pending", "updated_at": now_iso(),
+            "stages": {s: dict(blank) for s in STAGES}}  # fmt: skip
+
+
+class _Status:
+    """작업 폴더의 status.json. 단계 기록을 고치고 전체 state 를 다시 계산해 원자적으로 쓴다."""
+
+    def __init__(self, job_dir: Path) -> None:
+        self.path = job_dir / "status.json"
+        self.data = read_json(self.path) or initial_status()
+
+    def update(self, stage: str, **fields: object) -> None:
+        self.data["stage"] = stage
+        self.data["stages"][stage].update(fields)
+        states = [self.data["stages"][s]["state"] for s in STAGES]
+        if "failed" in states:
+            overall = "failed"
+        elif "running" in states:
+            overall = "running"
+        elif all(s == "done" for s in states):
+            overall = "done"
+        else:
+            overall = "review" if states[: STAGES.index("review")] == ["done"] * STAGES.index("review") else "pending"
+        self.data.update(state=overall, updated_at=now_iso())
+        write_json_atomic(self.path, self.data)
+
+    def run(self, stage: str, work: Callable[[], dict | None]) -> dict | None:
+        self.update(stage, state="running", started_at=now_iso(), finished_at=None, error=None)
+        try:
+            info = work() or {}
+        except BaseException as e:
+            self.update(stage, state="failed", finished_at=now_iso(), error=_code(e))
+            raise
+        self.update(stage, state="done", finished_at=now_iso(), **{k: info[k] for k in ("scene_count", "warning_count") if k in info})
+        return info
+
+
+def _code(e: BaseException) -> str:
+    code = getattr(e, "code", None)
+    return code if isinstance(code, str) else o2v._err_id(e)
+
+
+def input_files(job_dir: Path) -> list[Path]:
+    d = job_dir / INPUTS_DIR
+    return sorted(p for p in d.iterdir() if p.is_file() and not p.is_symlink()) if d.is_dir() else []
+
+
+# ---------------------------------------------------------------- 1부: 문서 → 목차 (확인 대기에서 멈춘다)
+
+
+def derive_topic(sources: dict, names: list[str]) -> str:
+    """주제를 비워 두었을 때 문서에서 정한다 (파이프라인은 주제가 꼭 있어야 한다).
+
+    첫 문서의 맨 위 제목(heading 경로의 첫 부분) → 첫 조각의 첫 줄 → 첫 파일 이름 순서.
+    웹은 mock 이라 AI 를 부르지 않는다. real 이면 Claude 가 이 주제와 문서를 함께 읽고 강의 제목을 정한다.
+    """
+    for src in sources.get("sources", []):
+        for chunk in src.get("chunks", []):
+            if chunk.get("heading"):
+                return _short(chunk["heading"].split(" > ")[0])
+    for src in sources.get("sources", []):
+        for chunk in src.get("chunks", []):
+            line = next((ln for ln in chunk.get("text", "").splitlines() if ln.strip("#>*-_ \t")), "")
+            if line:
+                return _short(line.strip("#>*-_ \t"))
+    return _short(Path(names[0]).stem) if names else "강의"
+
+
+def _short(text: str) -> str:
+    text = " ".join(text.replace("*", "").replace("`", "").split())
+    return text[:TOPIC_AUTO_MAX_LEN] or "강의"
+
+
+def run_until_review(job_dir: Path, on_progress: ProgressFn) -> None:
+    meta = read_json(job_dir / "job.json") or {}
+    st = _Status(job_dir)
+    files = input_files(job_dir)
+    sources_path = job_dir / SOURCES_DIR / "sources.json"
+
+    def do_sources() -> dict:
+        if not files:
+            return {}
+        write_sources(files, job_dir / SOURCES_DIR, root=job_dir)
+        data = read_json(sources_path) or {}
+        if not data.get("sources"):  # 읽을 글이 하나도 없으면 주제만으로 만들지 않고 멈춘다 (올린 문서가 조용히 무시되지 않게)
+            scanned = any(w.get("code") == SCANNED_CODE for w in data.get("warnings", []))
+            raise ApiError("pdf_scanned" if scanned else "sources_empty")  # 스캔본이면 화면이 OCR 안내를 띄운다
+        return {"warning_count": len(data.get("warnings", []))}
+
+    def do_outline() -> dict:
+        topic = meta.get("topic") or derive_topic(read_json(sources_path) or {}, meta.get("files", []))
+        outline = run_outline(
+            topic=topic, out_dir=job_dir / OUTLINE_DIR, sources_path=sources_path if files else None,
+            audience=meta.get("audience") or None, minutes=meta["minutes"], llm=None, say=lambda _m: None,
+        )  # fmt: skip
+        if not meta.get("topic"):  # 주제를 비워 두었으면 정한 주제와 목차 제목을 작업 이름으로 남긴다
+            write_json_atomic(job_dir / "job.json", {**meta, "topic": topic, "topic_auto": True,
+                                                     "display_name": outline.get("title") or topic})  # fmt: skip
+        return {"warning_count": len(outline.get("warnings", []))}
+
+    on_progress("sources", "running", {})
+    st.run("sources", do_sources)
+    on_progress("outline", "running", {})
+    st.run("outline", do_outline)  # 끝나면 전체 state 가 review 가 된다
+
+
+# ---------------------------------------------------------------- 2부: 승인 → 영상과 PPT
+
+
+def claim_review(job_dir: Path) -> None:
+    """승인 요청을 하나만 받는다: review 대기 중이면 review 단계를 running 으로 바꾼다 (호출하는 쪽이 잠금을 잡는다)."""
+    st = _Status(job_dir)
+    if st.data.get("state") != "review":
+        raise ApiError("not_in_review")
+    st.update("review", state="running", started_at=now_iso(), finished_at=None, error=None)
+
+
+def release_review(job_dir: Path) -> None:
+    """시작하지 못했을 때(busy) 되돌린다."""
+    _Status(job_dir).update("review", state="pending", started_at=None)
+
+
+def approve_and_render(job_dir: Path, *, on_progress: ProgressFn, run_video: Callable[..., dict] = o2v.run_outline_to_video,
+                       settings: d2v.DeckSettings | None = None) -> None:  # fmt: skip
+    st = _Status(job_dir)
+    sources_path = job_dir / SOURCES_DIR / "sources.json"
+    sources_arg = sources_path if sources_path.is_file() else None
+    outline_md = job_dir / OUTLINE_DIR / "outline.md"
+    def do_review() -> dict:
+        apply_md(outline_md, sources_path=sources_arg, approve=True, by=APPROVED_BY)
+        return {}
+
+    st.run("review", do_review)
+
+    def emit(stage: str, state: str, info: dict) -> None:
+        on_progress(stage, state, info)
+        if state == "running" and st.data["stages"][stage]["state"] != "running":
+            st.update(stage, state="running", started_at=now_iso(), finished_at=None, error=None)
+        elif state == "done":
+            st.update(stage, state="done", finished_at=now_iso(), scene_count=info.get("scene_count"), reused=bool(info.get("reused")))
+        elif state == "failed":
+            st.update(stage, state="failed", finished_at=now_iso(), error=info.get("error"))
+
+    # 인자가 고정이다: mock, 키 없는 설정, PPT 도 만든다
+    run_video(
+        job_dir / OUTLINE_DIR / "outline.json", job_dir / VIDEO_DIR, sources_path=sources_arg, llm_mode="mock", tts_mode="mock",
+        voice=None, yes=False, dry_run=False, pptx=True, on_progress=emit, say=lambda _m: None, settings=settings,
+    )  # fmt: skip
+
+
+# ---------------------------------------------------------------- 화면에 보낼 것
+
+
+def outline_view(job_dir: Path) -> dict:
+    """확인 화면용 목차: 제목, 대상, 분량, 학습 목표, 섹션별 핵심 내용과 출처 이름(파일 + 쪽/줄). 원문 조각은 보내지 않는다."""
+    outline = read_json(job_dir / OUTLINE_DIR / "outline.json")
+    if outline is None:
+        raise ApiError("outline_not_found")
+    sources_path = job_dir / SOURCES_DIR / "sources.json"
+    chunks = load_sources(sources_path).chunks if sources_path.is_file() else {}
+    names = (read_json(job_dir / "job.json") or {}).get("files", [])
+
+    def original(stored: str) -> str:  # 저장 이름("02.pdf")을 올린 사람이 붙인 이름으로
+        stem = Path(stored).stem
+        return names[int(stem) - 1] if stem.isdigit() and 1 <= int(stem) <= len(names) else stored
+
+    def label(chunk_id: str) -> str:
+        chunk = chunks[chunk_id]
+        return loc_label(replace(chunk, file=original(chunk.file)))
+
+    warnings = (read_json(sources_path) or {}).get("warnings", []) if sources_path.is_file() else []
+    scanned = [original(w.get("file", "")) for w in warnings if w.get("code") == SCANNED_CODE]
+
+    sections = [{
+        "title": sec.get("title", ""),
+        "points": [{"text": p.get("text", ""), "sources": [label(i) for i in p.get("sources", []) if i in chunks]}
+                   for p in sec.get("points", [])],
+    } for sec in outline.get("sections", [])]  # fmt: skip
+    return {
+        "title": outline.get("title", ""), "audience": outline.get("audience", ""), "minutes": outline.get("minutes"),
+        "grounding": outline.get("grounding"), "objectives": outline.get("objectives", []), "sections": sections,
+        "warning_count": len(outline.get("warnings", [])), "approved": (outline.get("review") or {}).get("status") == "approved",
+        "scanned_files": scanned,  # 스캔본으로 보여 목차에 쓰지 못한 PDF (화면이 OCR 안내를 띄운다)
+    }  # fmt: skip
+
+
+def result_summary(job_id: str, job_dir: Path) -> dict | None:
+    """video_result.json 에서 숫자·코드와 강의별 섹션 이름만 (deck 흐름의 result_summary 와 같은 규칙)."""
+    res = read_json(job_dir / VIDEO_DIR / "video_result.json")
+    if res is None:
+        return None
+    st = res.get("stages", {})
+    lectures = [{
+        "n": i, "duration_sec": lec.get("duration_sec"), "scene_count": len(lec.get("scenes", [])),
+        "section_count": len(lec.get("sections", [])), "sections": clean_sections(lec.get("sections")),
+        "templates": [s.get("template") for s in lec.get("scenes", [])], "warning_count": lec.get("warning_count"),
+        "video_url": f"/api/jobs/{job_id}/lectures/{i}/video",
+    } for i, lec in enumerate(res.get("lectures", []), 1)]  # fmt: skip
+    pptx = res.get("pptx") or {}
+    return {
+        "scene_count": st.get("scenes", {}).get("scene_count"),
+        "point_count": st.get("scenes", {}).get("points"),
+        "warning_count": st.get("scenes", {}).get("warning_count"),
+        "templates": st.get("scenes", {}).get("templates"),
+        "lecture_count": len(lectures),
+        "total_duration_sec": res.get("total_duration_sec"),
+        "mode": {"llm": res.get("calls", {}).get("llm", {}).get("mode"), "tts": res.get("calls", {}).get("tts", {}).get("mode")},
+        "elapsed_sec": res.get("elapsed_sec"),
+        "pptx": {"slides": pptx.get("slides"), "url": f"/api/jobs/{job_id}/deck.pptx"} if pptx else None,
+        "lectures": lectures,
+    }  # fmt: skip
+
+
+def pptx_file(job_dir: Path) -> Path:
+    path = job_dir / VIDEO_DIR / o2v.PPTX_NAME
+    video_dir = job_dir / VIDEO_DIR
+    if video_dir.is_symlink() or path.is_symlink() or not path.is_file():
+        raise ApiError("pptx_not_found")
+    return path

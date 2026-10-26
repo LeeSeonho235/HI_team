@@ -77,7 +77,7 @@ layout:
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│ [LG CNS]                                [ + 새 강의 만들기 ] │  ← top-nav (흰색, 고정, 아래 1px 선)
+│ [LG CNS]                                                 │  ← top-nav (흰색, 고정, 아래 1px 선). 로고를 누르면 업로드 화면
 ├──────────────────────────────────────────────────────────┤
 │        PPT를 올리면,                                        │  ← hero (업로드 화면에서만)
 │        강의 영상이 돼요                                     │
@@ -105,7 +105,7 @@ layout:
 | `top-nav` | 높이 64px, `canvas`, 아래 1px `hairline`, 스크롤해도 위에 고정 | 모든 화면 |
 | `logo` | LG CNS 로고 이미지(`src/assets/lgcns-logo.png`, 투명 바탕 · 글자 `ink`), 높이 40px | top-nav 왼쪽 |
 | `hero` | 가운데 정렬, `display` 제목 | 업로드 화면 맨 위 |
-| `button-primary` | `primary` 바탕, 흰 글자, 높이 48px, 알약, 좌우 20px | 영상 만들기(카드 오른쪽 아래), 새 강의 만들기, 다시 시도 |
+| `button-primary` | `primary` 바탕, 흰 글자, 높이 48px, 알약, 좌우 20px | 영상 만들기(카드 오른쪽 아래), 다시 시도 |
 | `button-secondary` | `surface-card` 바탕, `ink` 글자, 나머지 같음 | 보조 동작 |
 | `button-hover-primary` | 평소엔 `button-secondary`, 마우스를 올리면 `primary` 바탕 + 흰 글자 | 파일 선택 |
 | `button-disabled` | 회색 버튼은 `surface-card` 바탕 + `ash` 글자 · 버건디 버튼은 버건디 그대로 40% 흐리게 | 누를 수 없을 때 |
