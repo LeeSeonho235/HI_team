@@ -474,6 +474,7 @@ class SlideOutcome:
     ex_rejects: list[list[str]] = field(default_factory=list)  # 설명형 후보가 안 맞은 이유 코드
     ex_adjust: list[str | None] = field(default_factory=list)  # 설명형 연속 방지 조정
     icon_source: list[str | None] = field(default_factory=list)  # rule | llm | rule_fallback | None (아이콘 없는 템플릿)
+    merged_into: int | None = None  # build_step: 내용이 모두 들어 있는 다음 슬라이드 번호 (plan.json, 슬라이드 시간표용)
 
     def skip(self, reason: str, **warn: int) -> "SlideOutcome":
         self.action, self.reason, self.scenes = "skipped", reason, []
@@ -1880,7 +1881,9 @@ def convert_deck(
             outcomes.append(SlideOutcome(index=int(slide["index"])).skip("hidden_slide"))
             continue
         if k in steps:
-            outcomes.append(SlideOutcome(index=int(slide["index"])).skip("build_step"))
+            oc = SlideOutcome(index=int(slide["index"])).skip("build_step")
+            oc.merged_into = int(slides[steps[k]]["index"])
+            outcomes.append(oc)
             continue
         outcomes.append(
             analyze_slide(
@@ -1999,6 +2002,8 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict,
         entry: dict = {"index": oc.index, "action": oc.action}
         if oc.reason:
             entry["reason"] = oc.reason
+        if oc.merged_into is not None:
+            entry["merged_into"] = oc.merged_into
         entry["scenes"] = n
         if idxs:
             entry["scene_indexes"] = idxs

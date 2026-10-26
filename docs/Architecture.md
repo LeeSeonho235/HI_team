@@ -961,6 +961,12 @@ plan 전체 수준 경고: `exceeds_script_gen_default_max`, `single_scene_is_in
 
 ---
 
+**슬라이드 시간표 `slide_timeline.json` (2026-10-26, `server/pipeline/slide_timeline.py`)**
+
+- `deck_to_video`가 `deck_result.json`을 쓴 뒤 `--out` 폴더에 쓴다. 2단계 `plan.json`(슬라이드 → 씬 순번)과 4단계 `lectures.json`(씬 → 강의 파일, `scene_boundaries`의 강의 안 시작·끝 초)을 합친다. 만들지 못해도 영상 결과는 실패가 아니다(경고 한 줄). 이미 만든 결과 폴더에는 `python -m pipeline.slide_timeline <--out 폴더>`로 다시 만든다(외부 호출 없음).
+- `slides[]`: 슬라이드마다 `status` `shown`(그 슬라이드 씬들의 `times`: `lecture`(결과 폴더 기준 경로), `scene`, `start`, `end`), `merged`(쌓아 보여 주기 `build_step`은 `into_slide`와 그 슬라이드의 시각, 길어서 씬이 되지 못한 표지는 `into_scene: 1`과 첫 씬 시각), `skipped`(`reason`). 쌓아 보여 주기의 대상 슬라이드는 `plan.json` 슬라이드 항목의 `merged_into`에 남는다(그 슬라이드에만 있는 키).
+- `chapters[]`: 강의 파일마다 `"mm:ss 제목 (슬라이드 n)"` 줄 목록(1시간 넘으면 `h:mm:ss`). 한 슬라이드가 나뉜 씬은 챕터 하나다. 유튜브·Udemy 챕터나 수정 기능(③)에서 장면을 원본 슬라이드로 찾을 때 쓴다.
+
 ### 11-6. 웹 API (`server/api/`, 2026-10-21)
 
 **인증이 없는 데모 서버다.** 업로드한 사람이 서버의 CPU와 디스크를 쓴다. 안전은 "항상 mock", 크기·슬라이드·속도 상한, 경로 검증으로 지키고, 사용자 구분은 하지 않는다. 기존 파이프라인 모듈과 `renderer/`는 수정하지 않았다 (웹 화면 PR에서 `src/`를 새로 만들었다) (`run_deck_to_video`를 그대로 부른다).
