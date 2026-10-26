@@ -28,6 +28,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from core.config import get_settings
+from media.cue_align import align_markers
 from media.cues import CueMarkerError, parse_markers
 from media.explainer import check_explainer, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, copy_into, resolve_in
@@ -468,6 +469,13 @@ def scene_markers(scene: dict) -> list[str]:
     return expected_markers(len(scene["bullets"]), bool(scene.get("image")))
 
 
+def cue_targets(scene: dict) -> list[str | None]:
+    """마커마다 대본에서 찾을 항목 글 (media.cue_align). 그림 e1 은 None, 설명형 밑줄 핵심어가 있으면 그것을 먼저."""
+    marks = scene.get("marks") or []
+    words = [marks[i] if i < len(marks) and marks[i] else b for i, b in enumerate(scene["bullets"])]
+    return [None, *words] if scene.get("image") else list(words)
+
+
 def build_prompts(scene: dict, violations: list[Violation] | None = None, previous: str = "") -> tuple[str, str]:
     """(system, user) 프롬프트. violations 가 있으면 재요청용 지시를 덧붙인다."""
     sec = _load_prompt_sections()
@@ -826,6 +834,7 @@ def run_script_gen(
     out_scenes: list[dict] = []
     stats: list[dict] = []
     warned_scenes: list[int] = []
+    moved_total = 0
     for i, scene in enumerate(scenes):
         cause: LLMError | None = None
         history: list[tuple[str, list[Violation]]] = []
@@ -867,6 +876,8 @@ def run_script_gen(
                 f"씬 {i} 대본 생성 실패, 중단합니다 ({error or ', '.join(v.kind for v in violations)}). "
                 f"{out_dir / 'errors.json'} 참고"
             ) from cause
+        script, cue_moves = align_markers(script, cue_targets(scene))  # 강조 마커를 그 항목을 말하는 어절 앞으로 (음성 글자는 그대로)
+        moved_total += len(cue_moves)
         parsed = parse_markers(script)
         out_scene = {
             "section": scene["section"],
@@ -900,6 +911,7 @@ def run_script_gen(
                 "sentences_planned": sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene))).sentences,
                 **({"image": True} if scene.get("image") else {}),
                 **({"length_warnings": length_warnings} if warned else {}),
+                **({"cue_moves": [m.as_dict() for m in cue_moves]} if cue_moves else {}),
                 # 참고 항목 (합격/불합격에 영향 없음)
                 "soft": [
                     v.as_dict()
@@ -927,6 +939,8 @@ def run_script_gen(
         **({"allow_length_warning": True, "length_warning_scenes": warned_scenes} if allow_length_warning else {}),
         **({"explainer_warnings": explainer_warnings} if explainer_warnings else {}),
     }
+    if moved_total:
+        say(f"강조 위치 맞춤: 마커 {moved_total}개를 그 항목을 말하는 곳으로 옮김 (result.json 의 cue_moves)")
     if warned_scenes:
         say(f"⚠ 길이 경고로 통과한 씬 {len(warned_scenes)}개: {warned_scenes} (result.json 의 length_warnings 확인)")
     (out_dir / "result.json").write_text(
