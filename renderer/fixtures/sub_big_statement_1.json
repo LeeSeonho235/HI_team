@@ -1,0 +1,26 @@
+{
+  "template": "big_statement",
+  "title": "오늘의 핵심",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 4,
+  "bullets": [
+    "계층을 나누면 문제를 찾기 쉽다"
+  ],
+  "cues": [
+    {
+      "t": 1.6,
+      "target": "e1",
+      "action": "highlight"
+    }
+  ],
+  "subtitles": [
+    {
+      "start": 0.3,
+      "end": 3.5,
+      "lines": [
+        "계층을 나누면 문제가 생긴 범위를 빨리 좁혀서",
+        "하나씩 차례로 확인할 수 있어 찾기가 쉬워져요."
+      ]
+    }
+  ]
+}
