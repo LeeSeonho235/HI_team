@@ -1788,6 +1788,47 @@ def template_runs(scenes: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------- 덱 변환
 
 
+def _slide_paragraphs(slide: dict, footers: set[int] | frozenset[int]) -> list[str]:
+    """슬라이드의 글 문단 (읽는 순서: box 위 -> 왼쪽, 반복 푸터 제외, 정규화). 쌓아 보여 주기 비교용."""
+    texts = sorted(
+        (e for i, e in enumerate(slide.get("elements") or [])
+         if i not in footers and e.get("type") == "text" and isinstance(e.get("box"), list) and norm(e.get("text", ""))),
+        key=lambda e: (e["box"][1], e["box"][0]),
+    )  # fmt: skip
+    return [p.text for e in texts for p in _paragraphs(e)]
+
+
+def _is_subsequence(short: list[str], long: list[str]) -> bool:
+    it = iter(long)
+    return all(any(x == y for y in it) for x in short)
+
+
+def build_step_slides(
+    slides: list[dict], visible: list[int], footers: dict[int, set[int]], base_dir: Path | None
+) -> dict[int, int]:
+    """쌓아 보여 주기(애니메이션 대신 슬라이드를 복사해 한 줄씩 늘린 것)의 앞 슬라이드 -> 그 내용을 모두 가진 다음 슬라이드.
+
+    보이는 슬라이드 순서에서 바로 다음 슬라이드가 (1) 같은 첫 문단(제목)으로 시작하고 (2) 앞 슬라이드의 문단을 순서대로
+    모두 가지며 더 많고 (3) 앞 슬라이드의 그림(바이트)을 모두 가지고 (4) 앞 슬라이드에 표가 없으면, 앞 슬라이드는 건너뛴다.
+    첫 슬라이드(표지 후보)는 대상이 아니다. 앞 슬라이드는 내용이 다음 슬라이드에 모두 있으므로 화면 글은 잃지 않는다.
+    """
+    out: dict[int, int] = {}
+    for a, b in zip(visible[1:], visible[2:]):
+        sa, sb = slides[a], slides[b]
+        pa, pb = _slide_paragraphs(sa, footers.get(a, set())), _slide_paragraphs(sb, footers.get(b, set()))
+        if not pa or len(pb) <= len(pa) or pa[0] != pb[0] or not _is_subsequence(pa, pb):
+            continue
+        els_a = sa.get("elements") or []
+        if any(e.get("type") == "table" for e in els_a) or int((sa.get("stats") or {}).get("table_count", 0)):
+            continue
+        imgs_b = {_file_sha(base_dir, str(e.get("path") or "")) for e in sb.get("elements") or [] if e.get("type") == "image"}
+        imgs_a = [_file_sha(base_dir, str(e.get("path") or "")) for e in els_a if e.get("type") == "image"]
+        if any(h is None or h not in imgs_b for h in imgs_a):
+            continue
+        out[a] = b
+    return out
+
+
 def convert_deck(
     data: object, chooser: Chooser, base_dir: Path | None = None, style: str = "classic"
 ) -> tuple[list[SlideOutcome], list[dict]]:
@@ -1800,11 +1841,24 @@ def convert_deck(
     repeated = repeated_hashes(data, base_dir)
     slide_size = data.get("slide_size") if isinstance(data.get("slide_size"), dict) else None
     footers = repeated_footer_indexes(data)
-    for k, slide in enumerate(data["slides"]):
+    slides = list(data["slides"])
+    visible = [k for k, sl in enumerate(slides) if not sl.get("hidden")]  # 숨긴 슬라이드는 슬라이드쇼처럼 건너뛴다
+    steps = build_step_slides(slides, visible, footers, base_dir)
+    for a, b in steps.items():  # 앞 슬라이드의 노트는 다음 슬라이드로 넘긴다 (다음 슬라이드에 이미 있으면 그대로)
+        na, nb = norm(slides[a].get("notes") or ""), norm(slides[b].get("notes") or "")
+        if na and na not in nb:
+            slides[b] = {**slides[b], "notes": f"{slides[a].get('notes')}\n{slides[b].get('notes') or ''}".strip()}
+    for k, slide in enumerate(slides):
+        if slide.get("hidden"):
+            outcomes.append(SlideOutcome(index=int(slide["index"])).skip("hidden_slide"))
+            continue
+        if k in steps:
+            outcomes.append(SlideOutcome(index=int(slide["index"])).skip("build_step"))
+            continue
         outcomes.append(
             analyze_slide(
-                slide, is_first=k == 0, chooser=chooser, base_dir=base_dir, repeated=repeated, slide_size=slide_size,
-                footers=frozenset(footers.get(k, ())),
+                slide, is_first=k == visible[0], chooser=chooser, base_dir=base_dir, repeated=repeated,
+                slide_size=slide_size, footers=frozenset(footers.get(k, ())),
             )
         )
 
