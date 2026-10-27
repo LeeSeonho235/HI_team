@@ -1,103 +1,146 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 860" width="1560" height="860" font-family="Noto Sans CJK KR, Pretendard, sans-serif" xmlns:c2pa="http://c2pa.org/manifest"><metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTo4MDQ1NWIyNi03M2IzLTRlYzItOWRlYy04NzM0OTUzMWNjYjkAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaAelBmYRqmMproDNql2I/CwAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDo5Y2UzMzlmOS0wYmJlLTQ0NjYtYTg1Zi1mYjc3NDg5Yzk0NmZscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNoLvy18VM7HOGeyUG3BBk2fwAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggxWXXF+HmNbBHHRoAXbaVjCGs3RWjTFwpbjc+QxNW/3mkZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaHifBICadCF1xRTkeK/k5noAAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRNAAAAAAAAAAAAAAAAAGRoYXNoWCCF+dsC9lCOQasoTscF+Gv2L2sbvhcnJv22Oxxca3l5q2RuYW1lbmp1bWJmIG1hbmlmZXN0amV4Y2x1c2lvbnOBomVzdGFydBjPZmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOjgwNDU1YjI2LTczYjMtNGVjMi05ZGVjLTg3MzQ5NTMxY2NiOS9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOjRiMmRkZmVlLWUwYjgtNDA3Yi1hZWExLTQ1YzlhN2EzNjAyYXJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCDFZdcX4eY1sEcdGgBdtpWMIazdFaNMXCluNz5DE1b/eaJjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFggEdT+0z/lT59f8+6MqJFCGFU/eQte076Lm9QoFI08clSiY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFgguKKBJMLkAaiqegi3swrVZ/DPz1iFxw2qC0Od6pntFRp0Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQBTpOl8KxKwL7+xkyhru5LaeKK9wv5/Qc9inNvyBgrqDHCwaM7dKqI/ByBTLShB64/T/9a9IVJfl6hZmR/CPG0U=</c2pa:manifest></metadata>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1680 1000" width="1680" height="1000" font-family="Noto Sans CJK KR, Pretendard, sans-serif">
 <defs>
 <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker>
 <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#C2410C"/></marker>
-<marker id="lp" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#B91C1C"/></marker>
 </defs>
-<rect width="1560" height="860" fill="#FFFFFF"/>
-<text x="40" y="58" font-size="30" font-weight="700" fill="#111827">PPT → 교육 영상 AI Workflow</text>
-<text x="40" y="92" font-size="17" fill="#6B7280">8팀 · 과제 06 · v0.3 — PPT를 넣으면 3~4분 강의 시리즈가 나오고, 단계마다 사람이 검토·수정한다</text>
-<line x1="40" y1="112" x2="1520" y2="112" stroke="#C7D2FE" stroke-width="2"/>
-<text x="129.0" y="194" font-size="13" fill="#4B5563" text-anchor="middle">PPTX 권장 · PDF 가능</text>
-<text x="129.0" y="213" font-size="13" fill="#4B5563" text-anchor="middle">대상 · 강의당 길이</text>
-<rect x="36" y="230" width="186" height="78" rx="10" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/>
-<circle cx="52" cy="246" r="11" fill="#4A78C2"/><text x="52" y="251" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">①</text>
-<text x="129.0" y="268" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">PPT 업로드</text>
-<text x="129.0" y="292" font-size="13" font-style="italic" font-weight="600" fill="#4A78C2" text-anchor="middle">제작자</text>
-<text x="341.0" y="194" font-size="13" fill="#4B5563" text-anchor="middle">슬라이드 이미지</text>
-<text x="341.0" y="213" font-size="13" fill="#4B5563" text-anchor="middle">요소 · 좌표 · 노트</text>
-<rect x="248" y="230" width="186" height="78" rx="10" fill="#E3F4E8" stroke="#3A9A5B" stroke-width="2"/>
-<circle cx="264" cy="246" r="11" fill="#3A9A5B"/><text x="264" y="251" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">②</text>
-<text x="341.0" y="268" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">가져오기</text>
-<text x="341.0" y="292" font-size="13" font-style="italic" font-weight="600" fill="#3A9A5B" text-anchor="middle">python-pptx · LibreOffice</text>
-<text x="553.0" y="194" font-size="13" fill="#4B5563" text-anchor="middle">다시 디자인 / 원본</text>
-<text x="553.0" y="213" font-size="13" fill="#4B5563" text-anchor="middle">글 과다 → 씬 분할</text>
-<rect x="460" y="230" width="186" height="78" rx="10" fill="#FFF4CC" stroke="#D9A400" stroke-width="2"/>
-<circle cx="476" cy="246" r="11" fill="#D9A400"/><text x="476" y="251" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">③</text>
-<text x="553.0" y="268" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">슬라이드 분석</text>
-<text x="553.0" y="292" font-size="13" font-style="italic" font-weight="600" fill="#D9A400" text-anchor="middle">Claude (비전)</text>
-<text x="765.0" y="194" font-size="13" fill="#4B5563" text-anchor="middle">화면엔 키워드</text>
-<text x="765.0" y="213" font-size="13" fill="#4B5563" text-anchor="middle">설명은 음성 · 강조 표시</text>
-<rect x="672" y="230" width="186" height="78" rx="10" fill="#FFF4CC" stroke="#D9A400" stroke-width="2"/>
-<circle cx="688" cy="246" r="11" fill="#D9A400"/><text x="688" y="251" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">④</text>
-<text x="765.0" y="268" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">대본 작성</text>
-<text x="765.0" y="292" font-size="13" font-style="italic" font-weight="600" fill="#D9A400" text-anchor="middle">Claude</text>
-<text x="977.0" y="194" font-size="13" fill="#4B5563" text-anchor="middle">발음 사전 · 쉼</text>
-<text x="977.0" y="213" font-size="13" fill="#4B5563" text-anchor="middle">단어 타임스탬프</text>
-<rect x="884" y="230" width="186" height="78" rx="10" fill="#FFF4CC" stroke="#D9A400" stroke-width="2"/>
-<circle cx="900" cy="246" r="11" fill="#D9A400"/><text x="900" y="251" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">⑤</text>
-<text x="977.0" y="268" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">음성 합성</text>
-<text x="977.0" y="292" font-size="13" font-style="italic" font-weight="600" fill="#D9A400" text-anchor="middle">ElevenLabs</text>
-<text x="1189.0" y="194" font-size="13" fill="#4B5563" text-anchor="middle">말에 맞춘 강조·확대</text>
-<text x="1189.0" y="213" font-size="13" fill="#4B5563" text-anchor="middle">자막 · 효과음</text>
-<rect x="1096" y="230" width="186" height="78" rx="10" fill="#E3F4E8" stroke="#3A9A5B" stroke-width="2"/>
-<circle cx="1112" cy="246" r="11" fill="#3A9A5B"/><text x="1112" y="251" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">⑥</text>
-<text x="1189.0" y="268" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">씬 렌더링</text>
-<text x="1189.0" y="292" font-size="13" font-style="italic" font-weight="600" fill="#3A9A5B" text-anchor="middle">Remotion</text>
-<text x="1401.0" y="194" font-size="13" fill="#4B5563" text-anchor="middle">배경음악 · 음량 정리</text>
-<text x="1401.0" y="213" font-size="13" fill="#4B5563" text-anchor="middle">3~4분 강의로 묶기</text>
-<rect x="1308" y="230" width="186" height="78" rx="10" fill="#E3F4E8" stroke="#3A9A5B" stroke-width="2"/>
-<circle cx="1324" cy="246" r="11" fill="#3A9A5B"/><text x="1324" y="251" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">⑦</text>
-<text x="1401.0" y="268" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">강의 조립</text>
-<text x="1401.0" y="292" font-size="13" font-style="italic" font-weight="600" fill="#3A9A5B" text-anchor="middle">FFmpeg</text>
-<path d="M650,204 a10,10 0 1,1 -4,14" fill="none" stroke="#B91C1C" stroke-width="2.5" marker-end="url(#lp)"/>
-<path d="M862,204 a10,10 0 1,1 -4,14" fill="none" stroke="#B91C1C" stroke-width="2.5" marker-end="url(#lp)"/>
-<polyline points="222,269.0 248,269.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
-<polyline points="434,269.0 460,269.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
-<polyline points="1070,269.0 1096,269.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
-<polyline points="1282,269.0 1308,269.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
-<rect x="460" y="400" width="186" height="78" rx="10" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/>
-<text x="553.0" y="438" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">점검 보고서 검토</text>
-<text x="553.0" y="462" font-size="13" font-style="italic" font-weight="600" fill="#4A78C2" text-anchor="middle">제작자 · SME</text>
-<rect x="672" y="400" width="186" height="78" rx="10" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/>
-<text x="765.0" y="438" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">대본 검토</text>
-<text x="765.0" y="462" font-size="13" font-style="italic" font-weight="600" fill="#4A78C2" text-anchor="middle">제작자 · SME</text>
-<polyline points="553.0,308 553.0,400" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
-<polyline points="765.0,308 765.0,400" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
-<polyline points="646,439.0 659,439.0 659,269.0 672,269.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
-<polyline points="858,439.0 871,439.0 871,269.0 884,269.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
-<text x="553.0" y="502" font-size="13" fill="#4B5563" text-anchor="middle">자동 조치 확인 · 되돌리기</text>
-<text x="553.0" y="521" font-size="13" fill="#4B5563" text-anchor="middle">원본 vs 변환 비교</text>
-<text x="751.0" y="502" font-size="13" fill="#4B5563" text-anchor="middle">문장 50자 · 구어체</text>
-<text x="751.0" y="521" font-size="13" fill="#4B5563" text-anchor="middle">강조 대상 확인</text>
-<rect x="1308" y="400" width="186" height="78" rx="10" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/>
-<circle cx="1324" cy="416" r="11" fill="#4A78C2"/><text x="1324" y="421" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">⑧</text>
-<text x="1401.0" y="438" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">완성 강의 확인</text>
-<text x="1401.0" y="462" font-size="13" font-style="italic" font-weight="600" fill="#4A78C2" text-anchor="middle">제작자</text>
-<polyline points="1401.0,308 1401.0,400" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
-<rect x="1308" y="570" width="186" height="78" rx="10" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/>
-<circle cx="1324" cy="586" r="11" fill="#4A78C2"/><text x="1324" y="591" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">⑨</text>
-<text x="1401.0" y="608" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">내보내기 · 업로드</text>
-<text x="1401.0" y="632" font-size="13" font-style="italic" font-weight="600" fill="#4A78C2" text-anchor="middle">MP4 + SRT → Udemy</text>
-<polyline points="1401.0,478 1401.0,570" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
-<polyline points="1308,464 1189.0,464 1189.0,524 844,524 844,478" fill="none" stroke="#C2410C" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#arr)"/>
-<text x="1083.0" y="548" font-size="14" font-weight="700" fill="#C2410C" text-anchor="middle">부분 수정 — 고친 씬만 ⑤⑥ 다시, 그 강의만 ⑦ 재조립</text>
-<polyline points="1494,430 1516,430 1516,287.0 1494,287.0" fill="none" stroke="#C2410C" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#arr)"/>
-<text x="1522" y="352.5" font-size="13" font-weight="700" fill="#C2410C" writing-mode="tb">자르기</text>
-<text x="1199.0" y="424" font-size="13" font-weight="700" fill="#C2410C" text-anchor="middle">✂ 자르기 · 강의 경계 이동</text>
-<text x="1199.0" y="444" font-size="13" fill="#4B5563" text-anchor="middle">재렌더링 없이 재조립</text>
-<rect x="40" y="640" width="560" height="180" rx="10" fill="#F9FAFB" stroke="#E5E7EB"/>
-<text x="60" y="672" font-size="16" font-weight="700" fill="#111827">범례</text>
-<rect x="60" y="692" width="40" height="20" rx="4" fill="#FFF4CC" stroke="#D9A400" stroke-width="2"/><text x="112" y="708" font-size="14" fill="#374151">AI 도구 (외부 API · 비용 발생)</text>
-<rect x="60" y="722" width="40" height="20" rx="4" fill="#E3F4E8" stroke="#3A9A5B" stroke-width="2"/><text x="112" y="738" font-size="14" fill="#374151">우리 코드 (무료 · 결과 항상 동일)</text>
-<rect x="60" y="752" width="40" height="20" rx="4" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/><text x="112" y="768" font-size="14" fill="#374151">사람이 하는 일 · 검토</text>
-<path d="M86,784 a10,10 0 1,1 -4,14" fill="none" stroke="#B91C1C" stroke-width="2.5" marker-end="url(#lp)"/><text x="112" y="798" font-size="14" fill="#374151">만족할 때까지 다시 생성 (추가 지시 가능)</text>
-<line x1="330" y1="702" x2="370" y2="702" stroke="#C2410C" stroke-width="2.5" stroke-dasharray="7 5"/><text x="380" y="707" font-size="14" fill="#374151">완성 후 수정 경로</text>
-<text x="330" y="742" font-size="13" fill="#6B7280">자동 승인 모드: 사람 검토를 건너뛰고</text><text x="330" y="761" font-size="13" fill="#6B7280">①→⑦을 끝까지 자동으로 실행</text>
-<rect x="640" y="668" width="640" height="152" rx="10" fill="#FDF2F4" stroke="#E7B3BF"/>
-<text x="660" y="700" font-size="16" font-weight="700" fill="#8B0A2A">기업 방식(Claude → ElevenLabs → HeyGen)과 다른 점</text>
-<text x="660" y="730" font-size="14" fill="#374151">• 한 페이지에서 끝 — 툴 이동·파일 옮기기 없음</text>
-<text x="660" y="754" font-size="14" fill="#374151">• 엉성한 PPT도 ③에서 다시 디자인 · 글 정리</text>
-<text x="660" y="778" font-size="14" fill="#374151">• ⑥ 말하는 순간 해당 항목 강조 → 정지 화면이 아님</text>
-<text x="660" y="802" font-size="14" fill="#374151">• 수정은 그 씬만, 결과물은 3~4분 강의 시리즈</text>
+<rect width="1680" height="1000" fill="#FFFFFF"/>
+<text x="40" y="58" font-size="30" fill="#111827" text-anchor="start" font-weight="700">PPT → 교육 영상 AI Workflow</text>
+<text x="40" y="92" font-size="17" fill="#6B7280" text-anchor="start">8팀 · 과제 06 · v0.4 — PPT 또는 주제와 자료를 넣으면 강의 영상 시리즈와 PPT가 나오고, 단계마다 사람이 검토·수정한다</text>
+<line x1="40" y1="112" x2="1640" y2="112" stroke="#C7D2FE" stroke-width="2"/>
+<text x="40" y="156" font-size="15" fill="#111827" text-anchor="start" font-weight="700">입구 A · PPT로 만들기</text>
+<rect x="40" y="170" width="200" height="92" rx="10" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/>
+<circle cx="57" cy="187" r="12" fill="#4A78C2"/><text x="57" y="191.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">A1</text>
+<text x="140.0" y="210" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">PPT 업로드</text>
+<text x="140.0" y="232" font-size="13" font-style="italic" font-weight="600" fill="#4A78C2" text-anchor="middle">제작자</text>
+<text x="140.0" y="251" font-size="12" fill="#4B5563" text-anchor="middle">PPTX · 웹 또는 CLI</text>
+<rect x="273" y="170" width="200" height="92" rx="10" fill="#E3F4E8" stroke="#3A9A5B" stroke-width="2"/>
+<circle cx="290" cy="187" r="12" fill="#3A9A5B"/><text x="290" y="191.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">A2</text>
+<text x="373.0" y="210" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">가져오기</text>
+<text x="373.0" y="232" font-size="13" font-style="italic" font-weight="600" fill="#3A9A5B" text-anchor="middle">python-pptx</text>
+<text x="373.0" y="251" font-size="12" fill="#4B5563" text-anchor="middle">글 · 표 · 그림 · 노트</text>
+<rect x="506" y="170" width="200" height="92" rx="10" fill="#E3F4E8" stroke="#3A9A5B" stroke-width="2"/>
+<circle cx="523" cy="187" r="12" fill="#3A9A5B"/><text x="523" y="191.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">A3</text>
+<text x="606.0" y="210" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">슬라이드 분석</text>
+<text x="606.0" y="232" font-size="13" font-style="italic" font-weight="600" fill="#3A9A5B" text-anchor="middle">규칙 기반 · 아이콘만 Claude</text>
+<text x="606.0" y="251" font-size="12" fill="#4B5563" text-anchor="middle">--style classic | explainer</text>
+<polyline points="240,216.0 273,216.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="473,216.0 506,216.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="1205" y="170" width="200" height="252" rx="10" fill="#F3F4F6" stroke="#6B7280" stroke-width="2"/>
+<text x="1305.0" y="274" font-size="20" fill="#111827" text-anchor="middle" font-weight="700">장면 정보</text>
+<text x="1305.0" y="298" font-size="13" fill="#6B7280" text-anchor="middle">scenes.json</text>
+<text x="1305.0" y="326" font-size="12" fill="#4B5563" text-anchor="middle">씬마다 템플릿 + 화면 글</text>
+<text x="1305.0" y="346" font-size="12" fill="#111827" text-anchor="middle" font-weight="600">두 흐름이 여기서 합쳐진다</text>
+<polyline points="706,216.0 1205,216.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<text x="40" y="316" font-size="15" fill="#111827" text-anchor="start" font-weight="700">입구 B · 주제와 자료로 만들기</text>
+<rect x="40" y="330" width="200" height="92" rx="10" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/>
+<circle cx="57" cy="347" r="12" fill="#4A78C2"/><text x="57" y="351.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">B1</text>
+<text x="140.0" y="370" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">주제 + 참고 자료</text>
+<text x="140.0" y="392" font-size="13" font-style="italic" font-weight="600" fill="#4A78C2" text-anchor="middle">제작자</text>
+<text x="140.0" y="411" font-size="12" fill="#4B5563" text-anchor="middle">TXT·MD·PDF·PPTX · 분량 2~10분</text>
+<rect x="273" y="330" width="200" height="92" rx="10" fill="#E3F4E8" stroke="#3A9A5B" stroke-width="2"/>
+<circle cx="290" cy="347" r="12" fill="#3A9A5B"/><text x="290" y="351.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">B2</text>
+<text x="373.0" y="370" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">자료 읽기</text>
+<text x="373.0" y="392" font-size="13" font-style="italic" font-weight="600" fill="#3A9A5B" text-anchor="middle">우리 코드</text>
+<text x="373.0" y="411" font-size="12" fill="#4B5563" text-anchor="middle">출처 조각 sources.json</text>
+<rect x="506" y="330" width="200" height="92" rx="10" fill="#FFF4CC" stroke="#D9A400" stroke-width="2"/>
+<circle cx="523" cy="347" r="12" fill="#D9A400"/><text x="523" y="351.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">B3</text>
+<text x="606.0" y="370" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">목차 만들기</text>
+<text x="606.0" y="392" font-size="13" font-style="italic" font-weight="600" fill="#D9A400" text-anchor="middle">Claude</text>
+<text x="606.0" y="411" font-size="12" fill="#4B5563" text-anchor="middle">핵심 내용마다 출처 표시</text>
+<rect x="739" y="330" width="200" height="92" rx="10" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/>
+<circle cx="756" cy="347" r="12" fill="#4A78C2"/><text x="756" y="351.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">B4</text>
+<text x="839.0" y="370" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">목차 확인 · 승인</text>
+<text x="839.0" y="392" font-size="13" font-style="italic" font-weight="600" fill="#4A78C2" text-anchor="middle">제작자 (구현됨)</text>
+<text x="839.0" y="411" font-size="12" fill="#4B5563" text-anchor="middle">outline.md 고치고 승인</text>
+<rect x="972" y="330" width="200" height="92" rx="10" fill="#FFF4CC" stroke="#D9A400" stroke-width="2"/>
+<circle cx="989" cy="347" r="12" fill="#D9A400"/><text x="989" y="351.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">B5</text>
+<text x="1072.0" y="370" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">장면 구성</text>
+<text x="1072.0" y="392" font-size="13" font-style="italic" font-weight="600" fill="#D9A400" text-anchor="middle">Claude</text>
+<text x="1072.0" y="411" font-size="12" fill="#4B5563" text-anchor="middle">설명형 5종 · 아이콘</text>
+<polyline points="240,376.0 273,376.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="473,376.0 506,376.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="706,376.0 739,376.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="939,376.0 972,376.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="1172,376.0 1205,376.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<text x="40" y="494" font-size="15" fill="#111827" text-anchor="start" font-weight="700">공통 · 장면 정보 이후</text>
+<polyline points="1305.0,422 1305.0,470 22,470 22,595.0 40,595.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="40" y="540" width="200" height="110" rx="10" fill="#FFF4CC" stroke="#D9A400" stroke-width="2"/>
+<circle cx="57" cy="557" r="12" fill="#D9A400"/><text x="57" y="561.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">1</text>
+<text x="140.0" y="580" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">대본</text>
+<text x="140.0" y="602" font-size="13" font-style="italic" font-weight="600" fill="#D9A400" text-anchor="middle">Claude</text>
+<text x="140.0" y="621" font-size="12" fill="#4B5563" text-anchor="middle">말투 통일 · 장면 연결 · 강조 마커</text>
+<rect x="273" y="540" width="200" height="110" rx="10" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2" stroke-dasharray="7 5"/>
+<circle cx="290" cy="557" r="12" fill="#4A78C2"/><text x="290" y="561.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">2</text>
+<rect x="427" y="530" width="38" height="20" rx="10" fill="#FFF" stroke="#C2410C" stroke-width="1.5"/><text x="446" y="544.5" font-size="12" font-weight="700" fill="#C2410C" text-anchor="middle">계획</text>
+<text x="373.0" y="580" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">대본 확인 · 수정</text>
+<text x="373.0" y="602" font-size="13" font-style="italic" font-weight="600" fill="#4A78C2" text-anchor="middle">제작자</text>
+<text x="373.0" y="621" font-size="12" fill="#4B5563" text-anchor="middle">음성 전 검토 + 영상 후 수정</text>
+<rect x="506" y="540" width="200" height="110" rx="10" fill="#FFF4CC" stroke="#D9A400" stroke-width="2"/>
+<circle cx="523" cy="557" r="12" fill="#D9A400"/><text x="523" y="561.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">3</text>
+<text x="606.0" y="580" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">음성</text>
+<text x="606.0" y="602" font-size="13" font-style="italic" font-weight="600" fill="#D9A400" text-anchor="middle">ElevenLabs + 발음 사전</text>
+<text x="606.0" y="621" font-size="12" fill="#4B5563" text-anchor="middle">글자 타임스탬프</text>
+<rect x="739" y="540" width="200" height="110" rx="10" fill="#E3F4E8" stroke="#3A9A5B" stroke-width="2"/>
+<circle cx="756" cy="557" r="12" fill="#3A9A5B"/><text x="756" y="561.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">4</text>
+<text x="839.0" y="580" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">씬 렌더</text>
+<text x="839.0" y="602" font-size="13" font-style="italic" font-weight="600" fill="#3A9A5B" text-anchor="middle">Remotion</text>
+<text x="839.0" y="621" font-size="12" fill="#4B5563" text-anchor="middle">말에 맞춘 강조 · 설명형 전환</text>
+<text x="839.0" y="639" font-size="12" fill="#4B5563" text-anchor="middle">화면 자막 (선택)</text>
+<rect x="972" y="540" width="200" height="110" rx="10" fill="#E3F4E8" stroke="#3A9A5B" stroke-width="2"/>
+<circle cx="989" cy="557" r="12" fill="#3A9A5B"/><text x="989" y="561.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">5</text>
+<text x="1072.0" y="580" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">강의 조립</text>
+<text x="1072.0" y="602" font-size="13" font-style="italic" font-weight="600" fill="#3A9A5B" text-anchor="middle">FFmpeg</text>
+<text x="1072.0" y="621" font-size="12" fill="#4B5563" text-anchor="middle">자막 SRT · VTT (선택)</text>
+<rect x="1205" y="540" width="200" height="110" rx="10" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/>
+<circle cx="1222" cy="557" r="12" fill="#4A78C2"/><text x="1222" y="561.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">6</text>
+<text x="1305.0" y="580" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">완성 확인</text>
+<text x="1305.0" y="602" font-size="13" font-style="italic" font-weight="600" fill="#4A78C2" text-anchor="middle">제작자</text>
+<text x="1305.0" y="621" font-size="12" fill="#4B5563" text-anchor="middle">재생 · 확인</text>
+<rect x="1438" y="540" width="200" height="110" rx="10" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/>
+<circle cx="1455" cy="557" r="12" fill="#4A78C2"/><text x="1455" y="561.5" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">7</text>
+<text x="1538.0" y="580" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">내보내기</text>
+<text x="1538.0" y="602" font-size="13" font-style="italic" font-weight="600" fill="#4A78C2" text-anchor="middle">MP4 + SRT/VTT</text>
+<text x="1538.0" y="621" font-size="12" fill="#4B5563" text-anchor="middle">고칠 수 있는 PPT 파일</text>
+<polyline points="240,595.0 273,595.0" fill="none" stroke="#C2410C" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#arr)"/>
+<polyline points="473,595.0 506,595.0" fill="none" stroke="#C2410C" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#arr)"/>
+<polyline points="706,595.0 739,595.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="939,595.0 972,595.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="1172,595.0 1205,595.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="1405,595.0 1438,595.0" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<polyline points="180.0,540 180.0,522 606.0,522 606.0,540" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<text x="373.0" y="516" font-size="12" fill="#6B7280" text-anchor="middle">지금은 확인 없이 바로</text>
+<polyline points="1265.0,650 1265.0,672 1072.0,672 1072.0,650" fill="none" stroke="#C2410C" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#arr)"/>
+<text x="1168.5" y="690" font-size="12" fill="#C2410C" text-anchor="middle" font-weight="700">✂ 자르기 (계획)</text>
+<polyline points="1345.0,650 1345.0,708 373.0,708 373.0,650" fill="none" stroke="#C2410C" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#arr)"/>
+<text x="839.0" y="732" font-size="14" fill="#C2410C" text-anchor="middle" font-weight="700">수정 (계획) — ②로 돌아가 고친 씬만 ③ 음성 · ④ 렌더 다시, 그 강의만 ⑤ 재조립</text>
+<text x="839.0" y="754" font-size="13" fill="#4B5563" text-anchor="middle">② 대본 확인 · 수정은 처음 만들 때(음성 전 검토)와 영상 후 수정에 같이 쓰는 하나의 단계</text>
+<text x="839.0" y="774" font-size="13" fill="#4B5563" text-anchor="middle">갤러리에서 예전 작업을 다시 열어 같은 경로로 수정</text>
+<rect x="40" y="800" width="680" height="170" rx="10" fill="#F9FAFB" stroke="#E5E7EB"/>
+<text x="60" y="830" font-size="16" fill="#111827" text-anchor="start" font-weight="700">범례</text>
+<rect x="60" y="848" width="40" height="20" rx="4" fill="#FFF4CC" stroke="#D9A400" stroke-width="2"/>
+<text x="112" y="864" font-size="14" fill="#374151" text-anchor="start">AI 도구 (외부 API · 비용 발생)</text>
+<rect x="60" y="878" width="40" height="20" rx="4" fill="#E3F4E8" stroke="#3A9A5B" stroke-width="2"/>
+<text x="112" y="894" font-size="14" fill="#374151" text-anchor="start">우리 코드 (무료 · 결과 항상 동일)</text>
+<rect x="60" y="908" width="40" height="20" rx="4" fill="#E2ECFB" stroke="#4A78C2" stroke-width="2"/>
+<text x="112" y="924" font-size="14" fill="#374151" text-anchor="start">사람이 하는 일 · 검토</text>
+<rect x="60" y="938" width="40" height="20" rx="4" fill="#FFF" stroke="#6B7280" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="112" y="954" font-size="14" fill="#374151" text-anchor="start">계획 (아직 없음)</text>
+<line x1="400" y1="858" x2="440" y2="858" stroke="#C2410C" stroke-width="2.5" stroke-dasharray="7 5"/>
+<text x="452" y="863" font-size="14" fill="#374151" text-anchor="start">계획된 경로</text>
+<rect x="400" y="878" width="40" height="20" rx="4" fill="#F3F4F6" stroke="#6B7280" stroke-width="2"/>
+<text x="452" y="894" font-size="14" fill="#374151" text-anchor="start">데이터 (두 흐름의 합류점)</text>
+<text x="400" y="928" font-size="13" fill="#6B7280" text-anchor="start">미정: 배경음악 · 효과음 · 확대 효과</text>
+<text x="400" y="952" font-size="13" fill="#6B7280" text-anchor="start">Claude: 목차 · 장면 구성 · 대본 · 아이콘 고르기</text>
+<rect x="750" y="800" width="560" height="170" rx="10" fill="#FDF2F4" stroke="#E7B3BF"/>
+<text x="770" y="830" font-size="16" fill="#8B0A2A" text-anchor="start" font-weight="700">기업 방식(Claude → ElevenLabs → HeyGen)과 다른 점</text>
+<text x="770" y="860" font-size="14" fill="#374151" text-anchor="start">• PPT가 없어도 주제와 자료로 시작 — 목차에 출처 표시, 사람이 승인한 목차만 사용</text>
+<text x="770" y="886" font-size="14" fill="#374151" text-anchor="start">• 엉성한 PPT도 장면으로 다시 구성 — 화면엔 키워드, 설명은 음성</text>
+<text x="770" y="912" font-size="14" fill="#374151" text-anchor="start">• 말하는 순간 해당 항목 강조 → 정지 화면이 아님</text>
+<text x="770" y="938" font-size="14" fill="#374151" text-anchor="start">• 결과물은 강의 시리즈 + 자막 + 고칠 수 있는 PPT, 수정은 그 씬만(계획)</text>
+<rect x="1330" y="800" width="310" height="170" rx="10" fill="#FFFFFF" stroke="#6B7280" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="1350" y="830" font-size="16" fill="#111827" text-anchor="start" font-weight="700">개발용 점검 (계획)</text>
+<text x="1350" y="862" font-size="14" fill="#111827" text-anchor="start" font-weight="700">점검 보고서</text>
+<text x="1350" y="884" font-size="13" fill="#4B5563" text-anchor="start">슬라이드별 변환 결과와 경고 정리</text>
+<text x="1350" y="916" font-size="14" fill="#111827" text-anchor="start" font-weight="700">회귀 세트</text>
+<text x="1350" y="938" font-size="13" fill="#4B5563" text-anchor="start">여러 덱과 자료로 코드 변경 전후 비교</text>
 </svg>
