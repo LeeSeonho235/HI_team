@@ -49,6 +49,7 @@ STATUS_CODES = {
     "storage_full": 503, "job_not_found": 404, "lecture_not_found": 404, "bad_request": 400, "internal_error": 500,
     "bad_topic": 400, "missing_doc": 400, "bad_audience": 400, "bad_minutes": 400, "too_many_files": 400, "bad_doc_extension": 400,
     "not_a_pdf": 400, "pptx_in_doc": 400, "sources_empty": 400, "pdf_scanned": 400, "not_in_review": 409, "outline_not_found": 404, "pptx_not_found": 404,
+    "bad_outline": 400, "outline_empty": 400, "outline_no_sections": 400, "outline_empty_section": 400, "outline_no_objectives": 400, "outline_too_long": 400, "outline_too_many": 400, "outline_changed": 409,
 }  # fmt: skip
 
 

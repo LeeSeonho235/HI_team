@@ -1,14 +1,17 @@
-"""웹 흐름 B 목차 편집용 읽기 (GET /api/jobs/{id}/outline/edit): TestClient + 가짜 렌더러만. 실제 API·실제 렌더 호출 없음."""
+"""웹 흐름 B 목차 편집: 편집용 읽기 (GET /api/jobs/{id}/outline/edit)와 저장(save_edit). TestClient + 가짜 렌더러만. 실제 API·실제 렌더 호출 없음."""
 
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from test_api import GOOD, wait_state
 from test_api_doc import MD, make, no_network, review_job  # noqa: F401 (no_network 은 autouse fixture)
 
-from api.outline_edit import EDITS_NAME, ORIG_NAME, point_marks
-from pipeline.outline import content_sha256
+from api.outline_edit import EDITS_NAME, ORIG_NAME, edit_view, point_marks, save_edit
+from api.uploads import ApiError
+from pipeline.outline import POINT_MAX_CHARS, content_of, content_sha256, run_outline
+from pipeline.outline_md import load_approved_outline
 
 pytestmark = pytest.mark.skipif(not MD.exists() or not GOOD.exists(), reason="samples/ missing")
 
@@ -135,3 +138,233 @@ def test_edit_view_rejects_deck_jobs_and_unknown_ids(tmp_path):
         r = c.get(f"/api/jobs/{deck_id}/outline/edit")
         assert r.status_code == 404 and r.json()["error"] == "outline_not_found"
         assert c.get(f"/api/jobs/{'0' * 32}/outline/edit").status_code == 404
+
+
+# ---------------------------------------------------------------- 저장
+
+
+def _job(c, settings) -> Path:
+    job_id, _ = review_job(c)
+    return settings.resolved_jobs_dir() / job_id
+
+
+def _body(view: dict) -> dict:
+    """편집 화면이 받은 목차 그대로 보낼 내용."""
+    return {"title": view["title"], "objectives": list(view["objectives"]),
+            "sections": [{"title": s["title"], "points": [{"text": p["text"], "from": p["id"]} for p in s["points"]]}
+                         for s in view["sections"]]}  # fmt: skip
+
+
+def _read(folder, name="outline.json") -> dict:
+    return json.loads((folder / name).read_text(encoding="utf-8"))
+
+
+def _snapshot(folder) -> dict:
+    return {p.name: p.read_bytes() for p in folder.iterdir()}
+
+
+def _marks(view: dict) -> list:
+    return [p["mark"] for s in view["sections"] for p in s["points"]]
+
+
+def test_save_unchanged_keeps_content_and_marks_kept(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        folder = job / "outline"
+        before = _read(folder)
+        view = save_edit(job, _body(c.get(f"/api/jobs/{job.name}/outline/edit").json()))
+        after = _read(folder)
+        assert content_of(after) == content_of(before) and after["warnings"] == before["warnings"]
+        assert after["review"]["status"] == "draft" and after["llm"] == before["llm"]
+        assert set(_marks(view)) == {"kept"} and view["editable"] is True
+        assert _read(folder, ORIG_NAME) == before
+        assert c.get(f"/api/jobs/{job.name}").json()["state"] == "review"  # 저장만, 승인은 아님
+
+
+def test_save_edit_add_delete_move_keeps_sources_of_edited(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        folder = job / "outline"
+        before = _read(folder)
+        body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        s1, s2 = body["sections"][0]["points"], body["sections"][1]["points"]
+        edited_from, moved, deleted = s1[0]["from"], s2[0], s1.pop()  # 첫 항목 고침, 마지막 항목 삭제
+        s1[0]["text"] = s1[0]["text"] + " 고침"
+        s1.insert(1, moved)  # 섹션 2 첫 항목을 섹션 1 로 옮김
+        s2.remove(moved)
+        s2.append({"text": "새로 넣은 핵심 내용입니다.", "from": None})
+        if not s2[:-1]:
+            s2.insert(0, {"text": "하나 더", "from": None})
+        body["title"], body["objectives"] = "고친 강의 제목", [*body["objectives"], "새 학습 목표"]
+        view = save_edit(job, body)
+
+        now = _read(folder)
+        old = {p["id"]: p for s in before["sections"] for p in s["points"]}
+        p1 = now["sections"][0]["points"]
+        assert [p["id"] for p in p1] == [f"S1.P{i}" for i in range(1, len(p1) + 1)]  # id 는 위치 순서로 다시 매김
+        assert p1[0]["sources"] == old[edited_from]["sources"] and p1[0]["text"].endswith(" 고침")
+        assert p1[1]["sources"] == old[moved["from"]]["sources"]
+        assert now["sections"][1]["points"][-1]["sources"] == []
+        assert deleted["from"] not in {e["from"] for e in _read(folder, EDITS_NAME)["points"].values()}
+        assert now["title"] == "고친 강의 제목" and now["objectives"][-1] == "새 학습 목표"
+        assert now["topic"] == before["topic"] and now["minutes"] == before["minutes"] and now["audience"] == before["audience"]
+        assert any(w["code"] == "point_no_source" for w in now["warnings"])  # 출처 없는 새 항목은 경고만
+
+        marks = {p["id"]: p["mark"] for s in view["sections"] for p in s["points"]}
+        assert marks["S1.P1"] == "edited" and marks["S1.P2"] == "kept"
+        assert marks[now["sections"][1]["points"][-1]["id"]] == "added"
+        assert view["sections"][1]["points"][-1]["sources"] == []
+        assert _read(folder, ORIG_NAME) == before  # 처음 목차는 그대로
+
+
+def test_marks_follow_the_first_outline_across_saves(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        original = body["sections"][0]["points"][0]["text"]
+        body["sections"][0]["points"][0]["text"] = original + " 고침"
+        body["sections"][0]["points"].append({"text": "추가한 항목", "from": None})
+        view = save_edit(job, body)
+        assert _marks(view)[0] == "edited"
+
+        body = _body(view)  # 두 번째 저장: 글은 그대로 → 처음 목차와 비교하므로 여전히 수정됨, 추가 항목도 그대로 추가
+        view = save_edit(job, body)
+        first = view["sections"][0]["points"]
+        assert first[0]["mark"] == "edited" and first[-1]["mark"] == "added"
+
+        body = _body(view)
+        body["sections"][0]["points"][0]["text"] = original  # 처음 글로 되돌리면 그대로
+        view = save_edit(job, body)
+        assert view["sections"][0]["points"][0]["mark"] == "kept"
+
+
+def test_saved_outline_is_approved_as_saved(tmp_path):
+    app, manager, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        folder = job / "outline"
+        body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        body["sections"][0]["points"][0]["text"] += " 고침"
+        body["sections"][0]["points"].append({"text": "추가한 항목", "from": None})
+        save_edit(job, body)
+        saved = _read(folder)
+
+        assert c.post(f"/api/jobs/{job.name}/approve").status_code == 202  # 기존 승인 그대로 (outline.md 를 다시 읽음)
+        assert wait_state(c, job.name, {"done", "failed"})["state"] == "done"
+        approved = load_approved_outline(folder / "outline.json", job / "src" / "sources.json")
+        assert content_of(approved) == content_of(saved)
+        view = c.get(f"/api/jobs/{job.name}/outline/edit").json()
+        assert view["approved"] and view["editable"] is False
+        assert _marks(view)[0] == "edited" and None not in _marks(view)  # 승인 뒤에도 표시가 맞다
+        with pytest.raises(ApiError) as e:
+            save_edit(job, _body(view))
+        assert e.value.code == "not_in_review"
+        assert manager.wait_idle()
+
+
+def _long(n: int) -> str:
+    return "가" * n
+
+
+BAD = [
+    ("blank_title", lambda b: b.update(title="   "), "outline_empty"),
+    ("blank_point", lambda b: b["sections"][0]["points"][0].update(text=" "), "outline_empty"),
+    ("no_objectives", lambda b: b.update(objectives=[]), "outline_no_objectives"),
+    ("no_sections", lambda b: b.update(sections=[]), "outline_no_sections"),
+    ("empty_section", lambda b: b["sections"][0].update(points=[]), "outline_empty_section"),
+    ("long_new_point", lambda b: b["sections"][0]["points"].append({"text": _long(POINT_MAX_CHARS + 1), "from": None}), "outline_too_long"),
+    ("long_edited_point", lambda b: b["sections"][0]["points"][0].update(text=_long(POINT_MAX_CHARS + 1)), "outline_too_long"),
+    ("long_title", lambda b: b.update(title=_long(101)), "outline_too_long"),
+    ("long_objective", lambda b: b["objectives"].append(_long(101)), "outline_too_long"),
+    ("long_section_title", lambda b: b["sections"][0].update(title=_long(61)), "outline_too_long"),
+    ("many_sections", lambda b: b.update(sections=[{"title": f"섹션{i}", "points": [{"text": "a", "from": None}]} for i in range(9)]),
+     "outline_too_many"),
+    ("many_points", lambda b: b["sections"][0].update(points=[{"text": f"항목{i}", "from": None} for i in range(9)]), "outline_too_many"),
+    ("many_objectives", lambda b: b.update(objectives=[f"목표{i}" for i in range(7)]), "outline_too_many"),
+    ("newline", lambda b: b["sections"][0]["points"][0].update(text="한 줄\n두 줄"), "bad_outline"),
+    ("line_separator", lambda b: b.update(title="제목\u2028둘"), "bad_outline"),
+    ("objectives_heading", lambda b: b["sections"][0].update(title="학습 목표"), "bad_outline"),
+    ("unknown_from", lambda b: b["sections"][0]["points"][0].update({"from": "S9.P9"}), "bad_outline"),
+    ("duplicate_from", lambda b: b["sections"][0]["points"].append(dict(b["sections"][0]["points"][0])), "bad_outline"),
+    ("extra_key", lambda b: b.update(topic="다른 주제"), "bad_outline"),
+    ("missing_key", lambda b: b.pop("objectives"), "bad_outline"),
+    ("not_text", lambda b: b["sections"][0]["points"][0].update(text=3), "bad_outline"),
+    ("not_list", lambda b: b.update(sections={"title": "x"}), "bad_outline"),
+]
+
+
+@pytest.mark.parametrize("change,code", [(c, code) for _, c, code in BAD], ids=[name for name, _, _ in BAD])
+def test_save_rejects_and_writes_nothing(tmp_path, change, code):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        before = _snapshot(job / "outline")
+        body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        change(body)
+        with pytest.raises(ApiError) as e:
+            save_edit(job, body)
+        assert e.value.code == code
+        assert _snapshot(job / "outline") == before
+
+
+def test_long_text_left_as_is_is_allowed(tmp_path):
+    """AI 가 쓴 긴 글은 그대로 두면 지금처럼 경고만 (고치거나 새로 쓸 때만 길이로 거절)."""
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        folder = job / "outline"
+        outline = _read(folder)
+        outline["sections"][0]["points"][0]["text"] = _long(POINT_MAX_CHARS + 5)
+        outline["sections"][0]["title"] = _long(70)
+        (folder / "outline.json").write_text(json.dumps(outline, ensure_ascii=False), encoding="utf-8")
+        view = save_edit(job, _body(c.get(f"/api/jobs/{job.name}/outline/edit").json()))
+        assert view["sections"][0]["points"][0]["text"] == _long(POINT_MAX_CHARS + 5)
+        assert any(w["code"] == "point_too_long" for w in _read(folder)["warnings"])
+
+
+def test_base_sha_detects_outline_changed_meanwhile(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        folder = job / "outline"
+        base = content_sha256(_read(folder))
+        body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        save_edit(job, body, base_sha256=base)  # 같은 목차를 보고 저장: 받는다
+        body["title"] = "다른 탭에서 고친 제목"
+        save_edit(job, body)
+        before = _snapshot(folder)
+        with pytest.raises(ApiError) as e:
+            save_edit(job, _body(c.get(f"/api/jobs/{job.name}/outline/edit").json()), base_sha256=base)
+        assert e.value.code == "outline_changed" and _snapshot(folder) == before
+
+
+def test_stale_record_rebases_on_current_outline(tmp_path):
+    """기록이 목차와 맞지 않으면(CLI 로 outline.md 를 고친 경우 등) 지금 목차를 처음 목차로 다시 잡는다."""
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        folder = job / "outline"
+        body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        body["sections"][0]["points"][0]["text"] += " 고침"
+        save_edit(job, body)
+        outline = _read(folder)
+        outline["title"] = "CLI 에서 고친 제목"
+        (folder / "outline.json").write_text(json.dumps(outline, ensure_ascii=False), encoding="utf-8")
+        assert None in _marks(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+
+        view = save_edit(job, _body(c.get(f"/api/jobs/{job.name}/outline/edit").json()))
+        assert set(_marks(view)) == {"kept"} and _read(folder, ORIG_NAME)["title"] == "CLI 에서 고친 제목"
+
+
+def test_save_without_sources_ai_knowledge(tmp_path):
+    job = tmp_path / "job"
+    run_outline(topic="정보 보안 기초", out_dir=job / "outline", minutes=3, llm=None, say=lambda _m: None)
+    (job / "status.json").write_text(json.dumps({"state": "review"}), encoding="utf-8")
+    body = _body(edit_view(job))
+    body["sections"][0]["points"].append({"text": "직접 넣은 내용", "from": None})
+    view = save_edit(job, body)
+    assert view["grounding"] == "ai_knowledge" and view["sections"][0]["points"][-1]["mark"] == "added"
+    assert _read(job / "outline")["sources_ref"] is None
