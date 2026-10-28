@@ -972,3 +972,36 @@ def test_keyword_across_manual_bullet_paragraphs_passes_the_source_check(tmp_pat
     assert s["action"] == "converted", s.get("reason")
     assert any(w["code"] == "manual_bullet_removed" for w in s["warnings"])
     assert all(not b.startswith("- ") for b in scenes[1]["bullets"])
+
+
+def soft_box(text, y, x=980):
+    """한 문단 안에 줄바꿈(Shift+Enter)이 든 글 상자."""
+    return {
+        "type": "text", "name": "t", "box": [x, y, 880, 88], "text": text, "min_font_pt": 22,
+        "paragraphs": [{"text": text, "level": 0, "bullet": False, "font_pt": 22}],
+    }  # fmt: skip
+
+
+def body_paras(e):
+    return [p.text for p in s2s._body_paragraphs(e)]
+
+
+def test_soft_line_breaks_with_manual_bullets_become_separate_paragraphs():
+    assert body_paras(soft_box("- 영상 형식은 자유\n- 제공해 줄 수 있는 자료 없음", 400)) == [
+        "- 영상 형식은 자유", "- 제공해 줄 수 있는 자료 없음",
+    ]  # fmt: skip
+    # 손 글머리가 2줄 이상이면 기호 없는 줄도 따로 (화살표 결론 줄)
+    assert body_paras(soft_box("- 도구가 분리됨\n- 비용 부담\n→ 통합 환경 필요", 400)) == ["- 도구가 분리됨", "- 비용 부담", "→ 통합 환경 필요"]
+
+
+def test_soft_line_breaks_without_two_manual_bullets_are_joined_as_before():
+    assert body_paras(soft_box("컴퓨터 → 공유기 → 서버\n각 장비는 서로 다른 역할", 400)) == ["컴퓨터 → 공유기 → 서버 각 장비는 서로 다른 역할"]
+    assert body_paras(soft_box("- 하나뿐인 기호 줄\n이어지는 설명", 400)) == ["- 하나뿐인 기호 줄 이어지는 설명"]
+
+
+def test_no_dash_left_inside_keywords_from_soft_line_breaks(tmp_path):
+    """예전: 둘째 줄의 "- "가 남아 "- 제공해 줄 수 있는 자료" 같은 키워드가 됐다."""
+    box = soft_box("- 영상 형식은 자유\n- 제공해 줄 수 있는 자료 없음", 300)
+    plan, scenes, _ = run(deck(plain(1), slide(2, [tx("기타 정보", 60), box]), plain(3)), tmp_path)
+    assert by_index(plan)[2]["action"] == "converted"
+    assert scenes[1]["bullets"] and all("- " not in b for b in scenes[1]["bullets"])

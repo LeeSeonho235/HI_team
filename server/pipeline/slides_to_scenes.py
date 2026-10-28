@@ -549,6 +549,25 @@ def _paragraphs(e: dict) -> list[_Para]:
     return out
 
 
+def _body_paragraphs(e: dict) -> list[_Para]:
+    """본문용 _paragraphs: 한 문단 안의 줄바꿈(Shift+Enter) 중 2줄 이상이 손 글머리("- ", "• ")로 시작하면 줄마다 문단으로 나눈다.
+
+    _paragraphs 는 줄바꿈을 빈칸으로 이어 붙여 "- 가 - 나"가 되므로 맨 앞 기호만 떼어진다. 손 글머리가 없는 줄바꿈은 그대로 잇는다.
+    """
+    raw = [p for p in e.get("paragraphs") or [] if norm(p.get("text", ""))]
+    parsed = _paragraphs(e)
+    if len(raw) != len(parsed):  # paragraphs 가 없어 text 로 만든 경우
+        return parsed
+    out: list[_Para] = []
+    for rp, p in zip(raw, parsed, strict=True):
+        lines = [norm(ln) for ln in str(rp.get("text", "")).splitlines() if norm(ln)]
+        if sum(bool(_MANUAL_BULLET.match(ln)) for ln in lines) >= 2:
+            out.extend(_Para(ln, p.bullet, p.level, p.kind, p.font_pt) for ln in lines)
+        else:
+            out.append(p)
+    return out
+
+
 def _drop_title_duplicates(body: list[_El], titles: list[str]) -> tuple[list[_El], int]:
     """제목과 같거나 제목 앞부분인 문단을 뺀다 (문단 단위). 문단이 모두 빠진 요소는 없앤다. (본문, 뺀 문단 수)."""
     out: list[_El] = []
@@ -1246,7 +1265,7 @@ def analyze_slide(
     body: list[_El] = []
     for e in rest[1:]:
         paras: list[_Para] = []
-        for p in _paragraphs(e):
+        for p in _body_paragraphs(e):
             if _MANUAL_BULLET.match(p.text):  # 글머리 기능 여부(bullet)는 바꾸지 않는다 (항목 나누기 규칙 유지)
                 p = _Para(_MANUAL_BULLET.sub("", p.text), p.bullet, p.level, p.kind, p.font_pt)
                 manual += 1
