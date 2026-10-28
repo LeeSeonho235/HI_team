@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartException
 
 from api import doc_flow
+from api import outline_edit
 from api.jobs import (
     FLOW_DOC,
     INPUT_NAME,
@@ -218,6 +219,14 @@ def create_app(
         if store.flow(d) != FLOW_DOC:
             raise ApiError("outline_not_found")
         return doc_flow.outline_view(d)
+
+    @app.get("/api/jobs/{job_id}/outline/edit")
+    def get_outline_edit(job_id: str):
+        """확인 화면의 "수정하기"용 목차: 기존 목차 응답 + 섹션·핵심 내용 id 와 표시(mark), 편집 가능 여부."""
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC:
+            raise ApiError("outline_not_found")
+        return outline_edit.edit_view(d)
 
     @app.get("/api/jobs/{job_id}/deck.pptx")
     def get_pptx(job_id: str):
