@@ -1083,3 +1083,38 @@ def test_generic_card_label_is_kept_when_other_cards_have_real_titles(tmp_path):
     plan, scenes, _ = run(deck(plain(1), s, plain(3)), tmp_path)
     assert scenes[1]["bullets"] == ["문제점", "핵심 기능", "추가 기능"]
     assert all(w["code"] != "label_as_item_head" for w in by_index(plan)[2]["warnings"])
+
+
+def boxed(text, x, y, w, h, pt):
+    return {"type": "text", "name": "t", "box": [x, y, w, h], "text": text,
+            "paragraphs": [{"text": text, "level": 0, "bullet": False, "font_pt": pt}]}  # fmt: skip
+
+
+def subtitle_slide(n, sub_y=313, sub_pt=24, beside=False):
+    """제목(48pt, y 208~300) + 바로 아래 부제 한 줄 + 아래 항목 3줄 (중간보고 7쪽 꼴)."""
+    els = [boxed("프로그램 밑그림", 184, 208, 603, 92, 48), boxed("영상 제작의 복잡함을 간결하게", 141, sub_y, 829, 47, sub_pt)]
+    if beside:  # 같은 줄 오른쪽에 다른 요소 (표의 첫 줄)
+        els.append(boxed("오른쪽 칸 설명", 1000, sub_y, 600, 47, sub_pt))
+    els += [boxed(t, 141, 500 + i * 120, 829, 60, 22) for i, t in enumerate(["하나로 모은 도구", "자연스러운 음성", "언제든 수정"])]
+    return slide(n, els)
+
+
+def test_subtitle_under_the_title_goes_to_source_text(tmp_path):
+    plan, scenes, _ = run(deck(plain(1), subtitle_slide(2), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert {"code": "subtitle_to_source", "count": 1} in s["warnings"]
+    assert "영상 제작의 복잡함을 간결하게" not in scenes[1]["bullets"]
+    assert scenes[1]["source_text"].startswith("영상 제작의 복잡함을 간결하게")
+
+
+@pytest.mark.parametrize("kw", [{"sub_y": 400}, {"sub_pt": 40}, {"beside": True}])  # 멀리 / 제목만큼 큼 / 같은 줄에 다른 요소
+def test_not_a_subtitle(tmp_path, kw):
+    plan, scenes, _ = run(deck(plain(1), subtitle_slide(2, **kw), plain(3)), tmp_path)
+    assert all(w["code"] != "subtitle_to_source" for w in by_index(plan)[2]["warnings"])
+
+
+def test_single_body_paragraph_is_never_a_subtitle(tmp_path):
+    """본문이 제목 아래 문단 하나뿐이면 그것이 내용이다 (bad_deck 2쪽 꼴)."""
+    s = slide(2, [boxed("OSI 7계층이란?", 100, 29, 800, 101, 30), boxed("OSI 7계층은 통신을 일곱 단계로 나눈 표준 모델", 100, 158, 1600, 60, 15)])
+    plan, _, _ = run(deck(plain(1), s, plain(3)), tmp_path)
+    assert all(w["code"] != "subtitle_to_source" for w in by_index(plan)[2]["warnings"])

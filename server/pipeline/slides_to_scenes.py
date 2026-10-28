@@ -76,6 +76,11 @@ HEADING_BOX_FONT_RATIO = 1.15  # 소제목 글자가 상자의 가장 큰 글자
 # 카드(열) 배치: 왼쪽 x 가 달라도 가로로 이만큼(좁은 쪽 폭 대비) 겹치면 같은 열이다 (가운데 정렬 제목 + 왼쪽 정렬 내용)
 COLUMN_OVERLAP_RATIO = 0.5
 COLUMN_MAX_GAP = 100  # px, 같은 카드로 볼 위아래 요소의 세로 간격
+# 제목 바로 아래의 부제 한 줄은 화면 항목이 아니라 대본 근거다 (subtitle_to_source)
+SUBTITLE_MAX_CHARS = 40
+SUBTITLE_MAX_GAP = 40  # px, 제목 아래 끝과 부제 위 끝의 간격
+SUBTITLE_FONT_RATIO = 0.7  # 부제 글자는 제목의 이 배 이하
+SUBTITLE_MIN_REST = 2  # 부제를 빼고 남아야 하는 본문 요소 수
 # O/X 비교표: 첫 줄은 열 이름(맨 왼쪽 칸은 비어도 된다), 첫 열은 행 이름, 나머지 칸은 모두 O/X/빈칸 표시인 표 (table_compare).
 # 행 이름이 항목이 되고, 설명형(--style explainer)에서는 explain_table(행 x 열, 체크/엑스/빈칸)로 옮긴다.
 # 행 수와 값 열 수는 explain_table 한도(text_budget LIMITS["table"])와 같다. 표시 기호는 소문자로 비교한다.
@@ -700,6 +705,27 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
                           label_head=bool(label)))
         i += 1
     return items, [e.text for e in wide], False, len(wide)
+
+
+def _subtitle(title_el: dict, title_para: _Para, body: list[_El]) -> _El | None:
+    """제목 바로 아래의 부제 한 줄 (예: "영상 제작의 복잡함을 간결하게"). 아니면 None.
+
+    조건: 본문 맨 위 요소가 글머리 없는 한 문단, SUBTITLE_MAX_CHARS 이하, 제목 아래 끝과의 간격 SUBTITLE_MAX_GAP 이내,
+    글자 크기가 제목의 SUBTITLE_FONT_RATIO 배 이하, 같은 줄(세로 범위가 겹침)에 다른 요소가 없음, 그리고 부제를 빼도 본문 요소가 SUBTITLE_MIN_REST 개 이상 남는다
+    (본문이 문단 하나뿐인 슬라이드의 내용을 부제로 빼지 않게). 크기나 위치를 모르면 None.
+    """
+    box = title_el.get("box") or []
+    if len(body) < SUBTITLE_MIN_REST + 1 or len(box) < 4 or title_para.font_pt is None:
+        return None
+    top = min(body, key=lambda el: (el.y, el.x))
+    if len(top.paras) != 1 or top.paras[0].bullet or top.paras[0].font_pt is None or len(top.text) > SUBTITLE_MAX_CHARS:
+        return None
+    gap = top.y - (box[1] + box[3])
+    if not 0 <= gap <= SUBTITLE_MAX_GAP or top.paras[0].font_pt > title_para.font_pt * SUBTITLE_FONT_RATIO:
+        return None
+    if top.h <= 0 or any(el is not top and el.y < top.y + top.h and el.y + max(el.h, 1) > top.y for el in body):
+        return None  # 같은 줄에 다른 요소가 있으면 부제가 아니라 표·행 배치의 첫 줄이다 ("7 응용 | 사용자가 쓰는 서비스")
+    return top
 
 
 def _merge_overlapping_columns(els: list[_El], ids: list[int]) -> list[int]:
@@ -1389,7 +1415,13 @@ def analyze_slide(
         else:
             out.warnings.append({"code": "table_to_items", "count": len(items)})
     else:
+        sub = None if real_title else _subtitle(title_el, title_paras[0], body)
+        if sub is not None:  # 제목 바로 아래 부제는 화면 항목이 아니다 (대본 근거 맨 앞에 남긴다)
+            body = [el for el in body if el is not sub]
+            out.warnings.append({"code": "subtitle_to_source", "count": 1})
         items, extras, prose, wide_n = _extract_items(body, ((slide_size or {}).get("canvas") or CANVAS)[0]) if body else ([], [], False, 0)
+        if sub is not None:
+            extras = [sub.text, *extras]
     if wide_n:
         out.warnings.append({"code": "wide_text_to_source", "count": wide_n})
     labeled = sum(it.label_head for it in items)
