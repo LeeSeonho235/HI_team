@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from core.config import Settings, get_settings, resolve_voice
+from media.subtitles import SUBTITLE_MODES
 from pipeline.import_ import import_pptx
 from pipeline.lecture import (
     DEFAULT_MAX_SECONDS,
@@ -271,6 +272,8 @@ def summarize_lecture(result: dict, scenes: list[dict]) -> tuple[dict, list[dict
                         "duration_sec": s["duration_sec"]} for s in lec["scenes"]],
             "sections": lec["sections"],
             "warning_count": len(lec["warnings"]),
+            **({"subtitles": {k: f"{STAGE_DIRS['lecture']}/{lec['subtitles'][k]}" for k in ("srt", "vtt")}}
+               if "subtitles" in lec else {}),  # fmt: skip
         })  # fmt: skip
     summary = {
         "lecture_count": len(lectures),
@@ -391,6 +394,7 @@ def run_deck_to_video(
     concat: Callable = ffmpeg_concat,
     settings: DeckSettings | None = None,
     style: str = "classic",
+    subtitles: str = "off",  # off | file(강의 SRT·VTT) | burn(파일 + 화면). off 면 결과와 단계 재사용 키가 예전과 같다
 ) -> dict:
     """PPTX 하나를 강의 영상으로 만든다. 성공하면 deck_result.json 과 같은 dict (dry_run 이면 예상만 담은 dict).
 
@@ -417,6 +421,8 @@ def run_deck_to_video(
         raise DeckParamError("voice_required", "--tts real 에는 실제 보이스 ID(--voice)가 필요합니다. 아무 단계도 시작하지 않았습니다")
     if max_scenes <= 0 or max_chars <= 0 or (max_lectures is not None and max_lectures <= 0):
         raise DeckParamError("bad_limit", "--max-scenes, --max-chars, --max-lectures 는 0보다 커야 합니다")
+    if subtitles not in SUBTITLE_MODES:
+        raise DeckParamError("bad_subtitles", f"--subtitles 는 {'|'.join(SUBTITLE_MODES)} 중 하나여야 합니다")
     if not pptx_path.is_file():
         raise DeckParamError("input_missing", "입력 PPTX 파일을 찾을 수 없습니다")
 
@@ -470,6 +476,8 @@ def run_deck_to_video(
     keys["script"] = _key(keys["scenes"], llm_mode, model if llm_mode == "real" else "", allow_length_warning)
     keys["lecture"] = _key(keys["script"], tts_mode, voice if tts_mode == "real" else "",
                            *([fp] if (fp := tts_fingerprint(get_settings(), tts_mode)) else []))  # 목소리 설정이 기본이면 키가 예전과 같다
+    if subtitles != "off":  # 자막을 켜면 강의 단계만 다시 (음성·클립은 캐시). 끄면 키가 예전과 같다
+        keys["lecture"] = _key(keys["lecture"], "subtitles", subtitles)
     outputs = {
         "import": lambda: (dirs["import"] / "slides.json").is_file(),
         "scenes": lambda: (dirs["scenes"] / "scenes_input.json").is_file() and (dirs["scenes"] / "plan.json").is_file(),
@@ -621,6 +629,7 @@ def run_deck_to_video(
         res = run_lecture(
             dirs["script"] / "scenes.json", dirs["lecture"], tts_mode=tts_mode, voice_id=voice if tts_mode == "real" else None,
             tts=tts_proxy, render=progress_render, probe=probe, concat=concat,
+            **({"subtitles": subtitles} if subtitles != "off" else {}),
         )  # fmt: skip
         summary, lectures = summarize_lecture(res, script_scenes)
         return {**summary, "scene_count": len(script_scenes), "lectures": lectures}
@@ -729,6 +738,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--yes", action="store_true", help="real 확인 프롬프트를 건너뜀 (비대화형 실행에 필요)")
     ap.add_argument("--dry-run", action="store_true", help="1~2단계만 돌려 씬 목록과 예상 호출을 보여 줌 (외부 호출 0회)")
     ap.add_argument("--style", choices=STYLES, default="classic", help="explainer 는 설명형 템플릿으로 (기본 classic)")
+    ap.add_argument("--subtitles", choices=SUBTITLE_MODES, default="off",
+                    help="file: 강의마다 SRT·VTT 자막 파일, burn: 파일 + 화면 자막 (기본 off)")  # fmt: skip
     args = ap.parse_args(argv)
     args.voice = resolve_voice(args.voice)
     settings = DeckSettings()
@@ -737,6 +748,7 @@ def main(argv: list[str] | None = None) -> int:
             args.pptx, args.out, llm_mode=args.llm, tts_mode=args.tts, voice=args.voice, max_scenes=args.max_scenes,
             max_lectures=args.max_lectures, max_chars=args.max_chars, allow_length_warning=args.allow_length_warning,
             yes=args.yes, dry_run=args.dry_run, settings=settings, style=args.style,
+            subtitles=args.subtitles,
         )  # fmt: skip
     except DeckAborted as e:
         print(f"중단: {_scrub(str(e), settings)}", file=sys.stderr)

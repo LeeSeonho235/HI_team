@@ -2,12 +2,14 @@ import { useState } from 'react'
 import { formatCounts, formatDuration } from '../lib/format'
 
 // 결과 영역: 강의 목록, HTML5 video 재생, 요약. 예시(kind: example)는 웹이 만든 게 아니라는 배지를 반드시 붙인다.
+// 문서로 만든 작업(flow: doc)은 만든 PPT 받기 링크와 그 흐름의 요약을 보여 준다.
 export default function ResultPanel({ job, onNew }) {
   const [selected, setSelected] = useState(0)
   const result = job.result
   const lectures = (result && result.lectures) || []
   const lecture = lectures[selected] || lectures[0]
   const isExample = job.kind === 'example'
+  const isDoc = job.flow === 'doc'
 
   return (
     <section className="panel" aria-labelledby="result-title">
@@ -35,7 +37,22 @@ export default function ResultPanel({ job, onNew }) {
         </>
       )}
 
-      {result && (
+      {result && isDoc && result.pptx && (
+        <p className="row">
+          <a className="button-link" href={result.pptx.url} download>PPT 받기 (슬라이드 {result.pptx.slides}장)</a>
+        </p>
+      )}
+
+      {result && isDoc && (
+        <dl className="summary">
+          <dt>핵심 내용</dt><dd>{result.point_count}개 → 씬 {result.scene_count}개</dd>
+          <dt>경고</dt><dd>{result.warning_count}개</dd>
+          <dt>템플릿</dt><dd>{formatCounts(result.templates)}</dd>
+          <dt>총 길이</dt><dd>{formatDuration(result.total_duration_sec)}</dd>
+        </dl>
+      )}
+
+      {result && !isDoc && (
         <dl className="summary">
           <dt>슬라이드</dt><dd>{result.slide_count}장 (건너뛴 슬라이드 {result.skipped_slides}장)</dd>
           <dt>경고</dt><dd>{result.warning_count}개</dd>
@@ -46,7 +63,7 @@ export default function ResultPanel({ job, onNew }) {
       )}
 
       <p>
-        <button type="button" className="primary" onClick={onNew}>새 PPT 올리기</button>
+        <button type="button" className="primary" onClick={onNew}>새로 만들기</button>
       </p>
     </section>
   )

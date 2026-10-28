@@ -329,7 +329,7 @@ def test_config_endpoint_has_only_display_values(tmp_path):
         r = c.get("/api/config")
         body = r.json()
         assert set(body) == {"mode", "real_allowed", "max_upload_mb", "max_slides", "max_running_jobs",
-                             "upload_rate_per_min", "extensions", "busy"}  # fmt: skip
+                             "upload_rate_per_min", "extensions", "busy", "doc"}  # fmt: skip
         text = r.text
         assert "tok-123" not in text and KEY not in text and str(tmp_path) not in text
         assert c.get("/api/health").json()["ok"] is True
@@ -510,7 +510,7 @@ def test_list_is_limited_to_20_and_has_only_summary_fields(tmp_path):
     with TestClient(app) as c:
         items = c.get("/api/jobs").json()["jobs"]
     assert len(items) == 20
-    assert all(set(j) == {"job_id", "name", "state", "kind", "created_at", "updated_at"} for j in items)
+    assert all(set(j) == {"job_id", "name", "state", "kind", "flow", "created_at", "updated_at"} for j in items)
     assert [j["created_at"] for j in items] == sorted((j["created_at"] for j in items), reverse=True)
 
 

@@ -1,15 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createJob, getConfig, getJob, listJobs } from './api'
-import ExamplesPanel from './components/ExamplesPanel'
+import { approveJob, createDocJob, createJob, getConfig, getJob, listJobs } from './api'
+import DocPanel from './components/DocPanel'
+import Gallery from './components/Gallery'
+import OutlinePanel from './components/OutlinePanel'
 import ProgressPanel from './components/ProgressPanel'
-import RecentJobs from './components/RecentJobs'
+import TopNav from './components/TopNav'
 import ResultPanel from './components/ResultPanel'
 import UploadPanel from './components/UploadPanel'
-import { TERMINAL_STATES, errorText, jobHash, parseJobHash } from './lib/format'
+import { WAIT_STATES, errorText, jobHash, parseJobHash } from './lib/format'
 
 const POLL_MS = 2000
+const MODES = [
+  { key: 'doc', label: '문서로 만들기' },
+  { key: 'deck', label: 'PPT로 만들기' },
+]
+const emptyDocForm = (minutes = 4) => ({ topic: '', minutes, files: [] })
 
-// 한 페이지, 상태에 따라 영역 전환: (작업 없음) 업로드 → (진행/실패) 진행 → (완료) 결과. 예시·최근 작업은 항상 아래에 둔다.
+// 한 페이지, 상태에 따라 영역 전환: (작업 없음) 업로드 → (진행/실패) 진행 → (완료) 결과. 예시·최근 작업 갤러리는 항상 아래에 둔다.
+// 입력은 두 가지: 주제 + 문서(doc, 첫 화면) 또는 PPT 한 개(deck). doc 은 진행 중간에 목차 확인(review)에서 멈추고 승인을 기다린다.
 // 이 파일은 상태와 흐름만 다룬다. 보이는 모양은 components/ 와 styles.css.
 export default function App() {
   const [config, setConfig] = useState(null)
@@ -17,12 +25,15 @@ export default function App() {
   const [jobId, setJobId] = useState(() => parseJobHash(window.location.hash))
   const [job, setJob] = useState(null)
   const [jobError, setJobError] = useState('')
+  const [mode, setMode] = useState('doc') // 첫 화면은 문서로 만들기
   const [file, setFile] = useState(null)
+  const [docForm, setDocForm] = useState(() => emptyDocForm())
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
+  const [approving, setApproving] = useState(false)
   const [jobs, setJobs] = useState([])
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const lastFile = useRef(null) // 다시 시도용 (새로고침하면 사라진다)
+  const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
 
   const refreshJobs = useCallback(() => {
     listJobs().then(setJobs).catch(() => {})
@@ -37,7 +48,12 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    getConfig().then(setConfig).catch((e) => setConfigError(errorText(e.code)))
+    getConfig()
+      .then((c) => {
+        setConfig(c)
+        if (c.doc) setDocForm((f) => (f.topic || f.files.length ? f : emptyDocForm(c.doc.default_minutes)))
+      })
+      .catch((e) => setConfigError(errorText(e.code)))
     refreshJobs()
   }, [refreshJobs])
 
@@ -53,8 +69,8 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
-  // 작업 상태 폴링: 끝나면(done/failed) 멈춘다. 일시적인 네트워크 오류는 다음 주기에 다시 시도한다.
-  const finished = job && TERMINAL_STATES.includes(job.state)
+  // 작업 상태 폴링: 끝나거나(done/failed) 목차 확인을 기다리면(review) 멈춘다. 일시적인 네트워크 오류는 다음 주기에 다시 시도한다.
+  const finished = job && WAIT_STATES.includes(job.state)
   useEffect(() => {
     if (!jobId || finished) return undefined
     let cancelled = false
@@ -65,7 +81,7 @@ export default function App() {
           setJob(j)
           setJobError('')
           setNowMs(Date.now())
-          if (TERMINAL_STATES.includes(j.state)) refreshJobs()
+          if (WAIT_STATES.includes(j.state)) refreshJobs()
         })
         .catch((e) => {
           if (cancelled) return
@@ -93,12 +109,12 @@ export default function App() {
     return () => clearInterval(timer)
   }, [running])
 
-  async function submit(target) {
+  async function submit(send) {
     setSubmitting(true)
     setSubmitError('')
     try {
-      const created = await createJob(target)
-      lastFile.current = target
+      const created = await send()
+      lastSubmit.current = send
       select(created.job_id)
       refreshJobs()
     } catch (e) {
@@ -108,9 +124,25 @@ export default function App() {
     }
   }
 
+  async function approve() {
+    setApproving(true)
+    setSubmitError('')
+    try {
+      await approveJob(job.job_id)
+      setJob({ ...job, state: 'running' }) // 폴링을 다시 시작한다 (다음 응답이 실제 단계를 채운다)
+      refreshJobs()
+    } catch (e) {
+      setSubmitError(errorText(e.code))
+      if (e.code === 'not_in_review') getJob(job.job_id).then(setJob).catch(() => {})
+    } finally {
+      setApproving(false)
+    }
+  }
+
   function startNew() {
     setFile(null)
-    lastFile.current = null
+    setDocForm(emptyDocForm(config && config.doc ? config.doc.default_minutes : 4))
+    lastSubmit.current = null
     select(null)
   }
 
@@ -121,6 +153,8 @@ export default function App() {
   let main
   if (jobId && !job) {
     main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
+  } else if (job && job.state === 'review') {
+    main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onRestart={startNew} />
   } else if (job && job.state === 'done') {
     main = <ResultPanel key={job.job_id} job={job} onNew={startNew} />
   } else if (job) {
@@ -129,7 +163,23 @@ export default function App() {
         job={job}
         nowMs={nowMs}
         retryError={submitError}
-        onRetry={() => (lastFile.current ? submit(lastFile.current) : startNew())}
+        onRetry={() => (lastSubmit.current ? submit(lastSubmit.current) : startNew())}
+      />
+    )
+  } else if (mode === 'doc') {
+    main = (
+      <DocPanel
+        config={config}
+        configError={configError}
+        form={docForm}
+        onFormChange={(f) => { setDocForm(f); setSubmitError('') }}
+        onSubmit={() => {
+          const payload = { ...docForm, topic: docForm.topic.trim() }
+          submit(() => createDocJob(payload))
+        }}
+        submitting={submitting}
+        submitError={submitError || jobError}
+        onUsePptx={(f) => { setMode('deck'); setFile(f); setSubmitError('') }}
       />
     )
   } else {
@@ -139,7 +189,10 @@ export default function App() {
         configError={configError}
         file={file}
         onFileChange={(f) => { setFile(f); setSubmitError('') }}
-        onSubmit={() => submit(file)}
+        onSubmit={() => {
+          const target = file
+          submit(() => createJob(target))
+        }}
         submitting={submitting}
         submitError={submitError || jobError}
       />
@@ -147,12 +200,34 @@ export default function App() {
   }
 
   return (
-    <div className="app">
-      <h1 className="app-title">교육영상 생성</h1>
-      {isExample && <p className="muted">예시 결과를 보는 중입니다 (웹이 만든 영상이 아닙니다)</p>}
-      {main}
-      <ExamplesPanel examples={examples} selectedId={jobId} onSelect={select} />
-      <RecentJobs jobs={uploads} selectedId={jobId} onSelect={select} />
-    </div>
+    <>
+      <TopNav onNew={startNew} />
+      <main className="app">
+        {!jobId && (
+          <div className="hero">
+            <h1 className="hero-title">
+              <span className="rise">문서나 PPT를 올리면,</span>
+              <span className="rise rise-2">강의 영상이 돼요</span>
+            </h1>
+          </div>
+        )}
+        {!jobId && (
+          <div className="mode-switch rise rise-2" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}>
+            <span className="mode-indicator" aria-hidden="true" />
+            {MODES.map((m) => (
+              <button
+                key={m.key} type="button" role="tab" className="chip" aria-selected={mode === m.key} aria-pressed={mode === m.key}
+                onClick={() => { setMode(m.key); setSubmitError('') }}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {isExample && <p className="muted focus-width">예시 결과를 보는 중입니다 (웹이 만든 영상이 아닙니다)</p>}
+        {main}
+        <Gallery examples={examples} uploads={uploads} selectedId={jobId} onSelect={select} />
+      </main>
+    </>
   )
 }

@@ -1027,6 +1027,28 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 
 `result` 응답에 들어가는 키 전체: `slide_count, scene_count, skipped_slides, warning_count, templates, themes, lecture_count, total_duration_sec, mode, elapsed_sec, lectures[{n, duration_sec, scene_count, section_count, sections, templates, warning_count, video_url}]`. 섹션 이름이 들어가므로 개인 정보가 든 제목을 올리면 `GET /api/jobs/{id}`(인증 없음)로 누구나 볼 수 있다. 데모 서버라서 허용했고, 외부 공개 시에는 위 "외부 공개 시 최소 조치"의 접근 제한이 먼저다. 테스트(`test_register_result.py`)가 섹션 말고 씬 제목·본문·절대경로가 응답에 없는지 확인한다.
 
+#### 웹의 흐름 B: 문서 → 목차 확인 → 영상과 PPT (`server/api/doc_flow.py`, 2026-10-26)
+
+흐름 B(주제 + 문서 → 목차 → 승인 → 영상과 PPT)를 웹에서 쓸 수 있게 했다. 파이프라인 모듈(`sources`, `outline`, `outline_md`, `outline_to_video`)은 고치지 않고 그대로 부른다. deck 흐름과 같이 **항상 mock**이고 인자가 코드에 고정돼 있다.
+
+| Method | Path | 설명 |
+|--------|------|------|
+| POST | `/api/doc-jobs` | multipart(파일이 없으면 urlencoded도 됨). `topic`(선택, 100자 이내. 비우면 문서에서 정한다), `audience`(선택, 60자), `minutes`(선택, 2~10, 기본 4), `files`(**1~10개, 없으면 400 `missing_doc`**, `.txt .md .markdown .pdf`, 합계 `MAX_UPLOAD_MB`). PDF는 `%PDF-` 시그니처. **PPTX는 400 `pptx_in_doc`**: 웹에서는 PPT를 "PPT로 만들기"(deck 흐름)로만 받는다. 같은 PPT를 두 군데 넣을 수 있으면 헷갈려서다 (파이프라인 `pipeline.sources`는 그대로 PPTX를 받으므로 CLI에서는 PPT를 참고 자료로 쓸 수 있다). 다른 필드·쿼리는 400 `unsupported_param`. `202 {job_id, state: "pending"}` |
+| GET | `/api/jobs/{id}/outline` | 확인 화면용 목차: `title, audience, minutes, grounding, objectives, sections[{title, points[{text, sources}]}], warning_count, approved, scanned_files`. `scanned_files`는 스캔본으로 보여(`pdf_no_text`) 건너뛴 PDF의 올린 이름 목록이고, 화면은 이게 있을 때만 "텍스트 인식(OCR) 후 처음부터 다시" 안내를 띄운다. `sources`는 "올린 파일 이름 + 쪽/줄" 표시 문자열만 (원문 조각은 보내지 않는다) |
+| POST | `/api/jobs/{id}/approve` | 본문 없음. 상태가 `review`인 흐름 B 작업만 (아니면 409 `not_in_review`). 목차를 `apply_md --approve --by "웹 화면"`과 같게 승인한 뒤 영상과 PPT를 만든다. 슬롯이 없으면 429 `busy`이고 `review` 상태로 남아 다시 승인할 수 있다 |
+| GET | `/api/jobs/{id}/deck.pptx` | 만든 PPT (영상 단계가 실패해도 대본 단계 뒤에 만들어졌으면 받을 수 있다) |
+
+- **작업 폴더**: `job.json`(`flow: "doc"`, 주제·대상·분량, 올린 파일의 표시 이름), `status.json`, `inputs/01.pdf …`(저장 이름은 순번 + 확장자), `src/sources.json`, `outline/`, `video/`(= `outline_to_video`의 `--out`, 자기 `status.json`이 따로 있다).
+- **단계**: `sources, outline, review, scenes, script, lecture`. 전체 `state`에 **`review`**가 더 있다: 자료·목차가 끝나고 `review` 단계가 `pending`이면 사람의 확인을 기다린다. 스레드는 여기서 끝나고 슬롯을 돌려준다. 서버를 다시 켜도 `interrupted`로 바꾸지 않는다.
+- **주제를 비우면** `doc_flow.derive_topic`이 정한다: 첫 문서의 맨 위 제목(heading 경로의 첫 부분) → 첫 조각의 첫 줄 → 첫 파일 이름, 40자까지. 파이프라인 `run_outline`은 주제가 꼭 있어야 해서 웹이 채워 넘긴다(파이프라인은 그대로). 웹은 mock 이라 AI 를 부르지 않고, real 이면 Claude가 이 주제와 문서를 함께 읽고 강의 제목을 정한다. 정한 주제는 `job.json`에 `topic_auto: true`로 남기고, 목차가 나오면 목차 제목을 작업 이름으로 쓴다(그 전에는 첫 파일 이름).
+- **웹은 문서가 필수다**: 주제만으로 만드는 경로(`grounding: "ai_knowledge"`)는 웹에서 막았다. CLI(`pipeline.outline --topic`만)는 그대로 된다.
+- **문서가 있는데 읽을 글이 하나도 없으면** `sources` 단계가 실패한다 (주제만으로 조용히 넘어가지 않게). 건너뛴 이유에 스캔본 PDF가 있으면 `pdf_scanned`(화면이 OCR 안내), 아니면 `sources_empty`. 실패 화면은 사용자 문구가 있는 코드면 식별자 옆에 문구도 보여 준다.
+- **목차 편집은 아직 없다**: 화면은 보고 승인만 한다. 고치려면 처음부터 다시 만든다. 다음 단계에서 `outline.md` 편집 → `apply_md`로 붙일 수 있다.
+- **응답 키 변경**: `GET /api/jobs/{id}`와 `GET /api/jobs` 항목에 `flow`(`"deck"` | `"doc"`) 추가. `GET /api/config`에 `doc{extensions, max_files, max_upload_mb, topic_max_len, audience_max_len, min_minutes, max_minutes, default_minutes}` 추가. 흐름 B의 `result`: `scene_count, point_count, warning_count, templates, lecture_count, total_duration_sec, mode, elapsed_sec, pptx{slides, url}, lectures[...]`(deck과 같은 모양).
+- **노출**: 목차 문장(자료에서 뽑은 문장)과 올린 파일 이름이 인증 없는 `GET /api/jobs/{id}/outline`으로 보인다. 섹션 이름과 같은 판단(데모 서버라 허용, 외부 공개 시 접근 제한이 먼저).
+- 테스트: `server/tests/test_api_doc.py` (가짜 렌더러, 실제 API 호출 없음). 실제 렌더로 끝까지 확인(2분, 강의 1개 2분 10초, PPT 5장, 약 110초).
+- 화면: 히어로 아래 `문서로 만들기 | PPT로 만들기` 전환(`App.jsx`, 첫 화면은 문서로 만들기), `components/DocPanel.jsx`(입력: 문서(필수)·주제(선택)·분량. 문서 칸에 PPT가 들어오면 넣지 않고 안내와 "PPT로 만들기로 옮기기" 버튼, .docx·.hwp 같은 다른 형식은 "PDF로 저장해서 올리기" 안내. 대상 입력란은 화면에서 뺐다, API의 `audience`는 선택으로 남아 있다), `components/OutlinePanel.jsx`(목차 확인), 결과 화면의 "PPT 받기".
+
 #### 예시 결과 등록 (서버에서만, `server/api/register_result.py`)
 
 ```bash

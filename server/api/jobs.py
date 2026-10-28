@@ -3,6 +3,7 @@
 원천은 status.json(파이프라인이 단계마다 원자적으로 갱신)이고 job.json 은 표시 이름과 생성 시각만 담는다.
 실행은 스레드 하나(렌더는 이미 Remotion 자식 프로세스라 파이썬 쪽은 기다리기만 한다). 서버는 프로세스 하나만 가정한다.
 API 는 항상 mock 으로만 실행한다: 이 파일이 run_deck_to_video 에 넘기는 인자가 고정돼 있다.
+흐름 B(자료 → 목차 → 영상, job.json 의 flow: "doc")의 폴더와 실행은 api/doc_flow.py.
 """
 
 import hashlib
@@ -19,15 +20,19 @@ from pathlib import Path
 from api.settings import ApiSettings
 from api.uploads import JOB_ID_RE, ApiError
 from pipeline import deck_to_video as d2v
+from pipeline import outline_to_video as o2v
 
 log = logging.getLogger("api.jobs")
 
 INPUT_NAME = "input.pptx"
 LECTURE_FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}\.mp4$")
 STATE_KEYS = ("pending", "running", "done", "failed")
+FLOW_DECK, FLOW_DOC = "deck", "doc"
 KIND_UPLOAD, KIND_EXAMPLE = "upload", "example"  # example = 서버 관리자가 register_result 로 등록한 미리 만든 결과
 SECTION_MAX_LEN, SECTION_MAX_COUNT = 80, 60
 RunFn = Callable[..., dict]
+ProgressFn = Callable[[str, str, dict], None]
+WorkFn = Callable[[Path, ProgressFn], None]
 
 
 def now_iso() -> str:
@@ -109,6 +114,10 @@ class JobStore:
     def meta(self, job_dir: Path) -> dict:
         return read_json(job_dir / "job.json") or {}
 
+    def flow(self, job_dir: Path) -> str:
+        """deck(PPT → 영상) | doc(자료 → 목차 → 영상과 PPT)."""
+        return FLOW_DOC if self.meta(job_dir).get("flow") == FLOW_DOC else FLOW_DECK
+
     def kind(self, job_dir: Path) -> str:
         return KIND_EXAMPLE if self.meta(job_dir).get("kind") == KIND_EXAMPLE else KIND_UPLOAD
 
@@ -118,9 +127,10 @@ class JobStore:
         if st is None or st.get("state") == "done":
             return
         stages = st.get("stages", {})
-        target = next((s for s in d2v.STAGES if stages.get(s, {}).get("state") == "running"), None)
-        target = target or next((s for s in d2v.STAGES if stages.get(s, {}).get("state") == "pending"), d2v.STAGES[-1])
-        if any(stages.get(s, {}).get("state") == "failed" for s in d2v.STAGES):
+        order = list(stages) or list(d2v.STAGES)  # 흐름마다 단계가 다르다 (status.json 의 순서를 따른다)
+        target = next((s for s in order if stages.get(s, {}).get("state") == "running"), None)
+        target = target or next((s for s in order if stages.get(s, {}).get("state") == "pending"), order[-1])
+        if any(stages.get(s, {}).get("state") == "failed" for s in order):
             st["state"] = "failed"
         else:
             stages.setdefault(target, {}).update(state="failed", finished_at=now_iso(), error=code)
@@ -138,10 +148,12 @@ class JobStore:
                 fixed.append(job_id)
         return fixed
 
-    def lecture_file(self, job_dir: Path, n: int) -> Path:
+    def lecture_file(self, job_dir: Path, n: int, subdir: str = d2v.STAGE_DIRS["lecture"]) -> Path:
         """lectures.json 에 있는 n 번째(1부터) 강의의 mp4. 이름 형식, 심볼릭 링크, 폴더 밖을 거절한다."""
-        lectures_dir = job_dir / d2v.STAGE_DIRS["lecture"]
+        lectures_dir = job_dir / subdir
         if self.status(job_dir).get("state") != "done" or lectures_dir.is_symlink():
+            raise ApiError("lecture_not_found")
+        if job_dir.resolve() not in lectures_dir.resolve().parents:  # 중간 폴더(video/)가 링크여도 작업 폴더 밖으로 못 나간다
             raise ApiError("lecture_not_found")
         data = read_json(lectures_dir / "lectures.json")
         items = data.get("lectures") if data else None
@@ -200,17 +212,19 @@ class JobStore:
             d = self.root / job_id
             st, meta = self.status(d), self.meta(d)
             rows.append({"job_id": job_id, "name": meta.get("display_name", ""), "state": st.get("state"),
-                         "kind": self.kind(d), "created_at": meta.get("created_at"), "updated_at": st.get("updated_at")})  # fmt: skip
+                         "kind": self.kind(d), "flow": self.flow(d), "created_at": meta.get("created_at"), "updated_at": st.get("updated_at")})  # fmt: skip
         examples = [r for r in rows if r["kind"] == KIND_EXAMPLE][:limit]
         uploads = [r for r in rows if r["kind"] != KIND_EXAMPLE][:limit]
         return sorted(uploads + examples, key=lambda j: j["created_at"] or "", reverse=True)
 
 
 class JobManager:
-    def __init__(self, settings: ApiSettings, run_fn: RunFn = d2v.run_deck_to_video) -> None:
+    def __init__(self, settings: ApiSettings, run_fn: RunFn = d2v.run_deck_to_video,
+                 video_fn: RunFn = o2v.run_outline_to_video) -> None:  # fmt: skip
         self.settings = settings
         self.store = JobStore(settings.resolved_jobs_dir())
-        self.run_fn = run_fn
+        self.run_fn = run_fn  # deck 흐름
+        self.video_fn = video_fn  # 흐름 B 의 승인 뒤 단계
         self._lock = threading.Lock()
         self._active: dict[str, threading.Thread] = {}
         self._progress: dict[str, dict] = {}
@@ -227,12 +241,12 @@ class JobManager:
         with self._lock:
             return dict(self._progress[job_id]) if job_id in self._progress else None
 
-    def start(self, job_id: str) -> None:
-        """슬롯을 잡고 스레드를 시작한다. 가득 차 있으면 busy."""
+    def start(self, job_id: str, work: WorkFn | None = None) -> None:
+        """슬롯을 잡고 스레드를 시작한다. 가득 차 있으면 busy. work 가 없으면 deck 흐름(run_fn)을 돌린다."""
         with self._lock:
             if len(self._active) >= self.settings.max_running_jobs:
                 raise ApiError("busy")
-            t = threading.Thread(target=self._run, args=(job_id,), name=f"job-{job_id[:8]}", daemon=True)
+            t = threading.Thread(target=self._guard, args=(job_id, work or self._run_deck), name=f"job-{job_id[:8]}", daemon=True)
             self._active[job_id] = t
         t.start()
 
@@ -244,7 +258,15 @@ class JobManager:
             t.join(timeout)
         return not any(t.is_alive() for t in threads)
 
-    def _run(self, job_id: str) -> None:
+    def _run_deck(self, job_dir: Path, on_progress: ProgressFn) -> None:
+        # 인자가 고정이다: mock, 확인 단계 우회 없음(yes=False 이지만 mock 이라 묻지 않는다), 키 없는 설정, provider 직접 주입 없음
+        self.run_fn(
+            job_dir / INPUT_NAME, job_dir, llm_mode="mock", tts_mode="mock", voice=None, yes=False, dry_run=False,
+            on_progress=on_progress, say=lambda _m: None, settings=mock_settings(),
+        )  # fmt: skip
+
+    def _guard(self, job_id: str, work: WorkFn) -> None:
+        """work 를 돌리고, 실패하면 status.json 을 failed 로 남기고, 끝나면 슬롯을 돌려준다."""
         job_dir = self.store.root / job_id
 
         def on_progress(stage: str, state: str, info: dict) -> None:
@@ -252,11 +274,7 @@ class JobManager:
                 self._progress[job_id] = {"stage": stage, "state": state, **{k: v for k, v in info.items() if isinstance(v, int | bool)}}
 
         try:
-            # 인자가 고정이다: mock, 확인 단계 우회 없음(yes=False 이지만 mock 이라 묻지 않는다), 키 없는 설정, provider 직접 주입 없음
-            self.run_fn(
-                job_dir / INPUT_NAME, job_dir, llm_mode="mock", tts_mode="mock", voice=None, yes=False, dry_run=False,
-                on_progress=on_progress, say=lambda _m: None, settings=mock_settings(),
-            )  # fmt: skip
+            work(job_dir, on_progress)
         except BaseException as e:  # noqa: BLE001  (스레드가 조용히 죽지 않게. 메시지는 남기지 않는다)
             code = getattr(e, "code", None)
             code = code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,64}", code) else None
@@ -265,7 +283,7 @@ class JobManager:
             if st.get("state") != "failed":
                 self.store.mark_failed(job_dir, code or "unexpected_error")
         else:
-            log.info("job %s done", job_id)
+            log.info("job %s step finished", job_id)
         finally:
             with self._lock:
                 self._active.pop(job_id, None)

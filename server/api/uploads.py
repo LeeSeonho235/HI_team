@@ -28,11 +28,27 @@ ERROR_MESSAGES = {
     "lecture_not_found": "강의를 찾을 수 없습니다",
     "bad_request": "잘못된 요청입니다",
     "internal_error": "서버 오류",
+    # 흐름 B (자료 → 목차 → 영상)
+    "bad_topic": "주제는 100자 이내로 입력하세요",
+    "missing_doc": "문서를 한 개 이상 올리세요",
+    "bad_audience": "대상은 60자 이내로 입력하세요",
+    "bad_minutes": "분량은 2~10 사이의 정수(분)입니다",
+    "too_many_files": "자료 파일이 너무 많습니다",
+    "bad_doc_extension": ".txt, .md, .pdf 파일만 올릴 수 있습니다",
+    "pptx_in_doc": "PPT 파일은 문서로 올릴 수 없습니다. PPT로 만들기에서 올리세요",
+    "not_a_pdf": "올바른 PDF 파일이 아닙니다",
+    "sources_empty": "올린 문서에서 읽을 글을 찾지 못했습니다",
+    "pdf_scanned": "올린 PDF가 스캔본이라 글자를 읽지 못했습니다. 텍스트 인식(OCR)을 한 뒤 올리세요",
+    "not_in_review": "목차 확인을 기다리는 작업이 아닙니다",
+    "outline_not_found": "목차를 찾을 수 없습니다",
+    "pptx_not_found": "PPT 파일을 찾을 수 없습니다",
 }
 STATUS_CODES = {
     "bad_form": 400, "unsupported_param": 400, "missing_file": 400, "bad_extension": 400, "not_a_pptx": 400,
     "file_too_large": 413, "zip_too_large": 413, "too_many_slides": 413, "busy": 429, "rate_limited": 429,
     "storage_full": 503, "job_not_found": 404, "lecture_not_found": 404, "bad_request": 400, "internal_error": 500,
+    "bad_topic": 400, "missing_doc": 400, "bad_audience": 400, "bad_minutes": 400, "too_many_files": 400, "bad_doc_extension": 400,
+    "not_a_pdf": 400, "pptx_in_doc": 400, "sources_empty": 400, "pdf_scanned": 400, "not_in_review": 409, "outline_not_found": 404, "pptx_not_found": 404,
 }  # fmt: skip
 
 
@@ -53,6 +69,17 @@ def display_name(raw: str | None) -> str:
 def check_extension(filename: str | None) -> None:
     if not filename or not filename.lower().endswith(".pptx") or not display_name(filename).lower().removesuffix(".pptx"):
         raise ApiError("bad_extension")
+
+
+def check_doc_extension(filename: str | None, allowed: tuple[str, ...]) -> str:
+    """문서 파일의 확장자(소문자, 점 포함). PPTX 는 pptx_in_doc, 그 밖에 허용 목록 밖이거나 이름이 확장자뿐이면 bad_doc_extension."""
+    name = display_name(filename).lower()
+    if name.endswith(".pptx") and ".pptx" not in allowed:
+        raise ApiError("pptx_in_doc")
+    ext = next((e for e in allowed if name.endswith(e)), None)
+    if not filename or ext is None or not name.removesuffix(ext):
+        raise ApiError("bad_doc_extension")
+    return ext
 
 
 def save_limited(src: BinaryIO, dest: Path, max_bytes: int) -> int:
@@ -90,6 +117,12 @@ def validate_pptx(path: Path, *, max_unzipped_bytes: int, max_slides: int) -> in
     if slides > max_slides:
         raise ApiError("too_many_slides")
     return slides
+
+
+def validate_pdf(path: Path) -> None:
+    with path.open("rb") as f:
+        if f.read(5) != b"%PDF-":
+            raise ApiError("not_a_pdf")
 
 
 def safe_rmtree(path: Path, root: Path) -> None:
