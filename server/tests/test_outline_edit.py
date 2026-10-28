@@ -1,16 +1,18 @@
 """웹 흐름 B 목차 편집: 편집용 읽기 (GET /api/jobs/{id}/outline/edit)와 저장(save_edit). TestClient + 가짜 렌더러만. 실제 API·실제 렌더 호출 없음."""
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from test_api import GOOD, wait_state
+from test_api import GOOD, KEY, FakeRender, strings, wait_state
 from test_api_doc import MD, make, no_network, review_job  # noqa: F401 (no_network 은 autouse fixture)
 
 from api.outline_edit import EDITS_NAME, ORIG_NAME, edit_view, point_marks, save_edit
-from api.uploads import ApiError
-from pipeline.outline import POINT_MAX_CHARS, content_of, content_sha256, run_outline
+from api.main import OUTLINE_EDIT_MAX_BYTES
+from api.uploads import ERROR_MESSAGES, STATUS_CODES, ApiError
+from pipeline.outline import POINT_MAX_CHARS, content_of, content_sha256, load_sources, run_outline
 from pipeline.outline_md import load_approved_outline
 
 pytestmark = pytest.mark.skipif(not MD.exists() or not GOOD.exists(), reason="samples/ missing")
@@ -27,7 +29,7 @@ def _edits(outline: dict, froms: dict) -> dict:
 
 
 def _without_edit_keys(view: dict) -> dict:
-    view = {k: v for k, v in view.items() if k != "editable"}
+    view = {k: v for k, v in view.items() if k not in ("editable", "base_sha256")}
     view["sections"] = [{"title": s["title"], "points": [{k: v for k, v in p.items() if k not in ("id", "mark")} for p in s["points"]]}
                         for s in view["sections"]]  # fmt: skip
     return view
@@ -368,3 +370,175 @@ def test_save_without_sources_ai_knowledge(tmp_path):
     view = save_edit(job, body)
     assert view["grounding"] == "ai_knowledge" and view["sections"][0]["points"][-1]["mark"] == "added"
     assert _read(job / "outline")["sources_ref"] is None
+
+
+# ---------------------------------------------------------------- PUT /api/jobs/{id}/outline
+
+
+def _put_body(view: dict) -> dict:
+    return {"base_sha256": view["base_sha256"], **_body(view)}
+
+
+def _put(c, job_id: str, body, **kw):
+    return c.put(f"/api/jobs/{job_id}/outline", json=body, **kw)
+
+
+def test_every_error_code_has_a_message():
+    assert set(STATUS_CODES) <= set(ERROR_MESSAGES)
+
+
+def test_edit_view_base_sha_is_outline_content_hash(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        view = c.get(f"/api/jobs/{job.name}/outline/edit").json()
+        assert view["base_sha256"] == content_sha256(_read(job / "outline"))
+
+
+def test_put_saves_then_existing_approve_runs(tmp_path):
+    app, manager, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        body = _put_body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        body["sections"][0]["points"][0]["text"] += " 고침"
+        body["sections"][0]["points"].append({"text": "추가한 항목", "from": None})
+        r = _put(c, job.name, body)
+        assert r.status_code == 200, r.text
+        view = r.json()
+        assert view == c.get(f"/api/jobs/{job.name}/outline/edit").json()  # 응답 = 편집용 읽기
+        assert view["base_sha256"] == content_sha256(_read(job / "outline")) != body["base_sha256"]
+        first = view["sections"][0]["points"]
+        assert first[0]["mark"] == "edited" and first[-1]["mark"] == "added" and first[-1]["sources"] == []
+        plain = c.get(f"/api/jobs/{job.name}/outline").json()  # 기존 확인 화면 응답에도 고친 목차가 나온다
+        assert plain["sections"][0]["points"][-1] == {"text": "추가한 항목", "sources": []} and not plain["approved"]
+        assert c.get(f"/api/jobs/{job.name}").json()["state"] == "review"
+
+        assert c.post(f"/api/jobs/{job.name}/approve").status_code == 202
+        assert wait_state(c, job.name, {"done", "failed"})["state"] == "done"
+        assert c.get(f"/api/jobs/{job.name}/outline").json()["approved"]
+        r = _put(c, job.name, _put_body(c.get(f"/api/jobs/{job.name}/outline/edit").json()))
+        assert r.status_code == 409 and r.json()["error"] == "not_in_review"
+        assert manager.wait_idle()
+
+
+def test_put_validation_errors_have_codes_and_messages(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        before = _snapshot(job / "outline")
+        view = c.get(f"/api/jobs/{job.name}/outline/edit").json()
+        for change, code in [(lambda b: b.update(title=" "), "outline_empty"), (lambda b: b.update(sections=[]), "outline_no_sections"),
+                             (lambda b: b["sections"][0]["points"][0].update(text="가" * 61), "outline_too_long")]:  # fmt: skip
+            body = _put_body(view)
+            change(body)
+            r = _put(c, job.name, body)
+            assert r.status_code == 400 and r.json() == {"error": code, "message": ERROR_MESSAGES[code]}
+        assert _snapshot(job / "outline") == before
+
+
+@pytest.mark.parametrize("base", [None, "", "abc", "A" * 64, 3])
+def test_put_needs_base_sha(tmp_path, base):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        body = _put_body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        if base is None:
+            del body["base_sha256"]
+        else:
+            body["base_sha256"] = base
+        r = _put(c, job.name, body)
+        assert r.status_code == 400 and r.json()["error"] == "bad_outline"
+
+
+def test_put_stale_base_is_outline_changed(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        stale = _put_body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        other = dict(stale, title="다른 탭에서 고친 제목")
+        assert _put(c, job.name, other).status_code == 200
+        before = _snapshot(job / "outline")
+        r = _put(c, job.name, stale)
+        assert r.status_code == 409 and r.json()["error"] == "outline_changed"
+        assert _snapshot(job / "outline") == before
+
+
+def test_put_rejects_query_wrong_type_and_bad_json(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        before = _snapshot(job / "outline")
+        body = _put_body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        r = c.put(f"/api/jobs/{job.name}/outline?llm=real", json=body)
+        assert r.status_code == 400 and r.json()["error"] == "unsupported_param"
+        r = c.put(f"/api/jobs/{job.name}/outline", data={"title": "x"})  # form 은 받지 않는다
+        assert r.status_code == 400 and r.json()["error"] == "bad_form"
+        for raw in (b"{not json", b"[1, 2]", b"\xff\xfe", b'"text"'):
+            r = c.put(f"/api/jobs/{job.name}/outline", content=raw, headers={"content-type": "application/json"})
+            assert r.status_code == 400 and r.json()["error"] == "bad_outline", raw
+        assert _snapshot(job / "outline") == before
+
+
+def test_put_rejects_large_body(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        before = _snapshot(job / "outline")
+        body = _put_body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        body["title"] = "가" * OUTLINE_EDIT_MAX_BYTES  # Content-Length 로 거절
+        r = _put(c, job.name, body)
+        assert r.status_code == 413 and r.json()["error"] == "outline_too_large"
+
+        def chunks():  # Content-Length 없이 나누어 보내도 읽는 도중에 끊는다
+            yield b'{"title": "'
+            for _ in range(OUTLINE_EDIT_MAX_BYTES // 1024 + 1):
+                yield b"a" * 1024
+            yield b'"}'
+
+        r = c.put(f"/api/jobs/{job.name}/outline", content=chunks(), headers={"content-type": "application/json"})
+        assert r.status_code == 413 and r.json()["error"] == "outline_too_large"
+        assert _snapshot(job / "outline") == before
+
+
+def test_put_rejects_running_jobs(tmp_path):
+    gate = threading.Event()
+    app, manager, settings = make(tmp_path, render=FakeRender(gate=gate))
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        body = _put_body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        assert c.post(f"/api/jobs/{job.name}/approve").status_code == 202
+        r = _put(c, job.name, body)  # 승인해서 만드는 중: 저장하지 않는다
+        assert r.status_code == 409 and r.json()["error"] == "not_in_review"
+        gate.set()
+        assert wait_state(c, job.name, {"done", "failed"})["state"] == "done"
+        assert manager.wait_idle()
+
+
+def test_put_rejects_deck_jobs_and_unknown_ids(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        body = _put_body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        r = c.post("/api/jobs", files={"file": ("deck.pptx", GOOD.read_bytes(), "application/octet-stream")})
+        deck_id = r.json()["job_id"]
+        r = _put(c, deck_id, body)
+        assert r.status_code == 409 and r.json()["error"] == "not_in_review"
+        r = _put(c, "0" * 32, body)
+        assert r.status_code == 404 and r.json()["error"] == "job_not_found"
+
+
+def test_put_and_edit_view_do_not_leak_paths_keys_or_chunk_text(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        view = c.get(f"/api/jobs/{job.name}/outline/edit").json()
+        body = _put_body(view)
+        body["sections"][0]["points"].append({"text": "추가한 항목", "from": None})
+        saved = _put(c, job.name, body).json()
+        error = _put(c, job.name, dict(body, title=" ")).json()
+        chunks = [ch.text for ch in load_sources(job / "src" / "sources.json").chunks.values() if len(ch.text) > 80]
+        assert chunks
+        for s in strings([view, saved, error]):
+            assert KEY not in s and "sk-ant" not in s and str(settings.resolved_jobs_dir()) not in s and str(tmp_path) not in s
+            assert not any(name in s for name in ("sources.json", "outline.json", "outline.md", "edits.json", "outline.orig.json"))
+            assert not any(ch in s for ch in chunks)  # 출처는 이름만, 조각 원문은 보내지 않는다

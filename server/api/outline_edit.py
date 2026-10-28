@@ -1,7 +1,9 @@
 """웹의 흐름 B 목차 편집: 확인 화면의 "수정하기". 항상 mock 흐름 안에서만 쓰인다.
 
 기존 확인 화면 응답(doc_flow.outline_view, GET /api/jobs/{id}/outline)은 그대로 두고, 편집 화면은 따로 읽는다.
-  - GET /api/jobs/{id}/outline/edit: outline_view 와 같은 내용 + 섹션·핵심 내용의 id 와 표시(mark), 편집 가능 여부.
+  - GET /api/jobs/{id}/outline/edit: outline_view 와 같은 내용 + 섹션·핵심 내용의 id 와 표시(mark), 편집 가능 여부,
+    목차 내용 해시(base_sha256: 저장할 때 그대로 돌려보낸다).
+  - PUT /api/jobs/{id}/outline: {"base_sha256", "title", "objectives", "sections"} 저장 (save_edit). 응답은 GET .../outline/edit 과 같다.
 
 표시(mark)는 사람이 고친 기록과 처음 목차를 비교해 정한다 (outline.json 에는 넣지 않으므로 승인 해시와 다음 단계에 영향이 없다):
   - outline/outline.orig.json: 처음 편집할 때 남기는 처음 목차 (여러 번 고쳐도 기준이 흔들리지 않게)
@@ -18,6 +20,8 @@
     분량 기준(섹션·핵심 내용 수)과 근거 점검은 지금처럼 경고만 한다 (outline.json 의 warnings).
 """
 
+import json
+import re
 import unicodedata
 from pathlib import Path
 
@@ -45,6 +49,7 @@ EDITS_VERSION = 1
 # 거절 상한. 글자 수 상한은 고치거나 새로 쓴 글에만 건다 (AI 가 쓴 글을 그대로 두면 지금처럼 경고만)
 TITLE_MAX, OBJECTIVE_MAX, SECTION_TITLE_MAX, POINT_MAX = 100, 100, 60, POINT_MAX_CHARS
 MAX_EDIT_SECTIONS, MAX_EDIT_POINTS, MAX_EDIT_OBJECTIVES = 8, 8, 6
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def point_marks(outline: dict, orig: dict | None, edits: dict | None) -> dict[str, str | None]:
@@ -79,7 +84,7 @@ def edit_view(job_dir: Path) -> dict:
         points = [{"id": p["id"], **shown, "mark": marks.get(p["id"])} for shown, p in zip(sec["points"], src.get("points", []), strict=False)]
         sections.append({"id": src.get("id"), **sec, "points": points})
     editable = (read_json(job_dir / "status.json") or {}).get("state") == "review"
-    return {**view, "sections": sections, "editable": editable}
+    return {**view, "sections": sections, "editable": editable, "base_sha256": content_sha256(outline) if outline else None}
 
 
 # ---------------------------------------------------------------- 저장
@@ -226,3 +231,17 @@ def save_edit(job_dir: Path, body: object, *, base_sha256: str | None = None) ->
     write_outline(outline, folder, sources)
     write_json_atomic(folder / EDITS_NAME, {"version": EDITS_VERSION, "content_sha256": content_sha256(outline), "points": record})
     return edit_view(job_dir)
+
+
+def parse_request(raw: bytes) -> tuple[str, dict]:
+    """PUT 본문 -> (base_sha256, 편집 내용). 화면이 읽은 목차의 해시가 꼭 있어야 한다."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ApiError("bad_outline") from None
+    if not isinstance(data, dict):
+        raise ApiError("bad_outline")
+    base = data.pop("base_sha256", None)
+    if not isinstance(base, str) or not _SHA256.fullmatch(base):
+        raise ApiError("bad_outline")
+    return base, data
