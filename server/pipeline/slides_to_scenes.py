@@ -73,6 +73,9 @@ TABLE_ITEM_MAX_CELL_CHARS = 30
 # 위아래로 쌓인 배치에서 소제목(한 문단) 바로 아래의 내용 상자는 소제목과 한 항목이 된다 (heading_box_merged).
 HEADING_BOX_MAX_GAP = 40  # px, 소제목 아래 끝과 상자 위 끝의 간격
 HEADING_BOX_FONT_RATIO = 1.15  # 소제목 글자가 상자의 가장 큰 글자보다 이 배 이상
+# 카드(열) 배치: 왼쪽 x 가 달라도 가로로 이만큼(좁은 쪽 폭 대비) 겹치면 같은 열이다 (가운데 정렬 제목 + 왼쪽 정렬 내용)
+COLUMN_OVERLAP_RATIO = 0.5
+COLUMN_MAX_GAP = 100  # px, 같은 카드로 볼 위아래 요소의 세로 간격
 # O/X 비교표: 첫 줄은 열 이름(맨 왼쪽 칸은 비어도 된다), 첫 열은 행 이름, 나머지 칸은 모두 O/X/빈칸 표시인 표 (table_compare).
 # 행 이름이 항목이 되고, 설명형(--style explainer)에서는 explain_table(행 x 열, 체크/엑스/빈칸)로 옮긴다.
 # 행 수와 값 열 수는 explain_table 한도(text_budget LIMITS["table"])와 같다. 표시 기호는 소문자로 비교한다.
@@ -652,18 +655,24 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
             wide = []
     narrow = [el for el in body if all(el is not w for w in wide)]
     xs = _cluster([el.x for el in narrow], 30)
+    if len(set(xs)) >= 3:
+        xs = _merge_overlapping_columns(narrow, xs)  # 가운데 정렬 카드 제목과 왼쪽 정렬 내용이 서로 다른 열로 갈리지 않게
     if len(set(xs)) >= 3:  # 카드(열) 배치: 열마다 항목 하나, 첫 줄이 제목
         cols: dict[int, list[_El]] = {}
         for el, c in zip(narrow, xs, strict=True):
             cols.setdefault(c, []).append(el)
         items = []
+        heads: list[tuple[str, bool] | None] = []
         for c in sorted(cols, key=lambda c: min(e.x for e in cols[c])):
             els = sorted(cols[c], key=lambda e: e.y)
-            it = Item(els[0].text, [e.text for e in els], "column")
-            head = _label_head([p.text for e in els for p in e.paras][:2])  # 카드 맨 위 라벨 (같은 상자의 다음 문단이나 다음 상자)
-            if head:
+            items.append(Item(els[0].text, [e.text for e in els], "column"))
+            heads.append(_label_head([p.text for e in els for p in e.paras][:2]))  # 카드 맨 위 라벨 (같은 상자의 다음 문단이나 다음 상자)
+        # 순서 라벨("STEP 01")은 늘 뒤 글로 바꾼다. 일반 라벨("현 상황")은 모든 카드 제목이 라벨일 때만 바꾼다
+        # (한 카드만 바뀌면 "내용 / 핵심 기능 / 추가 기능"처럼 카드 제목이 어긋난다)
+        all_labels = all(h is not None for h in heads)
+        for it, head in zip(items, heads, strict=True):
+            if head and (head[1] or all_labels):
                 (it.kw_source, it.num_label), it.label_head = head, True
-            items.append(it)
         return items, [e.text for e in wide], False, len(wide)
     ys = _cluster([el.y for el in narrow], 25)  # 행 배치: 행마다 항목 하나, 왼쪽 요소가 제목
     rows: dict[int, list[_El]] = {}
@@ -691,6 +700,36 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
                           label_head=bool(label)))
         i += 1
     return items, [e.text for e in wide], False, len(wide)
+
+
+def _merge_overlapping_columns(els: list[_El], ids: list[int]) -> list[int]:
+    """왼쪽 x 로 나눈 열 중, 요소끼리 가로로 많이 겹치는 열(겹친 폭이 좁은 쪽 폭의 COLUMN_OVERLAP_RATIO 이상)을 한 열로 합친다.
+
+    예: 가운데 정렬 제목 "현 상황"(x 220, 폭 247)과 그 아래 왼쪽 정렬 목록(x 105, 폭 551)은 같은 카드다. 폭을 모르는 요소는 합치지 않는다.
+    다른 열 두 개 이상과 겹치는 요소(여러 열에 걸친 넓은 글)는 합치는 근거로 쓰지 않는다 (열 전체가 하나로 이어지지 않게).
+    """
+
+    def overlaps(a: _El, b: _El) -> bool:
+        if a.w <= 0 or b.w <= 0 or a.h <= 0 or b.h <= 0:
+            return False
+        upper, lower = (a, b) if a.y <= b.y else (b, a)
+        if lower.y - (upper.y + upper.h) > COLUMN_MAX_GAP:  # 위아래로 붙어 있어야 같은 카드
+            return False
+        return min(a.x + a.w, b.x + b.w) - max(a.x, b.x) >= min(a.w, b.w) * COLUMN_OVERLAP_RATIO
+
+    touched = [{ids[j] for j, b in enumerate(els) if ids[j] != ids[i] and overlaps(a, b)} for i, a in enumerate(els)]
+    parent = {c: c for c in set(ids)}
+
+    def find(c: int) -> int:
+        while parent[c] != c:
+            c = parent[c]
+        return c
+
+    for i, a in enumerate(els):
+        for j in range(i + 1, len(els)):
+            if ids[i] != ids[j] and len(touched[i]) == 1 and len(touched[j]) == 1 and overlaps(a, els[j]):
+                parent[find(ids[i])] = find(ids[j])
+    return [find(c) for c in ids]
 
 
 def _is_heading_over_box(upper: list[_El], lower: list[_El]) -> bool:

@@ -1042,3 +1042,44 @@ def test_heading_and_box_are_not_merged_without_size_or_closeness(tmp_path, head
     assert all(w["code"] != "heading_box_merged" for w in s["warnings"])
     bullets = [b for i in s["scene_indexes"] for b in scenes[i]["bullets"]]
     assert "자연스럽게 자연스러운 음성" not in bullets  # 여러 문단 상자는 첫 문단으로만 키워드 (두 문단에 걸치지 않는다)
+
+
+def card_slide(n, gap=38):
+    """가운데 정렬 카드 제목 + 그 아래 왼쪽 정렬 내용 상자가 3칸 (중간보고 2쪽 꼴). 제목과 내용의 왼쪽 x 가 다르다."""
+    els = [tx("교육용 영상 자동 생성", 60)]
+    for (hx, bx), head, lines in zip(
+        [(220, 105), (837, 696), (1455, 1324)],
+        ["문제점 정리", "핵심 기능", "추가 기능"],
+        [["제작에 많은 시간", "수작업으로 다시 제작"], ["대본 자동 작성", "음성으로 변환"], ["아바타 화자", "다국어 버전"]],
+        strict=True,
+    ):
+        els.append({"type": "text", "name": "t", "box": [hx, 559, 247, 56], "text": head,
+                    "paragraphs": [{"text": head, "level": 0, "bullet": False, "font_pt": 28}]})  # fmt: skip
+        els.append({"type": "text", "name": "t", "box": [bx, 559 + 56 + gap, 551, 96], "text": "\n".join(lines),
+                    "paragraphs": [{"text": t, "level": 0, "bullet": False, "font_pt": 22} for t in lines]})  # fmt: skip
+    return slide(n, els)
+
+
+def test_centered_card_heading_and_left_aligned_body_are_one_column(tmp_path):
+    """예전: 왼쪽 x 로만 열을 나눠 제목 3개와 내용 3개가 6칸이 됐다. 가로로 겹치고 위아래로 붙으면 같은 카드다."""
+    plan, scenes, _ = run(deck(plain(1), card_slide(2), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert s["scenes"] == 1 and scenes[1]["template"] == "cards"
+    assert scenes[1]["bullets"] == ["문제점 정리", "핵심 기능", "추가 기능"]
+    src = scenes[1]["source_text"]
+    assert src.index("문제점 정리") < src.index("제작에 많은 시간") < src.index("핵심 기능") < src.index("대본 자동 작성")
+
+
+def test_far_apart_heading_and_body_are_not_merged_into_one_column(tmp_path):
+    plan, scenes, _ = run(deck(plain(1), card_slide(2, gap=300), plain(3)), tmp_path)
+    bullets = [b for i in by_index(plan)[2]["scene_indexes"] for b in scenes[i]["bullets"]]
+    assert len(bullets) > 3  # 합치지 않으면 예전처럼 제목과 내용이 따로 항목이 된다
+
+
+def test_generic_card_label_is_kept_when_other_cards_have_real_titles(tmp_path):
+    """한 카드만 일반 라벨("문제점")이면 바꾸지 않는다 (카드 제목이 어긋나지 않게). 예전: "제작에 많은 시간 / 핵심 기능 / 추가 기능"."""
+    s = card_slide(2)
+    s["elements"][1]["text"] = s["elements"][1]["paragraphs"][0]["text"] = "문제점"
+    plan, scenes, _ = run(deck(plain(1), s, plain(3)), tmp_path)
+    assert scenes[1]["bullets"] == ["문제점", "핵심 기능", "추가 기능"]
+    assert all(w["code"] != "label_as_item_head" for w in by_index(plan)[2]["warnings"])
