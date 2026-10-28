@@ -146,3 +146,9 @@ export function parseJobHash(hash) {
   return m ? m[1] : null
 }
 export const jobHash = (jobId) => (jobId ? `#job=${jobId}` : '')
+
+// 목차 핵심 내용의 표시 (GET /outline/edit 의 mark): 그대로 둔 것(kept)과 모르는 값(null)은 표시하지 않는다
+const POINT_MARK_LABELS = { edited: '수정됨', added: '출처 없음(직접 추가)' }
+export const pointMarkLabel = (mark) => POINT_MARK_LABELS[mark] || null
+// 편집 화면 응답 → [섹션 순서][핵심 내용 순서] 의 mark (확인 화면은 GET /outline 의 순서로 맞춰 쓴다)
+export const pointMarks = (editView) => ((editView && editView.sections) || []).map((s) => (s.points || []).map((p) => p.mark || null))

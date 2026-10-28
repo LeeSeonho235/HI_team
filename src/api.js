@@ -44,3 +44,5 @@ export const createDocJob = ({ topic, audience, minutes, files }) => {
 }
 export const getOutline = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline`)
 export const approveJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/approve`, { method: 'POST' })
+// 목차 확인 화면의 표시(수정됨·직접 추가)와 편집용: GET /outline 내용 + 섹션·핵심 내용 id, mark, editable, base_sha256
+export const getOutlineEdit = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline/edit`)

@@ -791,3 +791,26 @@ progress::-moz-progress-bar {
   .app { padding: var(--space-5) var(--space-4) var(--space-section); }
   .top-nav-inner { padding: 0 var(--space-4); }
 }
+
+/* 목차 확인: 승인 전에 묻는 말과 사람이 고친 표시 */
+.outline-question {
+  margin: 0 0 var(--space-4);
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.mark-tag {
+  display: inline-block;
+  margin-left: var(--space-2);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-card);
+  color: var(--color-ink);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+}
+
+.mark-tag.is-added {
+  background: var(--color-warn-bg);
+  color: var(--color-warn-text);
+}

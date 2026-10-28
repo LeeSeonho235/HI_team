@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
-import { getOutline } from '../api'
-import { errorText } from '../lib/format'
+import { getOutline, getOutlineEdit } from '../api'
+import { errorText, pointMarkLabel, pointMarks } from '../lib/format'
 
 // 목차 확인 (흐름 B): 문서로 만든 목차를 보여 주고, 사람이 승인해야 영상과 PPT를 만든다.
-// 지금은 보고 승인만 한다. 고치려면 처음부터 다시 만든다 (직접 고치기는 다음 단계).
+// 승인하거나, 수정하기로 화면에서 고친 뒤 다시 확인한다. 사람이 고친 핵심 내용에는 표시(수정됨·직접 추가)를 붙인다.
 export default function OutlinePanel({ job, onApprove, approving, approveError, onRestart }) {
   const [outline, setOutline] = useState(null)
   const [loadError, setLoadError] = useState('')
+  const [editView, setEditView] = useState(null) // GET /outline/edit: 표시와 편집 가능 여부 (못 읽어도 확인·승인은 그대로)
+  const [editing, setEditing] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -16,10 +18,35 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
     return () => { cancelled = true }
   }, [job.job_id])
 
+  useEffect(() => {
+    let cancelled = false
+    getOutlineEdit(job.job_id)
+      .then((v) => { if (!cancelled) setEditView(v) })
+      .catch(() => { if (!cancelled) setEditView(null) })
+    return () => { cancelled = true }
+  }, [job.job_id])
+
+  const marks = pointMarks(editView)
+  const canEdit = Boolean(outline && editView && editView.editable && !approving)
+
+  // 편집 화면 자리 (OutlineEditor 는 다음 단계). 취소하면 편집 직전 목차 확인 화면으로 돌아간다.
+  if (editing) {
+    return (
+      <section className="panel" aria-labelledby="outline-title">
+        <h2 id="outline-title" className="panel-title">목차 수정</h2>
+        <p className="muted" role="status">목차 편집 화면을 준비 중입니다.</p>
+        <div className="actions">
+          <button type="button" onClick={() => setEditing(false)}>취소</button>
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section className="panel" aria-labelledby="outline-title">
       <h2 id="outline-title" className="panel-title">목차 확인</h2>
       <p className="muted">이 목차대로 씬·대본·영상과 PPT를 만듭니다. 내용과 출처를 확인한 뒤 승인하세요.</p>
+      <p className="outline-question">이대로 괜찮으신가요?</p>
 
       {loadError && <p className="error-text" role="alert">{loadError}</p>}
       {!outline && !loadError && <p className="muted" role="status">목차를 불러오는 중…</p>}
@@ -62,6 +89,9 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
                     <li key={pi}>
                       {p.text}
                       {p.sources.length > 0 && <span className="source-tag">{p.sources.join(', ')}</span>}
+                      {pointMarkLabel(marks[si]?.[pi]) && (
+                        <span className={`mark-tag${marks[si][pi] === 'added' ? ' is-added' : ''}`}>{pointMarkLabel(marks[si][pi])}</span>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -74,6 +104,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
       {approveError && <p className="error-text" role="alert">{approveError}</p>}
       <div className="actions">
         <button type="button" onClick={onRestart}>처음부터 다시</button>
+        <button type="button" disabled={!canEdit} onClick={() => setEditing(true)}>수정하기</button>
         <button type="button" className="primary" disabled={!outline || approving} onClick={onApprove}>
           {approving ? '시작하는 중…' : '이 목차로 영상 만들기'}
         </button>
