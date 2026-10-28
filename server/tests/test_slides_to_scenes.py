@@ -954,3 +954,21 @@ def test_plan_has_no_section_names(tmp_path):
     plan, _, out = _sections(tmp_path, "비밀섹션이름", "비밀 섹션 이름")
     raw = (out / "plan.json").read_text(encoding="utf-8")
     assert "비밀" not in raw and plan["section_merged_count"] == 1
+
+
+def paras_box(texts, y, x=980):
+    return {
+        "type": "text", "name": "t", "box": [x, y, 880, 88], "text": "\n".join(texts), "min_font_pt": 22,
+        "paragraphs": [{"text": t, "level": 0, "bullet": False, "font_pt": 22} for t in texts],
+    }  # fmt: skip
+
+
+def test_keyword_across_manual_bullet_paragraphs_passes_the_source_check(tmp_path):
+    """손 글머리("- ")를 뗀 두 문단에 걸친 키워드도 원문으로 인정한다 (예전: keyword_not_in_source 로 슬라이드가 빠짐)."""
+    box1 = paras_box(["- 슬라이드와 음성의 타이밍을 맞춰 시청은 더 자연스럽게", "- 자연스러운 음성, 핵심이 드러나는 화면 구성으로"], 400)
+    box2 = paras_box(["- 기존에 제작한 영상도 다시 수정할 수 있게", "- 원하는 구간을 잘라 길이를 조절하고"], 600)
+    plan, scenes, _ = run(deck(plain(1), slide(2, [tx("프로그램 밑그림", 60), box1, box2]), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert s["action"] == "converted", s.get("reason")
+    assert any(w["code"] == "manual_bullet_removed" for w in s["warnings"])
+    assert all(not b.startswith("- ") for b in scenes[1]["bullets"])

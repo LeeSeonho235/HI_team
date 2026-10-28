@@ -1310,6 +1310,8 @@ def analyze_slide(
     corpus = [norm(e.get("text", "")) for e in elements if e.get("type") == "text"] + [norm(slide.get("notes") or "")]
     if from_table:  # 표의 줄(칸 사이는 " · ")도 원문이다
         corpus += [norm(it.kw_source) for it in from_table[0]]
+    if manual:  # 손 글머리 기호만 뗀 본문도 원문이다 (기호를 뗀 문단에 걸친 키워드가 원문 검사에서 떨어지지 않게)
+        corpus += [el.text for el in body]
     out.corpus = corpus
     if divider:  # source_text 는 노트. label 은 convert_deck 이 붙인다. 뒤따르는 슬라이드의 section 은 바꾸지 않는다
         out.notes_used, out.section_deferred = bool(notes_sents), not (label_name or "").strip()
