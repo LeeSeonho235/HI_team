@@ -1288,7 +1288,10 @@ def analyze_slide(
         items, header = from_table
         extras = [header, *(p.text for e in body for p in e.paras)]
         prose, wide_n = False, 0
-        out.warnings.append({"code": "table_compare" if compare else "table_to_items", "count": len(items)})
+        if compare:  # 경고 코드 문자열은 한 줄에 하나씩 (tests/test_report.py 가 소스에서 경고 코드를 글자로 찾는다)
+            out.warnings.append({"code": "table_compare", "count": len(items)})
+        else:
+            out.warnings.append({"code": "table_to_items", "count": len(items)})
     else:
         items, extras, prose, wide_n = _extract_items(body, ((slide_size or {}).get("canvas") or CANVAS)[0]) if body else ([], [], False, 0)
     if wide_n:
