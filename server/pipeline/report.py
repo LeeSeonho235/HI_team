@@ -51,6 +51,7 @@ CODE_TEXT: dict[str, str] = {
     "table_to_items": "2열 짧은 표를 줄마다 화면 항목으로 바꿨어요. 첫 줄은 열 이름으로 보고 뺐고, 줄이 길면 첫 칸만 화면에 올리고 줄 전체는 대본 근거에 남겼어요",  # table_items
     "table_compare": "O/X 비교표를 행 이름 항목으로 바꿨어요. 칸의 O/X는 대본 근거에 남기고, 설명형에서는 표 화면(explain_table)으로 보여 줘요",  # compare_table
     "label_as_item_head": "'첫 번째', 'STEP 02' 같은 라벨만 있는 글 대신 바로 뒤 글을 항목 제목으로 썼어요",  # analyze_slide, label_kind
+    "heading_box_merged": "소제목 바로 아래의 내용 상자를 소제목과 한 항목으로 묶었어요 (화면 글은 소제목, 상자 내용은 대본 근거)",  # _is_heading_over_box
     "manual_bullet_removed": "글머리 기능 없이 손으로 친 기호('- ', '• ' 등)를 문단 앞에서 뗐어요",  # _MANUAL_BULLET
     "notes_split_by_items": "씬이 여러 개로 나뉠 때 발표자 노트 문장을 그 문장이 말하는 항목이 있는 씬으로 보냈어요 (순서는 그대로)",  # analyze_slide 노트 나누기
     # 덱 전체 경고 (plan.json 최상위)

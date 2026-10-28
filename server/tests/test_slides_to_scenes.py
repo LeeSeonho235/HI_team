@@ -1005,3 +1005,40 @@ def test_no_dash_left_inside_keywords_from_soft_line_breaks(tmp_path):
     plan, scenes, _ = run(deck(plain(1), slide(2, [tx("기타 정보", 60), box]), plain(3)), tmp_path)
     assert by_index(plan)[2]["action"] == "converted"
     assert scenes[1]["bullets"] and all("- " not in b for b in scenes[1]["bullets"])
+
+
+def sized_box(texts, y, pt, h, x=980):
+    return {
+        "type": "text", "name": "t", "box": [x, y, 880, h], "text": "\n".join(texts), "min_font_pt": pt,
+        "paragraphs": [{"text": t, "level": 0, "bullet": False, "font_pt": pt} for t in texts],
+    }  # fmt: skip
+
+
+def stacked_slide(n, head_pt=28, gap=8):
+    """소제목(한 줄) + 바로 아래 내용 상자(두 줄)가 세 번 쌓인 슬라이드 (중간보고 7쪽 꼴)."""
+    els, y = [tx("프로그램 밑그림", 60)], 400
+    for head, lines in (
+        ("첫 번째. 필요한 모든 도구", ["툴을 하나로", "오가는 번거로움 없이"]),
+        ("두 번째. 완성도 높은 영상", ["타이밍을 맞춰 자연스럽게", "자연스러운 음성"]),
+        ("세 번째. 언제든 수정 가능", ["다시 수정할 수 있게", "구간을 잘라 조절"]),
+    ):
+        els += [sized_box([head], y, head_pt, 55), sized_box(lines, y + 55 + gap, 22, 88)]
+        y += 200
+    return slide(n, els)
+
+
+def test_heading_over_box_becomes_one_item(tmp_path):
+    plan, scenes, _ = run(deck(plain(1), stacked_slide(2), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert {"code": "heading_box_merged", "count": 3} in s["warnings"] and s["scenes"] == 1
+    assert scenes[1]["bullets"] == ["필요한 모든 도구", "완성도 높은 영상", "언제든 수정 가능"]
+    assert "타이밍을 맞춰 자연스럽게 자연스러운 음성" in scenes[1]["source_text"]  # 상자 내용은 대본 근거로
+
+
+@pytest.mark.parametrize(("head_pt", "gap"), [(22, 8), (28, 80)])  # 같은 크기 / 멀리 떨어짐
+def test_heading_and_box_are_not_merged_without_size_or_closeness(tmp_path, head_pt, gap):
+    plan, scenes, _ = run(deck(plain(1), stacked_slide(2, head_pt=head_pt, gap=gap), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert all(w["code"] != "heading_box_merged" for w in s["warnings"])
+    bullets = [b for i in s["scene_indexes"] for b in scenes[i]["bullets"]]
+    assert "자연스럽게 자연스러운 음성" not in bullets  # 여러 문단 상자는 첫 문단으로만 키워드 (두 문단에 걸치지 않는다)

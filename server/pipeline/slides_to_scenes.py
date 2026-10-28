@@ -69,6 +69,10 @@ SKIP_EMPTY_SHAPE_THRESHOLD = 10
 TABLE_ITEM_COLS = 2
 TABLE_ITEM_MIN_ROWS, TABLE_ITEM_MAX_ROWS = 2, 12  # 열 이름 줄을 뺀 내용 줄 수
 TABLE_ITEM_MAX_CELL_CHARS = 30
+
+# 위아래로 쌓인 배치에서 소제목(한 문단) 바로 아래의 내용 상자는 소제목과 한 항목이 된다 (heading_box_merged).
+HEADING_BOX_MAX_GAP = 40  # px, 소제목 아래 끝과 상자 위 끝의 간격
+HEADING_BOX_FONT_RATIO = 1.15  # 소제목 글자가 상자의 가장 큰 글자보다 이 배 이상
 # O/X 비교표: 첫 줄은 열 이름(맨 왼쪽 칸은 비어도 된다), 첫 열은 행 이름, 나머지 칸은 모두 O/X/빈칸 표시인 표 (table_compare).
 # 행 이름이 항목이 되고, 설명형(--style explainer)에서는 explain_table(행 x 열, 체크/엑스/빈칸)로 옮긴다.
 # 행 수와 값 열 수는 explain_table 한도(text_budget LIMITS["table"])와 같다. 표시 기호는 소문자로 비교한다.
@@ -399,6 +403,7 @@ class Item:
     auto_num: bool = False  # PPT 자동 번호 글머리
     num_label: bool = False  # 앞에 순서 라벨("첫 번째", "STEP 02")이 따로 붙어 있었다 (steps 번호 신호)
     label_head: bool = False  # 라벨 대신 바로 뒤 글을 제목(kw_source)으로 썼다 (label_as_item_head)
+    heading_box: bool = False  # 소제목 + 바로 아래 내용 상자를 한 항목으로 묶었다 (heading_box_merged)
 
     @property
     def detail(self) -> str:
@@ -499,6 +504,7 @@ class _El:
     y: float
     paras: list[_Para]
     w: float = 0.0  # box 폭 (px, 캔버스 기준). 모르면 0
+    h: float = 0.0  # box 높이 (px). 모르면 0
 
     @property
     def text(self) -> str:
@@ -576,7 +582,7 @@ def _drop_title_duplicates(body: list[_El], titles: list[str]) -> tuple[list[_El
         kept = [p for p in el.paras if not is_title_duplicate(p.text, titles)]
         removed += len(el.paras) - len(kept)
         if kept:
-            out.append(_El(el.x, el.y, kept, el.w) if len(kept) != len(el.paras) else el)
+            out.append(_El(el.x, el.y, kept, el.w, el.h) if len(kept) != len(el.paras) else el)
     return out, removed
 
 
@@ -664,14 +670,46 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
     for el, r in zip(narrow, ys, strict=True):
         rows.setdefault(r, []).append(el)
     items = []
-    for r in sorted(rows, key=lambda r: min(e.y for e in rows[r])):
-        els = sorted(rows[r], key=lambda e: e.x)
-        heads = [h for h in (_LEADING_NUMBER.sub("", e.text) for e in els) if h]
+    ordered = [sorted(rows[r], key=lambda e: e.x) for r in sorted(rows, key=lambda r: min(e.y for e in rows[r]))]
+    i = 0
+    while i < len(ordered):
+        els = ordered[i]
+        if i + 1 < len(ordered) and _is_heading_over_box(els, ordered[i + 1]):  # 소제목 + 내용 상자 -> 한 항목
+            head_el, box = els[0], ordered[i + 1][0]
+            first = _SEG_SPLIT.split(head_el.text)[0].strip()
+            ordinal = label_kind(first) == "ordinal"
+            kw = head_el.text[len(first) :].lstrip(" .:：,，") if ordinal else head_el.text  # "첫 번째. 필요한 도구" -> "필요한 도구"
+            items.append(Item(kw or head_el.text, [head_el.text, *(p.text for p in box.paras)], "row",
+                              num_label=ordinal, heading_box=True))
+            i += 2
+            continue
+        # 여러 문단 상자는 첫 문단만 제목 후보 (문단을 이어 붙이면 두 문단에 걸친 키워드가 생긴다)
+        heads = [h for h in (_LEADING_NUMBER.sub("", e.paras[0].text if len(e.paras) > 1 else e.text) for e in els) if h]
         head = heads[0] if heads else els[0].text
         label = _label_head(heads)  # 왼쪽 요소가 라벨("STEP 02")이면 그 오른쪽 요소가 제목
         items.append(Item(label[0] if label else head, [e.text for e in els], "row", num_label=bool(label and label[1]),
                           label_head=bool(label)))
+        i += 1
     return items, [e.text for e in wide], False, len(wide)
+
+
+def _is_heading_over_box(upper: list[_El], lower: list[_El]) -> bool:
+    """위 행이 소제목 한 줄이고 아래 행이 바로 밑의 내용 상자인가 (행마다 요소 1개).
+
+    조건: 위 요소는 한 문단, 아래 요소와 가로로 겹치고, 세로 간격 HEADING_BOX_MAX_GAP 이내,
+    위 글자 크기가 아래 상자의 가장 큰 글자보다 HEADING_BOX_FONT_RATIO 배 이상. 크기나 높이를 모르면 묶지 않는다.
+    """
+    if len(upper) != 1 or len(lower) != 1:
+        return False
+    a, b = upper[0], lower[0]
+    if len(a.paras) != 1 or a.paras[0].bullet or a.h <= 0 or a.w <= 0 or b.w <= 0:
+        return False
+    a_pt, b_pts = a.paras[0].font_pt, [p.font_pt for p in b.paras]
+    if a_pt is None or not b_pts or any(pt is None for pt in b_pts):
+        return False
+    gap = b.y - (a.y + a.h)
+    overlap = min(a.x + a.w, b.x + b.w) - max(a.x, b.x)
+    return -HEADING_BOX_MAX_GAP <= gap <= HEADING_BOX_MAX_GAP and overlap > 0 and a_pt >= max(b_pts) * HEADING_BOX_FONT_RATIO
 
 
 @dataclass
@@ -1279,7 +1317,7 @@ def analyze_slide(
                 greetings += n
                 if cleaned:
                     paras.append(_Para(cleaned, False, p.level, p.kind, p.font_pt))
-        el = _El(e["box"][0], e["box"][1], paras, float(e["box"][2]))
+        el = _El(e["box"][0], e["box"][1], paras, float(e["box"][2]), float(e["box"][3]) if len(e["box"]) > 3 else 0.0)
         if paras and not is_decoration(el.text):
             body.append(el)
         elif paras and el.text in ARROW_GLYPHS:
@@ -1318,6 +1356,9 @@ def analyze_slide(
     labeled = sum(it.label_head for it in items)
     if labeled:
         out.warnings.append({"code": "label_as_item_head", "count": labeled})
+    boxed = sum(it.heading_box for it in items)
+    if boxed:
+        out.warnings.append({"code": "heading_box_merged", "count": boxed})
 
     # 노트: 발표자 노트는 source_text 에 우선 반영 (분할된 씬에는 문장 단위로 순서대로 나눈다)
     notes_clean, n_removed = strip_greetings(slide.get("notes") or "")
