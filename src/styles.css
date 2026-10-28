@@ -792,13 +792,7 @@ progress::-moz-progress-bar {
   .top-nav-inner { padding: 0 var(--space-4); }
 }
 
-/* 목차 확인: 승인 전에 묻는 말과 사람이 고친 표시 */
-.outline-question {
-  margin: 0 0 var(--space-4);
-  font-weight: 700;
-  color: var(--color-ink);
-}
-
+/* 목차 확인: 사람이 고친 표시 */
 .mark-tag {
   display: inline-block;
   margin-left: var(--space-2);
@@ -813,4 +807,256 @@ progress::-moz-progress-bar {
 .mark-tag.is-added {
   background: var(--color-warn-bg);
   color: var(--color-warn-text);
+}
+
+/* 목차 확인 화면 안에서 바로 고치기 (OutlineEditor): 같은 카드 안에서 글이 입력 칸으로 바뀐다 */
+.outline-edit-title {
+  margin: var(--space-4) 0 var(--space-1);
+}
+
+/* 입력 칸 (LineField): 한 줄 높이에서 시작해 글이 길면 칸 안에서 여러 줄로 늘어난다 (높이는 화면 코드가 맞춘다) */
+.outline-edit-title textarea,
+.outline-edit-row textarea,
+.outline-edit-section-head textarea {
+  display: block;
+  font: inherit;
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+  min-width: 0;
+  min-height: var(--button-height);
+  padding: calc((var(--button-height) - 1.5em - 2px) / 2) var(--space-4);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  resize: none;
+  overflow: hidden;
+}
+
+/* .field 는 세로 flex 라 입력 칸이 늘어나지 않게 (다른 입력 칸과 같은 한 줄 높이) */
+.outline-edit-title textarea {
+  flex: none;
+}
+
+.outline-edit-title textarea[aria-invalid='true'],
+.outline-edit-row textarea[aria-invalid='true'],
+.outline-edit-section-head textarea[aria-invalid='true'] {
+  border-color: var(--color-error);
+}
+
+/* 포커스 테두리는 칸 안쪽 2px (칸 밖으로 나가 옆 버튼·태그와 겹치지 않게) */
+.outline-edit-title textarea:focus,
+.outline-edit-row textarea:focus,
+.outline-edit-section-head textarea:focus {
+  outline: none;
+  border-color: var(--color-focus);
+  box-shadow: inset 0 0 0 1px var(--color-focus);
+}
+
+/* 학습 목표·핵심 내용 목록: 글머리표 없이 입력 칸 줄을 쌓는다 */
+.outline-edit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* 칸이 여러 줄로 늘어나도 오른쪽 버튼은 첫 줄 높이에 둔다 */
+.outline-edit-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.outline-edit-row textarea {
+  flex: 1 1 auto;
+}
+
+.outline-edit-icons {
+  display: inline-flex;
+  flex: none;
+  margin-top: calc((var(--button-height) - 30px) / 2);
+}
+
+/* 줄마다 붙는 작은 아이콘 버튼 (위로·아래로·삭제): 평소엔 흐리게, 그 줄에 마우스를 올리거나 입력 중이면 진하게 */
+.outline-edit-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-stone);
+  transition: color 0.15s;
+}
+
+.outline-edit-row:hover .outline-edit-icon,
+.outline-edit-row:focus-within .outline-edit-icon {
+  color: var(--color-body);
+}
+
+@media (hover: hover) {
+  .outline-edit-icon:hover:not(:disabled) {
+    background: var(--color-surface-card);
+    color: var(--color-ink);
+  }
+}
+
+/* 터치 기기는 마우스를 올릴 수 없으니 항상 보통 진하기 */
+@media (hover: none) {
+  .outline-edit-icon {
+    color: var(--color-mute);
+  }
+}
+
+/* 맨 위의 위로·맨 아래의 아래로: 누를 수 없고 흐리게만 (진해지지 않는다) */
+.outline-edit-icon:disabled,
+.outline-edit-row .outline-edit-icon:disabled,
+.outline-edit-section-tools .outline-edit-icon:disabled {
+  background: transparent;
+  color: var(--color-stone);
+  opacity: 0.5;
+}
+
+/* 출처·표시 태그: 입력 칸 바로 아래 */
+.outline-edit-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  padding-left: var(--space-2);
+}
+
+.outline-edit-tags .source-tag,
+.outline-edit-tags .mark-tag {
+  margin-left: 0;
+}
+
+/* 섹션 카드: 머리(번호 + 제목 + 섹션 버튼 묶음) 아래 구분선, 핵심 내용은 한 단계 들여쓰기 (제목 입력 칸과 같은 시작점) */
+.outline-edit-card {
+  --outline-edit-number: 2rem;
+  transition: box-shadow 0.3s;
+}
+
+.outline-edit-card.is-moved {
+  box-shadow: 0 0 0 3px var(--color-primary);
+}
+
+.outline-edit-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2) var(--space-3);
+  padding-bottom: var(--space-3);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.outline-edit-section-head .outline-edit-number {
+  flex: none;
+  display: flex;
+  align-items: center;
+  width: var(--outline-edit-number);
+  min-height: var(--button-height);
+  margin: 0;
+}
+
+.outline-edit-section-head textarea {
+  flex: 1 1 12rem;
+  font-weight: 700;
+}
+
+.outline-edit-points {
+  padding-left: calc(var(--outline-edit-number) + var(--space-3)); /* 번호 + 간격 = 섹션 제목 칸 시작점 */
+}
+
+/* 섹션 버튼 묶음: 테두리 있는 알약, 항상 보통 진하기 */
+.outline-edit-section-tools {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-top: calc((var(--button-height) - 32px) / 2);
+  margin-left: auto;
+  padding: 0 var(--space-1) 0 var(--space-3);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--color-canvas);
+}
+
+.outline-edit-section-word {
+  margin-right: var(--space-1);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--color-mute);
+}
+
+.outline-edit-section-tools .outline-edit-icon {
+  color: var(--color-mute);
+}
+
+/* 섹션 삭제 확인: 그 카드 안에서 묻는다 */
+.outline-edit-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--color-warn-bg);
+  color: var(--color-warn-text);
+  font-size: var(--font-size-small);
+}
+
+.outline-edit-confirm p {
+  margin: 0 auto 0 0;
+}
+
+/* 추가·확인용 작은 글자 버튼 (+ 학습 목표 추가, + 핵심 내용 추가, + 섹션 추가, 삭제 확인의 취소·삭제) */
+.outline-edit-add {
+  min-height: 32px;
+  margin-top: var(--space-3);
+  padding: 0 var(--space-3);
+  background: transparent;
+  color: var(--color-primary-pressed);
+  font-size: var(--font-size-small);
+}
+
+.outline-edit-confirm .outline-edit-add {
+  margin-top: 0;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+.outline-edit-confirm .outline-edit-add.is-danger {
+  background: var(--color-error);
+  color: var(--color-on-primary);
+}
+
+@media (hover: hover) {
+  .outline-edit-add:not(.is-danger):hover:not(:disabled) {
+    background: var(--color-primary-pale);
+  }
+}
+
+.outline-edit-add:disabled {
+  background: transparent;
+  color: var(--color-ash);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .outline-edit-card,
+  .outline-edit-icon { transition: none; }
+}
+
+/* 편집 중 한 번만 보이는 키 안내 */
+.outline-edit-hint {
+  margin: 0 0 var(--space-3);
+  color: var(--color-mute);
+  font-size: var(--font-size-caption);
 }

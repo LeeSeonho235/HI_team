@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getOutline, getOutlineEdit } from '../api'
 import { errorText, pointMarkLabel, pointMarks } from '../lib/format'
+import OutlineEditor from './OutlineEditor'
 
 // 목차 확인 (흐름 B): 문서로 만든 목차를 보여 주고, 사람이 승인해야 영상과 PPT를 만든다.
 // 승인하거나, 수정하기로 화면에서 고친 뒤 다시 확인한다. 사람이 고친 핵심 내용에는 표시(수정됨·직접 추가)를 붙인다.
@@ -8,7 +9,9 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
   const [outline, setOutline] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [editView, setEditView] = useState(null) // GET /outline/edit: 표시와 편집 가능 여부 (못 읽어도 확인·승인은 그대로)
+  const [editLoadFailed, setEditLoadFailed] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [editNotice, setEditNotice] = useState('') // 저장하려는데 그사이 목차가 바뀌었을 때의 안내
 
   useEffect(() => {
     let cancelled = false
@@ -22,22 +25,35 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
     let cancelled = false
     getOutlineEdit(job.job_id)
       .then((v) => { if (!cancelled) setEditView(v) })
-      .catch(() => { if (!cancelled) setEditView(null) })
+      .catch(() => { if (!cancelled) setEditLoadFailed(true) })
     return () => { cancelled = true }
   }, [job.job_id])
 
   const marks = pointMarks(editView)
-  const canEdit = Boolean(outline && editView && editView.editable && !approving)
+  const canEdit = Boolean(outline && editView && editView.editable && editView.base_sha256 && !approving)
+  const editLoading = Boolean(outline && !editView && !editLoadFailed)
 
-  // 편집 화면 자리 (OutlineEditor 는 다음 단계). 취소하면 편집 직전 목차 확인 화면으로 돌아간다.
-  if (editing) {
+  // 저장 뒤·그사이 바뀐 뒤: 목차와 편집 표시를 함께 다시 읽는다. 못 읽으면 옛 목차를 승인하지 않게 목차를 비운다.
+  const reloadOutline = () => Promise.all([getOutline(job.job_id), getOutlineEdit(job.job_id)])
+    .then(([o, v]) => { setOutline(o); setEditView(v); setEditLoadFailed(false); setLoadError(''); return true })
+    .catch((e) => { setOutline(null); setEditView(null); setLoadError(errorText(e.code)); return false })
+  const startEdit = () => { setEditNotice(''); setEditing(true) }
+  const handleSaved = () => reloadOutline().then(() => setEditing(false))
+  const handleChanged = () => reloadOutline().then((ok) => {
+    if (ok) setEditNotice(errorText('outline_changed'))
+    setEditing(false)
+  })
+
+  // 수정하기: 같은 "목차 확인" 화면 안에서 카드의 글이 입력 칸으로 바뀌고 버튼 줄은 [취소] [저장]이 된다.
+  // 위 두 줄(제목·안내 문구)은 아래 보기 화면과 같다. 취소하면 고친 내용을 버리고 편집 직전 목차로 돌아간다.
+  if (editing && editView) {
     return (
       <section className="panel" aria-labelledby="outline-title">
-        <h2 id="outline-title" className="panel-title">목차 수정</h2>
-        <p className="muted" role="status">목차 편집 화면을 준비 중입니다.</p>
-        <div className="actions">
-          <button type="button" onClick={() => setEditing(false)}>취소</button>
-        </div>
+        <h2 id="outline-title" className="panel-title">목차 확인</h2>
+        <p className="muted">이 목차대로 씬·대본·영상과 PPT를 만듭니다. 내용과 출처를 확인한 뒤 승인하세요.</p>
+        <OutlineEditor
+          jobId={job.job_id} view={editView} onCancel={() => setEditing(false)} onSaved={handleSaved} onChanged={handleChanged}
+        />
       </section>
     )
   }
@@ -46,7 +62,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
     <section className="panel" aria-labelledby="outline-title">
       <h2 id="outline-title" className="panel-title">목차 확인</h2>
       <p className="muted">이 목차대로 씬·대본·영상과 PPT를 만듭니다. 내용과 출처를 확인한 뒤 승인하세요.</p>
-      <p className="outline-question">이대로 괜찮으신가요?</p>
+      {editNotice && <p className="notice" role="status">{editNotice}</p>}
 
       {loadError && <p className="error-text" role="alert">{loadError}</p>}
       {!outline && !loadError && <p className="muted" role="status">목차를 불러오는 중…</p>}
@@ -104,7 +120,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
       {approveError && <p className="error-text" role="alert">{approveError}</p>}
       <div className="actions">
         <button type="button" onClick={onRestart}>처음부터 다시</button>
-        <button type="button" disabled={!canEdit} onClick={() => setEditing(true)}>수정하기</button>
+        <button type="button" disabled={!canEdit} onClick={startEdit}>{editLoading ? '불러오는 중…' : '수정하기'}</button>
         <button type="button" className="primary" disabled={!outline || approving} onClick={onApprove}>
           {approving ? '시작하는 중…' : '이 목차로 영상 만들기'}
         </button>

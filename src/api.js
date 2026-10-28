@@ -46,3 +46,7 @@ export const getOutline = (jobId) => request(`/api/jobs/${encodeURIComponent(job
 export const approveJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/approve`, { method: 'POST' })
 // 목차 확인 화면의 표시(수정됨·직접 추가)와 편집용: GET /outline 내용 + 섹션·핵심 내용 id, mark, editable, base_sha256
 export const getOutlineEdit = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline/edit`)
+// 목차 확인 화면의 수정하기 저장: {base_sha256, title, objectives, sections}. 승인은 하지 않는다 (승인은 approveJob 그대로)
+export const saveOutline = (jobId, body) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline`, {
+  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
