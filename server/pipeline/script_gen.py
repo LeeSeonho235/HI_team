@@ -89,6 +89,10 @@ AVG_SENTENCE_CHARS = 40
 MAX_AVG_SENTENCE_CHARS = 44  # 이를 넘으면 문장 수를 하나 늘린다 (평균이 50자 상한에 가까워지므로)
 SENTENCE_BAND = 8  # 문장당 글자 범위 = 평균 ± 8 (15~50 안으로 자름)
 MIN_SENTENCE_CHARS = 15  # 이보다 짧은 문장은 soft 기록
+# 프롬프트에만 쓰는 문장 길이 상한 ("어떤 문장도 L자 이하"). 모델이 글자를 잘못 세도 검사 상한 MAX_SENTENCE_CHARS(50) 안에 들게 낮춘다
+PROMPT_SENTENCE_CHARS = 45
+# 재요청 안내에서 한 줄로 합치는 분량 위반 (length_guidance). 문장 수·글자 수·문장 길이를 따로 말하면 과보정이 생긴다
+LENGTH_KINDS = frozenset({"sentence_count", "length_out_of_range", "sentence_too_long", "sentence_too_short"})
 # 최소 문장 수 = max(1, BASE_SENTENCES[role] + 항목 수). 항목마다 한 문장 + role 고정 문장(intro 훅 1, outro 요약·예고 2).
 # 항목 3개면 intro 4 / body 3 / outro 5 (기존 값과 같다). 항목 0개면 intro 1 / body 1 / outro 2.
 BASE_SENTENCES = {"intro": 1, "body": 0, "outro": 2}
@@ -579,9 +583,9 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
             "MARKER_RULES": _fill(
                 sec[f"markers:{kind}"]
                 + ("\n   " + sec["markers:explain_common"] + "\n   " + sec["rules:explain_pace"] if is_explainer(kind) else "")
-                + ("\n" + sec["markers:word_common"] if kind in WORD_RULE_KINDS else "")
-                + ("\n" + sec["markers:word_image"] if kind == "image_items" else "")
-                + ("\n" + sec["markers:image_vary"] if kind in IMAGE_KINDS else ""),
+                + ("\n   " + sec["markers:word_common"] if kind in WORD_RULE_KINDS else "")
+                + ("\n   " + sec["markers:word_image"] if kind == "image_items" else "")
+                + ("\n   " + sec["markers:image_vary"] if kind in IMAGE_KINDS else ""),
                 count_values,
             ),
             "TARGET": str(scene["target_chars"]),
@@ -589,8 +593,7 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
             "MAX": f"{hi:.0f}",
             "N": str(plan.sentences),
             "C": f"{plan.avg_chars:.0f}",
-            "SLO": str(plan.min_chars),
-            "SHI": str(plan.max_chars),
+            "L": str(PROMPT_SENTENCE_CHARS),
         },
     )
     context = scene.get("context") or {}
@@ -624,7 +627,10 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
             sec["retry"],
             {
                 "VIOLATIONS": "\n".join(
-                    f"- {_describe(v, n)}" for v in sorted(violations, key=lambda v: v.kind != "sentence_count")
+                    f"- {line}"
+                    for line in [length_guidance(scene, violations, previous)]
+                    + [_describe(v, n) for v in violations if v.kind not in LENGTH_KINDS]
+                    if line
                 ),
                 "PREVIOUS": previous,
             },
@@ -643,6 +649,43 @@ def _neighbors(sec: dict[str, str], scene: dict, context: dict) -> str:
         return title + (f" (섹션: {section})" if section and section not in (scene["section"], title) else "")
 
     return _fill(sec["context:neighbors"], {"PREV": line("prev"), "NEXT": line("next")})
+
+
+def length_guidance(scene: dict, violations: list[Violation], previous: str) -> str | None:
+    """분량 위반(문장 수·글자 수·문장 길이·짧은 문장)을 재요청 안내 한 줄로 합친다. 분량 위반이 없으면 None.
+
+    "정확히 N문장, 문장당 약 c자, 어떤 문장도 L자 이하"를 처음 프롬프트(규칙 5)와 같은 모양으로 다시 말하고,
+    직전 대본의 숫자와 늘리거나 줄이는 방법을 덧붙인다. 늘릴 때는 새 내용이 아니라 원문을 다시 풀어 말하게 한다.
+    """
+    kinds = {v.kind for v in violations}
+    if not kinds & LENGTH_KINDS:
+        return None
+    plan = sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene)))
+    lo, hi = length_range(scene["target_chars"])
+    head = (
+        f"분량을 다시 맞추세요. 정확히 {plan.sentences}문장, 문장당 약 {plan.avg_chars:.0f}자, "
+        f"어떤 문장도 {PROMPT_SENTENCE_CHARS}자 이하로 씁니다."
+    )
+    try:
+        clean = parse_markers(previous).clean_text
+    except CueMarkerError:
+        clean = ""
+    if sentences := split_sentences(clean):
+        head += (
+            f" 직전 대본은 {len(sentences)}문장, {len(clean)}자(가장 긴 문장 {max(len(x) for x in sentences)}자)였고, "
+            f"목표는 {scene['target_chars']}자({lo:.0f}~{hi:.0f}자)입니다."
+        )
+    length = next((v for v in violations if v.kind == "length_out_of_range"), None)
+    too_long = [v.detail["sentence"] for v in violations if v.kind == "sentence_too_long"]
+    if too_long:
+        head += f" {', '.join(f'{k}번째' for k in too_long)} 문장이 {MAX_SENTENCE_CHARS}자를 넘었습니다."
+    if length and length.detail["direction"] == "under":
+        return head + " 늘릴 때는 새 내용을 더하지 말고 원문을 다른 말로 한 번 더 풀어 말하세요."
+    if length:
+        return head + " 줄일 때는 원문에서 덜 중요한 설명을 빼세요."
+    if too_long:
+        return head + " 긴 문장은 문장 수를 바꾸지 말고 짧게 줄이세요."
+    return head
 
 
 def _explainer_items(sec: dict[str, str], scene: dict, markers: list[str]) -> str:
