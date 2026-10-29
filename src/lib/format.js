@@ -98,6 +98,17 @@ const ERROR_TEXT = {
   pdf_scanned: '올린 PDF가 스캔본이라 글자를 읽지 못했어요. Acrobat 같은 프로그램에서 텍스트 인식(OCR)을 한 뒤 다시 올려 주세요',
   not_in_review: '이미 승인했거나 목차 확인을 기다리는 작업이 아닙니다',
   outline_not_found: '목차를 찾을 수 없습니다',
+  bad_outline: '목차 형식이 올바르지 않습니다',
+  outline_empty: '비어 있는 칸이 있습니다. 내용을 쓰거나 항목을 지우세요',
+  outline_no_sections: '섹션이 하나 이상 있어야 합니다',
+  outline_empty_section: '핵심 내용이 없는 섹션이 있습니다. 핵심 내용을 추가하거나 섹션을 지우세요',
+  outline_no_objectives: '학습 목표가 하나 이상 있어야 합니다',
+  outline_too_long: '글이 너무 깁니다 (강의 제목·학습 목표 100자, 섹션 제목·핵심 내용 60자까지)',
+  outline_too_many: '항목이 너무 많습니다 (섹션 8개, 섹션마다 핵심 내용 8개, 학습 목표 6개까지)',
+  outline_changed: '다른 곳에서 목차가 바뀌었습니다. 최신 목차를 다시 불러왔으니 확인한 뒤 다시 고쳐 주세요',
+  outline_too_large: '보낸 목차가 너무 큽니다',
+  outline_bad_char: '줄바꿈이나 제어 문자는 쓸 수 없습니다',
+  outline_reserved_title: "섹션 제목으로 '학습 목표'는 쓸 수 없습니다",
 }
 export const errorText = (code) => ERROR_TEXT[code] || `오류: ${code}`
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
@@ -146,3 +157,9 @@ export function parseJobHash(hash) {
   return m ? m[1] : null
 }
 export const jobHash = (jobId) => (jobId ? `#job=${jobId}` : '')
+
+// 목차 핵심 내용의 표시 (GET /outline/edit 의 mark): 그대로 둔 것(kept)과 모르는 값(null)은 표시하지 않는다
+const POINT_MARK_LABELS = { edited: '수정됨', added: '출처 없음(직접 추가)' }
+export const pointMarkLabel = (mark) => POINT_MARK_LABELS[mark] || null
+// 편집 화면 응답 → [섹션 순서][핵심 내용 순서] 의 mark (확인 화면은 GET /outline 의 순서로 맞춰 쓴다)
+export const pointMarks = (editView) => ((editView && editView.sections) || []).map((s) => (s.points || []).map((p) => p.mark || null))
