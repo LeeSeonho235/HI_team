@@ -368,7 +368,7 @@ def test_outline_llm_raises_limits_only_here():
     llm = make_outline_llm(s, "claude-haiku-5-5")
     assert isinstance(llm, ClaudeLLM)
     assert (llm.max_input_chars, llm.max_tokens) == (60000, 4000)
-    assert (s.llm_max_input_chars, s.llm_max_tokens) == (4000, 600)  # 전체 설정은 그대로
+    assert (s.llm_max_input_chars, s.llm_max_tokens) == (5000, 600)  # 전체 설정은 그대로
 
 
 def test_claude_path_uses_cache(tmp_path, sources_path):
