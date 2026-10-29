@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     # LLM 안전장치: 모델(개발용 저렴한 모델), 출력 토큰 상한, 한 번 호출의 입력 글자 수 상한
     llm_model: str = "claude-haiku-5-5"
     llm_max_tokens: int = 600
-    llm_max_input_chars: int = 4000
+    llm_max_input_chars: int = 5000
     # 목차 단계(pipeline.outline)만 쓰는 상한. 참고 자료 전체(최대 5만 자)가 프롬프트에 들어가고 목차 JSON 이 길어서 따로 둔다
     llm_outline_max_input_chars: int = 60000
     llm_outline_max_tokens: int = 4000
