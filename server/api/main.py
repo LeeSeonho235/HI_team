@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartException
 
 from api import doc_flow
+from api import outline_edit
 from api.jobs import (
     FLOW_DOC,
     INPUT_NAME,
@@ -50,6 +51,7 @@ from pipeline.deck_to_video import STAGE_KEYS
 
 log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
+OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
 ALLOWED_FORM_FIELDS = {"file"}
 DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes"}
@@ -219,6 +221,14 @@ def create_app(
             raise ApiError("outline_not_found")
         return doc_flow.outline_view(d)
 
+    @app.get("/api/jobs/{job_id}/outline/edit")
+    def get_outline_edit(job_id: str):
+        """확인 화면의 "수정하기"용 목차: 기존 목차 응답 + 섹션·핵심 내용 id 와 표시(mark), 편집 가능 여부."""
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC:
+            raise ApiError("outline_not_found")
+        return outline_edit.edit_view(d)
+
     @app.get("/api/jobs/{job_id}/deck.pptx")
     def get_pptx(job_id: str):
         d = store.job_dir(job_id)
@@ -356,6 +366,31 @@ def create_app(
                 raise
         log.info("doc job %s approved", job_id)
         return {"job_id": job_id, "state": "running"}
+
+    @app.put("/api/jobs/{job_id}/outline")
+    async def save_outline(request: Request, job_id: str):
+        """확인 화면의 "수정하기" 저장. JSON {base_sha256, title, objectives, sections}. review 대기 중인 흐름 B 작업만, 승인은 하지 않는다."""
+        precheck(request, forms=("application/json",), busy=False)
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC:
+            raise ApiError("not_in_review")
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > OUTLINE_EDIT_MAX_BYTES:
+            raise ApiError("outline_too_large")
+        raw = bytearray()
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            raw += part
+            if len(raw) > OUTLINE_EDIT_MAX_BYTES:
+                raise ApiError("outline_too_large")
+        base, edit = outline_edit.parse_request(bytes(raw))
+
+        def work() -> dict:
+            with approve_lock:  # 저장과 승인이 겹치지 않게 (승인은 이 잠금 안에서 review 를 running 으로 바꾼다)
+                return outline_edit.save_edit(d, edit, base_sha256=base)
+
+        view = await run_in_threadpool(work)
+        log.info("doc job %s outline edited", job_id)
+        return view
 
     return app
 

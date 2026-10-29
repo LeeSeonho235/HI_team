@@ -42,6 +42,15 @@ ERROR_MESSAGES = {
     "not_in_review": "목차 확인을 기다리는 작업이 아닙니다",
     "outline_not_found": "목차를 찾을 수 없습니다",
     "pptx_not_found": "PPT 파일을 찾을 수 없습니다",
+    "bad_outline": "목차 형식이 올바르지 않습니다",
+    "outline_empty": "비어 있는 칸이 있습니다. 내용을 쓰거나 항목을 지우세요",
+    "outline_no_sections": "섹션이 하나 이상 있어야 합니다",
+    "outline_empty_section": "핵심 내용이 없는 섹션이 있습니다",
+    "outline_no_objectives": "학습 목표가 하나 이상 있어야 합니다",
+    "outline_too_long": "글이 너무 깁니다",
+    "outline_too_many": "항목이 너무 많습니다",
+    "outline_changed": "그사이 목차가 바뀌었습니다. 목차를 다시 불러온 뒤 고치세요",
+    "outline_too_large": "보낸 목차가 너무 큽니다",
 }
 STATUS_CODES = {
     "bad_form": 400, "unsupported_param": 400, "missing_file": 400, "bad_extension": 400, "not_a_pptx": 400,
@@ -49,6 +58,8 @@ STATUS_CODES = {
     "storage_full": 503, "job_not_found": 404, "lecture_not_found": 404, "bad_request": 400, "internal_error": 500,
     "bad_topic": 400, "missing_doc": 400, "bad_audience": 400, "bad_minutes": 400, "too_many_files": 400, "bad_doc_extension": 400,
     "not_a_pdf": 400, "pptx_in_doc": 400, "sources_empty": 400, "pdf_scanned": 400, "not_in_review": 409, "outline_not_found": 404, "pptx_not_found": 404,
+    "bad_outline": 400, "outline_empty": 400, "outline_no_sections": 400, "outline_empty_section": 400, "outline_no_objectives": 400, "outline_too_long": 400, "outline_too_many": 400, "outline_changed": 409,
+    "outline_too_large": 413,
 }  # fmt: skip
 
 
