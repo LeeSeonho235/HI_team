@@ -167,6 +167,7 @@ KIND_TEXT = {
     "sentence_count": "문장 수가 계획과 다름",
     "sentence_too_short": f"{MIN_SENTENCE_CHARS}자 미만 문장",
     "marker_followed_by_particle": "마커 바로 뒤에 조사",
+    "marker_word_missing": "마커 뒤 낱말 빠짐 (재요청 뒤 경고 통과)",
     "run_too_long": f"쉼표·마침표 없이 {MAX_RUN_CHARS}자 넘게 이어짐",
     "comma_list": f"쉼표로 짧은 낱말 {MAX_COMMA_ITEMS + 1}개 이상 나열",
 }
