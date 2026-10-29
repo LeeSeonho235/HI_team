@@ -258,7 +258,7 @@ def test_factory_default_is_mock_and_real_builds_claude(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_KEY)
     llm = get_llm(Settings(_env_file=None, provider_mode="real"))
     assert isinstance(llm, ClaudeLLM) and llm.model == "claude-haiku-5-5"
-    assert llm.max_tokens == 600 and llm.max_input_chars == 4000
+    assert llm.max_tokens == 600 and llm.max_input_chars == 5000
 
 
 def test_factory_real_with_unsupported_model(monkeypatch):
