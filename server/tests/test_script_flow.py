@@ -214,3 +214,48 @@ def test_grade_counts_tone_order_and_spacing_as_minor():
     assert qe.grade({**base, "C12": ["요.다"]}, None)[0] == "B"
     mixed = {**base, "C10": {**base["C10"], "hapnida": 1, "mixed": True}}
     assert "섞임" in " ".join(qe.grade(mixed, None)[1])
+
+
+# ---- 채점 기준 J1 예외 (judge.md), --minutes 기본값 ------------------------------
+
+
+def test_judge_j1_has_exactly_two_narrow_exceptions():
+    system, _ = qe.judge_prompts({"role": "outro", "section": "S", "title": "T", "bullets": [], "source_text": "원문"}, "대본")
+    assert "원문에 없어도 괜찮은 예외는 두 가지뿐입니다" in system
+    assert '(1) 씬 역할이 쓰게 한 인사와 마무리 예고 문장("다음 강의에서 이어서 뵙겠습니다" 등)' in system
+    assert '(2) "그림: 있음"인 씬에서 그림을 가리키는 말("이 그림은", "이 그림을 보면" 등)' in system
+    # 예외 밖은 그대로 J1: 평가·효과·인과, 예외 문장에 섞인 지어낸 내용
+    assert "이 두 가지 밖에서 원문에 없는 평가, 효과, 원인과 결과는 지금처럼 fail입니다" in system
+    assert "예외 문장에 원문에 없는 내용이 섞여 있으면 그 부분은 fail입니다" in system
+    assert "(3)" not in system.split("J2 뜻 바뀜")[0]
+
+
+def test_judge_input_says_whether_scene_has_picture():
+    base = {"role": "body", "section": "S", "title": "T", "bullets": ["캡션"], "source_text": "원문"}
+    _, with_image = qe.judge_prompts({**base, "image": {"path": "media/a.png"}}, "이 그림은 흐름이에요.")
+    _, without = qe.judge_prompts(base, "흐름이에요.")
+    assert "그림: 있음" in with_image and "그림: 없음" in without
+
+
+def test_j1_fail_is_still_critical_grade():
+    code = {"hard": [], "C3": [], "C10": {"haeyo": 1, "hapnida": 0, "question": 0, "other": 0, "casual": [], "mixed": False},
+            "C13": {"expected": "haeyo", "wrong": 0}}  # fmt: skip
+    judged = {"items": {jid: {"verdict": "fail" if jid == "J1" else "pass"} for jid in qe.JUDGE_ITEMS}}
+    assert qe.grade(code, judged) == ("C", ["J1 근거 없는 내용"])
+
+
+def test_generate_cli_minutes_default_is_pipeline_targets(monkeypatch, tmp_path):
+    """--minutes 기본값 0: 파이프라인 씬별 목표 그대로 (예전 기본 10분은 중간보고 발표 시간에 맞춘 시험값)."""
+    from quality import generate as qg
+
+    seen = {}
+
+    def fake_run(input_path, out_dir, **kw):
+        seen.update(kw)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(qg, "run_generate", fake_run)
+    monkeypatch.setattr(qg, "_cli_version", lambda: None)
+    assert qg.DEFAULT_MINUTES == 0
+    assert qg.main([str(tmp_path / "in.json"), "--out", str(tmp_path / "o"), "--no-eval"]) == 0
+    assert not seen["minutes"]

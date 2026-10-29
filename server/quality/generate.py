@@ -2,11 +2,11 @@
 
 입력은 PPTX 또는 script_gen 입력(scenes_input.json). PPTX 면 deck_to_video --dry-run 을 먼저 돌려(외부 호출 0회)
 <out>/deck/ 에 씬 목록을 만든다:
-  .venv/bin/python -m quality.generate "../발표.pptx" --out ../tmp/x_gen                      # 기본: haiku, effort low, 10분
+  .venv/bin/python -m quality.generate "../발표.pptx" --out ../tmp/x_gen                      # 기본: haiku, effort low, 파이프라인 분량
   .venv/bin/python -m quality.generate ../tmp/x/2_scenes/scenes_input.json --out ../tmp/x_gen --minutes 5
 
-분량: 씬별 target_chars 를 비율 그대로 늘리거나 줄여 전체가 --minutes 분(기본 DEFAULT_MINUTES)이 되게 한다.
-  --minutes 0 이면 파이프라인이 정한 씬별 목표를 그대로 쓴다.
+분량: 기본(--minutes 0)은 파이프라인이 정한 씬별 목표를 그대로 쓴다. 비교도 이 조건으로 한다.
+  --minutes N 을 주면 씬별 target_chars 를 비율 그대로 늘리거나 줄여 전체가 N분이 되게 한다 (시험용).
 
 씬마다 script_gen 을 따로 돌린다. 한 씬이 실패해도 멈추지 않고 그 씬의 마지막 응답을 남겨 평가한다 (scenes.json 의 "failed": true).
 분량·문장 50자 위반으로 자주 멈추면 --allow-length-warning (경고로 통과, 파이프라인과 같은 옵션).
@@ -41,7 +41,9 @@ from providers.llm.claude import LLMError
 from quality.claude_code import DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS, MODELS, ClaudeCodeLLM
 
 META_NAME = "generate_meta.json"
-DEFAULT_MINUTES = 10  # 대본 전체 목표 길이(분). 바꾸려면 --minutes (0 이면 파이프라인 씬별 목표 그대로)
+# 대본 전체 목표 길이(분). 0 이면 파이프라인 씬별 목표 그대로 (기본). 예전 기본 10분은 중간보고 발표 시간에 맞춘 시험값이었고
+# 실제 대본 목표가 아니다 (분량을 원문의 약 2.5배로 늘려 지어낸 내용이 늘었다)
+DEFAULT_MINUTES = 0
 SECONDS_PER_CHAR = 0.135  # 실제 음성 실측 (Handoff ⑥, 씬 3개 84초). 분량 환산과 eval 의 예상 음성 길이가 같이 쓴다
 _RAW_HEAD = re.compile(r"^=== 씬 \d+ 시도 \d+ .*===$", re.MULTILINE)  # script_gen debug_raw.txt 의 시도 머리줄
 
@@ -190,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--effort", choices=EFFORTS, default=DEFAULT_EFFORT,
                     help=f"CLI --effort (기본 {DEFAULT_EFFORT}: thinking 이 꺼져 파이프라인 API 호출과 같은 조건)")
     ap.add_argument("--minutes", type=float, default=DEFAULT_MINUTES,
-                    help=f"대본 전체 목표 길이(분, 기본 {DEFAULT_MINUTES}). 0 이면 파이프라인 씬별 목표 그대로")
+                    help=f"대본 전체 목표 길이(분, 기본 {DEFAULT_MINUTES}: 파이프라인 씬별 목표 그대로). N 을 주면 전체를 N분으로 맞춤 (시험용)")
     ap.add_argument("--max-scenes", type=int, default=DEFAULT_MAX_SCENES, help=f"씬 수 상한 (기본 {DEFAULT_MAX_SCENES})")
     ap.add_argument("--allow-length-warning", action="store_true", help="분량·문장 50자 위반만 남으면 경고로 통과 (script_gen 과 같음)")
     ap.add_argument("--no-eval", action="store_true", help="생성만 하고 eval 을 돌리지 않음")

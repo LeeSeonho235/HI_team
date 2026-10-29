@@ -82,8 +82,8 @@ def test_rules_for_grounding_and_speech_are_in_every_role(role):
     system, _ = sg.build_prompts(scene(role=role))
     assert '원문에 없는 평가, 효과, 원인과 결과("그래서"), 순위("가장")도 덧붙이지 않습니다' in system
     assert "분량이 남으면 새 내용 대신 원문을 다른 말로 한 번 더 풀어 말합니다" in system
-    assert "원문이 비어 있는 항목은 내용을 만들지 말고 아직 정해지지 않았다고만 말합니다" in system
-    assert "두 문장을 쉼표로 잇지 않고" in system and "같은 말끝" in system and '"STEP 02" 같은 표기도 말로 풀어 씁니다' in system
+    assert "원문이 비어 있는 항목은 말하지 않고 넘어갑니다" in system and "정해지지 않았다" not in system
+    assert "두 문장을 쉼표로 잇지 않고" in system and "같은 말끝" in system and '"STEP 02" 같은 표기는 번호로 세지 말고 그 단계의 이름으로 바꿔 말합니다' in system
     # 1·3단계 규칙은 그대로
     assert "역할별 말투를 씬 안에서 섞지 않고" in system and '"먼저", "이어서", "마지막으로"로만' in system
 
