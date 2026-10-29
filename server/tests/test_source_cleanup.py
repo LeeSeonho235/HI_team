@@ -1,4 +1,4 @@
-"""media.source_parse 정리 규칙: NFC, 깨진 쪽, PDF 머리말·쪽번호, 글꼴 제목, PPTX 읽기 순서·제목·차트·SmartArt·수식."""
+"""media.source_parse 정리 규칙: NFC, 깨진 쪽, PDF 머리말·쪽번호, 글꼴 제목, PPTX 제목·차트·SmartArt·수식."""
 
 import copy
 import shutil
@@ -175,52 +175,12 @@ def test_large_titles_beat_cover_only_font_and_header_removed(tmp_path):
     assert [w["code"] for w in data["warnings"]] == ["pdf_repeated_lines_removed"]
 
 
-# ---------- PPTX 읽기 순서 ----------
+# ---------- PPTX 제목 자리·차트·SmartArt·수식 ----------
 
 
 def _t(text, x, y, w, h):
     return {"type": "text", "text": text, "box": [x, y, w, h]}
 
-
-def _order(els):
-    return [e["text"] for e in sp.reading_order(els)]
-
-
-def test_columns_read_top_to_bottom_with_number_labels():
-    els = [
-        _t("제목", 180, 200, 900, 90),
-        _t("03", 1540, 450, 70, 60), _t("셋", 1450, 560, 250, 55), _t("셋 본문", 1320, 650, 330, 200),
-        _t("01", 300, 450, 70, 60), _t("하나", 220, 560, 250, 55), _t("하나 본문", 100, 650, 550, 100),
-        _t("02", 920, 450, 70, 60), _t("둘", 840, 560, 250, 55), _t("둘 본문", 700, 650, 550, 150),
-        _t("맺음", 120, 940, 1670, 45),
-    ]  # fmt: skip
-    assert _order(els) == ["제목", "01", "하나", "하나 본문", "02", "둘", "둘 본문", "03", "셋", "셋 본문", "맺음"]
-
-
-def test_label_and_content_rows_read_row_by_row():
-    els = [
-        _t("내용 가", 540, 420, 1200, 90), _t("항목 가", 180, 430, 370, 70),
-        _t("내용 나", 540, 640, 1150, 90), _t("항목 나", 180, 650, 300, 70),
-    ]  # fmt: skip
-    assert _order(els) == ["항목 가", "내용 가", "항목 나", "내용 나"]
-
-
-def test_number_label_attaches_to_item_on_its_right():
-    els = [
-        _t("02", 810, 735, 76, 63), _t("01", 810, 433, 76, 63),
-        _t("Eleven", 970, 413, 670, 56), _t("Eleven 본문", 970, 476, 780, 147),
-        _t("API", 207, 499, 260, 247), _t("Claude", 970, 719, 670, 56), _t("Claude 본문", 970, 781, 730, 147),
-        _t("덧붙임", 104, 908, 673, 88),  # API 아래 같은 단
-    ]  # fmt: skip
-    assert _order(els) == ["API", "덧붙임", "01", "Eleven", "Eleven 본문", "02", "Claude", "Claude 본문"]
-
-
-def test_unboxed_elements_keep_original_order_at_end():
-    els = [{"type": "text", "text": "위치 모름", "box": None}, _t("아래", 0, 500, 100, 50), _t("위", 0, 100, 100, 50)]
-    assert _order(els) == ["위", "아래", "위치 모름"]
-
-
-# ---------- PPTX 제목 자리·차트·SmartArt·수식 ----------
 
 _M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 _DGM = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
@@ -294,7 +254,7 @@ def test_placeholder_title_and_math(rich_deck):
     assert any(e["text"] == "에너지: E=mc2" for e in els)  # 수식은 m:t 를 이어 쓰고 Fallback 그림 글은 쓰지 않는다
     (sec,) = sp.pptx_sections(rich_deck)[:1]
     assert sec.heading == "아래쪽 제목"
-    assert [p.text for p in sec.paras] == ["맨 위 머리글", "에너지: E=mc2", "아래쪽 제목"]
+    assert [p.text for p in sec.paras] == ["아래쪽 제목", "맨 위 머리글", "에너지: E=mc2"]  # 파일에 저장된 도형 순서
 
 
 def test_chart_and_smartart(rich_deck):

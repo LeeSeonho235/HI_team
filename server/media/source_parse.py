@@ -368,100 +368,6 @@ def pdf_sections(pages: list[str], headings: list[list[list[str]]] | None = None
     return out
 
 
-_LABEL = re.compile(r"^(?:step|no\.?)?\s*[\d①-⑳ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]{1,3}[.)]?$", re.I)
-OVERLAP_SLACK = 0.25  # 겹친 두 상자 중 짧은 쪽 길이의 이 비율까지 겹친 것은 겹치지 않은 것으로 본다
-COLUMN_WIDTH_RATIO = 2.0  # 한 줄 안의 단 폭이 이 배율 안이어야 같은 역할이 나란한 단으로 본다
-LABEL_REACH_PX = 300  # 번호 상자를 붙일 상자까지의 최대 거리 (1920x1080 기준)
-
-
-def _split_axis(els: list[dict], axis: int) -> list[list[dict]]:
-    """axis(0=가로, 1=세로) 위에서 서로 겹치지 않는 묶음으로 나눈다."""
-    groups: list[list[dict]] = []
-    end = end_len = 0.0
-    for e in sorted(els, key=lambda e: e["box"][axis]):
-        lo, hi = e["box"][axis], e["box"][axis] + e["box"][axis + 2]
-        if groups and lo < end - OVERLAP_SLACK * min(hi - lo, end_len):
-            groups[-1].append(e)
-            if hi > end:
-                end, end_len = hi, hi - lo
-        else:
-            groups.append([e])
-            end, end_len = hi, hi - lo
-    return groups
-
-
-def _even_columns(row: list[dict]) -> int:
-    """줄을 단으로 나눈 수. 단 폭이 COLUMN_WIDTH_RATIO 배 넘게 차이 나면 (항목명 | 내용 같은 줄) 0."""
-    cols = _split_axis(row, 0)
-    widths = [max(e["box"][0] + e["box"][2] for e in c) - min(e["box"][0] for e in c) for c in cols]
-    return len(cols) if len(cols) >= 2 and max(widths) <= COLUMN_WIDTH_RATIO * max(1, min(widths)) else 0
-
-
-def _merge_column_rows(rows: list[list[dict]]) -> list[list[dict]]:
-    """이웃한 줄들이 폭이 비슷한 같은 수의 단으로 나뉘고 합쳐도 그대로면 한 덩어리로 합친다 (번호 줄·소제목 줄·본문 줄 → 단마다 읽기).
-    '항목명 | 내용' 이 줄마다 되풀이되는 표 모양은 단 폭이 크게 달라 합치지 않는다 (줄마다 읽기)."""
-    out = [rows[0]]
-    for row in rows[1:]:
-        n_prev, n_row = _even_columns(out[-1]), _even_columns(row)
-        if n_prev and n_prev == n_row == _even_columns(out[-1] + row):
-            out[-1] = out[-1] + row
-        else:
-            out.append(row)
-    return out
-
-
-def _xy_cut(els: list[dict]) -> list[dict]:
-    """단(세로 빈 띠)을 먼저, 그다음 줄(가로 빈 띠)로 나눠 읽는다. 더 못 나누면 위→아래, 왼쪽→오른쪽.
-
-    예외: 모든 줄이 여러 단에 걸치고 그 줄들이 고른 단으로 합쳐지지 않으면 (항목명 | 내용 이 줄마다 되풀이) 줄마다 읽는다.
-    """
-    if len(els) <= 1:
-        return els
-    cols, rows = _split_axis(els, 0), _split_axis(els, 1)
-    if len(rows) > 1:
-        merged = _merge_column_rows(rows)
-        col_of = {id(e): i for i, c in enumerate(cols) for e in c}
-        crossing = all(len({col_of[id(e)] for e in r}) >= 2 for r in rows)  # 줄마다 여러 단에 걸침: 항목명 | 내용 표 모양
-        if len(cols) <= 1 or (len(merged) > 1 and crossing):
-            return [e for g in merged for e in _xy_cut(g)]
-    if len(cols) > 1:
-        return [e for g in cols for e in _xy_cut(g)]
-    return sorted(els, key=lambda e: (e["box"][1], e["box"][0]))
-
-
-def _overlap(a: dict, b: dict, axis: int) -> float:
-    return min(a["box"][axis] + a["box"][axis + 2], b["box"][axis] + b["box"][axis + 2]) - max(a["box"][axis], b["box"][axis])
-
-
-def _label_target(label: dict, others: list[dict]) -> dict | None:
-    """번호 상자가 가리키는 상자: 같은 줄 오른쪽(세로로 가장 많이 겹치는 것) → 바로 아래(가장 가까운 것)."""
-    x, y, w, h = label["box"]
-    right = [e for e in others if e["box"][0] >= x + w / 2 and e["box"][0] - (x + w) < LABEL_REACH_PX and _overlap(label, e, 1) > 0]
-    if right:
-        return max(right, key=lambda e: (_overlap(label, e, 1), -e["box"][0]))
-    below = [e for e in others if e["box"][1] >= y + h / 2 and e["box"][1] - (y + h) < LABEL_REACH_PX and _overlap(label, e, 0) > 0]
-    return min(below, key=lambda e: e["box"][1], default=None)
-
-
-def reading_order(elements: list[dict]) -> list[dict]:
-    """화면 위치 순서. 번호뿐인 상자(01, ①, STEP 1)는 가리키는 상자 바로 앞에 둔다. 위치를 모르는 요소는 원래 순서대로 뒤에 둔다."""
-    boxed = [e for e in elements if e.get("box")]
-    labels = [e for e in boxed if e["type"] == "text" and _LABEL.match(e["text"].strip())]
-    rest = [e for e in boxed if all(e is not lb for lb in labels)]
-    attached: dict[int, list[dict]] = {}
-    for lb in labels:
-        target = _label_target(lb, rest)
-        if target is None:
-            rest.append(lb)
-        else:
-            attached.setdefault(id(target), []).append(lb)
-    out = []
-    for e in _xy_cut(rest):
-        out += sorted(attached.get(id(e), []), key=lambda lb: (lb["box"][1], lb["box"][0]))
-        out.append(e)
-    return out + [e for e in elements if not e.get("box")]
-
-
 def _chart_text(e: dict) -> str:
     lines = [e["title"]] if e.get("title") else []
     series = e.get("series", [])
@@ -489,7 +395,7 @@ def _element_text(e: dict) -> str:
 def pptx_sections(slides_data: dict) -> list[Section]:
     """media.pptx_parse 결과(data) 로 슬라이드마다 본문 구역과 노트 구역을 만든다.
 
-    요소는 화면 위치 순서로 읽는다. 표는 행마다 ' | ' 로 잇고, 차트는 제목과 항목별 값 표, SmartArt 는 글을 줄마다 쓴다.
+    요소는 파일에 저장된 도형 순서로 읽는다 (위치로 다시 정렬하면 카드·흐름도 순서가 깨진다). 표는 행마다 ' | ' 로 잇고, 차트는 제목과 항목별 값 표, SmartArt 는 글을 줄마다 쓴다.
     제목: 제목 자리(placeholder) → 가장 위 글 상자.
     """
     out = []
@@ -499,7 +405,7 @@ def pptx_sections(slides_data: dict) -> list[Section]:
         title = next((e for e in texts if e.get("placeholder") in TITLE_PLACEHOLDERS), None)
         top = title or min(texts, key=lambda e: (e["box"] is None, e["box"][1] if e["box"] else 0), default=None)
         heading = nfc(top["paragraphs"][0]["text"].strip()) if top else None
-        paras = [Para(nfc(t)) for e in reading_order(slide["elements"]) if (t := _element_text(e))]
+        paras = [Para(nfc(t)) for e in slide["elements"] if (t := _element_text(e))]
         if paras:
             out.append(Section({"slide": no}, heading or None, "body", paras))
         notes = _paras(_lines(nfc(slide["notes"])))
