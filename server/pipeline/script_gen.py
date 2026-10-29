@@ -1,6 +1,7 @@
 """슬라이드 내용 -> 씬 대본(마커 포함): python -m pipeline.script_gen <slides.json> --out <dir>
 
-입력 {"scenes": [{section, title, bullets(템플릿별 0~4개 등, 글자 수 한도는 템플릿·위치별 media.templates, 기본 15자), template?, source_text?, role?, target_chars?}]}
+입력 {"scenes": [{section, title, bullets(템플릿별 0~4개 등, 글자 수 한도는 템플릿·위치별 media.templates, 기본 15자), template?, source_text?, role?, target_chars?, context?}]}
+  context?: {prev_title, prev_section, next_title, next_section} (앞뒤 장면, 프롬프트에만). 없으면 씬 순서로 채운다 (neighbor_context)
 출력 <out>/scenes.json (pipeline.lecture 입력 형식: 각 씬에 script, voice_id="mock") + result.json
 
 검증 (validate_script): 마커 형식·개수·순서(e1->...->eN 각 한 번, N=항목 수, 0개도 허용), 문장 50자 이내, 분량 target_chars ±10%.
@@ -27,7 +28,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from core.config import get_settings
+from core.config import Settings, get_settings
 from media.cues import CueMarkerError, parse_markers
 from media.explainer import check_explainer, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, copy_into, resolve_in
@@ -58,6 +59,11 @@ DEFAULT_TARGET_CHARS = 70
 DEFAULT_MAX_SCENES = 10
 ROLES = ("intro", "body", "outro")
 GUIDES = ("preview", "recap")  # 선택: 생성 경로의 도입(목차 미리 보기)·정리 장면 지시 (script.md 끝 guide:* 섹션). 없으면 프롬프트는 그대로
+# 앞뒤 장면 (script.md 끝 rules:flow, context:*). 입력에 context 가 없으면 run_script_gen 이 씬 순서로 채운다.
+# 강의 경계(도입 앞, 마무리 뒤)는 잇지 않는다. 제목만 넘기므로 앞뒤 장면의 대본이 바뀌어도 이 씬의 프롬프트는 그대로다.
+CONTEXT_KEYS = ("prev_title", "prev_section", "next_title", "next_section")
+# 프롬프트가 LLM 입력 상한을 넘으면 앞뒤 장면만 빼고 보낸다 (원문 상한 + 재요청인 경우). 상한을 모르는 LLM 은 설정 기본값을 쓴다
+DEFAULT_INPUT_LIMIT = Settings.model_fields["llm_max_input_chars"].default
 SCREEN_KIND_TEMPLATES = ("big_statement", "definition", "checklist")  # 프롬프트 screen:/markers:/source:empty_ 섹션 이름이 템플릿 이름
 # 설명형 5종도 섹션 이름이 템플릿 이름이다. markers: 뒤에 공통 규칙 markers:explain_common 을 붙이고,
 # 마커 없는 추가 글(hub, columns, badge)은 items:explain_* 줄로 키워드 목록 앞에 넣는다.
@@ -210,6 +216,12 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
         guide = raw.get("guide")
         if guide is not None and guide not in GUIDES:
             raise ScriptInputError(f"{where}: guide 는 {'|'.join(GUIDES)} 중 하나여야 합니다 (현재: {guide!r})")
+        context = raw.get("context")
+        if context is not None:
+            if not isinstance(context, dict) or set(context) - set(CONTEXT_KEYS) or any(
+                v is not None and (not isinstance(v, str) or not v.strip()) for v in context.values()
+            ):
+                raise ScriptInputError(f"{where}: context 는 {', '.join(CONTEXT_KEYS)} 만 가진 객체여야 합니다 (값은 비어 있지 않은 문자열 또는 null)")
         label, theme = raw.get("label"), raw.get("theme")
         if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_CHARS):
             raise ScriptInputError(f"{where}: label 은 비어 있지 않은 {MAX_LABEL_CHARS}자 이내 문자열이어야 합니다")
@@ -232,6 +244,8 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
             scene["theme"] = theme.strip()
         if guide is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
             scene["guide"] = guide
+        if context is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
+            scene["context"] = {k: (v.strip() if v else None) for k, v in context.items()}
         if is_explainer(template):  # 추가 필드 검사·정리 (slideIn·slideOut 은 형식만 보고 넘기지 않는다: lecture 가 덱 순서로 정함)
             chk = check_explainer(template, {**raw, "title": scene["title"], "bullets": scene["bullets"]})
             if chk.error:
@@ -243,6 +257,22 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
             raise ScriptInputError(f"{where}: {template} 템플릿이 받지 않는 필드: {', '.join(foreign_keys(template, raw))}")
         scenes.append(scene)
     return scenes
+
+
+def neighbor_context(scenes: list[dict], i: int) -> dict:
+    """씬 i 의 앞뒤 장면 제목과 섹션. 강의 경계(이 씬이 도입이거나 앞 씬이 마무리, 이 씬이 마무리이거나 다음 씬이 도입)는 None."""
+    prev = scenes[i - 1] if i > 0 and scenes[i]["role"] != "intro" and scenes[i - 1]["role"] != "outro" else None
+    nxt = (
+        scenes[i + 1]
+        if i + 1 < len(scenes) and scenes[i]["role"] != "outro" and scenes[i + 1]["role"] != "intro"
+        else None
+    )
+    return {
+        "prev_title": prev and prev["title"],
+        "prev_section": prev and prev["section"],
+        "next_title": nxt and nxt["title"],
+        "next_section": nxt and nxt["section"],
+    }
 
 
 # ---------------------------------------------------------------- 검증
@@ -506,6 +536,9 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
             "SHI": str(plan.max_chars),
         },
     )
+    context = scene.get("context") or {}
+    linked = bool(context.get("prev_title") or context.get("next_title"))
+    rules += "\n" + sec["rules:order"] + ("\n" + sec["rules:flow"] if linked else "")
     system = "\n\n".join(
         [_fill(sec["system"], {"SCREEN": _fill(sec[f"screen:{kind}"], count_values)}), rules, sec[f"role:{scene['role']}"]]
         + ([sec[f"guide:{scene['guide']}"]] if scene.get("guide") else [])
@@ -526,6 +559,9 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
             "SOURCE": scene["source_text"] or sec[f"source:empty_{kind}"],
         },
     )
+    if linked:  # 마지막 줄(출력 지시) 앞에 앞뒤 장면을 넣는다
+        body, ask = user.rsplit("\n\n", 1)
+        user = "\n\n".join([body, _neighbors(sec, scene, context), ask])
     if violations:
         user += "\n\n" + _fill(
             sec["retry"],
@@ -537,6 +573,19 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
             },
         )
     return system, user
+
+
+def _neighbors(sec: dict[str, str], scene: dict, context: dict) -> str:
+    def line(side: str) -> str:
+        title, section = context.get(f"{side}_title"), context.get(f"{side}_section")
+        if not title:
+            return sec[f"context:none_{side}"]
+        if title == scene["title"]:
+            return f"{title} " + sec["context:same_title"]
+        # 섹션이 바뀌는 곳만 섹션 이름을 붙인다 (섹션 이름이 제목과 같으면 생략)
+        return title + (f" (섹션: {section})" if section and section not in (scene["section"], title) else "")
+
+    return _fill(sec["context:neighbors"], {"PREV": line("prev"), "NEXT": line("next")})
 
 
 def _explainer_items(sec: dict[str, str], scene: dict, markers: list[str]) -> str:
@@ -726,8 +775,12 @@ def _generate_with_llm(
     history = history if history is not None else []
     violations: list[Violation] = []
     script = ""
+    limit = getattr(llm, "max_input_chars", None) or DEFAULT_INPUT_LIMIT
     for attempt in (1, 2):
         system, user = build_prompts(scene, violations or None, script)
+        if len(system) + len(user) > limit and scene.get("context"):
+            scene["context_dropped"] = True  # result.json 에 기록 (scenes.json 으로는 넘기지 않는다)
+            system, user = build_prompts({**scene, "context": None}, violations or None, script)
         try:
             script = llm.generate_json(system, user, ScriptOut).script
         except LLMResponseError:
@@ -812,6 +865,9 @@ def run_script_gen(
     if allow_length_warning:
         say("길이 경고 허용: 켜짐 (분량·문장 50자 위반만 남으면 경고하고 통과, 마커 위반은 중단)")
 
+    for i, scene in enumerate(scenes):  # 앞뒤 장면: 입력에 context 가 없으면 씬 순서로 채운다 (프롬프트에만 쓴다)
+        if "context" not in scene:
+            scene["context"] = neighbor_context(scenes, i)
     for i, scene in enumerate(scenes):
         plan = sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene)))
         if plan.too_small:
@@ -899,6 +955,7 @@ def run_script_gen(
                 "sentences": len(split_sentences(parsed.clean_text)),
                 "sentences_planned": sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene))).sentences,
                 **({"image": True} if scene.get("image") else {}),
+                **({"context_dropped": True} if scene.get("context_dropped") else {}),
                 **({"length_warnings": length_warnings} if warned else {}),
                 # 참고 항목 (합격/불합격에 영향 없음)
                 "soft": [

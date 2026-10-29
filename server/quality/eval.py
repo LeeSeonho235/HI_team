@@ -61,6 +61,17 @@ _SYMBOL = re.compile(r"[/~→]|->")
 _URL = re.compile(r"https?://|www\.", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"(?<=[.?!])\s+")  # scripts.txt 줄 나눔: 뒤에 공백이 오는 끝맺음만 ("0.002" 는 나누지 않는다)
 # C9: 발표 자료의 흔적 (슬라이드·페이지 번호를 말하는 대본)
+# C10: 말투 (문장 끝으로 센다). 해요체 "~요", 합니다체 "~니다/~니까", 맞장구·감탄 말투는 따로 센다.
+# 물음표로 끝나는 문장은 "질문"으로 따로 센다 (합니다체 장면의 "있으신가요?"도 "요"로 끝나 해요체로 잘못 세지 않게)
+# C13: 역할별 말투 (script.md role:* 문구와 같다). 도입·마무리는 합니다체, 본론은 해요체. 질문·기타 문장은 보지 않는다
+ROLE_TONE = {"intro": "hapnida", "body": "haeyo", "outro": "hapnida"}
+TONE_TEXT = {"haeyo": "해요체", "hapnida": "합니다체"}
+_CASUAL_END = re.compile(r"(?:거든요|잖아요|죠|네요|답니다)$")
+_HAPNIDA_END = re.compile(r"(?:니다|니까)$")
+# C11: 번호로 세는 순서 표현 (첫째, 두 번째, 1번). "한 번" 같은 횟수는 숫자가 아니라 세지 않는다
+_ORDINAL = re.compile(r"(?<![가-힣])(?:첫째|둘째|셋째|넷째|다섯째)|(?:(?<![가-힣])(?:첫|두|세|네|다섯)|\d+)\s*번째|(?<![\d.])\d+\s*번(?![가-힣])")
+# C12: 문장 끝 부호 뒤에 띄어쓰기 없이 한글이 붙음 ("있어요.다음으로"). 숫자·영어("0.5", "Node.js")는 보지 않는다
+_NO_SPACE_AFTER_END = re.compile(r"[가-힣][.?!](?=[가-힣])")
 _PAGE_REF = re.compile(r"슬라이드|페이지|장표|PPT|피피티|파워포인트|\d+\s*(?:쪽|장째|번째\s*장)|\bp\.?\s*\d+", re.IGNORECASE)
 
 JUDGE_ITEMS = {
@@ -131,6 +142,13 @@ CODE_RULES = [
      "키워드 '수작업 수정'이 대본에 없음", False),
     ("C9", "슬라이드·페이지 언급", "대본이 '슬라이드', '페이지', 'PPT', '3쪽' 같은 발표 자료 말을 쓰면 위반 (원문에 원래 있는 낱말은 제외)",
      "'다음 슬라이드에서 볼게요'", False),
+    ("C10", "말투", "문장 끝으로 해요체(~요)·합니다체(~니다)를 센다 (물음표 문장은 질문으로 따로). 한 씬 안에서 두 말투가 섞이거나 맞장구 말투(~거든요, ~잖아요, ~죠, ~네요, ~답니다)가 있으면 위반",
+     "'~거든요.', 해요체와 합니다체가 한 씬에 섞임", False),
+    ("C13", "역할별 말투", "도입·마무리 씬은 합니다체, 본론 씬은 해요체여야 한다. 그 역할에 맞지 않는 말투로 끝나는 문장 수 (질문·기타 문장 제외)",
+     "본론 씬의 '살펴보겠습니다.'", False),
+    ("C11", "번호 순서 표현", "'첫째', '두 번째', '1번'처럼 번호로 세는 순서 말 (원문에 원래 있는 말은 제외). 순서는 '먼저·이어서·마지막으로'로 통일한다",
+     "'둘째로 볼 것은'", False),
+    ("C12", "문장 사이 띄어쓰기", "마침표·물음표 뒤에 띄어쓰기 없이 한글이 붙은 곳", "'있어요.다음으로'", False),
     ("C7", "예상 음성 길이", f"발음 사전을 적용한 뒤 글자 수 × 글자당 {SECONDS_PER_CHAR}초. 참고용", "104자 → 약 14초", False),
     ("S", "참고 기록", "문장 수가 계획과 다름, 15자 미만 문장, 마커 바로 뒤 조사. 등급에 반영하지 않는다", "", False),
 ]
@@ -324,6 +342,42 @@ def page_refs(clean: str, scene: dict) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def speech_style(clean: str) -> dict:
+    """C10"""
+    counts = {"haeyo": 0, "hapnida": 0, "question": 0, "other": 0}
+    casual = []
+    for n, s in enumerate(split_sentences(clean), start=1):
+        body = s.rstrip(".?!。 ")
+        if _CASUAL_END.search(body):
+            casual.append({"sentence": n, "text": s[-12:]})
+        if s.rstrip().endswith("?"):
+            counts["question"] += 1
+        else:
+            counts["haeyo" if body.endswith("요") else "hapnida" if _HAPNIDA_END.search(body) else "other"] += 1
+    return {**counts, "casual": casual, "mixed": bool(counts["haeyo"] and counts["hapnida"])}
+
+
+def role_tone(tone: dict, role: str) -> dict:
+    """C13: 역할에 맞지 않는 말투 문장 수 (C10 결과로 센다)"""
+    want = ROLE_TONE.get(role)
+    if want is None:
+        return {"expected": None, "wrong": 0}
+    other = "hapnida" if want == "haeyo" else "haeyo"
+    return {"expected": want, "wrong": tone[other]}
+
+
+def ordinal_words(clean: str, scene: dict) -> list[str]:
+    """C11: 원문에 없는 번호 순서 표현"""
+    hay = squash(_source_hay(scene))
+    found = [m.group() for m in _ORDINAL.finditer(clean) if squash(m.group()) not in hay]
+    return list(dict.fromkeys(found))
+
+
+def no_space_after_end(clean: str) -> list[str]:
+    """C12"""
+    return [clean[max(0, m.start() - 6) : m.end() + 6] for m in _NO_SPACE_AFTER_END.finditer(clean)]
+
+
 def scene_code_checks(scene_in: dict, script: str) -> dict:
     target = scene_in["target_chars"]
     n_markers = len(scene_markers(scene_in))
@@ -350,6 +404,10 @@ def scene_code_checks(scene_in: dict, script: str) -> dict:
         "C6": [v.as_dict() for v in pace_violations(script)],
         "C8": keyword_reflection(clean, scene_in),
         "C9": page_refs(clean, scene_in),
+        "C10": (tone := speech_style(clean)),
+        "C13": role_tone(tone, scene_in.get("role", "body")),
+        "C11": ordinal_words(clean, scene_in),
+        "C12": no_space_after_end(clean),
         "C7": {"script_chars": len(clean), "speech_chars": speech_chars, "est_seconds": round(speech_chars * SECONDS_PER_CHAR, 1)},
     }
 
@@ -468,6 +526,14 @@ def grade(code: dict, judged: dict | None) -> tuple[str, list[str]]:
     for cid in ("C1", "C2", "C5", "C6", "C9"):
         if code.get(cid):
             minor.append(f"{cid} {CODE_NAMES[cid]} {len(code[cid])}건")
+    for cid in ("C11", "C12"):
+        if code.get(cid):
+            minor.append(f"{cid} {CODE_NAMES[cid]} {len(code[cid])}건")
+    tone = code.get("C10")
+    if tone and (tone["casual"] or tone["mixed"]):
+        minor.append(f"C10 {CODE_NAMES['C10']}" + (f" 맞장구 {len(tone['casual'])}건" if tone["casual"] else "") + (" 해요체·합니다체 섞임" if tone["mixed"] else ""))
+    if code.get("C13", {}).get("wrong"):
+        minor.append(f"C13 {CODE_NAMES['C13']} {TONE_TEXT[code['C13']['expected']]}가 아닌 문장 {code['C13']['wrong']}개")
     if code.get("C8") and code["C8"]["missing"]:
         minor.append(f"C8 {CODE_NAMES['C8']} {len(code['C8']['missing'])}줄 빠짐")
     if judged and "items" in judged:
@@ -545,8 +611,15 @@ def summarize(scenes: list[dict], run: dict) -> dict:
         codes = [sc["code"] for sc in scenes if not sc["code"].get("parse_error")]
         s["length_ok"] = sum(1 for c in codes if c["length"]["ok"])
         s["over_50"] = sum(c["sentences"]["over_50"] for c in codes)
-        for cid in ("C1", "C2", "C3", "C5", "C6", "C9"):
+        for cid in ("C1", "C2", "C3", "C5", "C6", "C9", "C11", "C12"):
             s[cid] = sum(len(c.get(cid, [])) for c in codes)
+        tones = [c["C10"] for c in codes if "C10" in c]
+        s["C10"] = {k: sum(t.get(k, 0) for t in tones) for k in ("haeyo", "hapnida", "question", "other")}
+        s["C10"]["casual"] = sum(len(t["casual"]) for t in tones)
+        s["C10"]["mixed_scenes"] = sum(1 for t in tones if t["mixed"])
+        roles = [c["C13"] for c in codes if "C13" in c]
+        s["C13"] = sum(x["wrong"] for x in roles)
+        s["C13_scenes"] = sum(1 for x in roles if x["wrong"])
         kw = [c["C8"] for c in codes if "C8" in c]
         s["C8_found"], s["C8_total"] = sum(x["found"] for x in kw), sum(x["total"] for x in kw)
         cov = [c["C4"] for c in codes if c["C4"]["total"]]
@@ -580,7 +653,7 @@ GLOSSARY = [
     ("목표 분량", "강의 전체 대본 길이(기본 10분). 글자당 0.135초로 글자 수로 바꿔 씬마다 나눠 준다. `quality.generate --minutes` 로 바꾼다"),
     ("씬 분량 목표", "씬마다 정한 대본 글자 수 (마커 제외). 목표 ±10% 안이면 통과"),
     ("1차 통과 / 재요청", "대본 모델의 첫 응답이 기본 형식(H)을 지켰으면 1차 통과. 못 지키면 위반 내용을 붙여 한 번 더 요청한다"),
-    ("코드 검사 (H, C1~C9, S)", "프로그램이 글자 수·마커·숫자처럼 셀 수 있는 것을 센다. 늘 같은 결과가 나온다"),
+    ("코드 검사 (H, C1~C13, S)", "프로그램이 글자 수·마커·숫자처럼 셀 수 있는 것을 센다. 늘 같은 결과가 나온다"),
     ("에이전트 채점 (J1~J8)", "대본을 쓰지 않은 별도의 Claude 가 원문과 대본만 보고 내용을 항목마다 pass/fail 로 판정한다"),
     ("강의 전체 검사 (D1, D2, G1~G4)", "씬 하나가 아니라 강의 전체를 본다. D1 전체 길이, D2 빠진 슬라이드는 코드가, G1~G4 는 에이전트가 대본 전체를 한 번에 읽고 판정한다"),
     ("치명", "하나라도 있으면 그 씬은 C 등급. H 기본 형식, C3 근거 없는 값, J1 근거 없는 내용, J2 뜻 바뀜"),
@@ -649,9 +722,18 @@ def overview(r: dict) -> list[tuple[str, list[tuple[str, bool | None]]]]:
                        (f"C4 원문 구체 값 반영률 {s['C4_ratio'] if s['C4_ratio'] is not None else '-'}", None)]),
         ("PPT 페이지·슬라이드 언급", [c("C9"), g("G4")]),
         ("지어낸 내용·뜻 바뀜 (치명)", [j("J1"), j("J2"), c("C3", "개")]),
-        ("듣기 좋은 말하기", [j("J4"), j("J6"), c("C5"), c("C6"), g("G2"), g("G3")]),
+        ("듣기 좋은 말하기", [j("J4"), j("J6"), c("C5"), c("C6"), c("C12"), g("G2"), g("G3")]),
+        ("말투·순서 표현 통일", [_tone(s), (f"C13 역할별 말투: 맞지 않는 문장 {s.get('C13', 0)}개 (씬 {s.get('C13_scenes', 0)}개)", not s.get("C13")), c("C11")]),
         ("씬 역할 (도입·본론·마무리)", [j("J5")]),
     ]  # fmt: skip
+
+
+def _tone(s: dict) -> tuple[str, bool | None]:
+    t = s.get("C10")
+    if not t:
+        return "C10 말투 검사 없음", None
+    return (f"C10 말투: 해요체 {t['haeyo']}·합니다체 {t['hapnida']}·질문 {t.get('question', 0)}·기타 {t['other']}문장, 맞장구 {t['casual']}건, 섞인 씬 {t['mixed_scenes']}개",
+            not t["casual"] and not t["mixed_scenes"])  # fmt: skip
 
 
 def _all_ok(results: list[tuple[str, bool | None]]) -> bool | None:
@@ -685,7 +767,7 @@ def render_md(r: dict) -> str:
     L: list[str] = ["# 대본 평가 보고서", ""]
     L += ["> 발표 자료로 만든 **강의 영상 대본**이 쓸 만한지 자동으로 채점한 결과입니다. 세 가지로 검사합니다.",
           ">",
-          "> 1. **코드 검사**: 프로그램이 글자 수·마커·숫자처럼 셀 수 있는 것을 셉니다 (H, C1~C9, S).",
+          "> 1. **코드 검사**: 프로그램이 글자 수·마커·숫자처럼 셀 수 있는 것을 셉니다 (H, C1~C13, S).",
           "> 2. **에이전트 채점**: 대본을 쓰지 않은 별도의 Claude 가 원문과 대본만 보고 내용을 pass/fail 로 판정합니다 (J1~J8).",
           "> 3. **강의 전체 검사**: 전체 길이, 변환에서 빠진 슬라이드, 씬 사이 흐름과 제목 구조를 봅니다 (D1, D2, G1~G4).",
           ">",
@@ -769,6 +851,10 @@ def render_md(r: dict) -> str:
             ("C6 끊어 읽기", f"{s['C6']}건", "0", s["C6"] == 0),
             ("C8 화면 키워드 반영", f"{s.get('C8_found', 0)}/{s.get('C8_total', 0)}줄", "전부", s.get("C8_found") == s.get("C8_total")),
             ("C9 슬라이드·페이지 언급", f"{s.get('C9', 0)}건", "0", not s.get("C9")),
+            (_tone(s)[0], "-", "맞장구 0, 섞인 씬 0", _tone(s)[1]),
+            ("C13 역할별 말투 (도입·마무리 합니다체, 본론 해요체)", f"맞지 않는 문장 {s.get('C13', 0)}개 (씬 {s.get('C13_scenes', 0)}개)", "0", not s.get("C13")),
+            ("C11 번호 순서 표현", f"{s.get('C11', 0)}건", "0", not s.get("C11")),
+            ("C12 문장 사이 띄어쓰기", f"{s.get('C12', 0)}건", "0", not s.get("C12")),
             ("C7 예상 음성 길이", f"{s['speech_seconds_est']}초 ({_mmss(s['speech_seconds_est'])})", f"대본 {s['script_chars']}자 → 발음 사전 적용 {s['speech_chars']}자 × {SECONDS_PER_CHAR}초", None),
         ]
         lg = length_goal(r)
@@ -831,7 +917,7 @@ def render_md(r: dict) -> str:
     L += [f"| {gid} | {name} | {_cell(DECK_HELP[gid])} | 에이전트 (대본 전체를 한 번에) |" for gid, name in DECK_ITEMS.items()]
     L += ["", "### 4-4. 씬 등급", "",
           "- **C (꼭 고쳐야 함)**: 치명 항목(H 기본 형식, C3 근거 없는 값, J1 근거 없는 내용, J2 뜻 바뀜) 중 하나라도 있음",
-          "- **B (고치면 좋음)**: 치명은 없고 C1·C2·C5·C6·C8·C9 위반 또는 J3~J8 fail 이 있음",
+          "- **B (고치면 좋음)**: 치명은 없고 C1·C2·C5·C6·C8~C13 위반 또는 J3~J8 fail 이 있음",
           "- **A (문제 없음)**: 위 어느 것도 없음", "",
           "C4·C7·S 는 기록만 하고 등급에 넣지 않습니다. 강의 전체 검사(D, G)는 씬 등급이 아니라 종합 판정에 들어갑니다.", ""]  # fmt: skip
 
@@ -864,6 +950,12 @@ def render_md(r: dict) -> str:
               _row("C6 끊어 읽기", "; ".join(map(_kind, c["C6"]))),
               _row("C8 화면 키워드 반영", "빠진 줄: " + " / ".join(c["C8"]["missing"]) if c.get("C8", {}).get("missing") else ""),
               _row("C9 슬라이드·페이지 언급", ", ".join(c.get("C9", []))),
+              (f"| C10 말투 | {'✗' if c['C10']['casual'] or c['C10']['mixed'] else '✓'} 해요체 {c['C10']['haeyo']}·합니다체 {c['C10']['hapnida']}·질문 {c['C10'].get('question', 0)}·기타 {c['C10']['other']}문장"
+               + (f", 맞장구: {_cell(' / '.join(x['text'] for x in c['C10']['casual']))}" if c["C10"]["casual"] else "") + " |") if "C10" in c else "| C10 말투 | - |",
+              (f"| C13 역할별 말투 | {'✗' if c['C13']['wrong'] else '✓'} {TONE_TEXT[c['C13']['expected']]} 기준, 맞지 않는 문장 {c['C13']['wrong']}개 |"
+               if c.get("C13", {}).get("expected") else "| C13 역할별 말투 | - |"),
+              _row("C11 번호 순서 표현", ", ".join(c.get("C11", []))),
+              _row("C12 문장 사이 띄어쓰기", "; ".join(c.get("C12", []))),
               f"| C7 예상 음성 길이 | 참고: 대본 {c['C7']['script_chars']}자 → 음성 {c['C7']['speech_chars']}자, 약 {c['C7']['est_seconds']}초 |",
               f"| S 참고 기록 | {_cell(', '.join(map(_kind, c['soft']))) or '없음'} |", ""]  # fmt: skip
         j = sc["judge"]
@@ -906,6 +998,7 @@ def render_md(r: dict) -> str:
           "- 코드 검사는 글자만 봅니다. 뜻을 뒤집은 문장은 에이전트(J2)와 사람 확인에 맡깁니다.",
           "- C3 는 숫자·영어·따옴표 낱말만 봅니다. 한글로만 된 지어낸 내용은 J1 이 봅니다.",
           "- C8 은 낱말이 그대로 나오는지만 봅니다. 같은 뜻을 다른 말로 풀면 빠진 것으로 셀 수 있어 J3·J7 과 함께 봅니다.",
+          "- C10·C13 은 문장 끝 글자만 봅니다 (\"~요\"로 끝나면 해요체, 물음표 문장은 질문). 말투의 느낌(가벼움, 과장)은 J6 과 함께 봅니다.",
           "- C9 는 '페이지' 같은 낱말을 찾으므로 웹 페이지처럼 내용상 쓴 말도 걸릴 수 있습니다 (원문에 있는 말은 제외).",
           "- 목표 분량을 늘리면 슬라이드 내용보다 대본이 길어져 지어낸 내용(J1)이 늘 수 있습니다. 분량과 J1 을 같이 봅니다.",
           "- C5 의 개조식 끝맺음은 문장 끝 `함·됨·임·음`으로 찾아 \"처음.\" 같은 낱말도 걸릴 수 있습니다.",

@@ -27,7 +27,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from pipeline.deck_to_video import DeckError, run_deck_to_video
-from pipeline.script_gen import DEFAULT_MAX_SCENES, DEFAULT_TARGET_CHARS, ScriptGenError, ScriptInputError, ScriptLimitError, run_script_gen, validate_slides
+from pipeline.script_gen import (
+    DEFAULT_MAX_SCENES,
+    DEFAULT_TARGET_CHARS,
+    ScriptGenError,
+    ScriptInputError,
+    ScriptLimitError,
+    neighbor_context,
+    run_script_gen,
+    validate_slides,
+)
 from providers.llm.claude import LLMError
 from quality.claude_code import DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS, MODELS, ClaudeCodeLLM
 
@@ -73,15 +82,17 @@ def _last_raw(path: Path) -> str:
 
 
 def _generate_each(input_path: Path, out_dir: Path, llm: ClaudeCodeLLM, *, allow_length_warning: bool, say) -> tuple[list[dict], list[dict]]:
-    """씬마다 script_gen 을 따로 돌린다 (프롬프트는 씬 하나만 보므로 결과는 한 번에 돌린 것과 같다).
+    """씬마다 script_gen 을 따로 돌린다. 앞뒤 장면 제목(context)은 전체 순서로 채워 넣으므로 결과는 한 번에 돌린 것과 같다.
     script_gen 은 한 씬이 실패하면 전체를 버리지만, 평가는 나머지 씬도 봐야 하므로 실패한 씬은 마지막 응답을 남기고 계속한다.
     <out>/scenes.json, result.json, errors.json(실패가 있을 때)을 쓰고 (호출 기록, 오류 목록)을 돌려준다."""
     data = json.loads(input_path.read_text(encoding="utf-8"))
     one, work = out_dir / "_scene_input.json", out_dir / "_scene"
     out_scenes, stats, errors, calls = [], [], [], []
+    checked = validate_slides(data)
     for i, sc in enumerate(data["scenes"]):
         say(f"씬 {i + 1}/{len(data['scenes'])} 생성 ...")
-        one.write_text(json.dumps({**data, "scenes": [sc]}, ensure_ascii=False), encoding="utf-8")
+        one_sc = sc if "context" in sc else {**sc, "context": neighbor_context(checked, i)}  # 씬 하나만 넘기면 앞뒤를 잃는다
+        one.write_text(json.dumps({**data, "scenes": [one_sc]}, ensure_ascii=False), encoding="utf-8")
         shutil.rmtree(work, ignore_errors=True)
         n0 = len(llm.records())
 
