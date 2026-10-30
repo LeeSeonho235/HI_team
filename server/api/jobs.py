@@ -132,6 +132,12 @@ class JobStore:
     def kind(self, job_dir: Path) -> str:
         return KIND_EXAMPLE if self.meta(job_dir).get("kind") == KIND_EXAMPLE else KIND_UPLOAD
 
+    def mode(self, job_dir: Path) -> str:
+        """표시용: example(관리자가 등록한 예시) | real(진짜 Claude·음성으로 시작한 작업) | mock."""
+        if self.kind(job_dir) == KIND_EXAMPLE:
+            return "example"
+        return "real" if self.meta(job_dir).get("mode") == "real" else "mock"
+
     def mark_failed(self, job_dir: Path, code: str) -> None:
         """진행 중이던 단계(없으면 첫 단계)를 failed(code)로 바꾼다."""
         st = read_json(job_dir / "status.json")
@@ -279,7 +285,7 @@ class JobStore:
             d = self.root / job_id
             st, meta = self.status(d), self.meta(d)
             rows.append({"job_id": job_id, "name": meta.get("display_name", ""), "state": st.get("state"),
-                         "kind": self.kind(d), "flow": self.flow(d), "created_at": meta.get("created_at"), "updated_at": st.get("updated_at")})  # fmt: skip
+                         "kind": self.kind(d), "mode": self.mode(d), "flow": self.flow(d), "created_at": meta.get("created_at"), "updated_at": st.get("updated_at")})  # fmt: skip
         examples = [r for r in rows if r["kind"] == KIND_EXAMPLE][:limit]
         uploads = [r for r in rows if r["kind"] != KIND_EXAMPLE][:limit]
         return sorted(uploads + examples, key=lambda j: j["created_at"] or "", reverse=True)

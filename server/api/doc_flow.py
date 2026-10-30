@@ -7,7 +7,10 @@ status.json 은 deck 흐름과 같은 모양이고 단계만 다르다. 전체 s
 자료·목차 단계가 끝나고 review 단계가 pending 이면 사람의 목차 확인을 기다리는 중이다 (서버를 다시 켜도 그대로 남는다).
 """
 
+import hashlib
 import logging
+import shutil
+import tempfile
 from dataclasses import replace
 from collections.abc import Callable
 from pathlib import Path
@@ -17,7 +20,7 @@ from api.uploads import ApiError
 from pipeline import deck_to_video as d2v
 from pipeline import outline_to_video as o2v
 from pipeline.outline import load_sources, loc_label, run_outline
-from pipeline.outline_md import apply_md
+from pipeline.outline_md import ApplyError, apply_md
 from pipeline.sources import KINDS, MAX_FILES, write_sources
 
 log = logging.getLogger("api.doc_flow")
@@ -172,7 +175,9 @@ def release_review(job_dir: Path) -> None:
 
 
 def approve_and_render(job_dir: Path, *, on_progress: ProgressFn, run_video: Callable[..., dict] = o2v.run_outline_to_video,
-                       settings: d2v.DeckSettings | None = None) -> None:  # fmt: skip
+                       settings: d2v.DeckSettings | None = None, real: dict | None = None) -> None:  # fmt: skip
+    """승인하고 영상과 PPT 를 만든다. real 이 없으면 항상 mock (기존 승인).
+    real(api/real_run.py 가 만든 {voice, max_scenes, max_chars, confirm})가 있을 때만 진짜 Claude·ElevenLabs. yes 는 항상 False 라 파이프라인의 확인(confirm)을 거친다."""
     st = _Status(job_dir)
     sources_path = job_dir / SOURCES_DIR / "sources.json"
     sources_arg = sources_path if sources_path.is_file() else None
@@ -192,11 +197,65 @@ def approve_and_render(job_dir: Path, *, on_progress: ProgressFn, run_video: Cal
         elif state == "failed":
             st.update(stage, state="failed", finished_at=now_iso(), error=info.get("error"))
 
-    # 인자가 고정이다: mock, 키 없는 설정, PPT 도 만든다
+    # real 이 없으면 인자가 고정이다: mock, 키 없는 설정, PPT 도 만든다
+    modes = {"llm_mode": "mock", "tts_mode": "mock", "voice": None}
+    limits: dict = {}
+    if real is not None:
+        modes = {"llm_mode": "real", "tts_mode": "real", "voice": real["voice"]}
+        # allow_length_warning 은 서버가 고정한다 (요청에서 받지 않는다): 길이·문장 길이 위반만 남은 씬은 경고로 통과하고 result 의 length_warnings 에 남는다.
+        # 마커 위반 등 다른 위반은 그대로 중단된다. mock 승인에는 이 값을 넘기지 않는다 (기본 False)
+        limits = {"max_scenes": real["max_scenes"], "max_chars": real["max_chars"], "confirm": real["confirm"], "allow_length_warning": True}
     run_video(
-        job_dir / OUTLINE_DIR / "outline.json", job_dir / VIDEO_DIR, sources_path=sources_arg, llm_mode="mock", tts_mode="mock",
-        voice=None, yes=False, dry_run=False, pptx=True, on_progress=emit, say=lambda _m: None, settings=settings,
+        job_dir / OUTLINE_DIR / "outline.json", job_dir / VIDEO_DIR, sources_path=sources_arg, **modes, **limits,
+        yes=False, dry_run=False, pptx=True, on_progress=emit, say=lambda _m: None, settings=settings,
     )  # fmt: skip
+
+
+# ---------------------------------------------------------------- 진짜 실행의 예상 (api/real_run.py 가 부른다)
+
+
+def review_digest(job_dir: Path) -> str:
+    """확인 대기 중인 입력의 지문: outline.md, outline.json, sources.json 의 바이트. 목차를 고치면 달라진다."""
+    h = hashlib.sha256()
+    for path in (job_dir / OUTLINE_DIR / "outline.md", job_dir / OUTLINE_DIR / "outline.json", job_dir / SOURCES_DIR / "sources.json"):
+        h.update(path.name.encode())
+        if path.is_file() and not path.is_symlink():
+            h.update(path.read_bytes())
+    return h.hexdigest()
+
+
+def estimate_for_review(job_dir: Path, *, run_video: Callable[..., dict], settings: d2v.DeckSettings, voice: str,
+                        max_scenes: int, max_chars: int) -> dict:  # fmt: skip
+    """승인 전(review) 목차의 진짜 실행 예상. 승인된 목차만 dry-run 이 받으므로 임시 폴더에 복사해 거기서만 승인한다.
+    작업 폴더에는 쓰지 않고 외부 호출은 0회다 (dry_run 은 provider 를 만들기 전에 끝난다)."""
+    src = job_dir / OUTLINE_DIR
+    sources = job_dir / SOURCES_DIR / "sources.json"
+    with tempfile.TemporaryDirectory(prefix="real-estimate-") as tmp_name:
+        tmp = Path(tmp_name)
+        (tmp / OUTLINE_DIR).mkdir()
+        for name in ("outline.md", "outline.json"):
+            if (src / name).is_file() and not (src / name).is_symlink():
+                shutil.copyfile(src / name, tmp / OUTLINE_DIR / name)
+        sources_arg = None
+        if sources.is_file() and not sources.is_symlink():
+            (tmp / SOURCES_DIR).mkdir()
+            sources_arg = tmp / SOURCES_DIR / "sources.json"
+            shutil.copyfile(sources, sources_arg)
+        try:
+            apply_md(tmp / OUTLINE_DIR / "outline.md", sources_path=sources_arg, approve=True, by=APPROVED_BY)
+        except (ApplyError, OSError):
+            raise ApiError("bad_outline") from None
+        res = run_video(
+            tmp / OUTLINE_DIR / "outline.json", tmp / VIDEO_DIR, sources_path=sources_arg, llm_mode="real", tts_mode="real", voice=voice,
+            max_scenes=max_scenes, max_chars=max_chars, yes=False, dry_run=True, pptx=True, say=lambda _m: None, settings=settings,
+        )  # fmt: skip
+    return res["estimate"]
+
+
+def tts_started(job_dir: Path) -> bool:
+    """음성(lecture) 단계에 들어갔는가. 들어간 뒤 실패하면 ElevenLabs 글자를 이미 썼을 수 있어 환불하지 않는다."""
+    st = read_json(job_dir / VIDEO_DIR / "status.json") or {}
+    return ((st.get("stages") or {}).get("lecture") or {}).get("state") not in (None, "pending")
 
 
 # ---------------------------------------------------------------- 화면에 보낼 것

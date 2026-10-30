@@ -59,6 +59,12 @@ ERROR_MESSAGES = {
     "not_done": "아직 영상을 만드는 중이라 고칠 수 없습니다",
     "real_edit_not_supported": "진짜 음성으로 만든 영상은 아직 고칠 수 없습니다",
     "flow_not_supported": "문서로 만든 영상은 아직 고칠 수 없습니다",
+    # 진짜 실행 (관리자만, 흐름 B)
+    "real_disabled": "진짜 실행이 꺼져 있습니다",
+    "admin_required": "관리자 확인이 필요합니다",
+    "estimate_changed": "예상이 바뀌었습니다. 예상을 다시 받아 확인하세요",
+    "estimate_exceeded": "예상이 상한을 넘어 실행하지 않았습니다",
+    "real_not_configured": "서버에 진짜 실행 설정(키, 보이스)이 없습니다",
 }
 STATUS_CODES = {
     "bad_form": 400, "unsupported_param": 400, "missing_file": 400, "bad_extension": 400, "not_a_pptx": 400,
@@ -69,14 +75,16 @@ STATUS_CODES = {
     "bad_outline": 400, "outline_empty": 400, "outline_no_sections": 400, "outline_empty_section": 400, "outline_no_objectives": 400, "outline_too_long": 400, "outline_too_many": 400, "outline_changed": 409,
     "outline_too_large": 413, "scene_out_of_range": 404, "script_invalid": 422, "script_too_large": 413, "edit_busy": 409,
     "not_done": 409, "real_edit_not_supported": 409, "flow_not_supported": 409,
+    "real_disabled": 403, "admin_required": 401, "estimate_changed": 409, "estimate_exceeded": 400, "real_not_configured": 503,
 }  # fmt: skip
 
 
 class ApiError(Exception):
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, extra: dict | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.status = STATUS_CODES[code]
+        self.extra = extra or {}  # 응답 본문에 더할 숫자·코드 (estimate_exceeded 의 예상 등)
 
 
 def display_name(raw: str | None) -> str:
