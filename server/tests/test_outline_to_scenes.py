@@ -238,7 +238,7 @@ def test_source_text_is_cited_chunks(tmp_path, outline_path, sources_path):
 
 
 def test_script_prompt_with_max_source_fits_global_limit(tmp_path, outline_path, sources_path):
-    """source_text 상한(1200자)이어도 대본 재요청 프롬프트가 전체 상한(4000자) 안에 들어간다."""
+    """source_text 상한(1200자)이어도 대본 재요청 프롬프트가 전체 상한(5000자) 안에 들어간다."""
     run(tmp_path, outline_path, sources_path)
     data = json.loads((tmp_path / "out" / "scenes_input.json").read_text(encoding="utf-8"))
     limit = Settings(_env_file=None).llm_max_input_chars
@@ -434,7 +434,7 @@ def test_make_scenes_llm_limits_only_this_stage():
     s = Settings(_env_file=None, anthropic_api_key="sk-test")
     llm = make_scenes_llm(s, "claude-haiku-5-5")
     assert llm.max_input_chars == s.llm_scenes_max_input_chars == 20000
-    assert s.llm_max_input_chars == 4000 and s.llm_max_tokens == 600
+    assert s.llm_max_input_chars == 5000 and s.llm_max_tokens == 600
 
 
 def test_cli_mock(tmp_path, outline_path, sources_path, capsys):

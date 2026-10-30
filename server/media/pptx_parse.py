@@ -3,11 +3,17 @@
 순수 파싱만 한다 (파일 쓰기·LLM 호출 없음). 원문은 가공하지 않는다.
 요소 순서는 PPTX 안의 도형 순서(z-order)를 그대로 따른다.
 판정(too_much_text 등)은 ANALYZE의 몫이므로 여기서는 사실만 모은다.
+
+python-pptx 가 run 으로 보여 주지 않는 글도 읽는다:
+  - 수식(OMML): 문단 안의 m:t 글을 순서대로 이어 붙인다 (위·아래 첨자는 한 줄로 펴진다).
+  - 차트: 제목, 항목, 계열별 값 ("chart" 요소).
+  - SmartArt: 도식 데이터 part 의 글 ("smartart" 요소).
 """
 
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lxml import etree
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.util import Emu
@@ -15,6 +21,11 @@ from pptx.util import Emu
 CANVAS_W, CANVAS_H = 1920, 1080
 _BULLET_TAGS = ("buChar", "buAutoNum", "buBlip")
 _BULLET_KINDS = {"buChar": "char", "buAutoNum": "autonum", "buBlip": "blip"}
+_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+_M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_DGM = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+_DGM_SKIP = ("parTrans", "sibTrans", "pres")  # 연결선·표시용 점 (글이 아님)
 
 
 @dataclass
@@ -89,10 +100,34 @@ def _min(values):
     return min(vals) if vals else None
 
 
+def _para_text(para) -> str:
+    """run 글을 잇는다. 수식이 있는 문단은 run 과 수식(m:t)을 문단 안 순서대로 잇는다."""
+    p = para._p
+    if next(p.iter(f"{{{_M}}}t"), None) is None:
+        return "".join(r.text for r in para.runs)
+    parts = []
+    for child in p:
+        if child.tag == f"{{{_A}}}r":
+            parts.append("".join(t.text or "" for t in child.iter(f"{{{_A}}}t")))
+        else:  # mc:AlternateContent / a14:m 안의 수식. Fallback 쪽의 a:t(대개 그림)는 쓰지 않는다
+            parts.append("".join(t.text or "" for t in child.iter(f"{{{_M}}}t")))
+    return "".join(parts)
+
+
+def _placeholder(shape) -> str | None:
+    """제목 자리 등 placeholder 종류 이름 (TITLE, CENTER_TITLE, BODY ...). placeholder 가 아니면 None."""
+    if not shape.is_placeholder:
+        return None
+    try:
+        return shape.placeholder_format.type.name
+    except (AttributeError, ValueError):
+        return None
+
+
 def _text_element(shape, box):
     paragraphs = []
     for para in shape.text_frame.paragraphs:
-        text = "".join(r.text for r in para.runs)
+        text = _para_text(para)
         if not text.strip():
             continue
         kind = _bullet_kind(para)
@@ -114,6 +149,7 @@ def _text_element(shape, box):
         "paragraphs": paragraphs,
         "text": "\n".join(p["text"] for p in paragraphs),
         "min_font_pt": _min(p["font_pt"] for p in paragraphs),
+        "placeholder": _placeholder(shape),
     }
 
 
@@ -140,6 +176,40 @@ def _table_element(shape, box):
     }
 
 
+def _chart_element(shape, box):
+    chart = shape.chart
+    title = chart.chart_title.text_frame.text if chart.has_title and chart.chart_title.has_text_frame else ""
+    plots = list(chart.plots)
+    categories = [str(c) for c in plots[0].categories] if plots else []
+    series = [{"name": s.name, "values": list(s.values)} for plot in plots for s in plot.series]
+    if not title.strip() and not series:
+        return None
+    return {"type": "chart", "name": shape.name, "box": box, "title": title, "categories": categories, "series": series}
+
+
+def _smartart_element(shape, box, slide):
+    """graphicFrame 의 dgm:relIds r:dm 이 가리키는 도식 데이터 part 에서 점(node)마다 글을 읽는다."""
+    rel = shape._element.find(f".//{{{_DGM}}}relIds")
+    rid = rel.get(f"{{{_R}}}dm") if rel is not None else None
+    if not rid:
+        return None
+    root = etree.fromstring(slide.part.related_part(rid).blob)
+    texts = []
+    for pt in root.iter(f"{{{_DGM}}}pt"):
+        if pt.get("type") in _DGM_SKIP:
+            continue
+        body = pt.find(f"{{{_DGM}}}t")
+        if body is None:
+            continue
+        for p in body.iter(f"{{{_A}}}p"):
+            line = "".join(t.text or "" for t in p.iter(f"{{{_A}}}t"))
+            if line.strip():
+                texts.append(line)
+    if not texts:
+        return None
+    return {"type": "smartart", "name": shape.name, "box": box, "texts": texts}
+
+
 def _image_element(shape, box, slide_no, img_no, media):
     image = shape.image
     rel = f"media/slide{slide_no:02d}_img{img_no}.{image.ext}"
@@ -154,11 +224,11 @@ def _image_element(shape, box, slide_no, img_no, media):
     }
 
 
-def _walk(shapes, tf, slide_w, slide_h, slide_no, media, out, counters):
+def _walk(shapes, tf, slide_w, slide_h, slide_no, media, out, counters, slide):
     for shape in shapes:
         st = shape.shape_type
         if st == MSO_SHAPE_TYPE.GROUP:
-            _walk(shape.shapes, tf.child(shape), slide_w, slide_h, slide_no, media, out, counters)
+            _walk(shape.shapes, tf.child(shape), slide_w, slide_h, slide_no, media, out, counters, slide)
             continue
         if shape.left is None:  # 위치 정보가 없는 도형(상속 placeholder)은 좌표를 알 수 없다
             box = None
@@ -171,10 +241,15 @@ def _walk(shapes, tf, slide_w, slide_h, slide_no, media, out, counters):
             el = _image_element(shape, box, slide_no, counters["img"], media)
         elif getattr(shape, "has_table", False) and shape.has_table:
             el = _table_element(shape, box)
+        elif getattr(shape, "has_chart", False) and shape.has_chart:
+            el = _chart_element(shape, box)
+        elif shape._element.find(f".//{{{_DGM}}}relIds") is not None:
+            el = _smartart_element(shape, box, slide)
         elif shape.has_text_frame:
             el = _text_element(shape, box)
-        if el is None:
+        if el is None or el["type"] in ("chart", "smartart"):  # 차트·SmartArt 는 씬에 못 쓰는 도형으로 센다 (예전 값 유지)
             counters["empty_shapes"] += 1
+        if el is None:
             continue
         counters["n"] += 1
         out.append({"id": f"s{slide_no}_e{counters['n']}", **el})
@@ -205,7 +280,7 @@ def parse_pptx(path: str | Path) -> ParsedDeck:
     for no, slide in enumerate(prs.slides, start=1):
         elements: list[dict] = []
         counters = {"n": 0, "img": 0, "empty_shapes": 0}
-        _walk(slide.shapes, _Transform(), slide_w, slide_h, no, media, elements, counters)
+        _walk(slide.shapes, _Transform(), slide_w, slide_h, no, media, elements, counters, slide)
         notes = slide.notes_slide.notes_text_frame.text if slide.has_notes_slide else ""
         entry = {
             "index": no,

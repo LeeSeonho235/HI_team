@@ -80,7 +80,7 @@ class FakeLLM:
 
 
 def run(tmp_path, scenes, *responses):
-    scenes = [{**sc, "target_chars": len(parse_markers(r).clean_text)} for sc, r in zip(scenes, responses, strict=True)]  # 분량 검사 통과
+    scenes = [{**sc, "target_chars": len(parse_markers(r).clean_text)} for sc, r in zip(scenes, responses, strict=False)]  # 분량 검사 통과 (씬마다 첫 응답 기준)
     src = tmp_path / "in.json"
     src.write_text(json.dumps({"scenes": scenes}, ensure_ascii=False), encoding="utf-8")
     result = sg.run_script_gen(src, tmp_path / "o", llm=FakeLLM(*responses), model_label="fake", say=lambda s: None)
@@ -108,3 +108,11 @@ def test_script_gen_without_moves_has_no_key(tmp_path):
 def test_cue_targets_use_marks_and_skip_the_picture():
     assert sg.cue_targets({"bullets": ["가나다라", "마바"], "marks": ["다라", None]}) == ["다라", "마바"]
     assert sg.cue_targets({"bullets": ["캡션"], "image": {"path": "media/a.png"}}) == [None, "캡션"]
+
+
+def test_marker_warning_fixed_by_moving_is_not_reported(tmp_path):
+    """마커 뒤 낱말 빠짐(띄어쓰기만 남음)은 재요청 뒤에도 남으면 경고지만, 마커를 낱말 앞으로 옮겨 고쳐지면 경고하지 않는다."""
+    script = "{{e1}}빠른 배송이 고객을 기쁘게 해요. 고객은 쉬운 결제를 {{e2}} 좋아해요."
+    result, scenes = run(tmp_path, [SCENE], script, script)  # 1차, 재요청 모두 같은 대본
+    assert scenes[0]["script"] == "{{e1}}빠른 배송이 고객을 기쁘게 해요. 고객은 {{e2}}쉬운 결제를  좋아해요."  # 글자는 그대로 (빈칸 두 칸 유지)
+    assert "marker_warnings" not in result["scenes"][0] and result["scenes"][0]["cue_moves"]

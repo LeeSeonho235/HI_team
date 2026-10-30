@@ -1,0 +1,152 @@
+# 대본 수정 화면 넘겨받기 (③ 수정 기능 → ① 웹 화면)
+
+> 2026-10-29 · 작성 임채진(③) · 받는 사람 이윤서(①)
+> 이 폴더만 읽으면 화면 작업을 시작할 수 있게 정리했다. API는 아직 초안이다. 바뀌면 ③이 이 문서를 고치고 알린다.
+
+## 한 줄 요약
+
+결과 영상을 보고 **씬 하나의 대본을 고치면 그 씬만 다시 만들어 강의에 반영**하는 화면이다.
+서버 기능은 끝났고(CLI로 확인), 남은 것은 **웹 API(③)**와 **화면(①)**이다.
+
+## 이 폴더
+
+| 파일 | 내용 |
+|------|------|
+| `README.md` | 이 문서: 결정 사항, 역할, API 계약, 화면 명세 |
+| `prototype.html` | 클릭해 볼 수 있는 시안. 브라우저로 열면 된다. 검사와 저장은 흉내만 낸다 |
+| `sample_scenes.json` | `GET /api/jobs/{id}/scenes` 응답 예시. good_deck을 mock으로 만든 실제 결과에서 뽑았다(씬 3, 5는 고친 상태) |
+
+## 이미 된 것
+
+- `server/pipeline/edit_scene.py`: 씬 N 대본 교체 → 규칙 검사 → 그 씬만 음성(mock)과 화면 다시 → 강의 재조립. 나머지 씬은 캐시를 쓴다(`render_cache=True`)
+- 원래 대본은 `edits/original_scenes.json`에 한 번 보관하고, 수정마다 `edits/scripts/NNNN.json`(전후 대본)과 `edits/history.json`(숫자만)을 남긴다
+- CLI: `python -m pipeline.edit_scene <결과 폴더> --scene N --script-file F [--dry-run]`
+- 테스트 43개(`server/tests/test_edit_scene.py`). 웹에서 만든 PPT 작업 폴더(`tmp/jobs/<id>`)에도 그대로 쓸 수 있다
+
+## 결정된 것 (조장, 10/29)
+
+1. 대본 본문은 **편집 화면용 API에서만** 보낸다. 작업 목록, 상태 응답에는 넣지 않는다(웹은 로그인이 없고 팀 안에서만 쓴다)
+2. 이번에는 **사람이 직접 고치기**만 만든다: 고치기 → 검사 → 그 씬만 다시 만들기
+3. **AI로 다시 쓰기는 다음 단계**다. 개발은 가짜 응답으로, 진짜 연결은 조장이 한다
+
+## 역할
+
+| 누가 | 할 일 | 파일 |
+|------|------|------|
+| ③ 임채진 | 웹 API 3개 + 작업 상태에 `edit` 필드 | `server/api/` |
+| ① 이윤서 | 대본 수정 화면, 요청 함수, 스타일, 버튼 위치 | `src/components/SceneEditor.jsx`(새 파일), `src/api.js`, `src/lib/`, `src/styles.css`의 새 구획, 붙일 곳(`ResultPanel.jsx` 등) |
+
+①은 `server/`를 고치지 않는다. API가 생기기 전에는 아래 "가짜 모드"로 개발한다.
+
+## API 계약 (초안)
+
+모든 응답의 오류는 지금처럼 `{"error": "<code>"}` + HTTP 상태다(`src/api.js`의 `ApiError.code`).
+
+### 1. `GET /api/jobs/{id}/scenes` — 편집 화면을 열 때
+
+응답은 `sample_scenes.json` 모양이다. 주요 필드:
+
+| 필드 | 뜻 |
+|------|------|
+| `editable`, `reason` | 고칠 수 있는지. `false`면 `reason`: `not_done`(아직 만드는 중), `real_edit_not_supported`(진짜 음성 결과), `flow_not_supported`(문서로 만든 영상, 다음 단계) |
+| `lectures[]` | `n`, `video_url`, `duration_sec` |
+| `scenes[].items` | 강조 항목 이름. 순서대로 `e1, e2, …`. 그림이 있는 화면은 첫 항목이 `"그림"` |
+| `scenes[].script` | 지금 대본(`{{e1}}` 마커 포함) |
+| `scenes[].original_script`, `edited` | 처음 대본, 고친 적 있는지 |
+| `scenes[].chars`, `target_chars` | 마커를 뺀 글자 수, 목표 글자 수 |
+| `scenes[].lecture`, `start_sec`, `duration_sec` | 몇 강의 몇 초부터인지 |
+| `scenes[].cues[]` | `{marker: "e2", t: 2.34}`: 씬 시작 후 몇 초에 그 항목이 강조되는지 |
+| `edits.history[]` | 수정 기록(숫자만) |
+| `limits` | `length_tolerance` 0.1, `max_length_ratio` 2.0, `sentence_max_chars` 50 |
+
+### 2. `POST /api/jobs/{id}/scenes/{n}/check` — [검사]
+
+요청 `{"script": "<마커 포함 대본>"}` (JSON). 저장하지 않는다.
+
+```json
+{ "ok": true, "changed": true, "chars": 187, "target_chars": 200,
+  "errors": [],
+  "warnings": [{ "kind": "sentence_too_long", "sentence": 3, "chars": 58, "max": 50 }] }
+```
+
+- `ok: false`면 `errors`에 이유가 있다. `changed: false`면 바뀐 게 없다(저장할 필요 없음)
+- 응답에 대본 문장은 없고 **숫자만** 온다. 문구는 화면이 만든다(아래 표)
+
+### 3. `POST /api/jobs/{id}/scenes/{n}/edit` — [저장하고 이 씬 다시 만들기]
+
+요청은 check와 같다. `202 {"job_id": "...", "state": "running"}`을 바로 돌려주고 뒤에서 다시 만든다(30초쯤).
+
+- 진행은 지금처럼 `GET /api/jobs/{id}`를 폴링한다. `state`가 `running` → `done`이 되면 `GET …/scenes`를 다시 불러 영상과 기록을 새로 고친다
+- `GET /api/jobs/{id}`에 `edit: {state, scene, error}`가 추가된다(③). 실패하면 `state: "failed"`, `edit.error`에 코드가 오고 대본은 고치기 전으로 돌아가 있다
+
+### 오류 코드와 문구 예시
+
+| code | 언제 | 문구 예시 |
+|------|------|------|
+| `script_invalid` | 검사에서 거절(edit 요청) | 저장할 수 없어요. 검사 결과를 확인해 주세요 |
+| `busy` | 다른 작업이 렌더 중 | 다른 영상을 만드는 중이에요. 잠시 뒤에 다시 눌러 주세요 |
+| `edit_busy` | 같은 작업을 이미 고치는 중 | 이 영상을 다시 만드는 중이에요 |
+| `scene_out_of_range` | 없는 씬 번호 | 씬을 찾을 수 없어요 |
+| `not_editable` | `editable: false`인데 요청 | 이 작업은 고칠 수 없어요 |
+| `rate_limited`, `network_error` | 지금과 같음 | 지금 화면의 문구를 그대로 쓴다 |
+
+### 검사 결과 `kind`
+
+| kind | 구분 | 숫자 | 문구 예시 |
+|------|------|------|------|
+| `empty_script` | 거절 | | 대본이 비어 있어요 |
+| `too_long` | 거절 | `chars`, `max`, `target` | 410자예요. 목표 200자의 두 배(400자)를 넘으면 저장할 수 없어요 |
+| `marker_format`, `marker_duplicate`, `marker_set`, `marker_order` | 거절 | | 강조 표시가 맞지 않아요. 처음 대본으로 되돌린 뒤 다시 고쳐 주세요 (칸 나누기를 쓰면 생기지 않는다) |
+| `length_out_of_range` | 경고 | `chars`, `target`, `min`, `max`, `direction` | 187자예요. 목표는 180~220자예요. 저장은 할 수 있어요 |
+| `sentence_too_long` | 경고 | `sentence`, `chars`, `max` | 3번째 문장이 58자예요 (50자 권장) |
+
+## 화면 명세 (시안 기준)
+
+1. **들어가기**: 결과 화면에 [대본 수정] 버튼. 위치는 ①이 정한다
+2. **씬 목록**: 번호, 제목, `chars/target_chars`, `수정됨`, `경고` 표시. 다시 만드는 동안은 누를 수 없다
+3. **영상**: 고른 씬의 `start_sec`으로 이동해 재생
+4. **대본 칸**: 대본을 강조 항목별 칸으로 나눈다
+   - 칸 0 = 도입(첫 마커 앞, 비워도 됨), 칸 N = `{{eN}}` 뒤부터 다음 마커 앞까지
+   - 칸 제목: `① 포장 강조 시작`처럼 `items[N-1]`
+   - 저장할 때 칸을 이어 붙이며 마커를 자동으로 넣는다. 사용자는 `{{ }}`를 보지도 쓰지도 않는다
+   - 칸을 누르면 영상을 `start_sec + cues[N-1].t`로 옮긴다(그 항목이 강조되는 순간)
+   - 항목 칸이 비면 경고(말없이 강조만 지나감). 칸에 화면 글(`items`)이 없으면 "참고"만(저장은 막지 않음, 서버 검사에는 없음)
+5. **바로 보이는 숫자**: 타자 칠 때마다 글자 수/목표, 긴 문장 수, 빈 칸 수, "저장 안 됨"
+6. **[검사]** → 거절(빨강)/경고(노랑)/통과(초록). 통과해야 [저장] 버튼이 켜진다. 검사 뒤 글을 바꾸면 다시 꺼진다
+7. **[저장하고 이 씬 다시 만들기]** → 진행 표시(30초쯤), 그동안 칸과 씬 목록 잠금 → 끝나면 영상 새로 고침, 기록 추가
+8. **[처음 대본으로]**: `original_script`를 칸에 불러온다(검사, 저장은 따로)
+9. **저장 안 하고 다른 씬이나 닫기**: 화면 안에서 "저장하지 않은 수정이 있어요 [계속 고치기] [버리고 이동]". `confirm()`은 쓰지 않는다
+
+칸 나누기 함수(시안과 같은 동작, `src/lib/`에 두고 `node --test`로 확인 권장):
+
+```js
+// "{{e1}}" 앞은 도입, "{{eN}}" 뒤부터 다음 마커 전까지가 N번 칸
+export function splitScript(script, n) {
+  const parts = script.split(/\{\{e[1-9][0-9]*\}\}/)
+  while (parts.length < n + 1) parts.push('')
+  return parts.slice(0, n + 1)
+}
+export const joinScript = (parts) => parts.map((p, i) => (i === 0 ? '' : `{{e${i}}}`) + p).join('')
+```
+
+good_deck 씬 7개 모두 `joinScript(splitScript(s, items.length)) === s`인 것을 확인했다. 테스트에도 이 왕복을 넣어 두면 좋다.
+
+## 바꾸지 않았으면 하는 것 (기능 때문에)
+
+- 칸 나누기 구조(마커가 깨지는 것을 막는다)
+- 검사를 통과해야 저장
+- 다시 만드는 동안 잠금(서버는 렌더를 한 번에 하나만 한다)
+- 대본은 이 화면에서만 보여 주기
+
+## ①이 정할 것
+
+- [대본 수정] 버튼 위치, 결과 영역 안에서 바뀔지 / 팝업 / 전체 화면
+- 색, 간격, 문구, 모바일 배치(시안은 좁으면 씬 목록이 가로로 바뀐다)
+- `styles.css`의 "대본 수정" 구획(색과 크기는 기존 변수만, `.jsx`에는 쓰지 않는다)
+
+## 개발 방법
+
+- **가짜 모드**: API가 들어오기 전에는 `sample_scenes.json`을 돌려주는 가짜 함수로 화면을 만든다. 예: `VITE_SCENE_EDIT_FAKE=1 npm run dev`일 때만 가짜 함수를 쓰고, 기본값은 진짜 API. check는 화면의 간단한 규칙으로 흉내 내고 edit는 몇 초 뒤 성공으로 끝낸다
+- **영상**: 가짜 모드의 `video_url`은 내 서버 작업 번호라 다른 사람 서버에서는 안 열린다. 자기 웹에서 good_deck.pptx를 한 번 올려 만든 작업 번호로 바꿔 쓰면 된다
+- **확인**: `npm run build`, `npm run lint`, `npm test`(칸 나누기 테스트). 화면은 브라우저로 직접 확인
+- **규칙**: 웹은 항상 mock. `--llm real`, `--tts real` 금지. 렌더 중에는 pytest나 다른 렌더를 돌리지 않는다(공용 서버). PR은 화면 파일만 담는다

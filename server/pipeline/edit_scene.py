@@ -1,0 +1,410 @@
+"""씬 하나의 대본 고치기 (F8 1단계): python -m pipeline.edit_scene <결과 폴더> --scene N --script-file <파일>
+
+결과 폴더는 deck_to_video 의 --out 이다. 고친 대본을 검사하고 3_script/scenes.json 에 넣은 뒤 run_lecture 를 같은
+4_lecture 로 다시 부른다. 렌더 지문 캐시 때문에 바뀐 씬만 다시 렌더되고 나머지는 render_cache=True, 강의는 다시 이어 붙인다.
+
+- mock 결과만 고친다. 진짜 음성 결과(models.tts == real)는 거절한다 (mock 음성이 섞이지 않게, 진짜 호출은 조장만).
+- 마커(형식·개수·순서·중복)와 목표 글자 수의 2배 초과는 거절. 분량 ±10%와 문장 50자는 경고만 하고 통과.
+- 기록은 <out>/edits/: original_scenes.json(첫 수정 전 대본, 한 번만), history.json(숫자·코드만, 본문 없음),
+  scripts/NNNN.json(고치기 전후 대본 본문). status.json 과 deck_result.json 에는 본문을 쓰지 않는다.
+- deck_to_video 를 같은 인자로 다시 돌리면 단계 키가 같아 수정이 유지된다. 대본 단계가 다시 돌면(인자 변경) 수정은
+  3_script 에서 사라지고 edits/ 에만 남는다. 그 뒤의 수정은 edits_out_of_sync 로 거절한다.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+from media.cues import CueMarkerError, parse_markers
+from media.explainer import is_explainer
+from providers.base import TTSProvider
+from providers.tts.elevenlabs import TTSError
+
+from pipeline.deck_to_video import STAGE_DIRS, STAGES, summarize_lecture
+from pipeline.lecture import ConcatError, LectureParamError, ffmpeg_concat, probe_media, run_lecture
+from pipeline.scene import Renderer, RenderError, SceneInputError, remotion_render, validate_input
+from pipeline.script_gen import (
+    WARNABLE_KINDS,
+    Violation,
+    describe_numbers,
+    pace_violations,
+    scene_markers,
+    soft_violations,
+    validate_script,
+)
+
+EDITS_DIR = "edits"
+HISTORY_VERSION = 1
+MAX_SCRIPT_BYTES = 8192  # --script-file 크기 상한
+MAX_LENGTH_RATIO = 2.0  # 마커를 뺀 글자 수가 목표의 이 배수를 넘으면 거절 (그 아래 분량 위반은 경고만)
+CHANGE_KINDS = ("script",)  # 지금 고칠 수 있는 것. 화면 글·템플릿은 기업 답변 뒤에 kind 를 늘린다
+
+ERROR_IDS: dict[type, str] = {
+    SceneInputError: "scene_input_invalid",
+    RenderError: "render_failed",
+    ConcatError: "concat_failed",
+    LectureParamError: "lecture_param_invalid",
+    TTSError: "tts_failed",
+}
+
+
+class EditError(RuntimeError):
+    """수정 거절·실패. code 는 짧은 식별자 (status.json, history.json 에 그대로 쓴다)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+# ---------------------------------------------------------------- 작은 도구
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _write_json_atomic(path: Path, data: dict) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise EditError("result_unreadable", f"{Path(path).name} 을 읽을 수 없습니다") from None
+    if not isinstance(data, dict):
+        raise EditError("result_unreadable", f"{Path(path).name} 형식이 맞지 않습니다")
+    return data
+
+
+def _inside(path: Path, root: Path, *, is_dir: bool) -> bool:
+    """심볼릭 링크가 아니고, 종류가 맞고, resolve() 해도 root 안에 있으면 True."""
+    if path.is_symlink() or not (path.is_dir() if is_dir else path.is_file()):
+        return False
+    return path.resolve().is_relative_to(root.resolve())
+
+
+def _clean_chars(script: str) -> int | None:
+    try:
+        return len(parse_markers(script).clean_text)
+    except CueMarkerError:
+        return None
+
+
+# ---------------------------------------------------------------- 결과 폴더
+
+
+class ResultDir:
+    """deck_to_video 결과 폴더의 경로들. load_result_dir 가 검증한 뒤에만 만든다."""
+
+    def __init__(self, out_dir: Path) -> None:
+        self.out = out_dir
+        self.status = out_dir / "status.json"
+        self.result = out_dir / "deck_result.json"
+        self.scenes_dir = out_dir / STAGE_DIRS["scenes"]
+        self.script_dir = out_dir / STAGE_DIRS["script"]
+        self.lecture_dir = out_dir / STAGE_DIRS["lecture"]
+        self.scenes_input = self.scenes_dir / "scenes_input.json"
+        self.scenes = self.script_dir / "scenes.json"
+        self.lectures = self.lecture_dir / "lectures.json"
+        self.edits = out_dir / EDITS_DIR
+        self.original = self.edits / "original_scenes.json"
+        self.history = self.edits / "history.json"
+        self.lock = self.edits / ".lock"
+
+
+def load_result_dir(out_dir: Path) -> ResultDir:
+    """폴더·파일 모양과 상태 확인. 어긋나면 EditError (파일은 쓰지 않는다)."""
+    out_dir = Path(out_dir)
+    if out_dir.is_symlink() or not out_dir.is_dir():
+        raise EditError("result_missing", "결과 폴더가 없거나 심볼릭 링크입니다 (deck_to_video 의 --out 폴더를 주세요)")
+    rd = ResultDir(out_dir)
+    for d in (rd.scenes_dir, rd.script_dir, rd.lecture_dir):
+        if not _inside(d, out_dir, is_dir=True):
+            raise EditError("result_invalid", f"{d.name} 폴더가 없거나 결과 폴더 밖을 가리킵니다")
+    for f in (rd.status, rd.result, rd.scenes_input, rd.scenes, rd.lectures):
+        if not _inside(f, out_dir, is_dir=False):
+            raise EditError("result_invalid", f"{f.relative_to(out_dir)} 이 없거나 결과 폴더 밖을 가리킵니다")
+    if rd.edits.exists() and not _inside(rd.edits, out_dir, is_dir=True):
+        raise EditError("result_invalid", f"{EDITS_DIR} 이 폴더가 아니거나 결과 폴더 밖을 가리킵니다")
+    if _read_json(rd.status).get("state") != "done":
+        raise EditError("not_done", "결과가 완성된 상태(state: done)가 아닙니다. 영상이 다 만들어진 뒤에 고치세요")
+    models = _read_json(rd.result).get("models") or {}
+    if models.get("tts") != "mock":
+        raise EditError("real_edit_not_supported", "진짜 음성으로 만든 결과는 아직 고칠 수 없습니다 (mock 결과만)")
+    return rd
+
+
+def subtitle_mode(rd: ResultDir) -> str:
+    """원래 실행의 자막 모드: lectures.json 에 subtitles 가 있으면 file, 씬 in.json 에 burnSubtitles 가 있으면 burn."""
+    lectures = _read_json(rd.lectures).get("lectures") or []
+    if not any("subtitles" in lec for lec in lectures):
+        return "off"
+    first = rd.lecture_dir / "scenes" / "01" / "in.json"
+    if _inside(first, rd.out, is_dir=False) and _read_json(first).get("burnSubtitles") is True:
+        return "burn"
+    return "file"
+
+
+def read_script_file(path: Path) -> str:
+    """--script-file: 일반 파일, MAX_SCRIPT_BYTES 이하, UTF-8, 앞뒤 공백을 뺀 뒤 비어 있지 않아야 한다."""
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise EditError("script_file_invalid", "대본 파일이 없거나 일반 파일이 아닙니다")
+    if path.stat().st_size > MAX_SCRIPT_BYTES:
+        raise EditError("script_file_invalid", f"대본 파일이 {MAX_SCRIPT_BYTES}바이트를 넘습니다")
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise EditError("script_file_invalid", "대본 파일이 UTF-8 이 아닙니다") from None
+    return text.strip()
+
+
+# ---------------------------------------------------------------- 대본 검사
+
+
+def check_script(script: str, scene_in: dict, scene_out: dict) -> dict:
+    """{"hard": [...], "warnings": [...], "soft": [...]} (Violation). hard 가 있으면 거절.
+
+    scene_in: 2_scenes/scenes_input.json 의 씬 (target_chars, role). scene_out: 3_script/scenes.json 의 씬 (bullets, image).
+    """
+    target = scene_in["target_chars"]
+    n_markers = len(scene_markers(scene_out))
+    violations = validate_script(script, target, n_markers)
+    hard = [v for v in violations if not v.soft and v.kind not in WARNABLE_KINDS]
+    warnings = [v for v in violations if v.kind in WARNABLE_KINDS]
+    chars = _clean_chars(script)
+    if chars is not None and chars > target * MAX_LENGTH_RATIO:
+        hard.append(Violation("too_long", {"chars": chars, "max": int(target * MAX_LENGTH_RATIO), "target": target}))
+    soft = soft_violations(script, scene_in["role"], target, n_markers, bool(scene_out.get("image")))
+    if is_explainer(scene_out.get("template", "")):
+        soft += pace_violations(script)
+    if not hard:  # 씬 렌더가 받는 모양인지 (scene.validate_input) 마지막으로 한 번 더
+        try:
+            validate_input({**scene_out, "script": script})
+        except SceneInputError:
+            hard.append(Violation("scene_input_invalid"))
+    return {"hard": hard, "warnings": warnings, "soft": soft}
+
+
+def describe(v: Violation) -> str:
+    if v.kind == "too_long":
+        return f"대본이 너무 김: {v.detail['chars']}자 (목표 {v.detail['target']}자의 {MAX_LENGTH_RATIO:g}배 {v.detail['max']}자 이하)"
+    return describe_numbers(v)
+
+
+# ---------------------------------------------------------------- 상태 기록 (본문 없음)
+
+
+def _overall(stages: dict) -> str:
+    states = [stages.get(s, {}).get("state") for s in STAGES]
+    for s in ("failed", "running"):
+        if s in states:
+            return s
+    return "done" if all(x == "done" for x in states) else "pending"
+
+
+def _update_status(rd: ResultDir, lecture: dict, edit: dict) -> None:
+    st = _read_json(rd.status)
+    st["stages"]["lecture"].update(lecture)
+    st["stage"] = "lecture"
+    st["edit"] = {**(st.get("edit") or {}), **edit}
+    st["state"] = _overall(st["stages"])
+    st["updated_at"] = _now()
+    _write_json_atomic(rd.status, st)
+
+
+def _load_history(rd: ResultDir) -> dict | None:
+    if not rd.history.exists():
+        return None
+    if not _inside(rd.history, rd.out, is_dir=False):
+        raise EditError("result_invalid", "edits/history.json 이 일반 파일이 아닙니다")
+    return _read_json(rd.history)
+
+
+def _expected_sha(history: dict) -> str:
+    done = [e for e in history.get("edits", []) if e.get("state") == "done"]
+    return done[-1]["scenes_sha_after"] if done else history["original_sha256"]
+
+
+# ---------------------------------------------------------------- 실행
+
+
+def apply_scene_edit(
+    out_dir: Path,
+    scene: int,
+    changes: dict,
+    *,
+    dry_run: bool = False,
+    tts: TTSProvider | None = None,
+    render: Renderer = remotion_render,
+    probe: Callable[[Path], dict] = probe_media,
+    concat: Callable = ffmpeg_concat,
+    say: Callable[[str], None] = print,
+) -> dict:
+    """씬 하나를 고치고 그 강의들을 다시 만든다. scene 은 1부터 (scenes/NN, deck_result 와 같은 번호).
+
+    changes: {"script": 새 대본}. 반환: history.json 항목과 같은 dict (+ changed). 거절·실패는 EditError.
+    dry_run: 검사만 하고 아무 파일도 쓰지 않는다.
+    """
+    unknown = sorted(set(changes) - set(CHANGE_KINDS))
+    if unknown or "script" not in changes:
+        raise EditError("unsupported_change", f"지금은 대본(script)만 고칠 수 있습니다 (받은 것: {', '.join(unknown) or '없음'})")
+    script = changes["script"]
+    if not isinstance(script, str) or not script.strip():
+        raise EditError("script_empty", "대본이 비어 있습니다")
+    script = script.strip()
+
+    rd = load_result_dir(out_dir)
+    scenes_bytes = rd.scenes.read_bytes()
+    scenes = json.loads(scenes_bytes.decode("utf-8")).get("scenes")
+    scenes_in = _read_json(rd.scenes_input).get("scenes")
+    if not isinstance(scenes, list) or not isinstance(scenes_in, list) or len(scenes) != len(scenes_in) or not scenes:
+        raise EditError("result_invalid", "3_script/scenes.json 과 2_scenes/scenes_input.json 의 씬 수가 다릅니다")
+    if isinstance(scene, bool) or not isinstance(scene, int) or not 1 <= scene <= len(scenes):
+        raise EditError("scene_out_of_range", f"씬 번호는 1~{len(scenes)} 사이여야 합니다")
+    cur, cur_in = scenes[scene - 1], scenes_in[scene - 1]
+    if cur.get("template") != cur_in.get("template"):
+        raise EditError("result_invalid", f"씬 {scene}의 템플릿이 2_scenes 와 3_script 에서 다릅니다")
+
+    history = _load_history(rd)
+    if history is not None and _sha256(scenes_bytes) != _expected_sha(history):
+        raise EditError("edits_out_of_sync", "3_script/scenes.json 이 마지막 수정 뒤에 바뀌었습니다 (대본 단계가 다시 돌았나요?). "
+                        "새 결과 폴더에서 고치세요")  # fmt: skip
+
+    checked = check_script(script, cur_in, cur)
+    for v in checked["hard"]:
+        say(f"  거절: 씬 {scene} {describe(v)}")
+    for v in checked["warnings"]:
+        say(f"  ⚠ 경고: 씬 {scene} {describe(v)}")
+    if checked["hard"]:
+        raise EditError("script_invalid", f"씬 {scene} 대본이 규칙에 맞지 않습니다 ({', '.join(v.kind for v in checked['hard'])})")
+
+    entry = {
+        "kind": "script",
+        "scene": scene,
+        "before_chars": _clean_chars(cur["script"]),
+        "after_chars": _clean_chars(script),
+        "target_chars": cur_in["target_chars"],
+        "warnings": [v.as_dict() for v in checked["warnings"]],
+        "soft": [v.as_dict() for v in checked["soft"]],
+    }
+    if script == cur["script"]:
+        say(f"씬 {scene}: 대본이 그대로라 다시 만들지 않습니다")
+        return {**entry, "changed": False}
+    if dry_run:
+        say(f"[dry-run] 씬 {scene}: 검사 통과 (경고 {len(checked['warnings'])}개). 파일을 쓰지 않았습니다")
+        return {**entry, "changed": True, "dry_run": True}
+
+    rd.edits.mkdir(exist_ok=True)
+    try:
+        fd = os.open(rd.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        raise EditError("edit_busy", "다른 수정이 진행 중입니다 (edits/.lock). 끝난 뒤 다시 하세요") from None
+    os.close(fd)
+    try:
+        return _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say)
+    finally:
+        rd.lock.unlink(missing_ok=True)
+
+
+def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say) -> dict:  # noqa: ANN001
+    if not rd.original.exists():  # 첫 수정 전 대본 (덮어쓰지 않는다)
+        _write_bytes_atomic(rd.original, scenes_bytes)
+    if history is None:
+        history = {"version": HISTORY_VERSION, "original_sha256": _sha256(rd.original.read_bytes()), "edits": []}
+    n = len(history["edits"]) + 1
+    new_scenes = [*scenes[: scene - 1], {**scenes[scene - 1], "script": script}, *scenes[scene:]]
+    new_bytes = (json.dumps({"scenes": new_scenes}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    entry = {"n": n, **entry, "at": _now(), "finished_at": None, "state": "running", "error": None,
+             "scenes_sha_before": _sha256(scenes_bytes), "scenes_sha_after": _sha256(new_bytes)}  # fmt: skip
+    scripts_dir = rd.edits / "scripts"
+    scripts_dir.mkdir(exist_ok=True)
+    _write_json_atomic(scripts_dir / f"{n:04d}.json", {"scene": scene, "before": scenes[scene - 1]["script"], "after": script})
+
+    mode = subtitle_mode(rd)
+    _write_bytes_atomic(rd.scenes, new_bytes)
+    _update_status(rd, {"state": "running", "started_at": _now(), "finished_at": None, "error": None, "reused": False},
+                   {"state": "running", "scene": scene, "started_at": _now(), "finished_at": None, "error": None})  # fmt: skip
+
+    rendered: list[int] = []
+
+    def counting_render(props_path: Path, public_dir: Path, out_mp4: Path) -> None:
+        render(props_path, public_dir, out_mp4)
+        rendered.append(int(Path(out_mp4).parent.name))  # scenes/NN/clip.mp4 (캐시 적중이면 불리지 않는다)
+
+    counting_render.supports = getattr(render, "supports", None)
+    try:
+        res = run_lecture(rd.scenes, rd.lecture_dir, tts_mode="mock", tts=tts, render=counting_render, probe=probe, concat=concat,
+                          **({"subtitles": mode} if mode != "off" else {}))  # fmt: skip
+    except BaseException as e:
+        code = next((c for t, c in ERROR_IDS.items() if isinstance(e, t)), "unexpected_error")
+        _write_bytes_atomic(rd.scenes, scenes_bytes)  # 대본은 고치기 전으로 (4_lecture 는 일부 바뀌었을 수 있다)
+        entry.update(state="failed", error=code, finished_at=_now(), rendered_scenes=rendered)
+        history["edits"].append(entry)
+        _write_json_atomic(rd.history, history)
+        _update_status(rd, {"state": "failed", "finished_at": _now(), "error": code},
+                       {"state": "failed", "finished_at": _now(), "error": code})  # fmt: skip
+        if isinstance(e, Exception):
+            msg = str(e) if code != "unexpected_error" else type(e).__name__
+            raise EditError(code, f"씬 {scene} 다시 만들기 실패: {msg}") from e
+        raise
+
+    summary, lectures = summarize_lecture(res, new_scenes)
+    done = [e for e in history["edits"] if e.get("state") == "done"]
+    entry.update(state="done", finished_at=_now(), rendered_scenes=rendered, lecture_count=summary["lecture_count"],
+                 total_duration_sec=summary["total_duration_sec"])  # fmt: skip
+    history["edits"].append(entry)
+    _write_json_atomic(rd.history, history)
+
+    result = _read_json(rd.result)
+    result["lectures"] = lectures
+    result["total_duration_sec"] = summary["total_duration_sec"]
+    result.setdefault("stages", {})["lecture"] = {"lecture_count": summary["lecture_count"], "warning_count": summary["warning_count"]}
+    result["edits"] = {"count": len(done) + 1, "last_at": entry["finished_at"],
+                       "edited_scenes": sorted({e["scene"] for e in [*done, entry]})}  # fmt: skip
+    _write_json_atomic(rd.result, result)
+    _update_status(rd, {"state": "done", "finished_at": _now(), "error": None, "scene_count": len(new_scenes),
+                        "warning_count": summary["warning_count"]},
+                   {"state": "done", "finished_at": _now(), "error": None, "count": len(done) + 1})  # fmt: skip
+    return {**entry, "changed": True}
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="pipeline.edit_scene", description="결과 폴더의 씬 하나 대본을 고치고 그 씬만 다시 렌더 (mock 결과만)")
+    ap.add_argument("out", type=Path, help="deck_to_video 의 --out 폴더")
+    ap.add_argument("--scene", type=int, required=True, help="고칠 씬 번호 (1부터)")
+    ap.add_argument("--script-file", type=Path, required=True, help="새 대본 (UTF-8, 마커 {{eN}} 포함)")
+    ap.add_argument("--dry-run", action="store_true", help="검사만 하고 파일을 쓰지 않음")
+    args = ap.parse_args(argv)
+    try:
+        script = read_script_file(args.script_file)
+        entry = apply_scene_edit(args.out, args.scene, {"script": script}, dry_run=args.dry_run)
+    except EditError as e:
+        print(f"error[{e.code}]: {e}", file=sys.stderr)
+        return 1
+    if entry.get("changed") and not entry.get("dry_run"):
+        print(f"수정 {entry['n']}: 씬 {entry['scene']} {entry['before_chars']}자 -> {entry['after_chars']}자, "
+              f"다시 렌더한 씬 {entry['rendered_scenes']}, 강의 {entry['lecture_count']}개 {entry['total_duration_sec']}s")  # fmt: skip
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -8,6 +8,7 @@ id (다시 실행해도 같다. 시각·난수·입력 순서를 쓰지 않는�
   - 조각 id = "{자료id}:{위치}:{순번}". 위치는 p3(PDF 쪽), s5(슬라이드), l12(TXT·MD 시작 줄), 순번은 같은 위치 안에서 1부터.
 
 조용히 버리지 않는다: 건너뛰거나 자른 것은 모두 warnings 에 경고 코드로 남긴다 (Architecture.md 11-7).
+PDF 에서 뺀 머리말·꼬리말·쪽번호(pdf_repeated_lines_removed)와 글자가 깨진 쪽(pdf_pages_garbled)도 경고로 남긴다.
 """
 
 import argparse
@@ -22,13 +23,17 @@ from core.config import REPO_ROOT
 from media.pptx_parse import parse_pptx
 from media.source_parse import (
     CHUNK_MAX,
+    GARBLED_RATIO,
     SourceReadError,
     decode_text,
+    garbled_ratio,
     markdown_sections,
     pack,
+    pdf_heading_lines,
     pdf_pages,
     pdf_sections,
     pptx_sections,
+    strip_repeated,
     text_sections,
 )
 
@@ -68,6 +73,17 @@ def _warn(warnings: list, code: str, file: str, detail: str = "", source: str | 
     warnings.append(w)
 
 
+def _pages(nos: list[int]) -> str:
+    """[1, 2, 3, 7] -> "1-3, 7" """
+    runs: list[list[int]] = []
+    for n in nos:
+        if runs and n == runs[-1][-1] + 1:
+            runs[-1].append(n)
+        else:
+            runs.append([n])
+    return ", ".join(f"{r[0]}-{r[-1]}" if len(r) > 1 else str(r[0]) for r in runs)
+
+
 def _check_path(path: Path, root: Path) -> str | None:
     """거절 사유를 돌려준다 (없으면 None). 심볼릭 링크, 일반 파일이 아닌 것, root 밖은 거절."""
     if path.is_symlink():
@@ -91,12 +107,23 @@ def _sections(path: Path, kind: str, raw: bytes, limits: Limits, meta: dict, war
             raise SourceReadError("pdf_unreadable", "PDF 시그니처가 없습니다")
         pages, total = pdf_pages(path, limits.pdf_max_pages)
         meta["pages"] = total
-        visible = sum(len("".join(p.split())) for p in pages)
-        if not pages or visible / len(pages) < SCAN_MIN_CHARS_PER_PAGE:
-            raise SourceReadError("pdf_no_text", f"{len(pages)}쪽에 글자 {visible}자 (스캔본으로 보임)")
+        garbled = [no for no, p in enumerate(pages, start=1) if garbled_ratio(p) > GARBLED_RATIO]
+        clean = ["" if no in garbled else p for no, p in enumerate(pages, start=1)]
+        visible = sum(len("".join(p.split())) for p in clean)
+        readable = len(pages) - len(garbled)  # 스캔본 판정은 깨지지 않은 쪽의 평균으로
+        if not readable or visible / readable < SCAN_MIN_CHARS_PER_PAGE:
+            why = f"글꼴 문제로 {len(garbled)}쪽의 글자가 깨짐" if garbled else "스캔본으로 보임"
+            raise SourceReadError("pdf_no_text", f"{len(pages)}쪽에 읽을 글자 {visible}자 ({why})")
+        if garbled:
+            _warn(warnings, "pdf_pages_garbled", name, f"글꼴 문제로 글자가 깨진 쪽은 읽지 않음: {_pages(garbled)}", sid)
         if total > limits.pdf_max_pages:
             _warn(warnings, "pdf_pages_truncated", name, f"{total}쪽 중 {limits.pdf_max_pages}쪽까지만 읽음", sid)
-        return pdf_sections(pages)
+        clean, repeated, numbered = strip_repeated(clean)
+        if repeated or numbered:
+            what = [", ".join(f'"{t}"' for t in repeated)] if repeated else []
+            what += [f"쪽번호 {numbered}개"] if numbered else []
+            _warn(warnings, "pdf_repeated_lines_removed", name, "여러 쪽에 되풀이되는 줄을 뺌: " + ", ".join(what), sid)
+        return pdf_sections(clean, pdf_heading_lines(path, len(clean), set(repeated)))
     # pptx: 웹 업로드와 같은 검증 (PK 시그니처, zip 구조, 해제 총 크기, 슬라이드 수)
     s = ApiSettings()
     try:

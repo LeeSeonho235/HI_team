@@ -1,6 +1,7 @@
 """슬라이드 내용 -> 씬 대본(마커 포함): python -m pipeline.script_gen <slides.json> --out <dir>
 
-입력 {"scenes": [{section, title, bullets(템플릿별 0~4개 등, 글자 수 한도는 템플릿·위치별 media.templates, 기본 15자), template?, source_text?, role?, target_chars?}]}
+입력 {"scenes": [{section, title, bullets(템플릿별 0~4개 등, 글자 수 한도는 템플릿·위치별 media.templates, 기본 15자), template?, source_text?, role?, target_chars?, context?}]}
+  context?: {prev_title, prev_section, next_title, next_section} (앞뒤 장면, 프롬프트에만). 없으면 씬 순서로 채운다 (neighbor_context)
 출력 <out>/scenes.json (pipeline.lecture 입력 형식: 각 씬에 script, voice_id="mock") + result.json
 
 검증 (validate_script): 마커 형식·개수·순서(e1->...->eN 각 한 번, N=항목 수, 0개도 허용), 문장 50자 이내, 분량 target_chars ±10%.
@@ -8,6 +9,8 @@
 --allow-length-warning (기본 끔): 마지막 시도에 남은 위반이 분량(length_out_of_range)과 문장 50자(sentence_too_long)뿐이면
 경고와 함께 통과시킨다 (result.json 에 위반 숫자 기록). 마커 위반, 빈 대본, JSON 오류는 그대로 중단한다.
 잘림(max_tokens)·호출 상한·API 오류는 재요청 없이 바로 중단한다 (계속 호출해서 돈을 쓰지 않는다).
+마커 뒤 낱말 빠짐(marker_word_missing, marker_word_violations)은 재요청하고, 그래도 남으면 중단하지 않고 경고로 통과한다
+(result.json scenes[].marker_warnings 에 마커 번호와 모양만). 재요청이 더 나쁘면(hard 위반·JSON 오류) 1차 대본을 쓴다.
 
 한계 (코드로 검증하지 못함, 프롬프트(server/prompts/script.md)에만 의존한다):
   1) 원문(bullets, source_text)에 없는 사실·숫자·용어를 만들지 않는다
@@ -27,7 +30,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from core.config import get_settings
+from core.config import Settings, get_settings
 from media.cue_align import align_markers
 from media.cues import CueMarkerError, parse_markers
 from media.explainer import check_explainer, foreign_keys, is_explainer
@@ -55,11 +58,25 @@ MAX_SENTENCE_CHARS = 50
 LENGTH_TOLERANCE = 0.10  # 분량 합격 폭 (± 비율). 합격 판정과 안내 문구가 모두 이 값을 쓴다 (script.md 의 "±10%" 문구는 별도)
 # --allow-length-warning 으로 경고 통과시킬 수 있는 위반. 마커·빈 대본·JSON 오류는 포함하지 않는다.
 WARNABLE_KINDS = frozenset({"length_out_of_range", "sentence_too_long"})
+# 재요청은 하지만 재요청 뒤에도 남으면 중단하지 않고 경고로 통과시키는 위반 (result.json scenes[].marker_warnings).
+# 이 검사 때문에 예전에 통과하던 씬이 실패하지 않게, 재요청이 더 나쁘면(hard 위반) 1차 대본으로 돌아간다.
+RETRY_WARN_KINDS = frozenset({"marker_word_missing"})
+# 마커 뒤 낱말이 빠진 모양: gap(마커를 빼면 띄어쓰기 두 칸), particle(마커 바로 뒤가 조사), alone(띄어쓰기와 문장부호 사이에 마커만)
+MARKER_WORD_REASONS = {"gap": "띄어쓰기만 남음", "particle": "조사로 시작", "alone": "마커만 있음"}
 DEFAULT_TARGET_CHARS = 70
 DEFAULT_MAX_SCENES = 10
 ROLES = ("intro", "body", "outro")
 GUIDES = ("preview", "recap")  # 선택: 생성 경로의 도입(목차 미리 보기)·정리 장면 지시 (script.md 끝 guide:* 섹션). 없으면 프롬프트는 그대로
+# 앞뒤 장면 (script.md 끝 rules:flow, context:*). 입력에 context 가 없으면 run_script_gen 이 씬 순서로 채운다.
+# 강의 경계(도입 앞, 마무리 뒤)는 잇지 않는다. 제목만 넘기므로 앞뒤 장면의 대본이 바뀌어도 이 씬의 프롬프트는 그대로다.
+CONTEXT_KEYS = ("prev_title", "prev_section", "next_title", "next_section")
+# 프롬프트가 LLM 입력 상한을 넘으면 앞뒤 장면만 빼고 보낸다 (원문 상한 + 재요청인 경우). 상한을 모르는 LLM 은 설정 기본값을 쓴다
+DEFAULT_INPUT_LIMIT = Settings.model_fields["llm_max_input_chars"].default
 SCREEN_KIND_TEMPLATES = ("big_statement", "definition", "checklist")  # 프롬프트 screen:/markers:/source:empty_ 섹션 이름이 템플릿 이름
+# 마커 뒤 낱말 빼먹지 않기(script.md 끝 markers:word_common)는 설명형(explain_common 에 이미 있음)과 definition(자체 규칙이 더 자세함),
+# 마커 없는 씬을 뺀 나머지에 붙인다. 그림 씬은 e1 예외(markers:word_image)와 "이 그림을 보면" 반복 금지(markers:image_vary)를 붙인다.
+WORD_RULE_KINDS = ("items", "big_statement", "checklist", "image_items")
+IMAGE_KINDS = ("image_items", "image_only")
 # 설명형 5종도 섹션 이름이 템플릿 이름이다. markers: 뒤에 공통 규칙 markers:explain_common 을 붙이고,
 # 마커 없는 추가 글(hub, columns, badge)은 items:explain_* 줄로 키워드 목록 앞에 넣는다.
 TABLE_CELL_MARKS = {"check": "✓", "x": "✗", "none": "-"}  # 프롬프트 items:explain_table 의 범례와 같은 기호
@@ -73,6 +90,10 @@ AVG_SENTENCE_CHARS = 40
 MAX_AVG_SENTENCE_CHARS = 44  # 이를 넘으면 문장 수를 하나 늘린다 (평균이 50자 상한에 가까워지므로)
 SENTENCE_BAND = 8  # 문장당 글자 범위 = 평균 ± 8 (15~50 안으로 자름)
 MIN_SENTENCE_CHARS = 15  # 이보다 짧은 문장은 soft 기록
+# 프롬프트에만 쓰는 문장 길이 상한 ("어떤 문장도 L자 이하"). 모델이 글자를 잘못 세도 검사 상한 MAX_SENTENCE_CHARS(50) 안에 들게 낮춘다
+PROMPT_SENTENCE_CHARS = 45
+# 재요청 안내에서 한 줄로 합치는 분량 위반 (length_guidance). 문장 수·글자 수·문장 길이를 따로 말하면 과보정이 생긴다
+LENGTH_KINDS = frozenset({"sentence_count", "length_out_of_range", "sentence_too_long", "sentence_too_short"})
 # 최소 문장 수 = max(1, BASE_SENTENCES[role] + 항목 수). 항목마다 한 문장 + role 고정 문장(intro 훅 1, outro 요약·예고 2).
 # 항목 3개면 intro 4 / body 3 / outro 5 (기존 값과 같다). 항목 0개면 intro 1 / body 1 / outro 2.
 BASE_SENTENCES = {"intro": 1, "body": 0, "outro": 2}
@@ -88,6 +109,11 @@ LIMITATION_NOTES = [
 LENGTH_WARNING_NOTE = (
     "길이 경고로 통과한 씬이 있다 (--allow-length-warning): 분량 또는 문장 50자 규칙을 어긴 채 통과했다. "
     "scenes[].length_warnings 의 숫자를 보고 사람이 확인해야 한다."
+)
+
+MARKER_WARNING_NOTE = (
+    "마커 경고로 통과한 씬이 있다: 재요청 뒤에도 마커 바로 뒤의 낱말이 빠져 있다 (조사로 시작, 띄어쓰기만 남음 등). "
+    "scenes[].marker_warnings 의 마커 번호를 보고 사람이 대본을 확인해야 한다."
 )
 
 IMAGE_NOTE = (
@@ -211,6 +237,12 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
         guide = raw.get("guide")
         if guide is not None and guide not in GUIDES:
             raise ScriptInputError(f"{where}: guide 는 {'|'.join(GUIDES)} 중 하나여야 합니다 (현재: {guide!r})")
+        context = raw.get("context")
+        if context is not None:
+            if not isinstance(context, dict) or set(context) - set(CONTEXT_KEYS) or any(
+                v is not None and (not isinstance(v, str) or not v.strip()) for v in context.values()
+            ):
+                raise ScriptInputError(f"{where}: context 는 {', '.join(CONTEXT_KEYS)} 만 가진 객체여야 합니다 (값은 비어 있지 않은 문자열 또는 null)")
         label, theme = raw.get("label"), raw.get("theme")
         if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_CHARS):
             raise ScriptInputError(f"{where}: label 은 비어 있지 않은 {MAX_LABEL_CHARS}자 이내 문자열이어야 합니다")
@@ -233,6 +265,8 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
             scene["theme"] = theme.strip()
         if guide is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
             scene["guide"] = guide
+        if context is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
+            scene["context"] = {k: (v.strip() if v else None) for k, v in context.items()}
         if is_explainer(template):  # 추가 필드 검사·정리 (slideIn·slideOut 은 형식만 보고 넘기지 않는다: lecture 가 덱 순서로 정함)
             chk = check_explainer(template, {**raw, "title": scene["title"], "bullets": scene["bullets"]})
             if chk.error:
@@ -244,6 +278,22 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
             raise ScriptInputError(f"{where}: {template} 템플릿이 받지 않는 필드: {', '.join(foreign_keys(template, raw))}")
         scenes.append(scene)
     return scenes
+
+
+def neighbor_context(scenes: list[dict], i: int) -> dict:
+    """씬 i 의 앞뒤 장면 제목과 섹션. 강의 경계(이 씬이 도입이거나 앞 씬이 마무리, 이 씬이 마무리이거나 다음 씬이 도입)는 None."""
+    prev = scenes[i - 1] if i > 0 and scenes[i]["role"] != "intro" and scenes[i - 1]["role"] != "outro" else None
+    nxt = (
+        scenes[i + 1]
+        if i + 1 < len(scenes) and scenes[i]["role"] != "outro" and scenes[i + 1]["role"] != "intro"
+        else None
+    )
+    return {
+        "prev_title": prev and prev["title"],
+        "prev_section": prev and prev["section"],
+        "next_title": nxt and nxt["title"],
+        "next_section": nxt and nxt["section"],
+    }
 
 
 # ---------------------------------------------------------------- 검증
@@ -360,6 +410,37 @@ def soft_violations(
     return out
 
 
+def marker_word_violations(script: str, has_image: bool = False) -> list[Violation]:
+    """마커 뒤 낱말 빠짐 (재요청 대상, 재요청 뒤에도 남으면 경고 통과). 상세는 마커 번호와 모양(reason)만.
+
+    gap: 마커를 빼면 띄어쓰기가 두 칸 ("여기서 {{e1}} 역할을"), particle: 마커 바로 뒤가 조사 ("맡은 {{e2}}가"),
+    alone: 띄어쓰기(또는 문장 처음)와 문장부호(또는 끝) 사이에 마커만 ("핵심은 {{e1}}.").
+    has_image: 그림 씬의 e1 은 "{{e1}}이 그림을 보면"처럼 지시어로 시작하므로 뺀다.
+    """
+    try:
+        parsed = parse_markers(script)
+    except CueMarkerError:
+        return []
+    clean = parsed.clean_text
+    out: list[Violation] = []
+    for m in parsed.markers:
+        if has_image and m.id == "e1":
+            continue
+        i = m.char_index
+        before = clean[i - 1] if i else ""
+        after = clean[i] if i < len(clean) else ""
+        if before.isspace() and after.isspace():
+            reason = "gap"
+        elif (not before or before.isspace()) and (not after or after in ".,?!"):
+            reason = "alone"
+        elif _PARTICLE_AFTER_MARKER.match(clean, i):
+            reason = "particle"
+        else:
+            continue
+        out.append(Violation("marker_word_missing", {"marker": int(m.id[1:]), "reason": reason}))
+    return out
+
+
 def pace_violations(script: str) -> list[Violation]:
     """설명형 끊어 읽기 (soft): 쉼표·마침표 없이 30자 초과(run_too_long), 쉼표로만 짧은 낱말 4개 이상(comma_list)."""
     try:
@@ -403,6 +484,8 @@ def describe_numbers(v: Violation) -> str:
         return f"[참고] 마커 e{d['marker']} 바로 뒤가 조사로 시작 (내용이 비었을 수 있음)"
     if v.kind == "marker_set":
         return f"마커 {d['found']}개 (기대 {d['expected']}개, 각 한 번)"
+    if v.kind == "marker_word_missing":
+        return f"마커 e{d['marker']} 뒤 낱말 빠짐 ({MARKER_WORD_REASONS[d['reason']]})"
     return v.kind
 
 
@@ -437,6 +520,11 @@ def _describe(v: Violation, n_markers: int = DEFAULT_ITEMS) -> str:
         return f"{d['sentence']}번째 문장이 {d['chars']}자로 짧습니다. 문장당 {d['min']}자 이상으로 쓰세요."
     if v.kind == "marker_followed_by_particle":
         return f"{{{{e{d['marker']}}}}} 바로 뒤가 조사로 시작합니다. 마커 바로 뒤에 해당 항목의 내용(용어나 정의의 핵심 어구)을 쓰세요."
+    if v.kind == "marker_word_missing":
+        return (
+            f"{{{{e{d['marker']}}}}} 바로 뒤에 키워드 낱말이 없습니다({MARKER_WORD_REASONS[d['reason']]}). "
+            "마커를 낱말 자리에 두지 말고, 마커 바로 뒤에 그 키워드 낱말을 직접 쓰세요."
+        )
     if v.kind == "empty_script":
         return "대본이 비어 있습니다."
     if v.kind == "invalid_json":
@@ -502,7 +590,10 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
         {
             "MARKER_RULES": _fill(
                 sec[f"markers:{kind}"]
-                + ("\n   " + sec["markers:explain_common"] + "\n   " + sec["rules:explain_pace"] if is_explainer(kind) else ""),
+                + ("\n   " + sec["markers:explain_common"] + "\n   " + sec["rules:explain_pace"] if is_explainer(kind) else "")
+                + ("\n   " + sec["markers:word_common"] if kind in WORD_RULE_KINDS else "")
+                + ("\n   " + sec["markers:word_image"] if kind == "image_items" else "")
+                + ("\n   " + sec["markers:image_vary"] if kind in IMAGE_KINDS else ""),
                 count_values,
             ),
             "TARGET": str(scene["target_chars"]),
@@ -510,10 +601,12 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
             "MAX": f"{hi:.0f}",
             "N": str(plan.sentences),
             "C": f"{plan.avg_chars:.0f}",
-            "SLO": str(plan.min_chars),
-            "SHI": str(plan.max_chars),
+            "L": str(PROMPT_SENTENCE_CHARS),
         },
     )
+    context = scene.get("context") or {}
+    linked = bool(context.get("prev_title") or context.get("next_title"))
+    rules += "\n" + sec["rules:order"] + ("\n" + sec["rules:flow"] if linked else "")
     system = "\n\n".join(
         [_fill(sec["system"], {"SCREEN": _fill(sec[f"screen:{kind}"], count_values)}), rules, sec[f"role:{scene['role']}"]]
         + ([sec[f"guide:{scene['guide']}"]] if scene.get("guide") else [])
@@ -534,17 +627,73 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
             "SOURCE": scene["source_text"] or sec[f"source:empty_{kind}"],
         },
     )
+    if linked:  # 마지막 줄(출력 지시) 앞에 앞뒤 장면을 넣는다
+        body, ask = user.rsplit("\n\n", 1)
+        user = "\n\n".join([body, _neighbors(sec, scene, context), ask])
     if violations:
         user += "\n\n" + _fill(
             sec["retry"],
             {
                 "VIOLATIONS": "\n".join(
-                    f"- {_describe(v, n)}" for v in sorted(violations, key=lambda v: v.kind != "sentence_count")
+                    f"- {line}"
+                    for line in [length_guidance(scene, violations, previous)]
+                    + [_describe(v, n) for v in violations if v.kind not in LENGTH_KINDS]
+                    if line
                 ),
                 "PREVIOUS": previous,
             },
         )
     return system, user
+
+
+def _neighbors(sec: dict[str, str], scene: dict, context: dict) -> str:
+    def line(side: str) -> str:
+        title, section = context.get(f"{side}_title"), context.get(f"{side}_section")
+        if not title:
+            return sec[f"context:none_{side}"]
+        if title == scene["title"]:
+            return f"{title} " + sec["context:same_title"]
+        # 섹션이 바뀌는 곳만 섹션 이름을 붙인다 (섹션 이름이 제목과 같으면 생략)
+        return title + (f" (섹션: {section})" if section and section not in (scene["section"], title) else "")
+
+    return _fill(sec["context:neighbors"], {"PREV": line("prev"), "NEXT": line("next")})
+
+
+def length_guidance(scene: dict, violations: list[Violation], previous: str) -> str | None:
+    """분량 위반(문장 수·글자 수·문장 길이·짧은 문장)을 재요청 안내 한 줄로 합친다. 분량 위반이 없으면 None.
+
+    "정확히 N문장, 문장당 약 c자, 어떤 문장도 L자 이하"를 처음 프롬프트(규칙 5)와 같은 모양으로 다시 말하고,
+    직전 대본의 숫자와 늘리거나 줄이는 방법을 덧붙인다. 늘릴 때는 새 내용이 아니라 원문을 다시 풀어 말하게 한다.
+    """
+    kinds = {v.kind for v in violations}
+    if not kinds & LENGTH_KINDS:
+        return None
+    plan = sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene)))
+    lo, hi = length_range(scene["target_chars"])
+    head = (
+        f"분량을 다시 맞추세요. 정확히 {plan.sentences}문장, 문장당 약 {plan.avg_chars:.0f}자, "
+        f"어떤 문장도 {PROMPT_SENTENCE_CHARS}자 이하로 씁니다."
+    )
+    try:
+        clean = parse_markers(previous).clean_text
+    except CueMarkerError:
+        clean = ""
+    if sentences := split_sentences(clean):
+        head += (
+            f" 직전 대본은 {len(sentences)}문장, {len(clean)}자(가장 긴 문장 {max(len(x) for x in sentences)}자)였고, "
+            f"목표는 {scene['target_chars']}자({lo:.0f}~{hi:.0f}자)입니다."
+        )
+    length = next((v for v in violations if v.kind == "length_out_of_range"), None)
+    too_long = [v.detail["sentence"] for v in violations if v.kind == "sentence_too_long"]
+    if too_long:
+        head += f" {', '.join(f'{k}번째' for k in too_long)} 문장이 {MAX_SENTENCE_CHARS}자를 넘었습니다."
+    if length and length.detail["direction"] == "under":
+        return head + " 늘릴 때는 새 내용을 더하지 말고 원문을 다른 말로 한 번 더 풀어 말하세요."
+    if length:
+        return head + " 줄일 때는 원문에서 덜 중요한 설명을 빼세요."
+    if too_long:
+        return head + " 긴 문장은 문장 수를 바꾸지 말고 짧게 줄이세요."
+    return head
 
 
 def _explainer_items(sec: dict[str, str], scene: dict, markers: list[str]) -> str:
@@ -734,21 +883,35 @@ def _generate_with_llm(
     history = history if history is not None else []
     violations: list[Violation] = []
     script = ""
+    limit = getattr(llm, "max_input_chars", None) or DEFAULT_INPUT_LIMIT
+    first_words_only: tuple[str, list[Violation]] | None = None  # 1차 대본이 마커 낱말 빠짐만 있었으면 (대본, 위반)
     for attempt in (1, 2):
         system, user = build_prompts(scene, violations or None, script)
+        if len(system) + len(user) > limit and scene.get("context"):
+            scene["context_dropped"] = True  # result.json 에 기록 (scenes.json 으로는 넘기지 않는다)
+            system, user = build_prompts({**scene, "context": None}, violations or None, script)
         try:
             script = llm.generate_json(system, user, ScriptOut).script
         except LLMResponseError:
             script, violations = "", [Violation("invalid_json")]
             history.append((script, violations))
+            if first_words_only:  # 재요청이 JSON 오류면 마커 경고만 있던 1차 대본으로 돌아간다
+                return first_words_only[0], 2, first_words_only[1]
             continue
         hard = validate_script(script, scene["target_chars"], len(scene_markers(scene)))
-        # 하드 위반이 있을 때만 참고(soft) 항목을 함께 보고하고 재요청 안내에 쓴다 (문장 수가 앞).
+        words = marker_word_violations(script, bool(scene.get("image")))
+        # 고칠 것이 있을 때만 참고(soft) 항목을 함께 보고하고 재요청 안내에 쓴다 (문장 수가 앞).
         soft = soft_violations(script, scene["role"], scene["target_chars"], len(scene_markers(scene)), bool(scene.get("image")))
-        violations = [*soft, *hard] if hard else []
+        violations = [*soft, *hard, *words] if hard or words else []
         history.append((script, violations))
-        if not hard:
+        if not hard and not words:
             return script, attempt, []
+        if not hard and attempt == 2:  # 재요청 뒤에도 마커 낱말 빠짐만 남음: 경고로 통과
+            return script, 2, words
+        if not hard:
+            first_words_only = (script, words)
+        elif first_words_only:  # 재요청이 더 나쁨(hard 위반): 마커 경고만 있던 1차 대본으로 돌아간다
+            return first_words_only[0], 2, first_words_only[1]
     return script, 2, violations
 
 
@@ -820,6 +983,9 @@ def run_script_gen(
     if allow_length_warning:
         say("길이 경고 허용: 켜짐 (분량·문장 50자 위반만 남으면 경고하고 통과, 마커 위반은 중단)")
 
+    for i, scene in enumerate(scenes):  # 앞뒤 장면: 입력에 context 가 없으면 씬 순서로 채운다 (프롬프트에만 쓴다)
+        if "context" not in scene:
+            scene["context"] = neighbor_context(scenes, i)
     for i, scene in enumerate(scenes):
         plan = sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene)))
         if plan.too_small:
@@ -835,6 +1001,7 @@ def run_script_gen(
     stats: list[dict] = []
     warned_scenes: list[int] = []
     moved_total = 0
+    marker_scenes: list[int] = []
     for i, scene in enumerate(scenes):
         cause: LLMError | None = None
         history: list[tuple[str, list[Violation]]] = []
@@ -843,7 +1010,8 @@ def run_script_gen(
             n_markers = len(scene_markers(scene))
             hard = validate_script(script, scene["target_chars"], n_markers)
             soft = soft_violations(script, scene["role"], scene["target_chars"], n_markers, bool(scene.get("image"))) if hard else []
-            attempts, violations, error = 0, [*soft, *hard], None
+            words = marker_word_violations(script, bool(scene.get("image")))  # mock 은 재요청이 없으니 경고로만
+            attempts, violations, error = 0, [*soft, *hard, *words], None
         else:
             try:
                 script, attempts, violations = _generate_with_llm(llm, scene, history)
@@ -851,8 +1019,10 @@ def run_script_gen(
             except LLMError as e:
                 script, attempts, violations, error = "", 0, [], type(e).__name__
                 cause = e
-        warned = bool(violations) and allow_length_warning and error is None and is_length_warnable(violations)
-        if error or (violations and not warned):
+        marker_warn = [v for v in violations if v.kind in RETRY_WARN_KINDS]
+        others = [v for v in violations if v.kind not in RETRY_WARN_KINDS]
+        warned = bool(others) and allow_length_warning and error is None and is_length_warnable(others)
+        if error or (others and not warned):
             entry = {
                 "scene_index": i,
                 "error": error,
@@ -878,6 +1048,8 @@ def run_script_gen(
             ) from cause
         script, cue_moves = align_markers(script, cue_targets(scene))  # 강조 마커를 그 항목을 말하는 어절 앞으로 (음성 글자는 그대로)
         moved_total += len(cue_moves)
+        if cue_moves and marker_warn:  # 마커를 낱말 앞으로 옮겨 고쳐진 곳은 경고에서 뺀다 (옮긴 뒤 대본으로 다시 검사)
+            marker_warn = marker_word_violations(script, bool(scene.get("image")))
         parsed = parse_markers(script)
         out_scene = {
             "section": scene["section"],
@@ -893,12 +1065,15 @@ def run_script_gen(
             if key in scene:
                 out_scene[key] = scene[key]
         out_scenes.append(out_scene)
-        length_warnings = [v.as_dict() for v in violations if not v.soft] if warned else []
+        length_warnings = [v.as_dict() for v in others if not v.soft] if warned else []
         if warned:  # 숫자와 종류만 (본문 없음)
             warned_scenes.append(i)
-            for v in violations:
+            for v in others:
                 if not v.soft:
                     say(f"⚠ 경고 통과: 씬 {i} — {describe_numbers(v)}")
+        if marker_warn:  # 마커 번호와 모양만 (본문 없음)
+            marker_scenes.append(i)
+            say(f"⚠ 마커 경고: 씬 {i} — " + ", ".join(describe_numbers(v) for v in marker_warn))
         stats.append(
             {
                 "scene_index": i,
@@ -910,7 +1085,9 @@ def run_script_gen(
                 "sentences": len(split_sentences(parsed.clean_text)),
                 "sentences_planned": sentence_plan(scene["role"], scene["target_chars"], len(scene_markers(scene))).sentences,
                 **({"image": True} if scene.get("image") else {}),
+                **({"context_dropped": True} if scene.get("context_dropped") else {}),
                 **({"length_warnings": length_warnings} if warned else {}),
+                **({"marker_warnings": [{"marker": v.detail["marker"], "reason": v.detail["reason"]} for v in marker_warn]} if marker_warn else {}),
                 **({"cue_moves": [m.as_dict() for m in cue_moves]} if cue_moves else {}),
                 # 참고 항목 (합격/불합격에 영향 없음)
                 "soft": [
@@ -929,6 +1106,7 @@ def run_script_gen(
     notes = (
         LIMITATION_NOTES
         + ([LENGTH_WARNING_NOTE] if warned_scenes else [])
+        + ([MARKER_WARNING_NOTE] if marker_scenes else [])
         + ([IMAGE_NOTE] if any(sc.get("image") for sc in scenes) else [])
     )
     result = {
@@ -941,6 +1119,8 @@ def run_script_gen(
     }
     if moved_total:
         say(f"강조 위치 맞춤: 마커 {moved_total}개를 그 항목을 말하는 곳으로 옮김 (result.json 의 cue_moves)")
+    if marker_scenes:
+        say(f"⚠ 마커 경고로 통과한 씬 {len(marker_scenes)}개: {marker_scenes} (result.json 의 marker_warnings 확인)")
     if warned_scenes:
         say(f"⚠ 길이 경고로 통과한 씬 {len(warned_scenes)}개: {warned_scenes} (result.json 의 length_warnings 확인)")
     (out_dir / "result.json").write_text(
