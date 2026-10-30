@@ -22,6 +22,7 @@ from starlette.formparsers import MultiPartException
 
 from api import doc_flow
 from api import outline_edit
+from api import real_run
 from api import scene_edit
 from api.jobs import (
     FLOW_DOC,
@@ -48,7 +49,7 @@ from api.uploads import (
     validate_pptx,
 )
 from pipeline.outline import DEFAULT_MINUTES, MAX_MINUTES, MIN_MINUTES
-from pipeline.deck_to_video import STAGE_KEYS
+from pipeline.deck_to_video import STAGE_KEYS, DeckSettings
 
 log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
@@ -60,8 +61,8 @@ UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
-def error_response(code: str, status: int | None = None) -> JSONResponse:
-    return JSONResponse({"error": code, "message": ERROR_MESSAGES[code]}, status_code=status or STATUS_CODES[code])
+def error_response(code: str, status: int | None = None, extra: dict | None = None) -> JSONResponse:
+    return JSONResponse({"error": code, "message": ERROR_MESSAGES[code], **(extra or {})}, status_code=status or STATUS_CODES[code])
 
 
 class _TooLarge(Exception):
@@ -135,6 +136,7 @@ def create_app(
     limiter = RateLimiter(settings.upload_rate_per_min, clock)
     max_upload = settings.max_upload_mb * 1024 * 1024
     approve_lock = threading.Lock()  # 같은 작업의 승인을 두 번 시작하지 않게
+    usage = real_run.Usage(settings.resolved_real_dir())  # 진짜 실행의 하루 누적 글자 (작업 폴더 밖)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -145,7 +147,7 @@ def create_app(
         yield
 
     app = FastAPI(title="edu-studio", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.manager, app.state.settings = manager, settings
+    app.state.manager, app.state.settings, app.state.usage = manager, settings, usage
 
     app.add_middleware(BodyLimit, limit=max_upload + BODY_OVERHEAD)
     app.add_middleware(
@@ -162,7 +164,7 @@ def create_app(
 
     @app.exception_handler(ApiError)
     async def _api_error(_req: Request, e: ApiError):
-        return error_response(e.code)
+        return error_response(e.code, extra=e.extra)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_req: Request, _e: RequestValidationError):
@@ -185,7 +187,7 @@ def create_app(
     @app.get("/api/config")
     def config():
         return {  # 화면이 표시할 값만. 키·경로·토큰 없음
-            "mode": "mock", "real_allowed": False,
+            "mode": "mock", "real_allowed": settings.real_enabled(),  # 켜졌는지만. 토큰·키는 없다
             "max_upload_mb": settings.max_upload_mb, "max_slides": settings.max_slides,
             "max_running_jobs": settings.max_running_jobs, "upload_rate_per_min": settings.upload_rate_per_min,
             "extensions": [".pptx"], "busy": manager.is_busy(),
@@ -206,7 +208,7 @@ def create_app(
             "job_id": job_id, "name": meta.get("display_name", ""), "created_at": meta.get("created_at"),
             "kind": store.kind(d), "flow": flow, "state": st.get("state"), "stage": st.get("stage"), "updated_at": st.get("updated_at"),
             "stages": {s: {k: v[k] for k in STAGE_KEYS if k in v} for s, v in st.get("stages", {}).items()},
-            "mode": "example" if store.kind(d) == KIND_EXAMPLE else "mock",  # 예시는 서버가 돌린 작업이 아니다
+            "mode": store.mode(d),  # example: 서버가 돌린 작업이 아니다. real: 관리자가 승인한 진짜 실행
         }  # fmt: skip
         prog = manager.progress(job_id)
         if prog and st.get("state") == "running":
@@ -407,6 +409,93 @@ def create_app(
                 raise
         log.info("doc job %s approved", job_id)
         return {"job_id": job_id, "state": "running"}
+
+    # ------------------------------------------------------------ 진짜 실행 (관리자만, 흐름 B): 예상 → 승인. 기존 approve 는 항상 mock
+    def real_guard(request: Request) -> None:
+        precheck(request, forms=(), busy=False)  # 속도 제한(토큰 추측도 센다)과 쿼리 거절(llm, tts, voice 등)
+        real_run.check_admin(settings, request.headers.get(real_run.ADMIN_HEADER))
+
+    def real_quote(job_id: str) -> tuple[Path, DeckSettings, str, real_run.Quote]:
+        """검사를 모두 통과한 뒤에만 키를 읽고, 호출 0회로 예상을 계산한다. 상한을 넘으면 estimate_exceeded."""
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC or store.status(d).get("state") != "review":
+            raise ApiError("not_in_review")
+        deck, voice = real_run.load_real_settings()
+        est = doc_flow.estimate_for_review(d, run_video=manager.video_fn, settings=deck, voice=voice,
+                                           max_scenes=settings.real_max_scenes, max_chars=settings.real_max_chars)  # fmt: skip
+        quote = real_run.make_quote(settings, deck, voice, flow=FLOW_DOC, job_id=job_id, digest=doc_flow.review_digest(d), est=est,
+                                    usage=usage, busy=manager.is_busy())  # fmt: skip
+        return d, deck, voice, quote
+
+    @app.post("/api/jobs/{job_id}/real-estimate")
+    async def real_estimate(request: Request, job_id: str):
+        """진짜로 만들면 예상 몇 회, 몇 자인지. 외부 호출 0회, 작업 폴더에 쓰지 않는다. 본문 없음."""
+        real_guard(request)
+        async for part in request.stream():
+            if part:
+                raise ApiError("unsupported_param")
+        return (await run_in_threadpool(real_quote, job_id))[3].view
+
+    @app.post("/api/jobs/{job_id}/real-approve", status_code=202)
+    async def real_approve(request: Request, job_id: str):
+        """사람이 예상을 보고 승인한다. 본문 {"estimate_hash"} 만. 해시가 지금 계산과 같을 때만 하루 글자를 예약하고 시작한다."""
+        real_guard(request)
+        if not request.headers.get("content-type", "").lower().startswith("application/json"):
+            raise ApiError("bad_request")
+        raw = bytearray()
+        async for part in request.stream():
+            raw += part
+            if len(raw) > 1024:
+                raise ApiError("bad_request")
+        try:
+            body = json.loads(bytes(raw).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise ApiError("bad_request") from None
+        if not isinstance(body, dict):
+            raise ApiError("bad_request")
+        if set(body) != {"estimate_hash"}:
+            raise ApiError("unsupported_param")  # llm, tts, voice 등은 무시하지 않고 거절
+        given = body["estimate_hash"]
+        if not isinstance(given, str) or not re.fullmatch(real_run.HASH_RE, given):
+            raise ApiError("bad_request")
+
+        def work() -> dict:
+            with approve_lock:  # 같은 작업의 승인, 목차 저장, 수정과 겹치지 않게. 해시도 이 안에서 다시 계산한다
+                d, deck, voice, quote = real_quote(job_id)
+                if not real_run.hash_matches(quote, given):
+                    raise ApiError("estimate_changed")
+                if manager.is_busy():
+                    raise ApiError("busy")
+                day = usage.day()
+                usage.reserve(job_id, quote.reserve, settings.real_daily_chars, day)
+                meta = store.meta(d)
+                try:
+                    doc_flow.claim_review(d)
+                    write_json_atomic(d / "job.json", {**meta, "mode": "real",
+                                                       "real": {"reserved_chars": quote.reserve, "hash8": quote.hash[:8]}})  # fmt: skip
+                    real = {"voice": voice, "max_scenes": settings.real_max_scenes, "max_chars": settings.real_max_chars,
+                            "confirm": real_run.confirm_matching(quote.approved)}  # fmt: skip
+
+                    def run(job_dir: Path, on_progress) -> None:  # noqa: ANN001
+                        try:
+                            doc_flow.approve_and_render(job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=deck, real=real)
+                        except BaseException:
+                            if not doc_flow.tts_started(job_dir):
+                                usage.release(job_id, day)  # 음성 전에 실패하면 환불. 들어간 뒤면 이미 썼을 수 있어 그대로 둔다
+                            raise
+
+                    manager.start(job_id, run)
+                except BaseException:
+                    usage.release(job_id, day)  # 시작하지 못했다: 되돌린다 (review 대기, 예약, 표시)
+                    if (store.status(d).get("stages") or {}).get("review", {}).get("state") == "running":
+                        doc_flow.release_review(d)
+                    write_json_atomic(d / "job.json", meta)
+                    raise
+            return {"job_id": job_id, "state": "running", "mode": "real"}
+
+        res = await run_in_threadpool(work)
+        log.info("doc job %s approved (real)", job_id)
+        return res
 
     @app.put("/api/jobs/{job_id}/outline")
     async def save_outline(request: Request, job_id: str):

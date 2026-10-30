@@ -1,0 +1,209 @@
+"""진짜 실행(진짜 Claude, 진짜 ElevenLabs)의 공통 장치. 흐름에 중립이다: 흐름마다 예상을 계산하는 함수만 다르다 (흐름 B: doc_flow.estimate_for_review).
+
+2단계다 (docs/Architecture.md 11-6):
+  1) real-estimate: 호출 0회로 예상(씬 수, Claude 호출 수, ElevenLabs 글자 수)과 해시를 돌려준다. 사람이 숫자를 보고 정한다.
+  2) real-approve: 같은 해시를 다시 계산해 맞을 때만 시작한다. 하루 누적 글자 상한을 먼저 예약한다.
+관리자 토큰(WEB_ADMIN_TOKEN, 헤더 X-Admin-Token)과 WEB_ALLOW_REAL 이 둘 다 있어야 하고, 키는 모든 검사를 통과한 뒤에만 읽는다.
+응답과 로그에는 키, 토큰, 보이스 ID 가 나가지 않는다 (보이스 ID 는 해시 입력에만 쓴다).
+
+하루 카운터: <real_storage_dir>/usage-YYYY-MM-DD.json (Asia/Seoul 날짜). 잠금 파일(flock) 안에서 읽고 원자적으로 쓴다.
+정산: 성공하면 예약을 그대로 둔다. 음성 단계에 들어가기 전에 실패하면 환불한다. 음성 단계에 들어간 뒤 실패하거나 서버가 끊기면 환불하지 않는다.
+"""
+
+import argparse
+import fcntl
+import hashlib
+import hmac
+import json
+import math
+import os
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from api.settings import ApiSettings
+from api.uploads import ApiError
+from pipeline.deck_to_video import COPYRIGHT_NOTICE, DeckSettings
+
+TZ = ZoneInfo("Asia/Seoul")
+RESERVE_FACTOR = 1.1  # 예상 글자는 씬 목표 글자의 근사(실제 대본 ±10%)라 예약은 10% 더 센다
+HASH_RE = r"[0-9a-f]{64}"
+ADMIN_HEADER = "x-admin-token"
+Clock = Callable[[], datetime]
+
+
+def now_kst() -> datetime:
+    return datetime.now(TZ)
+
+
+# ---------------------------------------------------------------- 관리자 확인과 설정
+
+
+def check_admin(settings: ApiSettings, header: str | None) -> None:
+    """꺼져 있으면 real_disabled, 토큰이 없거나 틀리면 같은 admin_required (구분하지 않는다)."""
+    if not settings.real_enabled():
+        raise ApiError("real_disabled")
+    expected = settings.web_admin_token.get_secret_value()  # type: ignore[union-attr]
+    got = (header or "").encode("utf-8", "replace")
+    if not header or not hmac.compare_digest(hashlib.sha256(got).digest(), hashlib.sha256(expected.encode("utf-8")).digest()):
+        raise ApiError("admin_required")
+
+
+def load_real_settings() -> tuple[DeckSettings, str]:
+    """서버 환경(또는 루트 .env)의 키와 보이스. 모든 검사를 통과한 뒤에만 부른다. 없으면 real_not_configured (호출 0회)."""
+    s = DeckSettings()
+    voice = (s.elevenlabs_default_voice_id or "").strip()
+    has_keys = all(k is not None and k.get_secret_value().strip() for k in (s.anthropic_api_key, s.elevenlabs_api_key))
+    if not has_keys or voice in ("", "mock"):
+        raise ApiError("real_not_configured")
+    return s, voice
+
+
+# ---------------------------------------------------------------- 하루 누적 카운터
+
+
+class Usage:
+    def __init__(self, root: Path, clock: Clock = now_kst) -> None:
+        self.root, self.clock = Path(root), clock
+
+    def day(self) -> str:
+        return self.clock().date().isoformat()
+
+    def _file(self, day: str) -> Path:
+        return self.root / f"usage-{day}.json"
+
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        self.root.mkdir(parents=True, exist_ok=True)
+        with (self.root / ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+    def _read(self, day: str) -> dict:
+        try:
+            data = json.loads(self._file(day).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        jobs = {k: int(v) for k, v in (data.get("jobs") or {}).items() if isinstance(k, str) and isinstance(v, int)}
+        return {"date": day, "jobs": jobs, "reserved_chars": sum(jobs.values())}
+
+    def _write(self, day: str, data: dict) -> None:
+        path = self._file(day)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"date": day, "reserved_chars": data["reserved_chars"], "jobs": data["jobs"]}, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+
+    def used(self, day: str | None = None) -> int:
+        return self._peek(day or self.day())["reserved_chars"]
+
+    def _peek(self, day: str) -> dict:
+        """잠그지도 폴더를 만들지도 않고 읽는다 (파일은 os.replace 로 통째로 바뀌므로 반쯤 쓴 것을 읽지 않는다). estimate 와 --show 용."""
+        return self._read(day)
+
+    def reserve(self, job_id: str, chars: int, limit: int, day: str) -> None:
+        """예약. 하루 상한을 넘으면 estimate_exceeded (같은 시각 다른 요청과 겹쳐도 잠금 안에서 확인)."""
+        with self._locked():
+            data = self._read(day)
+            if data["reserved_chars"] - data["jobs"].get(job_id, 0) + chars > limit:
+                raise ApiError("estimate_exceeded", {"exceeded": ["daily_chars_exceeded"]})
+            data["jobs"][job_id] = chars
+            data["reserved_chars"] = sum(data["jobs"].values())
+            self._write(day, data)
+
+    def release(self, job_id: str, day: str) -> None:
+        with self._locked():
+            data = self._read(day)
+            if data["jobs"].pop(job_id, None) is not None:
+                data["reserved_chars"] = sum(data["jobs"].values())
+                self._write(day, data)
+
+    def show(self, limit: int) -> dict:
+        day = self.day()
+        data = self._peek(day)
+        return {"date": day, "limit": limit, "reserved_chars": data["reserved_chars"],
+                "remaining": max(0, limit - data["reserved_chars"]), "jobs": len(data["jobs"])}  # fmt: skip
+
+
+# ---------------------------------------------------------------- 예상과 해시
+
+
+@dataclass(frozen=True)
+class Quote:
+    view: dict  # real-estimate 응답 본문
+    hash: str
+    reserve: int  # 하루 카운터에 예약할 글자
+    approved: dict  # 사람이 본 숫자 (실행 때 파이프라인의 예상과 맞는지 확인하는 데 쓴다)
+
+
+def make_quote(
+    api: ApiSettings, deck: DeckSettings, voice: str, *, flow: str, job_id: str, digest: str, est: dict, usage: Usage, busy: bool,
+) -> Quote:  # fmt: skip
+    """파이프라인 dry-run 예상(est) → 사람에게 보일 숫자와 해시. 상한을 넘으면 estimate_exceeded (예상을 같이 돌려준다)."""
+    day = usage.day()
+    used = usage.used(day)
+    chars = int(est["tts"]["estimated_chars"])
+    reserve = math.ceil(chars * RESERVE_FACTOR)
+    llm = est["llm"]
+    shown = {
+        "scenes": int(est["scenes"]),
+        "claude": {"model": llm["model"], "min_calls": int(llm["min_calls"]), "max_calls": int(llm["max_calls"])},
+        "tts": {"chars": chars, "chars_reserved": reserve},
+        "limits": {"max_scenes": api.real_max_scenes, "max_chars": api.real_max_chars},
+        "daily": {"limit": api.real_daily_chars, "used": used, "remaining_after": api.real_daily_chars - used - reserve},
+    }  # fmt: skip
+    exceeded = list(est.get("exceeded", []))
+    if used + reserve > api.real_daily_chars:
+        exceeded.append("daily_chars_exceeded")
+    if exceeded:
+        raise ApiError("estimate_exceeded", {"exceeded": exceeded, "estimate": shown})
+    payload = {
+        "job_id": job_id, "flow": flow, "inputs": digest, "day": day, "used": used, "estimate": shown,
+        "scenes_prompt_chars": est["scenes_prompt"]["input_chars"],
+        "limits": {"tts_max_chars": deck.tts_max_chars, "llm_max_tokens": deck.llm_max_tokens,
+                   "llm_scenes_max_tokens": deck.llm_scenes_max_tokens, "llm_scenes_max_input_chars": deck.llm_scenes_max_input_chars},
+        "models": {"llm": llm["model"], "tts": deck.elevenlabs_model_id, "voice": voice},  # 보이스 ID 는 해시 입력에만 쓴다
+    }  # fmt: skip
+    token = api.web_admin_token.get_secret_value()  # type: ignore[union-attr]
+    digest_hex = hmac.new(token.encode("utf-8"), json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8"), hashlib.sha256).hexdigest()
+    view = {"job_id": job_id, "estimate_hash": digest_hex, "estimate": shown, "copyright_notice": COPYRIGHT_NOTICE, "busy": busy}
+    approved = {"scenes": shown["scenes"], "chars": chars, "min_calls": shown["claude"]["min_calls"], "max_calls": shown["claude"]["max_calls"]}
+    return Quote(view=view, hash=digest_hex, reserve=reserve, approved=approved)
+
+
+def hash_matches(quote: Quote, given: str) -> bool:
+    return hmac.compare_digest(quote.hash.encode(), given.encode())
+
+
+def confirm_matching(approved: dict) -> Callable[[dict], bool]:
+    """파이프라인의 확인 단계(confirm)에 넣는 함수. 실행 직전 파이프라인이 다시 계산한 예상이 사람이 본 숫자와 같을 때만 True (아니면 호출 0회로 중단)."""
+
+    def confirm(est: dict) -> bool:
+        return (est["scenes"] == approved["scenes"] and est["tts"]["estimated_chars"] == approved["chars"]
+                and est["llm"]["min_calls"] == approved["min_calls"] and est["llm"]["max_calls"] == approved["max_calls"])  # fmt: skip
+
+    return confirm
+
+
+# ---------------------------------------------------------------- 읽기 전용 확인: python -m api.real_run --show
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="api.real_run", description="진짜 실행의 하루 누적 글자(숫자만 출력, 키·토큰·보이스 ID 없음)")
+    ap.add_argument("--show", action="store_true", required=True, help="오늘의 예약 글자와 남은 글자를 보여 준다 (읽기 전용)")
+    ap.parse_args(argv)
+    s = ApiSettings()
+    info = Usage(s.resolved_real_dir()).show(s.real_daily_chars)
+    print(f"날짜 {info['date']} (Asia/Seoul)")
+    print(f"하루 상한 {info['limit']:,}자, 예약 {info['reserved_chars']:,}자, 남음 {info['remaining']:,}자, 작업 {info['jobs']}개")
+    print(f"진짜 실행: {'켜짐' if s.real_enabled() else '꺼짐'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -290,7 +290,7 @@ def test_query_params_are_rejected(tmp_path, query):
     assert job_dirs(tmp_path) == []
 
 
-def test_real_is_never_enabled_even_with_allow_real_and_admin_token(tmp_path, monkeypatch):
+def test_deck_upload_stays_mock_even_when_real_is_enabled(tmp_path, monkeypatch):  # 진짜 실행은 흐름 B 의 real-approve 로만 (PPT 연결은 다음 PR)
     monkeypatch.setenv("WEB_ALLOW_REAL", "1")
     monkeypatch.setenv("WEB_ADMIN_TOKEN", "tok-123")
     calls = []
@@ -303,7 +303,7 @@ def test_real_is_never_enabled_even_with_allow_real_and_admin_token(tmp_path, mo
     assert settings.web_allow_real is True  # 환경변수는 읽지만
     with TestClient(app) as c:
         cfg = c.get("/api/config").json()
-        assert cfg["real_allowed"] is False and cfg["mode"] == "mock"
+        assert cfg["real_allowed"] is True and cfg["mode"] == "mock"  # 켜졌다는 표시만. 기본 모드는 계속 mock
         hdr = {"X-Admin-Token": "tok-123"}
         for extra in ({"llm": "real"}, {"tts": "real", "voice": "v"}, {"real": "1"}):
             r = c.post("/api/jobs", files={"file": ("deck.pptx", GOOD.read_bytes())}, data=extra, headers=hdr)
@@ -510,7 +510,7 @@ def test_list_is_limited_to_20_and_has_only_summary_fields(tmp_path):
     with TestClient(app) as c:
         items = c.get("/api/jobs").json()["jobs"]
     assert len(items) == 20
-    assert all(set(j) == {"job_id", "name", "state", "kind", "flow", "created_at", "updated_at"} for j in items)
+    assert all(set(j) == {"job_id", "name", "state", "kind", "mode", "flow", "created_at", "updated_at"} for j in items)
     assert [j["created_at"] for j in items] == sorted((j["created_at"] for j in items), reverse=True)
 
 
