@@ -1068,7 +1068,7 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 
 #### 웹의 대본 수정 (씬 하나, `server/api/scene_edit.py`, 2026-10-31)
 
-결과 영상에서 씬 하나의 대본을 고치고 그 씬만 다시 만든다. `pipeline.edit_scene`을 고치지 않고 그대로 부르며, 항상 mock이다(요청에 llm/tts를 실을 방법이 없다). 계약과 화면 명세는 `docs/scene_edit/README.md`.
+결과 영상에서 씬 하나의 대본을 고치고 그 씬만 다시 만든다. `pipeline.edit_scene`을 부르며(폴더·결과 파일 이름은 `layout` 인자로 받는다. 기본값은 흐름 A라 CLI와 흐름 A 결과는 그대로), 항상 mock이다(요청에 llm/tts를 실을 방법이 없다). 계약과 화면 명세는 `docs/scene_edit/README.md`.
 
 | Method | Path | 설명 |
 |--------|------|------|
@@ -1076,12 +1076,14 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 | POST | `/api/jobs/{id}/scenes/{n}/check` | JSON `{script}`. 저장하지 않고 `{ok, changed, chars, target_chars, errors[], warnings[]}`(숫자와 kind만) |
 | POST | `/api/jobs/{id}/scenes/{n}/edit` | 같은 요청. 검사를 통과하면 `202 {job_id, state: "running"}`, 뒤에서 `edit_scene`이 그 씬만 다시 렌더. 진행은 `GET /api/jobs/{id}`의 `edit{state, scene, error}` |
 
-- **범위**: 흐름 A(PPT로 만든 영상)만. 흐름 B(문서)는 `editable: false, reason: "flow_not_supported"`, 진짜 음성 결과와 등록한 예시는 `real_edit_not_supported`(`edit_scene.load_result_dir`의 거절과 같다), 만드는 중은 `not_done`. 고칠 수 없는 작업에 POST하면 같은 코드로 409.
-- **동시성**: 수정은 기존 렌더 슬롯 하나를 쓴다(가득 차면 429 `busy`). 같은 작업을 이미 고치는 중이면 409 `edit_busy`. 수정과 목차 저장(PUT)은 같은 `approve_lock`으로 겹치지 않는다(PUT은 흐름 B 전용이라 흐름 A 작업에는 409 `not_in_review`).
-- **실패와 재시작**: `edit_scene`은 실패하면 작업 전체 `state`를 `failed`로 적는다. 그러면 영상 API와 PPT 받기(`done`일 때만 나간다)가 막히므로, API가 시작 전 `status.json`을 보관했다가 실패하면 `state`를 `done`으로 되돌리고 `edit`에는 실패 코드(`render_failed` 등)만 남긴다. 시작 전 `3_script/scenes.json` 복사본(`.edit_pending.json`)도 두어, 서버가 다시 켜지며(`sweep_interrupted`) `edit.state: running`이던 작업은 대본을 되돌리고 `edits/.lock`을 지우고 `done`, `edit.error: "interrupted"`로 바꾼다.
-- **고치면 대본만 바뀐다**: `3_script/scenes.json`의 `script`만 바뀐다. 화면에 보이는 글(제목, 키워드)과 흐름 B의 PPT 받기 파일은 그대로다. 이 사실을 알리는 필드는 응답에 넣지 않았고 화면 문구는 ①과 나중에 맞춘다.
-- **남은 과제**: ① 흐름 B 지원: `edit_scene.py`가 `deck_to_video.STAGE_DIRS`(`2_scenes/3_script/4_lecture`)와 `deck_result.json`을 고정으로 쓰는데 흐름 B는 `video/1_scenes/2_script/3_lecture`, `video_result.json`이라 폴더와 파일 이름 인자화가 필요하다(다음 PR, 이때 PPT 받기 파일도 대본과 같이 다시 만들지 정한다). ② `SceneEditor.jsx`가 `editable: false`일 때 `scene`이 없어도 `reason` 문구를 보이게(① 윤서). ③ AI로 다시 쓰기와 진짜 음성 수정은 조장.
-- 테스트: `server/tests/test_api_scene_edit.py` (가짜 렌더러, `pipeline.scene.subprocess`를 막아 진짜 Remotion이 뜨면 실패).
+- **범위**: 흐름 A(PPT로 만든 영상)와 흐름 B(문서로 만든 영상) 모두. 흐름 B는 결과 폴더가 `<작업>/video`이고 `edit_scene.LAYOUT_DOC`(`1_scenes/2_script/3_lecture`, `video_result.json`)로 부른다. 진짜 음성 결과와 등록한 예시는 `real_edit_not_supported`(`edit_scene.load_result_dir`의 거절과 같다), 만드는 중(흐름 B는 목차 확인 대기와 승인 뒤 만드는 중 포함)은 `not_done`. 고칠 수 없는 작업에 POST하면 같은 코드로 409. `flow_not_supported` 코드는 `uploads.py`에 남아 있지만 지금은 돌려주지 않는다.
+- **동시성**: 수정은 기존 렌더 슬롯 하나를 쓴다(가득 차면 429 `busy`). 같은 작업을 이미 고치는 중이면 409 `edit_busy`. 수정과 목차 저장(PUT)은 같은 `approve_lock`으로 겹치지 않는다(PUT은 흐름 B 전용이라 흐름 A 작업에는 409 `not_in_review`). 흐름 B는 고치는 동안 작업 `state`를 `running`으로 두므로(`start_edit_record`) 수정 중의 목차 저장·승인도 409 `not_in_review`이고, 승인 뒤 영상을 만드는 중에는 수정이 `not_done`이다. 수정과 승인은 같은 `approve_lock` 안에서 상태를 확인한다.
+- **흐름 B의 파일 분리**: `edit_scene`은 `video/status.json`, `video/video_result.json`, `video/edits/`만 쓰고, 작업 폴더의 `status.json`(`edit` 필드)은 API만 쓴다. 서로 키를 덮어쓰지 않는다(테스트가 고정). 끝나면 API가 작업 `status.json`을 `done`으로 되돌리고, 실패하면 `video/status.json`도 `done`으로 되돌려 같은 영상을 다시 고칠 수 있다.
+- **실패와 재시작**: `edit_scene`은 실패하면 작업 전체 `state`를 `failed`로 적는다. 그러면 영상 API와 PPT 받기(`done`일 때만 나간다)가 막히므로, API가 시작 전 `status.json`을 보관했다가 실패하면 `state`를 `done`으로 되돌리고 `edit`에는 실패 코드(`render_failed` 등)만 남긴다. 시작 전 `scenes.json`(흐름 A `3_script/`, 흐름 B `video/2_script/`) 복사본(`.edit_pending.json`)도 두어, 서버가 다시 켜지며(`sweep_interrupted`) `edit.state: running`이던 작업은 대본을 되돌리고 `edits/.lock`을 지우고 `done`, `edit.error: "interrupted"`로 바꾼다.
+- **고치면 대본만 바뀐다**: `scenes.json`의 `script`만 바뀐다. 화면에 보이는 글(제목, 키워드)은 그대로다. 흐름 B는 수정이 성공한 직후 API(`scene_edit.refresh_pptx`)가 `deck.pptx`를 같은 장면 정보에서 다시 내보낸다(`scenes_to_pptx.build_pptx`, 외부 호출 없음). 바뀌는 것은 슬라이드 노트뿐이다. 임시 파일에 만든 뒤 `os.replace`로 바꾸고, 실패해도 수정은 성공이며 옛 파일이 그대로 남고 `video_result.json`의 `pptx`에 `stale: true, error: "pptx_failed"`(코드만, 대본 문장 없음)를 적는다. 다음 수정이 성공하면 표시가 지워진다. 이 사실을 알리는 필드는 응답에 넣지 않았고 화면 문구는 ①과 나중에 맞춘다.
+- **한계(흐름 B)**: ① 수정이 끝난 흐름 B 작업은 목차를 다시 고칠 수 없다(`PUT .../outline`과 `POST .../approve`가 409 `not_in_review`). 목차를 바꾸려면 새 작업을 만든다. ② `deck.pptx`는 수정할 때마다 다시 만들어지므로 사용자가 내려받은 PPT를 PowerPoint에서 직접 고친 내용은 덮어쓴다(서버 파일은 옛 버전을 보관하지 않는다). 이미 내려받은 파일은 그대로다.
+- **남은 과제**: ① `SceneEditor.jsx`가 `editable: false`일 때 `scene`이 없어도 `reason` 문구를 보이게, 흐름 B 문구 정리(① 윤서). ② AI로 다시 쓰기와 진짜 음성 수정은 조장.
+- 테스트: `server/tests/test_api_scene_edit.py`(흐름 A), `test_api_scene_edit_doc.py`(흐름 B), `test_edit_scene_layout.py`(layout 기본값이 흐름 A 결과를 바꾸지 않음) (가짜 렌더러, `pipeline.scene.subprocess`를 막아 진짜 Remotion이 뜨면 실패).
 
 #### 예시 결과 등록 (서버에서만, `server/api/register_result.py`)
 

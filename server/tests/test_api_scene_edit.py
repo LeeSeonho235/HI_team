@@ -383,13 +383,19 @@ def test_real_voice_result_is_not_editable(env):
 
 
 def test_doc_flow_job_is_not_editable(env):
-    meta = json.loads((env.dir / "job.json").read_text(encoding="utf-8"))
-    (env.dir / "job.json").write_text(json.dumps({**meta, "flow": "doc"}), encoding="utf-8")
-    body = env.scenes()
-    assert body["editable"] is False and body["reason"] == "flow_not_supported" and body["scenes"] == []
-    for action in ("check", "edit"):
-        r = env.post(SCENE, action, "x")
-        assert r.status_code == 409 and r.json()["error"] == "flow_not_supported", action
+    """흐름 B 는 이제 고칠 수 있다 (editable: true). flow 표시만 doc 으로 바꾼 가짜 작업이 아니라 진짜 B 작업(승인 뒤 완성)으로 확인한다."""
+    from test_api_doc import MD, make, review_job
+
+    if not MD.exists():
+        pytest.skip("samples/ missing")
+    app, manager, settings = make(env.dir.parent.parent / "doc_b")
+    with TestClient(app) as c:
+        job_id, _ = review_job(c)
+        assert c.post(f"/api/jobs/{job_id}/approve").status_code == 202
+        wait_state(c, job_id, ("done",))
+        assert manager.wait_idle()
+        body = c.get(f"/api/jobs/{job_id}/scenes").json()
+        assert body["editable"] is True and body["reason"] is None and body["scenes"] and body["lectures"]
 
 
 def test_example_job_is_not_editable(env):

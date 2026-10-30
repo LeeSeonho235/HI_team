@@ -48,7 +48,7 @@
 
 | 필드 | 뜻 |
 |------|------|
-| `editable`, `reason` | 고칠 수 있는지. `false`면 `reason`: `not_done`(아직 만드는 중), `real_edit_not_supported`(진짜 음성 결과, 등록한 예시), `flow_not_supported`(문서로 만든 영상, 다음 단계). 이때 `scenes`, `lectures`는 빈 목록이고 대본은 나가지 않는다 |
+| `editable`, `reason` | 고칠 수 있는지. `false`면 `reason`: `not_done`(아직 만드는 중), `real_edit_not_supported`(진짜 음성 결과, 등록한 예시). 문서로 만든 영상(흐름 B)도 이제 고칠 수 있다(`flow_not_supported`는 더 오지 않는다. 목차 확인 대기·승인 뒤 만드는 중은 `not_done`). 이때 `scenes`, `lectures`는 빈 목록이고 대본은 나가지 않는다 |
 | `lectures[]` | `n`, `video_url`, `duration_sec` |
 | `scenes[].items` | 강조 항목 이름. 순서대로 `e1, e2, …`. 그림이 있는 화면은 첫 항목이 `"그림"` |
 | `scenes[].script` | 지금 대본(`{{e1}}` 마커 포함) |
@@ -78,7 +78,7 @@
 
 - 진행은 지금처럼 `GET /api/jobs/{id}`를 폴링한다. `state`가 `running` → `done`이 되면 `GET …/scenes`를 다시 불러 영상과 기록을 새로 고친다
 - `GET /api/jobs/{id}`에 `edit: {state, scene, error}`가 추가된다(수정한 적이 없으면 키가 없다). 202를 돌려주기 전에 `running`으로 기록하므로 첫 폴링부터 보인다. 실패하면 `edit.state: "failed"`, `edit.error`에 코드가 오고 **작업의 `state`는 `done`으로 되돌아가 있다**(영상과 결과가 그대로 나간다). 대본도 고치기 전으로 돌아가 있다. 서버가 다시 켜지며 끊긴 수정은 `error: "interrupted"`
-- **고치면 대본만 바뀐다.** 화면에 보이는 글(제목, 키워드)과 흐름 B의 PPT 받기 파일은 그대로다. 이 사실은 GET scenes 응답에 필드로 알리지 않는다(화면 문구는 ①과 나중에 맞춘다)
+- **고치면 대본만 바뀐다.** 화면에 보이는 글(제목, 키워드)은 그대로다. 흐름 B는 성공 직후 PPT 받기 파일(`deck.pptx`)의 슬라이드 노트도 새 대본으로 다시 내보낸다(실패해도 수정은 성공, 옛 파일 유지). 수정이 끝난 흐름 B 작업은 목차를 다시 고칠 수 없다. 이 사실은 GET scenes 응답에 필드로 알리지 않는다(화면 문구는 ①과 나중에 맞춘다)
 
 ### 오류 코드와 문구 예시
 

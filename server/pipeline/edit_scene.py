@@ -17,6 +17,7 @@ import json
 import os
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,7 +26,8 @@ from media.explainer import is_explainer
 from providers.base import TTSProvider
 from providers.tts.elevenlabs import TTSError
 
-from pipeline.deck_to_video import STAGE_DIRS, STAGES, summarize_lecture
+from pipeline import outline_to_video as o2v
+from pipeline.deck_to_video import STAGE_DIRS, summarize_lecture
 from pipeline.lecture import ConcatError, LectureParamError, ffmpeg_concat, probe_media, run_lecture
 from pipeline.scene import Renderer, RenderError, SceneInputError, remotion_render, validate_input
 from pipeline.script_gen import (
@@ -111,16 +113,31 @@ def _clean_chars(script: str) -> int | None:
 # ---------------------------------------------------------------- 결과 폴더
 
 
-class ResultDir:
-    """deck_to_video 결과 폴더의 경로들. load_result_dir 가 검증한 뒤에만 만든다."""
+@dataclass(frozen=True)
+class Layout:
+    """결과 폴더 안의 단계 폴더 이름과 결과 파일 이름. 기본은 deck_to_video (흐름 A)."""
 
-    def __init__(self, out_dir: Path) -> None:
+    scenes: str
+    script: str
+    lecture: str
+    result: str
+
+
+LAYOUT_DECK = Layout(STAGE_DIRS["scenes"], STAGE_DIRS["script"], STAGE_DIRS["lecture"], "deck_result.json")
+LAYOUT_DOC = Layout(o2v.STAGE_DIRS["scenes"], o2v.STAGE_DIRS["script"], o2v.STAGE_DIRS["lecture"], "video_result.json")  # 흐름 B (<작업>/video)
+
+
+class ResultDir:
+    """결과 폴더의 경로들 (기본 deck_to_video, layout 으로 흐름 B). load_result_dir 가 검증한 뒤에만 만든다."""
+
+    def __init__(self, out_dir: Path, layout: Layout = LAYOUT_DECK) -> None:
         self.out = out_dir
+        self.layout = layout
         self.status = out_dir / "status.json"
-        self.result = out_dir / "deck_result.json"
-        self.scenes_dir = out_dir / STAGE_DIRS["scenes"]
-        self.script_dir = out_dir / STAGE_DIRS["script"]
-        self.lecture_dir = out_dir / STAGE_DIRS["lecture"]
+        self.result = out_dir / layout.result
+        self.scenes_dir = out_dir / layout.scenes
+        self.script_dir = out_dir / layout.script
+        self.lecture_dir = out_dir / layout.lecture
         self.scenes_input = self.scenes_dir / "scenes_input.json"
         self.scenes = self.script_dir / "scenes.json"
         self.lectures = self.lecture_dir / "lectures.json"
@@ -130,12 +147,12 @@ class ResultDir:
         self.lock = self.edits / ".lock"
 
 
-def load_result_dir(out_dir: Path) -> ResultDir:
+def load_result_dir(out_dir: Path, layout: Layout = LAYOUT_DECK) -> ResultDir:
     """폴더·파일 모양과 상태 확인. 어긋나면 EditError (파일은 쓰지 않는다)."""
     out_dir = Path(out_dir)
     if out_dir.is_symlink() or not out_dir.is_dir():
         raise EditError("result_missing", "결과 폴더가 없거나 심볼릭 링크입니다 (deck_to_video 의 --out 폴더를 주세요)")
-    rd = ResultDir(out_dir)
+    rd = ResultDir(out_dir, layout)
     for d in (rd.scenes_dir, rd.script_dir, rd.lecture_dir):
         if not _inside(d, out_dir, is_dir=True):
             raise EditError("result_invalid", f"{d.name} 폴더가 없거나 결과 폴더 밖을 가리킵니다")
@@ -214,7 +231,7 @@ def describe(v: Violation) -> str:
 
 
 def _overall(stages: dict) -> str:
-    states = [stages.get(s, {}).get("state") for s in STAGES]
+    states = [v.get("state") for v in stages.values() if isinstance(v, dict)]  # 흐름 A 는 STAGES 와 같고 흐름 B 는 scenes·script·lecture 만 있다
     for s in ("failed", "running"):
         if s in states:
             return s
@@ -258,11 +275,12 @@ def apply_scene_edit(
     probe: Callable[[Path], dict] = probe_media,
     concat: Callable = ffmpeg_concat,
     say: Callable[[str], None] = print,
+    layout: Layout = LAYOUT_DECK,
 ) -> dict:
     """씬 하나를 고치고 그 강의들을 다시 만든다. scene 은 1부터 (scenes/NN, deck_result 와 같은 번호).
 
     changes: {"script": 새 대본}. 반환: history.json 항목과 같은 dict (+ changed). 거절·실패는 EditError.
-    dry_run: 검사만 하고 아무 파일도 쓰지 않는다.
+    dry_run: 검사만 하고 아무 파일도 쓰지 않는다. layout: 단계 폴더·결과 파일 이름 (흐름 B 는 LAYOUT_DOC, out 은 <작업>/video).
     """
     unknown = sorted(set(changes) - set(CHANGE_KINDS))
     if unknown or "script" not in changes:
@@ -272,7 +290,7 @@ def apply_scene_edit(
         raise EditError("script_empty", "대본이 비어 있습니다")
     script = script.strip()
 
-    rd = load_result_dir(out_dir)
+    rd = load_result_dir(out_dir, layout)
     scenes_bytes = rd.scenes.read_bytes()
     scenes = json.loads(scenes_bytes.decode("utf-8")).get("scenes")
     scenes_in = _read_json(rd.scenes_input).get("scenes")
@@ -368,6 +386,12 @@ def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, 
         raise
 
     summary, lectures = summarize_lecture(res, new_scenes)
+    if rd.layout.lecture != STAGE_DIRS["lecture"]:  # summarize_lecture 는 흐름 A 폴더 이름을 붙인다
+        old, new = f"{STAGE_DIRS['lecture']}/", f"{rd.layout.lecture}/"
+        for lec in lectures:
+            lec["file"] = new + lec["file"].removeprefix(old)
+            if "subtitles" in lec:
+                lec["subtitles"] = {k: new + v.removeprefix(old) for k, v in lec["subtitles"].items()}
     done = [e for e in history["edits"] if e.get("state") == "done"]
     entry.update(state="done", finished_at=_now(), rendered_scenes=rendered, lecture_count=summary["lecture_count"],
                  total_duration_sec=summary["total_duration_sec"])  # fmt: skip
