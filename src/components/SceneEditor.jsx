@@ -320,7 +320,7 @@ export default function SceneEditor({ jobId, onClose, onSaved }) {
     return (
       <section className="panel scene-edit" aria-labelledby="scene-edit-title">
         <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
-        <p className="notice">{scene ? reasonText(data.reason) : '고칠 씬이 없어요'}</p>
+        <p className="notice">{data.editable ? '고칠 씬이 없어요' : reasonText(data.reason)}</p>
         <div className="actions">
           <button type="button" onClick={onClose}>결과로 돌아가기</button>
         </div>

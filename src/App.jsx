@@ -125,7 +125,7 @@ export default function App() {
       select(created.job_id)
       refreshJobs()
     } catch (e) {
-      setSubmitError(errorText(e.code)) // 429 busy → "다른 작업이 실행 중입니다, 잠시 후 다시 시도하세요"
+      setSubmitError(errorText(e.code)) // 429 busy → "다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요"
     } finally {
       setSubmitting(false)
     }
