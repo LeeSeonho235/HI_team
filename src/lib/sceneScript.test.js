@@ -1,0 +1,164 @@
+// 실행: npm test  (Node 내장 테스트 러너, 의존성 없음)
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import {
+  checkMessage, countChars, cueTime, draftStats, fakeCheck, formatClock, formatDuration, joinScript, lengthDeltaSec, lengthRange, reasonText,
+  baseLines, circledToMarkers, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
+} from './sceneScript.js'
+
+const sample = JSON.parse(readFileSync(new URL('../../docs/scene_edit/sample_scenes.json', import.meta.url), 'utf8'))
+
+test('splitScript / joinScript: 샘플 씬 7개 모두 왕복하면 그대로', () => {
+  assert.equal(sample.scenes.length, 7)
+  for (const s of sample.scenes) {
+    const parts = splitScript(s.script, s.items.length)
+    assert.equal(parts.length, s.items.length + 1)
+    assert.equal(joinScript(parts), s.script, `씬 ${s.n}`)
+    assert.equal(joinScript(splitScript(s.original_script, s.items.length)), s.original_script, `씬 ${s.n} 처음 대본`)
+  }
+})
+
+test('splitScript: 도입 칸, 모자란 칸은 빈 칸으로 채운다', () => {
+  assert.deepEqual(splitScript('안녕 {{e1}}가 {{e2}}나', 2), ['안녕 ', '가 ', '나'])
+  assert.deepEqual(splitScript('{{e1}}가', 3), ['', '가', '', ''])
+  assert.deepEqual(splitScript('마커 없음', 0), ['마커 없음'])
+  assert.equal(joinScript(['', '가', '']), '{{e1}}가{{e2}}')
+})
+
+test('countChars: 마커와 앞뒤 공백을 뺀다 (서버 chars 와 같다)', () => {
+  assert.equal(countChars('  {{e1}}가나 {{e2}}다  '), 4)
+  for (const s of sample.scenes) assert.equal(countChars(s.script), s.chars, `씬 ${s.n}`)
+})
+
+test('lengthRange / draftStats', () => {
+  assert.deepEqual(lengthRange(200), { min: 180, max: 220, hardMax: 400 })
+  const st = draftStats(['', '가'.repeat(60) + '.', ''], { target_chars: 200 })
+  assert.equal(st.chars, 61)
+  assert.equal(st.lengthLevel, 'warn')
+  assert.equal(st.longSentences, 1)
+  assert.equal(st.emptySlots, 1)
+  assert.equal(draftStats(['가'.repeat(401)], { target_chars: 200 }).lengthLevel, 'err')
+})
+
+test('lengthDeltaSec: 글자당 시간으로 어림', () => {
+  const scene = { script: '{{e1}}' + '가'.repeat(100), duration_sec: 20 }
+  assert.equal(lengthDeltaSec(scene, 140), 8)
+  assert.equal(lengthDeltaSec(scene, 70), -6)
+  assert.equal(lengthDeltaSec(scene, 100), 0)
+  assert.equal(lengthDeltaSec({ script: '', duration_sec: 20 }, 50), 0)
+})
+
+test('slotNotes: 말 없는 강조는 경고, 화면 글이 없는 부분은 참고 (그림은 제외)', () => {
+  const notes = slotNotes(['도입', '', '다른 말', '그 말'], ['포장', '주소 확인', '그림'])
+  assert.deepEqual(notes.map((n) => n.level), ['warn', 'info'])
+  assert.match(notes[0].text, /① 포장 뒤에 말이 없어요/)
+  assert.match(notes[1].text, /주소 확인/)
+})
+
+test('fakeCheck: 서버 check 응답 모양', () => {
+  const scene = { script: '{{e1}}원래', target_chars: 10 }
+  assert.deepEqual(fakeCheck('   ', scene).errors, [{ kind: 'empty_script' }])
+  assert.equal(fakeCheck('가'.repeat(21), scene).errors[0].kind, 'too_long')
+  const r = fakeCheck('{{e1}}가나다', scene)
+  assert.equal(r.ok, true)
+  assert.equal(r.changed, true)
+  assert.equal(r.warnings[0].kind, 'length_out_of_range')
+  assert.equal(fakeCheck('{{e1}}원래', scene).changed, false)
+})
+
+test('checkMessage: README 의 문구', () => {
+  assert.equal(checkMessage({ kind: 'too_long', chars: 410, target: 200, max: 400 }),
+    '410자예요. 목표 200자의 두 배(400자)를 넘으면 저장할 수 없어요')
+  assert.equal(checkMessage({ kind: 'sentence_too_long', sentence: 3, chars: 58, max: 50 }), '3번째 문장이 58자예요 (50자 권장)')
+  assert.match(checkMessage({ kind: 'marker_order' }), /강조 표시/)
+  assert.equal(checkMessage({ kind: 'new_kind' }), '검사 항목: new_kind')
+})
+
+test('cueTime / formatClock / reasonText', () => {
+  const s = sample.scenes[4] // 씬 5: 시작 124.033, e2 는 2.34초
+  assert.equal(cueTime(s, 0), 124.033)
+  assert.equal(cueTime(s, 2), 124.033 + 2.34)
+  assert.equal(cueTime(sample.scenes[0], 1), 0) // 항목이 없는 씬은 씬 시작
+  assert.equal(formatClock(124.4), '2:04')
+  assert.equal(formatDuration(42.4), '42초')
+  assert.equal(formatDuration(60), '1분')
+  assert.equal(formatDuration(65.2), '1분 5초')
+  assert.match(reasonText('flow_not_supported'), /문서로/)
+  assert.match(reasonText('unknown'), /unknown/)
+})
+
+test('sentenceTimeline: 강조 시간을 기준점으로 문장 시간을 어림한다', () => {
+  const tl = sentenceTimeline('도입. {{e1}}가나다라. 마바사아.', 10, [{ marker: 'e1', t: 4 }])
+  assert.deepEqual(tl.map((s) => [s.text, s.slot]), [['도입.', 0], ['가나다라.', 1], ['마바사아.', 1]])
+  assert.equal(tl[0].start, 0)
+  assert.equal(tl[1].start, 4) // 마커 위치 = 강조 시간
+  assert.ok(tl[1].end < tl[2].start + 1e-9 && tl[2].end === 10)
+  // 마커가 문장 중간에 있으면 문장 대부분이 든 칸
+  assert.deepEqual(sentenceTimeline('앞 {{e1}}가나다라마바.', 5, []).map((x) => x.slot), [1])
+  for (const s of sample.scenes) {
+    const t = sentenceTimeline(s.script, s.duration_sec, s.cues)
+    assert.ok(t.length > 0, `씬 ${s.n}`)
+    t.forEach((x, i) => {
+      assert.ok(x.start <= x.end, `씬 ${s.n} 문장 ${i + 1}`)
+      if (i > 0) assert.ok(t[i - 1].start <= x.start, `씬 ${s.n} 순서`)
+    })
+  }
+})
+
+test('sentenceAt', () => {
+  const tl = [{ start: 0, end: 2 }, { start: 2, end: 5 }]
+  assert.equal(sentenceAt(tl, 1), 0)
+  assert.equal(sentenceAt(tl, 3), 1)
+  assert.equal(sentenceAt(tl, -1), -1)
+  assert.equal(sentenceAt(tl, 9), -1)
+  assert.equal(sentenceAt([], 1), -1)
+})
+
+test('sentenceTimeline: 원문 위치 (from/to) 로 문장을 되찾을 수 있다', () => {
+  const script = '도입. 이어서 {{e1}}가나다예요. {{e2}}'
+  const tl = sentenceTimeline(script, 10, [])
+  assert.deepEqual(tl.map((x) => x.raw), ['도입.', '이어서 {{e1}}가나다예요.']) // 마커만 남은 조각은 문장이 아니다
+  for (const x of tl) assert.equal(script.slice(x.from, x.to), x.raw)
+})
+
+test('replaceWholeScript: 글은 고치고 강조 표시는 지킨다', () => {
+  const script = '도입. {{e1}}가. {{e2}}나.'
+  assert.equal(replaceWholeScript(script, '새 도입. ①가 고침. ②나.').script, '새 도입. {{e1}}가 고침. {{e2}}나.')
+  assert.equal(replaceWholeScript(script, '①②').script, '{{e1}}{{e2}}') // 말 없는 강조는 경고만 (검사가 본다)
+  assert.match(replaceWholeScript(script, '도입. 가. ②나.').error, /강조 표시/)
+  assert.match(replaceWholeScript(script, '②가. ①나.').error, /강조 표시/)
+  assert.match(replaceWholeScript(script, '①가. ②나. ③다.').error, /강조 표시/)
+  assert.equal(replaceWholeScript('강조 없음.', '고친 글.').script, '고친 글.')
+})
+
+test('markersToCircled / circledToMarkers / replaceSentence', () => {
+  assert.equal(markersToCircled('이어서 {{e2}}부분 교체'), '이어서 ②부분 교체')
+  assert.equal(circledToMarkers('이어서 ②부분 교체'), '이어서 {{e2}}부분 교체')
+  const script = '{{e1}}역할 분담부터 볼게요. 이어서 {{e2}}부분 교체를 볼게요.'
+  const [, line] = sentenceTimeline(script, 10, [])
+  assert.equal(replaceSentence(script, line, '다음은 ②부분 교체예요.').script, '{{e1}}역할 분담부터 볼게요. 다음은 {{e2}}부분 교체예요.')
+  // 마침표를 지워도 다음 문장과 붙지 않고 그 줄에 남는다
+  const merged = replaceSentence('첫 문장이에요. 둘째 문장이에요.', sentenceTimeline('첫 문장이에요. 둘째 문장이에요.', 10, [])[0], '첫 문장 고침').script
+  assert.equal(merged, '첫 문장 고침. 둘째 문장이에요.')
+  assert.deepEqual(sentenceTimeline(merged, 10, []).map((l) => l.text), ['첫 문장 고침.', '둘째 문장이에요.'])
+  assert.match(replaceSentence(script, line, '다음은 부분 교체예요.').error, /강조 표시/)
+  assert.match(replaceSentence(script, line, '①②').error, /강조 표시/)
+  assert.match(replaceSentence(script, line, '②').error, /비울 수 없어요/)
+  const [first] = sentenceTimeline('도입이에요. {{e1}}가', 5, [])
+  assert.equal(replaceSentence('도입이에요. {{e1}}가', first, '').script, ' {{e1}}가') // 강조 없는 문장은 지울 수 있다
+  for (const s of sample.scenes) { // 고치지 않고 다시 넣으면 대본 그대로
+    let out = s.script
+    for (const l of sentenceTimeline(s.script, s.duration_sec, s.cues).reverse()) out = replaceSentence(out, l, markersToCircled(l.raw)).script
+    assert.equal(out, s.script, `씬 ${s.n}`)
+  }
+})
+
+test('baseLines: 바뀐 문장만 저장된 문장과 짝짓고, 나누거나 합친 곳은 null', () => {
+  const tl = (s) => sentenceTimeline(s, 10, [])
+  const base = tl('하나예요. 둘이에요. 셋이에요.')
+  assert.deepEqual(baseLines(tl('하나예요. 둘 고침. 셋이에요.'), base), [null, '둘이에요.', null])
+  assert.deepEqual(baseLines(tl('하나 고침. 둘 고침. 셋이에요.'), base), ['하나예요.', '둘이에요.', null])
+  assert.deepEqual(baseLines(tl('하나예요. 둘. 나눔. 셋이에요.'), base), [null, null, null, null])
+  assert.deepEqual(baseLines(base, base), [null, null, null])
+})

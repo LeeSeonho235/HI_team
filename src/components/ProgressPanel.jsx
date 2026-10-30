@@ -1,31 +1,70 @@
-import { computeStages, failureCode, formatElapsed, knownErrorText, lectureElapsedMs } from '../lib/format'
+import { useRef } from 'react'
+import { computeStages, failureCode, formatDuration, knownErrorText, lectureElapsedMs } from '../lib/format'
 
-// 진행 영역: 단계 4개의 순서와 상태, 영상 만들기의 씬 진행·경과 시간, 실패 시 오류 식별자와 다시 시도
+const DOING = {
+  import: 'PPT 읽는', sources: '문서 읽는', outline: '목차 만드는', review: '목차 확인 기다리는',
+  scenes: '씬 만드는', script: '대본 만드는', lecture: '영상 만드는',
+}
+
+// 진행 영역: 박스 하나에 지금 하는 일(씬 만드는 중… 대본 만드는 중… 영상 만드는 중…)이 차례로 바뀌어 뜨고,
+// 아래 막대가 전체 진행을 채운다 (영상 만들기는 씬 진행만큼 조금씩, 남은 시간 어림도 함께). 실패하면 멈춘 단계와 오류 식별자, 다시 시도
 export default function ProgressPanel({ job, nowMs, onRetry, retryError }) {
-  const stages = computeStages(job)
+  // 문서 흐름에서 목차를 승인한 뒤에는 이미 끝난 앞 단계(문서 읽기·목차 만들기·목차 확인)를 빼고 영상 쪽 단계만 보여 준다
+  const all = computeStages(job)
+  const approved = all.some((s) => s.key === 'review' && s.state === 'done')
+  const stages = approved ? all.filter((s) => !['sources', 'outline', 'review'].includes(s.key)) : all
   const failed = job.state === 'failed'
   const code = failureCode(job) || (failed ? 'unknown' : null)
   const elapsed = lectureElapsedMs(job, nowMs)
+  // 지금 단계: 진행 중 → 실패한 단계 → 아직 시작 안 한 첫 단계 → (다 끝났으면) 마지막
+  let index = stages.findIndex((s) => s.state === 'running')
+  if (index < 0) index = stages.findIndex((s) => s.state === 'failed')
+  if (index < 0) index = stages.findIndex((s) => s.state === 'pending')
+  if (index < 0) index = stages.length - 1
+  const now = stages[index]
+  const doingText = now.state === 'failed' ? `${now.label}에서 멈췄어요` : job.state === 'pending' ? '곧 시작해요…' : `${DOING[now.key] || now.label} 중…`
+  // 진행 막대: 끝난 단계 + 지금 단계의 일부 (영상 만들기는 씬 진행만큼, 나머지는 반쯤으로 본다)
+  const done = stages.filter((s) => s.state === 'done').length
+  const progress = job.progress
+  const partial = now.state !== 'running' ? 0
+    : now.key === 'lecture' && progress && progress.scene_count > 0 ? progress.scene / progress.scene_count : 0.5
+  const percent = Math.round(Math.min(1, (done + partial) / stages.length) * 100)
+  // 영상 만들기의 남은 시간: 씬이 하나 끝날 때마다 "씬 하나에 걸린 평균 시간 × 전체 씬"으로 끝날 때를 다시 어림하고,
+  // 그 사이에는 그 시각까지 초를 세어 내려간다 (경과 시간으로 매번 다시 나누면 숫자가 오르내린다)
+  const finishAt = useRef(null) // {scene, ms}: 마지막으로 어림한 씬 수와 끝날 것 같은 경과 ms
+  let remaining = null
+  if (now.key === 'lecture' && now.state === 'running' && elapsed !== null && progress && progress.stage === 'lecture'
+    && progress.scene > 0 && progress.scene_count > 0) {
+    if (!finishAt.current || finishAt.current.scene !== progress.scene) {
+      finishAt.current = { scene: progress.scene, ms: (elapsed / progress.scene) * progress.scene_count }
+    }
+    remaining = Math.max(0, finishAt.current.ms - elapsed) / 1000
+  }
+  const timeText = now.key !== 'lecture' || now.state !== 'running' ? ''
+    : remaining === null ? ' · 남은 시간 계산 중…'
+      : remaining < 5 ? ' · 곧 끝나요'
+        : ` · 남은 시간 약 ${formatDuration(Math.ceil(remaining / 5) * 5)}`
 
   return (
-    <section className="panel" aria-labelledby="progress-title">
+    <section className="panel progress-panel" aria-labelledby="progress-title">
       <h2 id="progress-title" className="panel-title">
-        {job.name || '작업'} — {failed ? '실패' : '만드는 중'}
+        {job.name || '작업'}
       </h2>
 
-      <ol className="stage-list">
-        {stages.map((s, i) => (
-          <li key={s.key} className={`stage is-${s.state}`} aria-current={s.state === 'running' ? 'step' : undefined}>
-            <span>{i + 1}. {s.label}</span>
-            <span className="stage-state">{s.stateLabel}</span>
-            {s.sceneText && <span>씬 {s.sceneText}</span>}
-            {s.key === 'lecture' && elapsed !== null && s.state !== 'pending' && <span className="muted">경과 {formatElapsed(elapsed)}</span>}
-            {s.error && <span className="error-text">({s.error})</span>}
-          </li>
-        ))}
-      </ol>
-
-      {!failed && <progress aria-label="전체 진행" max={stages.length} value={stages.filter((s) => s.state === 'done').length} />}
+      <div className="progress-now">
+        {/* key: 단계가 바뀔 때마다 문구가 새로 떠오른다 */}
+        <p key={`${now.key}-${now.state}`} className="progress-doing" aria-live="polite">{doingText}</p>
+        <p className="progress-detail muted">
+          {stages.length}단계 중 {index + 1}단계
+          {now.sceneText && ` · 씬 ${now.sceneText}`}
+          {timeText}
+        </p>
+        {!failed && (
+          <div className="progress-bar" role="progressbar" aria-label="전체 진행" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+            <span className="progress-fill" style={{ width: `${percent}%` }} />
+          </div>
+        )}
+      </div>
 
       {failed && (
         <div role="alert">

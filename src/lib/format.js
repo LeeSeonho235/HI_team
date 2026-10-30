@@ -109,6 +109,10 @@ const ERROR_TEXT = {
   outline_too_large: '보낸 목차가 너무 큽니다',
   outline_bad_char: '줄바꿈이나 제어 문자는 쓸 수 없습니다',
   outline_reserved_title: "섹션 제목으로 '학습 목표'는 쓸 수 없습니다",
+  script_invalid: '저장할 수 없어요. 검사 결과를 확인해 주세요',
+  edit_busy: '이 영상을 다시 만드는 중이에요',
+  scene_out_of_range: '씬을 찾을 수 없어요',
+  not_editable: '이 작업은 고칠 수 없어요',
 }
 export const errorText = (code) => ERROR_TEXT[code] || `오류: ${code}`
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
@@ -163,3 +167,12 @@ const POINT_MARK_LABELS = { edited: '수정됨', added: '출처 없음(직접 �
 export const pointMarkLabel = (mark) => POINT_MARK_LABELS[mark] || null
 // 편집 화면 응답 → [섹션 순서][핵심 내용 순서] 의 mark (확인 화면은 GET /outline 의 순서로 맞춰 쓴다)
 export const pointMarks = (editView) => ((editView && editView.sections) || []).map((s) => (s.points || []).map((p) => p.mark || null))
+
+// 목차 출처 표시: 서버 라벨 "<파일> 54줄" → "<파일> 54번째 줄" (쪽·슬라이드는 그대로)
+export function sourceLabel(src) {
+  const m = /^(.*) (\d+)줄( \(노트\))?$/.exec(src)
+  return m ? `${m[1]} ${m[2]}번째 줄${m[3] || ''}` : src
+}
+
+// 학습 목표 표시: 끝맺음(. ? !)이 없으면 온점을 붙여 보여 준다 (서버 mock 목차는 "…말할 수 있다"로 끝난다. 저장된 글은 그대로)
+export const sentenceEnd = (text) => (/[.?!]$/.test(text.trim()) ? text : `${text.trimEnd()}.`)

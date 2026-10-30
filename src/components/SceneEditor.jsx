@@ -1,0 +1,589 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { checkScene, editScene, getEditState, getScenes } from '../api'
+import { errorText } from '../lib/format'
+import {
+  DEFAULT_LIMITS, baseLines, checkMessage, cueTime, draftStats, formatClock, formatDuration, itemLabel, lengthDeltaSec, reasonText,
+  markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
+} from '../lib/sceneScript'
+
+// 대본 수정 화면 (결과 화면의 [대본 수정하기]): 여러 씬의 대본을 고쳐 두었다가 [이대로 만들기]로 한꺼번에 다시 만든다. 명세: docs/scene_edit/README.md
+// 대본 본문은 여기서만 불러온다 (GET /scenes). 작업 목록·상태(App)에는 넣지 않는다.
+// 대본은 씬마다 전체 대본 칸 하나로 고친다. 강조 마커는 ①②로 보이고 지우거나 옮길 수 없다 (칸 나누기 parts 는 안에서만 쓴다).
+// 다른 씬으로 옮겨 가도 고친 대본은 drafts 에 남는다 (화면에만 있고 서버에는 [이대로 만들기] 때 보낸다).
+// [이대로 만들기]: 고친 씬이 없으면 바로 결과로 돌아가고, 있으면 고친 씬을 모두 검사 → 하나라도 막히면 그 씬을 보여 주고 멈춘다.
+// 모두 통과하면 서버가 렌더를 한 번에 하나만 하므로 씬을 하나씩 차례로 다시 만들고(씬마다 30초쯤), 다 끝나면 결과로 돌아간다.
+// 다시 만드는 동안은 칸·씬 목록을 잠근다. 끝나면 onSaved (결과 화면이 작업 상태와 영상을 새로 읽는다).
+// 영상 아래 따라 읽기: 재생 위치의 문장을 가운데에 강조하며 올린다. 문장을 누르면 그 문장부터 들려주고 그 문장이 든 칸에 테두리를 표시한다.
+const POLL_MS = 2000
+// 씬 끝 멈춤을 조금 일찍: timeupdate 는 0.25초쯤마다 와서 늦으면 다음 씬 첫 화면이 보인다. 씬 끝 0.8초는 말 없는 여백이다
+const SCENE_END_EARLY = 0.3
+const TEMPLATE_NAMES = { section_title: '표지', cards: '카드', title_bullets: '글머리', steps: '단계', image_focus: '그림', checklist: '체크리스트' }
+
+// 칸 하나: 글 길이에 맞춰 높이가 늘어난다 (높이만 코드가 맞추고 모양은 styles.css)
+function SlotField({ id, value, disabled, onChange }) {
+  const ref = useRef(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [value])
+  return (
+    <textarea
+      ref={ref} id={id} rows={1} spellCheck={false} value={value} disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  )
+}
+
+const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
+const CHECK = 'M5 12l5 5L20 7'
+const RESET = 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5'
+const WARN = 'M12 3L2 20h20L12 3zM12 10v4M12 17h.01'
+
+// 대본 아래 안내 한 줄: 앞에 경고 아이콘, sub 는 다음 줄 (글자 수처럼 따로 보여 줄 것)
+function Meter({ children, sub }) {
+  return (
+    <li>
+      <svg className="scene-edit-meter-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
+        fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d={WARN} />
+      </svg>
+      <span>{children}</span>
+      {sub && <span className="scene-edit-meter-sub">{sub}</span>}
+    </li>
+  )
+}
+
+// 따라 읽기 줄: 지금 대본(고치는 중이면 고친 대본)의 문장들. 지금 문장이 상자 맨 위(영상 쪽)로 올라오고
+// 다음 문장들이 그 아래에서 기다린다. 상자 안에서만 스크롤한다 (페이지는 그대로).
+// 줄 오른쪽 연필을 누르거나 줄을 두 번 누르면 그 줄이 입력 칸이 된다. 강조 표시는 ①②로 보이고 지우거나 옮기면 onEdit 이 오류 문구를 돌려준다.
+// 고친 줄은 연필 옆 되돌리기 아이콘으로 저장된 대사로 돌린다 (origins[i]: 그 줄의 저장된 문장, 짝을 모르면 아이콘이 없다).
+// 오른쪽 체크(또는 Enter)로 끝내기, Esc 취소. 고치는 중에 다른 줄이나 연필을 누르면 먼저 완료한다. 한글 조합 중의 Enter 는 건드리지 않는다 (마지막 글자가 두 번 들어가거나 빠진다).
+function FollowLines({ timeline, offset, current, editedSet, origins, disabled, onPick, onEdit, onStartEdit, onReset, finishRef }) {
+  const boxRef = useRef(null)
+  const [editing, setEditing] = useState(-1)
+  const [value, setValue] = useState('')
+  const [error, setError] = useState('')
+  const shown = editing >= 0 ? editing : current // 고치는 줄이 있으면 그 줄만 강조한다
+  useEffect(() => {
+    const box = boxRef.current
+    const el = box && current >= 0 && editing < 0 ? box.children[current] : null
+    if (el) box.scrollTop = el.offsetTop - box.firstElementChild.offsetTop
+  }, [current, editing])
+  useEffect(() => {
+    if (disabled) setEditing(-1)
+  }, [disabled])
+
+  function start(i) {
+    onStartEdit(timeline[i], i)
+    setEditing(i)
+    setValue(markersToCircled(timeline[i].raw))
+    setError('')
+  }
+  // 고치던 줄을 완료한다. 고치던 줄이 없으면 true, 강조 표시가 깨져 완료할 수 없으면 오류를 보여 주고 false
+  function finish() {
+    if (editing < 0) return true
+    const err = onEdit(timeline[editing], value)
+    if (err) {
+      setError(err)
+      return false
+    }
+    setEditing(-1)
+    return true
+  }
+  finishRef.current = finish // 씬을 옮기거나 [이대로 만들기]를 누를 때 고치던 줄을 먼저 완료한다
+  return (
+    <ol ref={boxRef} className="scene-edit-follow" aria-label="따라 읽기 (누르면 그 문장부터 들어요)">
+      {timeline.map((line, i) => (
+        <li key={`${i}-${line.from}`} className={editing === i ? 'is-editing' : undefined}>
+          {editing === i ? (
+            <div className="scene-edit-follow-field">
+              <div className="scene-edit-follow-row">
+                <input
+                  type="text" autoFocus value={value} aria-label={`${i + 1}번째 문장 고치기`}
+                  aria-invalid={Boolean(error)} aria-describedby={error ? 'scene-follow-error' : undefined}
+                  onChange={(e) => { setValue(e.target.value); setError('') }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return
+                    if (e.key === 'Enter') { e.preventDefault(); finish() }
+                    if (e.key === 'Escape') { e.preventDefault(); setEditing(-1) }
+                  }}
+                />
+                <button
+                  type="button" className="scene-edit-follow-edit" aria-label={`${i + 1}번째 문장 고치기 완료`} title="고치기 완료"
+                  onClick={finish}
+                >
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d={CHECK} />
+                  </svg>
+                </button>
+              </div>
+              {error && <span id="scene-follow-error" className="error-text" role="alert">{error}</span>}
+            </div>
+          ) : (
+            <>
+              <button
+                type="button" aria-current={i === shown}
+                className={`scene-edit-follow-line${shown >= 0 && i < shown ? ' is-past' : ''}`}
+                onClick={() => finish() && onPick(line, i)}
+                onDoubleClick={() => !disabled && finish() && start(i)}
+              >
+                <span className="scene-edit-follow-time">{formatClock(offset + line.start)}</span>
+                <span>{line.text}</span>
+                {editedSet && !editedSet.has(line.raw) && <span className="mark-tag">수정됨</span>}
+              </button>
+              <button
+                type="button" className="scene-edit-follow-edit" disabled={disabled}
+                aria-label={`${i + 1}번째 문장 고치기`} title="이 문장 고치기" onClick={() => finish() && start(i)}
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                  fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d={PENCIL} />
+                </svg>
+              </button>
+              {origins[i] !== null && (
+                <button
+                  type="button" className="scene-edit-follow-edit" disabled={disabled}
+                  aria-label={`${i + 1}번째 문장 되돌리기`} title="원래 대사로 되돌리기" onClick={() => onReset(i, line.raw)}
+                >
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
+                    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d={RESET} />
+                  </svg>
+                </button>
+              )}
+            </>
+          )}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+export default function SceneEditor({ jobId, onClose, onSaved }) {
+  const [data, setData] = useState(null)
+  const [loadError, setLoadError] = useState('')
+  const [sel, setSel] = useState(1)
+  const [parts, setParts] = useState([''])
+  const [check, setCheck] = useState(null) // {text, result}: 마지막 검사와 그때의 대본
+  const [checking, setChecking] = useState(false)
+  const [rebuilding, setRebuilding] = useState(null) // {scene, startedAt, queue, done, total, close}: 다시 만드는 중 (queue: 다음에 만들 씬들)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [actionError, setActionError] = useState('')
+  const [notice, setNotice] = useState('') // 안내 한 줄 (처음 대본 불러옴, 다시 만들기 끝남)
+  const [drafts, setDrafts] = useState({}) // {씬 번호: 고친 대본}: 지금 보는 씬 말고 고쳐 둔 씬들
+  const [slot, setSlot] = useState(0) // 영상이 가리키는 칸
+  const [wholeError, setWholeError] = useState('') // 전체 대본 칸에서 강조 표시를 건드렸을 때
+  const [playT, setPlayT] = useState(-1) // 영상 재생 위치 (강의 기준 초)
+  const [picked, setPicked] = useState(null) // {i, t}: 누르거나 고치기 시작한 줄. 영상이 그 자리에 있는 동안은 시간 계산 대신 이 줄을 강조한다
+  const videoRef = useRef(null)
+  const playOnSeek = useRef(false) // 씬 버튼으로 옮겨 갔을 때: 그 씬 처음으로 옮긴 뒤 재생한다
+  const lastT = useRef(-1) // 씬 끝을 지나가는 순간을 알아보려고 직전 재생 위치를 기억한다
+  const alive = useRef(true)
+  const savedRef = useRef(onSaved) // 폴링이 부모의 다시 그리기마다 새로 시작하지 않게
+  savedRef.current = onSaved
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  const draftsRef = useRef(drafts) // showScene 이 고쳐 둔 대본을 읽는다
+  draftsRef.current = drafts
+  const finishRef = useRef(() => true) // 따라 읽기에서 고치던 줄 완료
+  const lineScript = useRef(null) // 줄 완료로 바뀐 대본 (setParts 가 반영되기 전에 바로 쓰려고)
+
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+
+  const scenes = data ? data.scenes : []
+  const scene = scenes.find((s) => s.n === sel) || scenes[0] || null
+  const limits = (data && data.limits) || DEFAULT_LIMITS
+  const items = scene ? scene.items : []
+
+  const showScene = useCallback((s) => {
+    setSel(s.n)
+    setParts(splitScript(draftsRef.current[s.n] ?? s.script, s.items.length))
+    setCheck(null)
+    setSlot(0)
+    setWholeError('')
+    setPicked(null)
+  }, [])
+
+  // 처음 열 때와 다시 만들기가 끝났을 때: 대본·영상·기록을 새로 읽는다 (keepScene: 보던 씬을 유지)
+  const load = useCallback((keepScene) => Promise.all([getScenes(jobId), getEditState(jobId)])
+    .then(([d, edit]) => {
+      if (!alive.current) return
+      setData(d)
+      setLoadError('')
+      const s = d.scenes.find((x) => x.n === keepScene) || d.scenes[0]
+      if (s) showScene(s)
+      // 열었을 때 이미 다시 만드는 중이면 끝날 때까지 잠그고 기다린다 (끝나면 결과로 돌아가지 않고 새로 읽는다)
+      if (edit && edit.state === 'running') setRebuilding({ scene: edit.scene, startedAt: Date.now(), queue: [], done: 0, total: 1, close: false })
+    })
+    .catch((e) => alive.current && setLoadError(errorText(e.code))), [jobId, showScene])
+
+  useEffect(() => { load(null) }, [load])
+
+  // 다시 만드는 진행: 작업 상태의 edit 필드를 폴링한다 (작업 전체 state 도 running 이 되므로 App 은 끝난 뒤에 새로 읽는다)
+  useEffect(() => {
+    if (!rebuilding) return undefined
+    let stopped = false
+    const tick = () => {
+      setNowMs(Date.now())
+      getEditState(jobId)
+        .then((edit) => {
+          if (stopped || !alive.current) return
+          if (edit && edit.state === 'running') return
+          stopped = true
+          if (edit && edit.state === 'failed') {
+            setRebuilding(null)
+            setActionError(`씬 ${rebuilding.scene}을 다시 만들지 못했어요. 남은 씬도 멈췄어요. 고친 대본은 그대로 있어요 (${errorText(edit.error)})`)
+            savedRef.current()
+            load(rebuilding.scene)
+            return
+          }
+          // 이 씬은 끝났다: 고쳐 둔 대본에서 빼고 다음 씬으로
+          const left = { ...draftsRef.current }
+          delete left[rebuilding.scene]
+          draftsRef.current = left
+          setDrafts(left)
+          const [next, ...rest] = rebuilding.queue
+          if (!next) {
+            setRebuilding(null)
+            savedRef.current()
+            if (rebuilding.close) closeRef.current()
+            else load(rebuilding.scene)
+            return
+          }
+          editScene(jobId, next.n, next.script)
+            .then(() => alive.current && setRebuilding({ ...rebuilding, scene: next.n, startedAt: Date.now(), queue: rest, done: rebuilding.done + 1 }))
+            .catch((e) => {
+              if (!alive.current) return
+              setRebuilding(null)
+              setActionError(`씬 ${next.n}을 다시 만들지 못했어요. 고친 대본은 그대로 있어요 (${errorText(e.code)})`)
+              savedRef.current()
+              load(next.n)
+            })
+        })
+        .catch(() => {}) // 일시적인 네트워크 오류는 다음 주기에 다시 시도한다
+    }
+    const timer = setInterval(tick, POLL_MS)
+    const clock = setInterval(() => setNowMs(Date.now()), 1000)
+    return () => {
+      stopped = true
+      clearInterval(timer)
+      clearInterval(clock)
+    }
+  }, [rebuilding, jobId, load])
+
+  // 영상을 고른 씬(또는 칸이 가리키는 강조 순간)으로 옮긴다. 메타데이터를 읽기 전이면 읽은 뒤에 옮긴다
+  const seek = useCallback((t) => {
+    const v = videoRef.current
+    if (!v) return
+    if (v.readyState >= 1) v.currentTime = t
+    else v.addEventListener('loadedmetadata', () => { v.currentTime = t }, { once: true })
+  }, [])
+  useEffect(() => {
+    if (!scene) return
+    seek(scene.start_sec)
+    if (playOnSeek.current && videoRef.current) videoRef.current.play().catch(() => {})
+    playOnSeek.current = false
+  }, [scene, seek])
+
+  if (loadError) {
+    return (
+      <section className="panel scene-edit" aria-labelledby="scene-edit-title">
+        <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
+        <p className="error-text" role="alert">{loadError}</p>
+        <div className="actions">
+          <button type="button" onClick={onClose}>결과로 돌아가기</button>
+          <button type="button" className="primary" onClick={() => load(sel)}>다시 불러오기</button>
+        </div>
+      </section>
+    )
+  }
+  if (!data) return <p className="muted" role="status">대본을 불러오는 중…</p>
+  if (!data.editable || !scene) {
+    return (
+      <section className="panel scene-edit" aria-labelledby="scene-edit-title">
+        <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
+        <p className="notice">{scene ? reasonText(data.reason) : '고칠 씬이 없어요'}</p>
+        <div className="actions">
+          <button type="button" onClick={onClose}>결과로 돌아가기</button>
+        </div>
+      </section>
+    )
+  }
+
+  const stats = draftStats(parts, scene, limits)
+  const text = stats.text
+  const dirty = text !== scene.script
+  const busy = Boolean(rebuilding)
+  const checkFresh = check && check.text === text
+  const lecture = data.lectures.find((l) => l.n === scene.lecture) || data.lectures[0]
+  const total = data.lectures.reduce((sum, l) => sum + (l.duration_sec || 0), 0)
+  const version = data.edits ? data.edits.history.length : 0 // 다시 만든 뒤 같은 주소의 예전 영상을 쓰지 않게
+  // 따라 읽기는 지금 대본(고친 내용 포함)으로. 저장된 대본에 없는 문장은 "수정됨" (아직 음성에 반영 안 됨)
+  const timeline = sentenceTimeline(text, scene.duration_sec, scene.cues)
+  const baseTimeline = sentenceTimeline(scene.script, scene.duration_sec, scene.cues)
+  const editedSet = dirty ? new Set(baseTimeline.map((l) => l.raw)) : null
+  const origins = baseLines(timeline, baseTimeline)
+  // 누른 줄 시작 시각이 앞 줄과 같거나 소수점 오차로 조금 앞이면 앞 줄이 강조되던 문제: 누른 줄을 그대로 쓴다
+  const current = picked && picked.i < timeline.length && Math.abs(playT - picked.t) < 0.3
+    ? picked.i
+    : sentenceAt(timeline, playT - scene.start_sec + 0.001)
+
+  // 고쳐 둔 씬 전체 (지금 씬은 parts 에서): {씬 번호: 대본}
+  const withDraft = (map, n, script) => {
+    const out = { ...map }
+    if (script === null) delete out[n]
+    else out[n] = script
+    return out
+  }
+  const allDrafts = withDraft(drafts, scene.n, dirty ? text : null)
+
+  // 줄에서 바로 고치기: 그 문장만 바꿔 칸에도 반영한다. 강조 표시가 깨지면 오류 문구
+  function editLine(line, value) {
+    const res = replaceSentence(text, line, value)
+    if (res.error) return res.error
+    lineScript.current = res.script
+    setParts(splitScript(res.script, items.length))
+    setNotice('')
+    setActionError('')
+    return null
+  }
+  // 줄을 고치기 시작하면: 그 문장을 누른 것처럼 영상을 그 문장으로 옮기되 멈춰 둔다 (따라 읽기 줄도 같이 멈춘다)
+  function startLineEdit(line, i) {
+    setSlot(line.slot)
+    setPicked({ i, t: scene.start_sec + line.start })
+    setPlayT(scene.start_sec + line.start) // 강조를 바로 이 줄로 옮긴다 (영상 seeked 를 기다리지 않는다)
+    seek(scene.start_sec + line.start)
+    const v = videoRef.current
+    if (v) v.pause()
+  }
+  // 따라 읽기에서 문장을 누르면: 그 문장부터 재생하고, 그 문장이 든 칸을 표시한다 (페이지는 움직이지 않는다)
+  function pickLine(line, i) {
+    setSlot(line.slot)
+    setPicked({ i, t: scene.start_sec + line.start })
+    setPlayT(scene.start_sec + line.start)
+    seek(scene.start_sec + line.start)
+    const v = videoRef.current
+    if (v) v.play().catch(() => {})
+  }
+
+  // 전체 대본 칸: 강조 표시가 깨지는 입력은 받지 않고 오류 문구만 보여 준다
+  function editWhole(value) {
+    const res = replaceWholeScript(text, value)
+    if (res.error) {
+      setWholeError(res.error)
+      return
+    }
+    setParts(splitScript(res.script, items.length))
+    setWholeError('')
+    setNotice('')
+    setActionError('')
+  }
+
+  // 고치던 줄을 완료하고 지금 씬의 고친 대본까지 넣은 drafts 를 돌려준다. 줄을 완료할 수 없으면 null
+  function saveDrafts() {
+    lineScript.current = null
+    if (!finishRef.current()) return null
+    const now = lineScript.current ?? text
+    const next = withDraft(drafts, scene.n, now !== scene.script ? now : null)
+    draftsRef.current = next
+    setDrafts(next)
+    return next
+  }
+
+  // 다른 씬으로: 고친 대본은 drafts 에 남겨 두고 옮긴다 (그 씬을 처음부터 재생)
+  function go(target) {
+    if (busy || checking || target === scene.n) return
+    if (!saveDrafts()) return
+    setNotice('')
+    setActionError('')
+    playOnSeek.current = true
+    showScene(scenes.find((s) => s.n === target))
+  }
+
+  // [이대로 만들기]: 고친 씬이 없으면 그대로 돌아가고, 있으면 모두 검사해서 다 통과할 때만 차례로 다시 만든다 (진행은 폴링이 이어 간다)
+  async function makeAsIs() {
+    if (busy || checking) return
+    const all = saveDrafts()
+    if (!all) return
+    const pending = Object.entries(all).map(([n, script]) => ({ n: Number(n), script })).sort((a, b) => a.n - b.n)
+    if (!pending.length) {
+      onClose()
+      return
+    }
+    setChecking(true)
+    setActionError('')
+    setNotice('')
+    try {
+      const results = await Promise.all(pending.map((p) => checkScene(jobId, p.n, p.script)))
+      if (!alive.current) return
+      const failed = pending.filter((p, k) => results[k].changed && !results[k].ok)
+      if (failed.length) {
+        // 막힌 첫 씬을 보여 주고 빨간 항목을 띄운다
+        const first = failed[0]
+        if (first.n !== scene.n) showScene(scenes.find((s) => s.n === first.n))
+        setCheck({ text: first.script, result: results[pending.indexOf(first)] })
+        if (failed.length > 1) setActionError(`씬 ${failed.map((p) => p.n).join(', ')}에 고칠 곳이 있어요`)
+        return
+      }
+      const queue = pending.filter((p, k) => results[k].changed)
+      if (!queue.length) {
+        onClose()
+        return
+      }
+      const [head, ...rest] = queue
+      await editScene(jobId, head.n, head.script)
+      if (!alive.current) return
+      setCheck(null)
+      setRebuilding({ scene: head.n, startedAt: Date.now(), queue: rest, done: 0, total: queue.length, close: true })
+      setNowMs(Date.now())
+    } catch (e) {
+      if (!alive.current) return
+      setActionError(errorText(e.code)) // edit_busy 면 "이 영상을 다시 만드는 중이에요": 고친 대본은 그대로 두고 다시 누르게 한다
+    } finally {
+      if (alive.current) setChecking(false)
+    }
+  }
+
+  // 줄 되돌리기: 고치던 줄이 있으면 먼저 완료하고, 바뀐 대본에서 그 문장을 다시 찾아 저장된 대사로 바꾼다
+  function resetLine(i, raw) {
+    lineScript.current = null
+    if (!finishRef.current()) return
+    const now = lineScript.current ?? text
+    const lines = sentenceTimeline(now, scene.duration_sec, scene.cues)
+    const k = lines[i] && lines[i].raw === raw ? i : lines.findIndex((l) => l.raw === raw)
+    const base = k >= 0 ? baseLines(lines, baseTimeline)[k] : null
+    if (base === null) return
+    const res = replaceSentence(now, lines[k], base)
+    if (res.error) return
+    setParts(splitScript(res.script, items.length))
+    setCheck(null)
+    setNotice('')
+    setActionError('')
+  }
+
+  const result = checkFresh ? check.result : null
+  const notes = result ? slotNotes(parts, items) : []
+  // 권장 범위를 벗어났을 때만 보이는 안내 (평소에는 숫자를 보여 주지 않는다)
+  const { min, max, hardMax } = stats.range
+  const delta = lengthDeltaSec(scene, stats.chars)
+  const deltaText = delta > 0 ? ` · 지금 영상보다 약 ${formatDuration(delta)} 길어져요`
+    : delta < 0 ? ` · 지금 영상보다 약 ${formatDuration(-delta)} 짧아져요` : ''
+  // 두 배를 넘으면 만들 수 없으니 시간·권장 범위는 붙이지 않는다. 권장 범위를 벗어나면 글자 수는 다음 줄에 따로
+  const lengthText = stats.lengthLevel === 'err'
+    ? `${stats.chars}자예요. ${hardMax}자를 넘으면 만들 수 없어요`
+    : `권장 길이보다 ${stats.chars > max ? '길어요' : '짧아요'}${deltaText}`
+  const lengthSub = stats.lengthLevel === 'err' ? '' : `${stats.chars}자 (권장 ${min}~${max}자)`
+
+  return (
+    <section className="panel scene-edit" aria-labelledby="scene-edit-title">
+      <div className="scene-edit-head">
+        <div>
+          <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
+          <p className="muted">씬 {scenes.length}개 · 총 {formatClock(total)}</p>
+        </div>
+        <button type="button" className="primary" disabled={busy || checking} onClick={makeAsIs}>
+          {checking ? '수정한 곳이 있는지 확인 중…' : busy ? '다시 만드는 중…' : '이대로 만들기'}
+        </button>
+      </div>
+
+      <div className="scene-edit-body">
+        <ol className="scene-edit-list" aria-label="씬 목록">
+          {scenes.map((s) => {
+            const draft = allDrafts[s.n]
+            return (
+            <li key={s.n}>
+              <button type="button" aria-current={s.n === scene.n} disabled={busy || checking} onClick={() => go(s.n)}>
+                <span className="scene-edit-n">{s.n}</span>
+                <span className="scene-edit-name">{s.title}</span>
+                <span className="scene-edit-tags">
+                  <span className="muted">{formatDuration(s.duration_sec)}</span>
+                  {rebuilding && rebuilding.scene === s.n && <span className="mark-tag is-busy">다시 만드는 중</span>}
+                  {(draft !== undefined || s.edited) && <span className="mark-tag">수정됨</span>}
+                </span>
+              </button>
+            </li>
+            )
+          })}
+        </ol>
+
+        <div className="scene-edit-title">
+          <h3 className="outline-heading">씬 {scene.n} · {scene.title}</h3>
+          <p className="muted">
+            {TEMPLATE_NAMES[scene.template] || scene.template} 화면 · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
+            {slot > 0 && ` · ▶ ${formatClock(cueTime(scene, slot))} ${itemLabel(items, slot)} 강조`}
+          </p>
+        </div>
+
+        <div className="scene-edit-main">
+          {lecture && (
+            <video
+              key={`${lecture.video_url}#${version}`} ref={videoRef} className="video" controls preload="metadata"
+              src={`${lecture.video_url}?v=${version}`}
+              onTimeUpdate={(e) => {
+                const v = e.currentTarget
+                const end = scene.start_sec + scene.duration_sec - SCENE_END_EARLY
+                // 재생하다 이 씬 끝을 지나가면 멈춘다 (다음 씬으로 넘어가지 않는다. 직접 옮긴 위치는 건드리지 않는다)
+                if (!v.paused && lastT.current < end && v.currentTime >= end) v.pause()
+                lastT.current = v.currentTime
+                setPlayT(v.currentTime)
+              }}
+              onSeeked={(e) => {
+                lastT.current = e.currentTarget.currentTime
+                setPlayT(e.currentTarget.currentTime)
+              }}
+              onPlay={(e) => {
+                // 씬 끝에 멈춘 뒤 다시 재생하면 그 씬 처음부터
+                const v = e.currentTarget
+                if (v.currentTime >= scene.start_sec + scene.duration_sec - SCENE_END_EARLY) seek(scene.start_sec)
+              }}
+            >
+              이 브라우저는 영상 재생을 지원하지 않습니다.
+            </video>
+          )}
+
+          <FollowLines key={scene.n}
+            timeline={timeline} offset={scene.start_sec} current={current} editedSet={editedSet} disabled={busy} onPick={pickLine} onEdit={editLine}
+            origins={origins} onStartEdit={startLineEdit} onReset={resetLine} finishRef={finishRef}
+          />
+
+          <div className="scene-edit-slots">
+            <div className="scene-edit-slot">
+              <label htmlFor="scene-script">전체 대본</label>
+              <SlotField id="scene-script" value={markersToCircled(text)} disabled={busy} onChange={editWhole} />
+              {wholeError && <p className="error-text" role="alert">{wholeError}</p>}
+            </div>
+          </div>
+
+          <ul className="scene-edit-meters" aria-label="지금 대본">
+            {stats.lengthLevel !== 'ok' && <Meter sub={lengthSub}>{lengthText}</Meter>}
+            {stats.emptySlots > 0 && <Meter>말 없는 강조 {stats.emptySlots}곳</Meter>}
+          </ul>
+
+          {result && result.changed && !result.ok && (
+            <ul className="scene-edit-checks" aria-label="검사 결과">
+              <li className="is-err">이대로는 만들 수 없어요. 빨간 항목을 고친 뒤 다시 눌러 주세요.</li>
+              {result.errors.map((v, k) => <li key={`e${k}`} className="is-err">{checkMessage(v)}</li>)}
+              {result.warnings.map((v, k) => <li key={`w${k}`} className="is-warn">{checkMessage(v)}</li>)}
+              {notes.map((n, k) => <li key={`n${k}`} className={`is-${n.level}`}>{n.text}</li>)}
+            </ul>
+          )}
+
+          {rebuilding && (
+            <p className="scene-edit-progress" role="status">
+              씬 {rebuilding.scene} 다시 만드는 중… ({rebuilding.done + 1}/{rebuilding.total}) {Math.max(0, Math.round((nowMs - rebuilding.startedAt) / 1000))}초 (씬마다 30초쯤 걸려요)
+            </p>
+          )}
+          {notice && <p className="scene-edit-notice" role="status">{notice}</p>}
+          {actionError && <p className="error-text" role="alert">{actionError}</p>}
+
+        </div>
+      </div>
+    </section>
+  )
+}

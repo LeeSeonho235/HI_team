@@ -30,9 +30,6 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       <h2 id="doc-title" className="panel-title">문서로 만들기</h2>
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
-      {config && config.mode === 'mock' && (
-        <p className="notice">이 서버는 mock 모드: 소리가 없고 목차·대본은 문서 문장을 그대로 쓴 템플릿입니다</p>
-      )}
 
       <div className="field">
         <label htmlFor="doc-topic">주제 <span className="muted">선택</span></label>

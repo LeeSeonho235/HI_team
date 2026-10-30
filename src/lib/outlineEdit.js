@@ -32,9 +32,22 @@ export function draftFromView(view) {
   }
 }
 
-export const newObjective = () => ({ key: newKey(), text: '' })
+export const newObjective = () => ({ key: newKey(), text: '', fresh: true })
 export const newPoint = () => ({ key: newKey(), text: '', from: null, before: null, sources: [], mark: null })
-export const newSection = () => ({ key: newKey(), title: '', points: [newPoint()] })
+export const newSection = () => ({ key: newKey(), title: '', points: [newPoint()], fresh: true })
+
+// 저장 직전: 추가만 하고 아무것도 안 쓴 칸은 빼고 저장한다 ("비어 있는 칸" 안내 대신).
+// 새 핵심 내용·새 학습 목표 중 빈 것, 제목도 내용도 비어 있는 새 섹션. 원래 있던 칸을 비운 것은 그대로 둬서 검사가 알린다.
+export function dropBlankNew(draft) {
+  const blank = (text) => !text.trim()
+  return {
+    ...draft,
+    objectives: draft.objectives.filter((o) => !(o.fresh && blank(o.text))),
+    sections: draft.sections
+      .map((s) => ({ ...s, points: s.points.filter((p) => !(p.from === null && blank(p.text))) }))
+      .filter((s) => !(s.fresh && blank(s.title) && s.points.length === 0)),
+  }
+}
 
 // 목록에서 i 번째를 delta(-1 위, +1 아래) 만큼 옮긴 새 목록. 끝을 넘으면 그대로.
 export function move(list, i, delta) {

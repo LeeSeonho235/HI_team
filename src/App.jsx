@@ -10,6 +10,13 @@ import UploadPanel from './components/UploadPanel'
 import { WAIT_STATES, errorText, jobHash, parseJobHash } from './lib/format'
 
 const POLL_MS = 2000
+// 첫 화면 안내의 만드는 순서: 문서는 목차를 사람이 확인하고 넘어가고(review), PPT는 슬라이드가 곧 목차라 목차 확인이 없다.
+// 대본을 다듬고 [이대로 만들기]를 누르면 최종 영상이 나온다
+const STEPS = {
+  doc: ['자료 올리기', '목차 확인', '대본 다듬기', '영상 만들기'],
+  deck: ['PPT 올리기', '대본 다듬기', '영상 만들기'],
+}
+
 const MODES = [
   { key: 'doc', label: '문서로 만들기' },
   { key: 'deck', label: 'PPT로 만들기' },
@@ -147,8 +154,6 @@ export default function App() {
   }
 
   const isExample = job && job.kind === 'example'
-  const examples = jobs.filter((j) => j.kind === 'example')
-  const uploads = jobs.filter((j) => j.kind !== 'example')
 
   let main
   if (jobId && !job) {
@@ -156,7 +161,7 @@ export default function App() {
   } else if (job && job.state === 'review') {
     main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onRestart={startNew} />
   } else if (job && job.state === 'done') {
-    main = <ResultPanel key={job.job_id} job={job} onNew={startNew} />
+    main = <ResultPanel key={job.job_id} job={job} onNew={startNew} onRefresh={() => getJob(job.job_id).then(setJob).catch(() => {})} />
   } else if (job) {
     main = (
       <ProgressPanel
@@ -207,12 +212,21 @@ export default function App() {
           <div className="hero">
             <h1 className="hero-title">
               <span className="rise">문서나 PPT를 올리면,</span>
-              <span className="rise rise-2">강의 영상이 돼요</span>
+              <span className="rise rise-2"><em className="hero-accent">강의 영상</em>이 돼요</span>
             </h1>
+            <p className="hero-sub rise rise-3">자료만 올려 주세요. 목차와 대본, 내레이션, 화면 구성까지 알아서 만들어요.</p>
+            <ol className="hero-steps rise rise-3" aria-label="만드는 순서">
+              {STEPS[mode].map((label, i) => (
+                <li key={label} aria-current={i === 0 ? 'step' : undefined}>
+                  <span className="hero-step-n" aria-hidden="true">{i + 1}</span>
+                  {label}
+                </li>
+              ))}
+            </ol>
           </div>
         )}
         {!jobId && (
-          <div className="mode-switch rise rise-2" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}>
+          <div className="mode-switch rise rise-3" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}>
             <span className="mode-indicator" aria-hidden="true" />
             {MODES.map((m) => (
               <button
@@ -226,7 +240,8 @@ export default function App() {
         )}
         {isExample && <p className="muted focus-width">예시 결과를 보는 중입니다 (웹이 만든 영상이 아닙니다)</p>}
         {main}
-        <Gallery examples={examples} uploads={uploads} selectedId={jobId} onSelect={select} />
+        {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
+        {!jobId && <Gallery jobs={jobs} selectedId={jobId} onSelect={select} />}
       </main>
     </>
   )
