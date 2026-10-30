@@ -54,6 +54,7 @@ CODE_TEXT: dict[str, str] = {
     "subtitle_to_source": "제목 바로 아래의 짧은 부제 한 줄은 화면 항목으로 쓰지 않고 대본 근거 맨 앞에 남겼어요",  # _subtitle
     "heading_box_merged": "소제목 바로 아래의 내용 상자를 소제목과 한 항목으로 묶었어요 (화면 글은 소제목, 상자 내용은 대본 근거)",  # _is_heading_over_box
     "manual_bullet_removed": "글머리 기능 없이 손으로 친 기호('- ', '• ' 등)를 문단 앞에서 뗐어요",  # _MANUAL_BULLET
+    "empty_divider_short": "제목만 있고 노트가 없는 구분 장면이라, 대본이 내용을 지어내지 않게 한 문장 분량(35자)으로 줄였어요",  # convert_deck target_chars
     "empty_items": "제목만 있고 설명 글이 없는 항목이 있어, 대본이 이름만 말하고 내용을 지어내지 않도록 표시했어요",  # empty_item_flags
     "repeated_title": "바로 앞 슬라이드와 제목이 같아요. 대본이 같은 소개를 되풀이하지 않게 이어지는 장면으로 다뤄요",  # mark_repeated_titles
     "title_with_subtitle": "앞뒤 슬라이드와 제목이 같아 각 슬라이드의 부제를 붙여 '제목 · 부제'로 구분했어요",  # mark_repeated_titles

@@ -103,8 +103,9 @@ def test_bad_deck_actions(decks, tmp_path):
 def test_bad_deck_roles_and_targets(decks, tmp_path):
     _, scenes, _ = run(decks["bad"], tmp_path)
     assert [s["role"] for s in scenes] == ["intro", *["body"] * 6, "outro"]
-    # section_title 은 첫 씬이면 100, 아니면 60 (표지가 intro 100, 7번 구분 씬이 60). 옛 첫 본문 씬은 body 200
-    assert [s["target_chars"] for s in scenes] == [100, 200, 200, 200, 200, 200, 60, 230]
+    # section_title 은 첫 씬이면 100, 아니면 60. 단 원문(노트)이 없는 구분 씬은 35 (empty_divider_short, PR #66):
+    # 표지가 intro 100, 7번 "실제 사례"(제목뿐, 노트 없음)가 35. 옛 첫 본문 씬은 body 200
+    assert [s["target_chars"] for s in scenes] == [100, 200, 200, 200, 200, 200, 35, 230]
     assert [len(s["bullets"]) for s in scenes] == [0, 3, 3, 3, 3, 2, 0, 3]
     assert scenes[5]["section"] == "구조도"  # 4번 슬라이드(작은 그림 무시)의 씬
     # D1a: 템플릿은 내용에 따라 고르고(규칙은 test_template_select.py), 3연속 방지로 title_bullets 와 cards 가 섞인다

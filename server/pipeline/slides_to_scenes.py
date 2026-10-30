@@ -134,7 +134,9 @@ IMAGE_TEMPLATE = "image_focus"
 # section_title 씬 (표지, title_only 구분 슬라이드). 렌더러의 어두운 템플릿이며 항목이 없다.
 DIVIDER_TEMPLATE = "section_title"
 COVER_TITLE_MAX_CHARS = 30  # 표지 title 이 이보다 길면 옛 동작(첫 본문 씬 source_text 에 합침)
-SECTION_TITLE_TARGET_CHARS = {"first": 100, "other": 60}  # 분량: 첫 씬이면 first, 아니면 other (실호출 결과로 조정할 값)
+SECTION_TITLE_TARGET_CHARS = {"first": 100, "other": 60}
+# 원문(노트)이 없는 구분 씬 (표지 제외): 제목 하나로 두 문장을 채우다 내용을 지어내지 않게 한 문장 분량 (PR #66 "남은 과업")
+SECTION_TITLE_EMPTY_TARGET_CHARS = 35  # 분량: 첫 씬이면 first, 아니면 other (실호출 결과로 조정할 값)
 SECTION_TITLE_SKIP_CODES = ("no_text", "greeting_only", "trailing_divider_skipped", "cover_only")
 COVER_THEME = PALETTE_IDS[0]  # 표지 씬의 팔레트 (burgundy)
 CANVAS = (1920, 1080)
@@ -2091,7 +2093,10 @@ def convert_deck(
     for i, sc in enumerate(scenes):
         role = "intro" if i == 0 else "outro" if i == len(scenes) - 1 else "body"
         no_text = sc.get("image") and not sc["bullets"] and not sc["source_text"].strip()  # 표지가 합쳐진 뒤 기준
-        if sc["template"] == DIVIDER_TEMPLATE:
+        if sc["template"] == DIVIDER_TEMPLATE and i > 0 and not sc["source_text"].strip():
+            target = SECTION_TITLE_EMPTY_TARGET_CHARS
+            owner[i][0].warnings.append({"code": "empty_divider_short", "count": 1})
+        elif sc["template"] == DIVIDER_TEMPLATE:
             target = SECTION_TITLE_TARGET_CHARS["first" if i == 0 else "other"]
         else:
             target = (IMAGE_ONLY_TARGET_CHARS if no_text else TARGET_CHARS)[role]
