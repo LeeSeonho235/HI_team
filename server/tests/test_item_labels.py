@@ -155,3 +155,43 @@ def test_typed_dash_bullets_are_removed_from_keywords():
 def test_typed_dash_on_real_bullet_is_also_removed():
     oc, sc = convert(slide(2, tx("장점", 100), tx(["- 빠른 배송", "- 쉬운 결제"], 300, bullet=True)))
     assert sc["bullets"] == ["빠른 배송", "쉬운 결제"]
+
+
+# ---------------------------------------------------------------- 조각 키워드 (중간발표 8·9쪽 "화면을 그리고", "검토하고 수정할 수 있어야")
+
+
+@pytest.mark.parametrize(
+    ("text", "keyword"),
+    [
+        ("AI가 강의 화면을 그리고 음성까지 만들어 준다", "강의 화면"),  # 예전: "그리고 음성까지 만들어"
+        ("사람은 결과를 검토하고 수정할 수 있어야 한다", "결과를 검토하고 수정"),  # 예전: "검토하고 수정할 수 있어야"
+        ("슬라이드를 올리면 대본과 음성이 자동으로 만들어진다", "대본과 음성"),  # 예전: "올리면 대본과 음성이 자동"
+        ("사용자가 원하는 상품을 쉽게 찾을 수 있어야 함", "원하는 상품"),  # 예전: "상품을 쉽게 찾을 수 있어야"
+        ("네트워크를 이해하기 위해서는 반드시 알아야 한다.", "네트워크를 이해하기"),  # 예전: "위해서는 반드시 알아야"
+        ("상위 계층으로 갈수록 소프트웨어에 가깝고 하위 계층으로 갈수록 하드웨어에 가깝다", "하드웨어"),
+    ],
+)
+def test_fragment_keyword_is_replaced_by_a_noun_phrase(text, keyword):
+    kw, method = s2s.shorten(text)
+    assert (kw, method) == (keyword, "noun_phrase") and kw in s2s.norm(text) and len(kw) <= s2s.MAX_BULLET_CHARS
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "각 장비는 서로 다른 계층까지만 이해해요.",  # "까지만"은 연결 어미가 아니다
+        "6계층 표현 계층: 데이터의 형식을 변환하고 암호화 및 압축을 담당한다",
+        "API: 프로그램끼리 대화하는 약속입니다",
+    ],
+)
+def test_complete_keywords_are_left_alone(text):
+    assert s2s.shorten(text)[1] != "noun_phrase"
+
+
+@pytest.mark.parametrize(
+    ("kw", "fragment"),
+    [("화면을 그리고", True), ("검토하고 수정할 수 있어야", True), ("그리고 음성까지 만들어", True), ("강의 영상이", True),
+     ("강의 화면", False), ("광고 효과", False), ("장비는 서로 다른 계층까지만", False), ("하드웨어", False)],
+)  # fmt: skip
+def test_is_fragment_keyword(kw, fragment):
+    assert s2s.is_fragment_keyword(kw) is fragment

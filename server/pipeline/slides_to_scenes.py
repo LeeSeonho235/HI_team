@@ -122,6 +122,18 @@ GENERIC_LABELS = frozenset(  # 공백을 뺀 글자로 비교한다
     {"현상황", "현황", "문제", "문제점", "원인", "해결", "해결책", "해결방안", "목표", "목적", "배경", "결과", "개요",
      "방법", "효과", "기대효과", "결론", "요약", "특징", "장점", "단점", "예시", "사례", "이유"}
 )  # fmt: skip
+# 조각 키워드 고치기 (noun_phrase, 2026-10-30): 줄인 키워드가 연결 어미("그리고 …", "…할 수 있어야")나 조사("…영상이")로
+# 끊긴 조각이면, 15자 안의 연속 어절 후보 중 명사로 끝나는 것을 점수로 다시 고른다 ("~하다" 동사는 명사까지, 조사는 뗀다).
+# 주의: 보고된 예(중간발표 8·9쪽 "화면을 그리고", "검토하고 수정할 수 있어야")와 합성 문장으로 정한 약한 규칙이다.
+_KW_HA = ("하도록", "하지만", "되어야", "하고", "하며", "하는", "해야", "하여", "해서", "하면", "되고", "되는", "된다", "한다", "합니다",
+          "됩니다", "했다", "됐다", "할", "한", "된", "될", "함", "됨")  # fmt: skip
+_KW_CLAUSE = ("면서", "어도", "아도", "지만", "는데", "어서", "아서", "니까", "거나", "도록", "려고", "어야", "아야", "여야", "수록")
+_KW_AUX = frozenset({"수", "것", "있어야", "있도록", "있고", "있는", "있다", "않아도", "않고", "없이", "한다", "함"})
+_KW_PRED = ("다", "요", "함", "음", "임", "됨", "죠", "게", "히", "이")
+_KW_VERB_A = ("어", "아", "여")  # "만들어", "나누어", "보여". 네 글자 이상이면 외래어 명사로 본다 ("하드웨어", "아이디어")
+_KW_CASE = ("에서", "까지", "부터", "을", "를", "이", "가", "은", "는", "의", "에", "와", "과", "도")
+_KW_ADVERB = frozenset({"반드시", "직접", "서로", "매우", "함께", "다시", "모두", "항상", "바로", "먼저", "특히", "미리", "꼭", "더", "잘",
+                        "가장", "계속", "아주", "정말", "이미", "곧", "또", "또한", "그리고", "그러므로", "따라서", "그래서"})  # fmt: skip
 # 글머리 기능 대신 손으로 친 글머리 기호 ("- 항목", "• 항목"). 기호와 뒤 공백을 뗀다 (manual_bullet_removed)
 _MANUAL_BULLET = re.compile(r"^[-–—•·∙◦▪▫■□●○◆◇►▸✓✔➢➤*]\s+(?=\S)")
 # 열 배치에서 슬라이드 폭 전체를 쓰는 긴 글(요약, 참고 문장)은 열이 아니다: 항목에서 빼고 source_text 에만 남긴다 (wide_text_to_source).
@@ -252,7 +264,111 @@ def label_kind(text: str) -> str | None:
     return "generic" if re.sub(r"\s+", "", t).rstrip(".:：") in GENERIC_LABELS else None
 
 
+def _kw_clause_end(w: str) -> bool:
+    """절이 끝나는 연결 어미로 끝나는 어절 ("그리고", "올리면", "있어야"). 두 글자 낱말(광고, 보고)은 고/며/면으로 끝나도 아니다."""
+    if w.endswith("까지만"):  # 조사 "까지"+"만" (연결 어미 "지만"이 아니다)
+        return False
+    return (w.endswith(_KW_CLAUSE) or (len(w) >= 3 and w.endswith(("고", "며", "면")))
+            or w.startswith(("위해", "위하여", "통해", "대해", "따라")))  # fmt: skip
+
+
+def _kw_adverbial(w: str) -> bool:
+    """부사어: 자주 쓰는 부사, "~게", "~으로/로", 조사를 떼면 한 글자인 "~에서/까지/부터"("위에서")."""
+    return (w in _KW_ADVERB or (len(w) >= 2 and w.endswith("게")) or w.endswith(("으로", "로"))
+            or any(w.endswith(p) and len(w) - len(p) < 2 for p in ("에서", "까지", "부터")))  # fmt: skip
+
+
+def _kw_noun_like(w: str) -> bool:
+    return not (w in _KW_AUX or _kw_clause_end(w) or _kw_adverbial(w) or w.endswith(_KW_PRED)
+                or (len(w) <= 3 and w.endswith(_KW_VERB_A))
+                or w.endswith(("할", "하는", "한", "을", "를", "하", "되", "있", "없", "않")))  # fmt: skip
+
+
+def _kw_endings(w: str) -> list[tuple[str, bool, bool]]:
+    """끝 어절의 (형태, 명사로 끝나는지, 조사·어미를 뗐는지) 후보. 뗀 형태는 원래 어절의 앞부분(원문의 부분 문자열)이다."""
+    out = []
+    stem = next((w[: -len(h)] for h in _KW_HA if w.endswith(h) and len(w) - len(h) >= 2), None)
+    if stem:
+        out.append((stem, True, True))
+    if _kw_adverbial(w):  # 부사어("자동으로", "위에서", "반드시")는 명사구 끝이 아니다
+        return out or [(w, False, False)]
+    c = next((p for p in _KW_CASE if w.endswith(p) and len(w) - len(p) >= 2), None)
+    if c and _kw_noun_like(w[: -len(c)]):
+        out.append((w[: -len(c)], True, True))
+        out.append((w, False, False))  # 조사가 붙은 채로 끝나면 끊긴 조각이다 ("음성까지", "영상이")
+        return out
+    out.append((w, _kw_noun_like(w), False))
+    return out
+
+
+def is_fragment_keyword(kw: str) -> bool:
+    """줄인 키워드가 끊긴 조각인가: 연결 어미·보조 용언·"할"로 끝나거나, 명사+주격·목적격 조사로 끝나거나, 연결 어미 어절로 시작."""
+    ws = kw.split()
+    if not ws:
+        return False
+    last = ws[-1]
+    dangling = len(ws) > 1 and any(last.endswith(c) and len(last) - len(c) >= 2 and _kw_noun_like(last[: -len(c)]) for c in _KW_CASE)
+    return (last in _KW_AUX or _kw_clause_end(last) or last.endswith(("할", "하는")) or dangling
+            or (len(ws) > 1 and _kw_clause_end(ws[0])))  # fmt: skip
+
+
+def noun_phrase_keyword(text: str, limit: int, near: str = "") -> str | None:
+    """구두점으로 나눈 조각마다 limit 안의 연속 어절 후보를 만들고 점수가 가장 높은 것 (없으면 None).
+
+    점수: 명사로 끝나면 +3, 아니면 -4. 연결 어미 어절로 시작 -3, 보조 용언으로 시작 -3, 안쪽 연결 어미 어절마다 -2,
+    안쪽 보조 용언("있고")마다 -2, 부사어로 시작 -2, 안쪽 부사어마다 -1, 목적어가 뒤에 있는데 주어로 시작 -1, 조사 없는 명사로
+    끝나는데 바로 뒤 어절에 조사가 붙음(명사구 중간에서 잘림) -2, 원래 키워드(near)의 마지막 어절과 같은 말로 끝나면 +1.
+    같으면 긴 것, 그다음 앞에 있는 것.
+    """
+    t = norm(text)
+    best: tuple[int, int, int, str] | None = None
+    for seg in _SEG_SPLIT.split(t):
+        words = seg.split()
+        for i in range(len(words)):
+            for j in range(i, len(words)):
+                for last, noun, cut in _kw_endings(words[j]):
+                    kw = " ".join([*words[i:j], last])
+                    if not 2 <= len(kw) <= limit:
+                        continue
+                    score = 3 if noun else -4
+                    if j > i and _kw_clause_end(words[i]):
+                        score -= 3
+                    if words[i] in _KW_AUX:
+                        score -= 3
+                    if j > i and _kw_adverbial(words[i]):
+                        score -= 2
+                    score -= sum(_kw_adverbial(x) for x in words[i + 1 : j])
+                    score -= 2 * sum(_kw_clause_end(x) and not x.endswith(_KW_HA) for x in words[i + 1 : j])
+                    score -= 2 * sum(x in _KW_AUX for x in words[i + 1 : j])
+                    if near and near.split()[-1].startswith(last):  # 원래 키워드의 마지막 어절과 같은 말로 끝남
+                        score += 1
+                    subject = len(words[i]) >= 3 and words[i].endswith(("이", "가", "은", "는")) and _kw_noun_like(words[i][:-1])
+                    if j > i and subject and any(x.endswith(("을", "를")) for x in words[i + 1 : j + 1]):
+                        score -= 1
+                    nxt = words[j + 1] if j + 1 < len(words) else ""
+                    if noun and not cut and any(nxt.endswith(c) and len(nxt) - len(c) >= 2 and _kw_noun_like(nxt[: -len(c)]) for c in _KW_CASE):
+                        score -= 2  # 다음 어절이 명사+조사: 명사구 중간에서 잘림
+                    cand = (score, len(kw), -i, kw)
+                    if kw in t and (best is None or cand > best):
+                        best = cand
+    return best[3] if best and best[0] > 0 else None
+
+
 def shorten(text: str, limit: int = MAX_BULLET_CHARS) -> tuple[str, str]:
+    """(키워드, 방법). 키워드는 항상 정규화한 원문의 연속 부분 문자열이다.
+
+    방법: as_is | before_punct | tail_window | hard_cut | noun_phrase
+    줄인 결과가 끊긴 조각(is_fragment_keyword)이면 명사로 끝나는 어절 후보로 다시 고른다 (noun_phrase_keyword, 없으면 그대로).
+    """
+    kw, method = _shorten(text, limit)
+    if method != "as_is" and is_fragment_keyword(kw):
+        alt = noun_phrase_keyword(text, limit, kw)
+        if alt and alt != kw:
+            return alt, "noun_phrase"
+    return kw, method
+
+
+def _shorten(text: str, limit: int = MAX_BULLET_CHARS) -> tuple[str, str]:
     """(키워드, 방법). 키워드는 항상 정규화한 원문의 연속 부분 문자열이다.
 
     방법: as_is | before_punct | tail_window | hard_cut
