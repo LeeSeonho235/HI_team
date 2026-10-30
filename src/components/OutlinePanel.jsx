@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { getOutline, getOutlineEdit } from '../api'
-import { errorText, pointMarkLabel, pointMarks } from '../lib/format'
+import { errorText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
 import OutlineEditor from './OutlineEditor'
 
 // 목차 확인 (흐름 B): 문서로 만든 목차를 보여 주고, 사람이 승인해야 영상과 PPT를 만든다.
-// 승인하거나, 수정하기로 화면에서 고친 뒤 다시 확인한다. 사람이 고친 핵심 내용에는 표시(수정됨·직접 추가)를 붙인다.
+// 승인하거나, 박스(학습 목표·섹션) 오른쪽 위 연필로 화면에서 고친 뒤 다시 확인한다 (연필을 누른 박스로 바로 간다). 사람이 고친 핵심 내용에는 표시(수정됨·직접 추가)를 붙인다.
 export default function OutlinePanel({ job, onApprove, approving, approveError, onRestart }) {
   const [outline, setOutline] = useState(null)
   const [loadError, setLoadError] = useState('')
@@ -12,6 +12,8 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
   const [editLoadFailed, setEditLoadFailed] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editNotice, setEditNotice] = useState('') // 저장하려는데 그사이 목차가 바뀌었을 때의 안내
+  const [showSources, setShowSources] = useState(false) // 출처 표시는 [출처 보기]를 눌렀을 때만
+  const [editFocus, setEditFocus] = useState(null) // 연필을 누른 박스: 'objectives' 또는 섹션 번호(0부터)
 
   useEffect(() => {
     let cancelled = false
@@ -37,7 +39,16 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
   const reloadOutline = () => Promise.all([getOutline(job.job_id), getOutlineEdit(job.job_id)])
     .then(([o, v]) => { setOutline(o); setEditView(v); setEditLoadFailed(false); setLoadError(''); return true })
     .catch((e) => { setOutline(null); setEditView(null); setLoadError(errorText(e.code)); return false })
-  const startEdit = () => { setEditNotice(''); setEditing(true) }
+  const startEdit = (focus) => { setEditNotice(''); setEditFocus(focus); setEditing(true) }
+  const pencil = (focus, label) => (
+    <button type="button" className="outline-block-edit" aria-label={label} title={editLoading ? '불러오는 중…' : label}
+      disabled={!canEdit} onClick={() => startEdit(focus)}>
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+        fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />
+      </svg>
+    </button>
+  )
   const handleSaved = () => reloadOutline().then(() => setEditing(false))
   const handleChanged = () => reloadOutline().then((ok) => {
     if (ok) setEditNotice(errorText('outline_changed'))
@@ -52,7 +63,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
         <h2 id="outline-title" className="panel-title">목차 확인</h2>
         <p className="muted">이 목차대로 씬·대본·영상과 PPT를 만듭니다. 내용과 출처를 확인한 뒤 승인하세요.</p>
         <OutlineEditor
-          jobId={job.job_id} view={editView} onCancel={() => setEditing(false)} onSaved={handleSaved} onChanged={handleChanged}
+          jobId={job.job_id} view={editView} focus={editFocus} onCancel={() => setEditing(false)} onSaved={handleSaved} onChanged={handleChanged}
         />
       </section>
     )
@@ -74,7 +85,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
               <p className="guide-title">읽지 못한 PDF가 있어요</p>
               <p>
                 {outline.scanned_files.map((n) => `'${n}'`).join(', ')}은(는) 스캔본이라 글자를 읽지 못해서 이 목차에 쓰지 않았어요.
-                넣으려면 Acrobat 같은 프로그램에서 <strong>텍스트 인식(OCR)</strong>을 한 뒤 <strong>처음부터 다시</strong> 만들어 주세요.
+                넣으려면 Acrobat 같은 프로그램에서 <strong>텍스트 인식(OCR)</strong>을 한 뒤 <strong>돌아가기</strong>를 눌러 다시 만들어 주세요.
               </p>
             </div>
           )}
@@ -82,16 +93,22 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
             <p className="notice">참고 문서 없이 AI 지식으로 만든 목차입니다. 사실이 맞는지 특히 꼼꼼히 확인하세요.</p>
           )}
           <h3 className="outline-heading">{outline.title}</h3>
-          <p className="muted">
-            대상 {outline.audience || '-'} · 분량 {outline.minutes}분 · 섹션 {outline.sections.length}개
-            {outline.warning_count > 0 && ` · 확인할 점 ${outline.warning_count}개`}
-          </p>
+          <div className="outline-meta">
+            <p className="muted">
+              분량 {outline.minutes}분 · 섹션 {outline.sections.length}개
+              {outline.warning_count > 0 && ` · 확인할 점 ${outline.warning_count}개`}
+            </p>
+            <button type="button" className="chip outline-source-toggle" aria-pressed={showSources} onClick={() => setShowSources((v) => !v)}>
+              {showSources ? '출처 숨기기' : '출처 보기'}
+            </button>
+          </div>
 
           {outline.objectives.length > 0 && (
             <div className="outline-block">
               <h4 className="outline-label">학습 목표</h4>
+              {pencil('objectives', '학습 목표 고치기')}
               <ul className="outline-points">
-                {outline.objectives.map((o, i) => <li key={i}>{o}</li>)}
+                {outline.objectives.map((o, i) => <li key={i}>{sentenceEnd(o)}</li>)}
               </ul>
             </div>
           )}
@@ -100,11 +117,12 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
             {outline.sections.map((sec, si) => (
               <li key={si} className="outline-block">
                 <h4 className="outline-label">{si + 1}. {sec.title}</h4>
+                {pencil(si, `섹션 ${si + 1} 고치기`)}
                 <ul className="outline-points">
                   {sec.points.map((p, pi) => (
                     <li key={pi}>
                       {p.text}
-                      {p.sources.length > 0 && <span className="source-tag">{p.sources.join(', ')}</span>}
+                      {showSources && p.sources.length > 0 && <span className="source-tag">{p.sources.map(sourceLabel).join(', ')}</span>}
                       {pointMarkLabel(marks[si]?.[pi]) && (
                         <span className={`mark-tag${marks[si][pi] === 'added' ? ' is-added' : ''}`}>{pointMarkLabel(marks[si][pi])}</span>
                       )}
@@ -117,12 +135,15 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
         </>
       )}
 
+      {outline && (
+        <button type="button" className="outline-edit-add" disabled={!canEdit} onClick={() => startEdit('new-section')}>+ 섹션 추가</button>
+      )}
+
       {approveError && <p className="error-text" role="alert">{approveError}</p>}
       <div className="actions">
-        <button type="button" onClick={onRestart}>처음부터 다시</button>
-        <button type="button" disabled={!canEdit} onClick={startEdit}>{editLoading ? '불러오는 중…' : '수정하기'}</button>
+        <button type="button" className="ghost" onClick={onRestart}>돌아가기</button>
         <button type="button" className="primary" disabled={!outline || approving} onClick={onApprove}>
-          {approving ? '시작하는 중…' : '이 목차로 영상 만들기'}
+          {approving ? '시작하는 중…' : '영상 만들기'}
         </button>
       </div>
     </section>

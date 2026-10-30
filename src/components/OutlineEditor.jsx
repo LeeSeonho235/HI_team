@@ -1,13 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { saveOutline } from '../api'
-import { errorText, pointMarkLabel } from '../lib/format'
+import { errorText, pointMarkLabel, sentenceEnd } from '../lib/format'
 import {
-  LIMITS, draftFromView, draftMark, draftToBody, fieldId, move, newObjective, newPoint, newSection, oneLine, validateDraft,
+  LIMITS, draftFromView, draftMark, draftToBody, dropBlankNew, fieldId, move, newObjective, newPoint, newSection, oneLine, validateDraft,
 } from '../lib/outlineEdit'
 
 // 목차 확인 화면 안에서 바로 고치기 (흐름 B): 확인 화면과 같은 카드 모양에서 글이 입력 칸으로 바뀐다.
 // 편집 칸은 이미 불러온 GET /outline/edit 결과(view)로 채운다 (열 때 서버를 다시 부르지 않는다).
 // 저장하면 onSaved(목차·표시 다시 읽기), 그사이 목차가 바뀌었으면 onChanged, 취소하면 onCancel (고친 내용은 버린다).
+// focus: 확인 화면에서 연필을 누른 박스 ('objectives', 섹션 번호, 'new-section' = 새 섹션을 붙여 연다).
+// 주면 그 박스만 입력 칸이 되고 나머지(강의 제목 포함)는 확인 화면처럼 글로만 보인다. 열면 그 박스로 화면을 옮기고 첫 칸에 커서를 둔다.
+// 저장은 그대로 목차 전체를 보낸다 (안 연 박스는 바뀌지 않는다). 연 박스 오른쪽 아래 [취소] [완료]로 닫는다 ([완료] = 저장).
+// focus 가 없으면 예전처럼 전부 입력 칸이고 맨 아래 [취소] [저장].
 
 const ICON_PATHS = {
   up: 'M6 15l6-6 6 6',
@@ -78,8 +82,19 @@ const sectionButtonId = (key, which) => `outline-edit-${key}-${which}`
 const ADD_SECTION_ID = 'outline-edit-add-section'
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-export default function OutlineEditor({ jobId, view, onCancel, onSaved, onChanged }) {
-  const [draft, setDraft] = useState(() => draftFromView(view))
+export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, onChanged }) {
+  const [draft, setDraft] = useState(() => {
+    const d = draftFromView(view)
+    return focus === 'new-section' ? { ...d, sections: [...d.sections, newSection()] } : d
+  })
+  // 입력 칸으로 연 섹션들 (연필을 누른 섹션 + 이번에 추가한 섹션)
+  const [openKeys, setOpenKeys] = useState(() => {
+    const sec = focus === 'new-section' ? draft.sections[draft.sections.length - 1] : typeof focus === 'number' ? draft.sections[focus] : null
+    return new Set(sec ? [sec.key] : [])
+  })
+  const allOpen = focus === null || focus === undefined
+  const objectivesOpen = allOpen || focus === 'objectives'
+  const sectionOpen = (key) => allOpen || openKeys.has(key)
   const [error, setError] = useState(null) // { code, field }
   const [saving, setSaving] = useState(false)
   const [confirmKey, setConfirmKey] = useState(null) // 삭제를 묻고 있는 섹션
@@ -101,6 +116,13 @@ export default function OutlineEditor({ jobId, view, onCancel, onSaved, onChange
   })
 
   useEffect(() => () => clearTimeout(flashTimer.current), [])
+
+  useEffect(() => {
+    const sec = allOpen ? null : draft.sections.find((s) => openKeys.has(s.key))
+    const id = sec ? fieldId(sec.key) : focus === 'objectives' && draft.objectives[0] ? fieldId(draft.objectives[0].key) : null
+    if (sec) document.getElementById(cardId(sec.key))?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' })
+    document.getElementById(id)?.focus({ preventScroll: Boolean(sec) })
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps -- 열 때 한 번만
 
   const update = (fn) => { setDraft((d) => fn(d)); setError(null) }
   const setSection = (si, fn) => update((d) => ({ ...d, sections: d.sections.map((s, i) => (i === si ? fn(s) : s)) }))
@@ -148,12 +170,13 @@ export default function OutlineEditor({ jobId, view, onCancel, onSaved, onChange
   })
 
   async function save() {
-    const problem = validateDraft(draft, view)
-    if (problem) { setError(problem); return }
+    const cleaned = dropBlankNew(draft)
+    const problem = validateDraft(cleaned, view)
+    if (problem) { setDraft(cleaned); setError(problem); return }
     setSaving(true)
     setError(null)
     try {
-      await saveOutline(jobId, draftToBody(draft, view.base_sha256))
+      await saveOutline(jobId, draftToBody(cleaned, view.base_sha256))
     } catch (e) {
       if (e.code === 'outline_changed') { onChanged(); return }
       setError({ code: e.code, field: null })
@@ -164,6 +187,13 @@ export default function OutlineEditor({ jobId, view, onCancel, onSaved, onChange
   }
 
   const invalid = (id) => (error && error.field === id ? true : undefined)
+  // 연 박스 오른쪽 아래 닫기 버튼 (박스만 열었을 때)
+  const boxDone = !allOpen && (
+    <div className="outline-box-done">
+      <button type="button" className="ghost" disabled={saving} onClick={onCancel}>취소</button>
+      <button type="button" className="primary" disabled={saving} onClick={save}>{saving ? '저장 중…' : '완료'}</button>
+    </div>
+  )
   // 학습 목표·핵심 내용 줄의 작은 아이콘 버튼 (평소엔 흐리게, 줄에 마우스를 올리거나 입력 중이면 진하게)
   const rowButtons = (list, i, onMove, onRemove) => (
     <span className="outline-edit-icons">
@@ -175,18 +205,31 @@ export default function OutlineEditor({ jobId, view, onCancel, onSaved, onChange
 
   return (
     <>
-      <div className="field outline-edit-title">
-        <label htmlFor={fieldId('title')}>강의 제목</label>
-        <LineField
-          id={fieldId('title')} value={draft.title} disabled={saving} aria-invalid={invalid(fieldId('title'))}
-          onChange={(text) => update((d) => ({ ...d, title: text }))}
-        />
-      </div>
+      {allOpen ? (
+        <div className="field outline-edit-title">
+          <label htmlFor={fieldId('title')}>강의 제목</label>
+          <LineField
+            id={fieldId('title')} value={draft.title} disabled={saving} aria-invalid={invalid(fieldId('title'))}
+            onChange={(text) => update((d) => ({ ...d, title: text }))}
+          />
+        </div>
+      ) : (
+        <h3 className="outline-heading">{draft.title}</h3>
+      )}
       <p className="muted">
-        대상 {view.audience || '-'} · 분량 {view.minutes}분 · 섹션 {draft.sections.length}개
+        분량 {view.minutes}분 · 섹션 {draft.sections.length}개
       </p>
-      <p className="outline-edit-hint">Enter 입력 완료 · Shift+Enter 아래에 새 줄</p>
 
+      {!objectivesOpen ? (
+        draft.objectives.length > 0 && (
+          <div className="outline-block">
+            <h4 className="outline-label">학습 목표</h4>
+            <ul className="outline-points">
+              {draft.objectives.map((o) => <li key={o.key}>{sentenceEnd(o.text)}</li>)}
+            </ul>
+          </div>
+        )
+      ) : (
       <div className="outline-block">
         <h4 className="outline-label">학습 목표</h4>
         <ul className="outline-edit-list">
@@ -207,10 +250,27 @@ export default function OutlineEditor({ jobId, view, onCancel, onSaved, onChange
           type="button" className="outline-edit-add" disabled={saving || draft.objectives.length >= LIMITS.objectives}
           onClick={() => update((d) => ({ ...d, objectives: [...d.objectives, newObjective()] }))}
         >+ 학습 목표 추가</button>
+        {boxDone}
       </div>
+      )}
 
       <ol className="outline-sections">
-        {draft.sections.map((sec, si) => (
+        {draft.sections.map((sec, si) => (!sectionOpen(sec.key) ? (
+          <li key={sec.key} id={cardId(sec.key)} className={`outline-block${flashKey === sec.key ? ' outline-edit-card is-moved' : ''}`}>
+            <h4 className="outline-label">{si + 1}. {sec.title}</h4>
+            <ul className="outline-points">
+              {sec.points.map((p) => {
+                const mark = draftMark(p)
+                return (
+                  <li key={p.key}>
+                    {p.text}
+                    {mark && <span className={`mark-tag${mark === 'added' ? ' is-added' : ''}`}>{pointMarkLabel(mark)}</span>}
+                  </li>
+                )
+              })}
+            </ul>
+          </li>
+        ) : (
           <li key={sec.key} id={cardId(sec.key)} className={`outline-block outline-edit-card${flashKey === sec.key ? ' is-moved' : ''}`}>
             <div className="outline-edit-section-head">
               <span className="outline-label outline-edit-number">{si + 1}.</span>
@@ -253,9 +313,8 @@ export default function OutlineEditor({ jobId, view, onCancel, onSaved, onChange
                         (delta) => setPoints(si, (ps) => move(ps, pi, delta)),
                         () => setPoints(si, (ps) => ps.filter((x) => x.key !== p.key)))}
                     </div>
-                    {(p.sources.length > 0 || mark) && (
+                    {mark && (
                       <div className="outline-edit-tags">
-                        {p.sources.length > 0 && <span className="source-tag">{p.sources.join(', ')}</span>}
                         {mark && <span className={`mark-tag${mark === 'added' ? ' is-added' : ''}`}>{pointMarkLabel(mark)}</span>}
                       </div>
                     )}
@@ -267,23 +326,31 @@ export default function OutlineEditor({ jobId, view, onCancel, onSaved, onChange
               <button
                 type="button" className="outline-edit-add" disabled={saving || sec.points.length >= LIMITS.points}
                 onClick={() => setPoints(si, (ps) => [...ps, newPoint()])}
-              >+ 핵심 내용 추가</button>
+              >+ 내용 추가</button>
             </div>
+            {boxDone}
           </li>
-        ))}
+        )))}
       </ol>
       <button
         type="button" id={ADD_SECTION_ID} className="outline-edit-add" disabled={saving || draft.sections.length >= LIMITS.sections}
-        onClick={() => update((d) => ({ ...d, sections: [...d.sections, newSection()] }))}
+        onClick={() => {
+          const sec = newSection()
+          setOpenKeys((keys) => new Set([...keys, sec.key])) // 새 섹션은 바로 입력 칸으로
+          after.current = { focus: [fieldId(sec.key)], scroll: cardId(sec.key) }
+          update((d) => ({ ...d, sections: [...d.sections, sec] }))
+        }}
       >+ 섹션 추가</button>
 
       {error && <p className="error-text" role="alert">{errorText(error.code)}</p>}
-      <div className="actions">
-        <button type="button" disabled={saving} onClick={onCancel}>취소</button>
-        <button type="button" className="primary" disabled={saving} onClick={save}>
-          {saving ? '저장 중…' : '저장'}
-        </button>
-      </div>
+      {allOpen && (
+        <div className="actions">
+          <button type="button" disabled={saving} onClick={onCancel}>취소</button>
+          <button type="button" className="primary" disabled={saving} onClick={save}>
+            {saving ? '저장 중…' : '저장'}
+          </button>
+        </div>
+      )}
     </>
   )
 }

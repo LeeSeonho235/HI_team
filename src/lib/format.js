@@ -167,3 +167,12 @@ const POINT_MARK_LABELS = { edited: '수정됨', added: '출처 없음(직접 �
 export const pointMarkLabel = (mark) => POINT_MARK_LABELS[mark] || null
 // 편집 화면 응답 → [섹션 순서][핵심 내용 순서] 의 mark (확인 화면은 GET /outline 의 순서로 맞춰 쓴다)
 export const pointMarks = (editView) => ((editView && editView.sections) || []).map((s) => (s.points || []).map((p) => p.mark || null))
+
+// 목차 출처 표시: 서버 라벨 "<파일> 54줄" → "<파일> 54번째 줄" (쪽·슬라이드는 그대로)
+export function sourceLabel(src) {
+  const m = /^(.*) (\d+)줄( \(노트\))?$/.exec(src)
+  return m ? `${m[1]} ${m[2]}번째 줄${m[3] || ''}` : src
+}
+
+// 학습 목표 표시: 끝맺음(. ? !)이 없으면 온점을 붙여 보여 준다 (서버 mock 목차는 "…말할 수 있다"로 끝난다. 저장된 글은 그대로)
+export const sentenceEnd = (text) => (/[.?!]$/.test(text.trim()) ? text : `${text.trimEnd()}.`)

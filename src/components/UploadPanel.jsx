@@ -16,9 +16,6 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
       <h2 id="upload-title" className="panel-title">PPT 올리기</h2>
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
-      {config && config.mode === 'mock' && (
-        <p className="notice">이 서버는 mock 모드: 소리가 없고 대본은 템플릿 문장입니다</p>
-      )}
       {config && config.mode !== 'mock' && <p className="notice">서버 모드: {config.mode}</p>}
 
       <div
