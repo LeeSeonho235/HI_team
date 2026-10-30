@@ -237,6 +237,13 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
         guide = raw.get("guide")
         if guide is not None and guide not in GUIDES:
             raise ScriptInputError(f"{where}: guide 는 {'|'.join(GUIDES)} 중 하나여야 합니다 (현재: {guide!r})")
+        empty_items = raw.get("empty_items")  # 원문 설명이 빈 항목 번호 (slides_to_scenes 가 붙인다. 프롬프트에만 쓴다)
+        if empty_items is not None and (
+            not isinstance(empty_items, list) or not empty_items
+            or any(isinstance(k, bool) or not isinstance(k, int) or not 0 <= k < len(bullets) for k in empty_items)
+            or len(set(empty_items)) != len(empty_items)
+        ):  # fmt: skip
+            raise ScriptInputError(f"{where}: empty_items 는 bullets 번호(0부터, 중복 없음)의 비어 있지 않은 목록이어야 합니다")
         context = raw.get("context")
         if context is not None:
             if not isinstance(context, dict) or set(context) - set(CONTEXT_KEYS) or any(
@@ -267,6 +274,8 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
             scene["guide"] = guide
         if context is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
             scene["context"] = {k: (v.strip() if v else None) for k, v in context.items()}
+        if empty_items is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
+            scene["empty_items"] = sorted(empty_items)
         if is_explainer(template):  # 추가 필드 검사·정리 (slideIn·slideOut 은 형식만 보고 넘기지 않는다: lecture 가 덱 순서로 정함)
             chk = check_explainer(template, {**raw, "title": scene["title"], "bullets": scene["bullets"]})
             if chk.error:
@@ -611,13 +620,18 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
         [_fill(sec["system"], {"SCREEN": _fill(sec[f"screen:{kind}"], count_values)}), rules, sec[f"role:{scene['role']}"]]
         + ([sec[f"guide:{scene['guide']}"]] if scene.get("guide") else [])
     )
+    empty = set(scene.get("empty_items") or ())
+
+    def tag(j: int) -> str:  # 원문 설명이 빈 항목 표시 (없으면 프롬프트가 예전과 글자까지 같다)
+        return " " + sec["items:empty"] if j in empty else ""
+
     if has_image:
-        caps = "\n".join(f"{mid}: {b}" for mid, b in zip(markers[1:], scene["bullets"], strict=True))
+        caps = "\n".join(f"{mid}: {b}{tag(j)}" for j, (mid, b) in enumerate(zip(markers[1:], scene["bullets"], strict=True)))
         items = "\n".join(x for x in (sec["items:image"], caps) if x)
     elif is_explainer(kind):
-        items = _explainer_items(sec, scene, markers)
+        items = _explainer_items(sec, scene, markers, tag)
     else:
-        items = "\n".join(f"{mid}: {b}" for mid, b in zip(markers, scene["bullets"], strict=True)) if n else sec["items:none"]
+        items = "\n".join(f"{mid}: {b}{tag(j)}" for j, (mid, b) in enumerate(zip(markers, scene["bullets"], strict=True))) if n else sec["items:none"]
     user = _fill(
         sec["user"],
         {
@@ -696,7 +710,7 @@ def length_guidance(scene: dict, violations: list[Violation], previous: str) -> 
     return head
 
 
-def _explainer_items(sec: dict[str, str], scene: dict, markers: list[str]) -> str:
+def _explainer_items(sec: dict[str, str], scene: dict, markers: list[str], tag: Callable[[int], str] = lambda j: "") -> str:
     """설명형 키워드 목록: 마커 없는 추가 글(hub, columns, badge) 줄 + eN 줄 (표는 칸 표시, 밑줄 핵심어, 경고 항목은 표시)."""
     template = scene["template"]
     warn = sec["items:warn"]
@@ -718,7 +732,7 @@ def _explainer_items(sec: dict[str, str], scene: dict, markers: list[str]) -> st
             line += " " + _fill(sec["items:mark"], {"MARK": marks[i]})
         if i < len(tones) and tones[i] == "warn":
             line += " " + warn
-        lines.append(line)
+        lines.append(line + tag(i))
     return "\n".join(lines)
 
 

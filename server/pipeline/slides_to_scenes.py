@@ -488,6 +488,7 @@ class SlideOutcome:
     ex_adjust: list[str | None] = field(default_factory=list)  # 설명형 연속 방지 조정
     icon_source: list[str | None] = field(default_factory=list)  # rule | llm | rule_fallback | None (아이콘 없는 템플릿)
     merged_into: int | None = None  # build_step: 내용이 모두 들어 있는 다음 슬라이드 번호 (plan.json, 슬라이드 시간표용)
+    subtitle: str | None = None  # 제목 바로 아래 부제 (subtitle_to_source). 같은 제목 슬라이드를 구분할 때 쓴다
 
     def skip(self, reason: str, **warn: int) -> "SlideOutcome":
         self.action, self.reason, self.scenes = "skipped", reason, []
@@ -1028,6 +1029,31 @@ def screen_title(title_para: _Para, body: list["_El"]) -> str | None:
     return cand.text if cand.font_pt >= title_para.font_pt * EYEBROW_FONT_RATIO else None
 
 
+def _has_detail(it: Item) -> bool:
+    """항목 제목(kw_source) 말고 설명 글이 있는가. 순서 라벨("STEP 01")과 일반 소제목 낱말("현 상황")은 설명으로 치지 않는다."""
+    head = norm(it.kw_source)
+    for part in it.parts:
+        rest = _ORDINAL_LABEL.sub(" ", norm(part).replace(head, " ", 1))
+        words = [w for w in rest.split() if re.sub(r"[.:：·,]", "", w) not in GENERIC_LABELS]
+        if len(_LETTER.findall(" ".join(words))) >= 2:
+            return True
+    return False
+
+
+def empty_item_flags(items: list[Item], notes: str) -> list[bool]:
+    """항목마다 "원문 설명이 비어 있는가" (empty_items). 카드(열)·행 배치처럼 제목 + 설명 구조인 항목만 본다.
+
+    빈 항목: 제목 말고 설명 글이 없고(_has_detail), 발표자 노트에도 그 항목 낱말이 없다.
+    같은 슬라이드에 설명이 있는 항목이 하나도 없으면(짧은 목록) 모두 False 다 (원래 짧은 목록이지 빈 항목이 아니다).
+    """
+    framed = [it.origin in ("column", "row") for it in items]
+    detail = [f and _has_detail(it) for it, f in zip(items, framed, strict=True)]
+    if not any(detail):
+        return [False] * len(items)
+    return [f and not d and not any(w in notes for w in target_words(it.kw_source))
+            for it, f, d in zip(items, framed, detail, strict=True)]  # fmt: skip
+
+
 def split_notes(notes_sents: list[str], groups: list[list[Item]]) -> tuple[list[list[str]], bool]:
     """나뉜 씬마다 노트 문장. (씬별 문장, 옛 동작과 다르게 항목으로 나눴는지).
 
@@ -1418,6 +1444,7 @@ def analyze_slide(
         sub = None if real_title else _subtitle(title_el, title_paras[0], body)
         if sub is not None:  # 제목 바로 아래 부제는 화면 항목이 아니다 (대본 근거 맨 앞에 남긴다)
             body = [el for el in body if el is not sub]
+            out.subtitle = sub.text
             out.warnings.append({"code": "subtitle_to_source", "count": 1})
         items, extras, prose, wide_n = _extract_items(body, ((slide_size or {}).get("canvas") or CANVAS)[0]) if body else ([], [], False, 0)
         if sub is not None:
@@ -1479,6 +1506,11 @@ def analyze_slide(
     chunks, by_items = split_notes(notes_sents, groups) if not prose else ([notes_sents], False)
     if by_items:  # 노트 문장을 그 문장이 말하는 항목이 있는 씬으로 (화면과 대본 근거를 맞춘다)
         out.warnings.append({"code": "notes_split_by_items", "count": n})
+    # 원문 설명이 빈 항목: 대본이 이름만 말하고 내용을 지어내지 않게 씬에 번호를 남긴다 (항목이 그대로 bullets 가 되는 템플릿만)
+    flags = [] if prose or template in ("definition", "big_statement") else empty_item_flags(items, notes_clean)
+    empty_by_item = {id(it): f for it, f in zip(items, flags, strict=False)}
+    if any(flags):
+        out.warnings.append({"code": "empty_items", "count": sum(flags)})
     for gi, group in enumerate(groups):
         chunk = chunks[gi]
         kws: list[str] = []
@@ -1531,9 +1563,11 @@ def analyze_slide(
         if choice.pair:
             meta.term, meta.def_line = choice.pair[0], _item_base(group[0])
         meta.warn = any(k in title for k in WARN_SIGNALS) or any(norm(it.kw_source).startswith("주의") for it in group)
-        out.scenes.append(
-            {"section": section, "title": title, "template": template, "bullets": kws, "source_text": source}
-        )
+        scene = {"section": section, "title": title, "template": template, "bullets": kws, "source_text": source}
+        empty = [j for j, it in enumerate(group) if empty_by_item.get(id(it))]
+        if empty:  # 없으면 키도 없다 (기존 scenes_input.json 바이트 유지)
+            scene["empty_items"] = empty
+        out.scenes.append(scene)
         out.reasons.append(reason)
         out.adjust.append(None)
     out.notes_used = bool(notes_sents)
@@ -2034,6 +2068,7 @@ def convert_deck(
         scenes.extend(dict(s) for s in oc.scenes)
         owner.extend((oc, j) for j in range(len(oc.scenes)))
     drop_trailing_dividers(scenes, owner)
+    mark_repeated_titles(scenes, owner)
     resolve_divider_sections(scenes, owner)
     promote_last_checklist(scenes, owner)
     diversify(outcomes, scenes, owner)
@@ -2064,6 +2099,39 @@ def convert_deck(
     if scenes and scenes[-1]["template"] == DIVIDER_TEMPLATE:  # 불변식: 구분 씬 뒤에는 항상 본문이 온다
         raise SectionTitleInvariantError("마지막 씬이 section_title 입니다 (끝 구분 씬 제거가 동작하지 않음)")
     return outcomes, scenes
+
+
+def mark_repeated_titles(scenes: list[dict], owner: list[tuple[SlideOutcome, int]]) -> None:
+    """서로 다른 슬라이드의 씬이 같은 제목으로 연달아 나오면 (예: "인터뷰 내용 요약" 두 장) 구분하거나 기록한다.
+
+    묶음의 슬라이드마다 서로 다른 부제(subtitle_to_source)가 있고 "제목 · 부제"가 제목 한도(MAX_TITLE_CHARS, 설명형 한 줄)에
+    들어가면 그 슬라이드의 씬 제목을 "제목 · 부제"로 바꾼다 (title_with_subtitle). 아니면 둘째 슬라이드부터 repeated_title 만 남긴다
+    (대본은 앞 장면 제목이 같으면 이어지는 장면으로 다룬다: script_gen context same_title). 구분 씬과 표지는 대상이 아니다.
+    """
+    i = 0
+    while i < len(scenes):
+        title = norm(scenes[i]["title"])
+        j = i
+        while j + 1 < len(scenes) and norm(scenes[j + 1]["title"]) == title and scenes[j + 1]["template"] != DIVIDER_TEMPLATE:
+            j += 1
+        slides: list[SlideOutcome] = []
+        for k in range(i, j + 1):
+            if all(owner[k][0] is not o for o in slides):
+                slides.append(owner[k][0])
+        if len(slides) >= 2 and scenes[i]["template"] != DIVIDER_TEMPLATE and not slides[0].cover:
+            subs = [o.subtitle for o in slides]
+            named = {id(o): f"{scenes[i]['title']} · {o.subtitle}" for o in slides}
+            if all(subs) and len(set(subs)) == len(subs) and all(
+                len(t) <= MAX_TITLE_CHARS and tb.title_fits(t) for t in named.values()
+            ):
+                for k in range(i, j + 1):
+                    scenes[k]["title"] = named[id(owner[k][0])]
+                for o in slides:
+                    o.warnings.append({"code": "title_with_subtitle", "count": 1})
+            else:
+                for o in slides[1:]:
+                    o.warnings.append({"code": "repeated_title", "count": 1})
+        i = j + 1
 
 
 def drop_trailing_dividers(scenes: list[dict], owner: list[tuple[SlideOutcome, int]]) -> None:
