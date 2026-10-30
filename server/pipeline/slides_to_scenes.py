@@ -782,6 +782,10 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
     xs = _cluster([el.x for el in narrow], 30)
     if len(set(xs)) >= 3:
         xs = _merge_overlapping_columns(narrow, xs)  # 가운데 정렬 카드 제목과 왼쪽 정렬 내용이 서로 다른 열로 갈리지 않게
+    if len(set(xs)) >= 3:
+        left = [el for el, c in zip(narrow, xs, strict=True) if c == xs[min(range(len(narrow)), key=lambda i: narrow[i].x)]]
+        if len(left) >= 2 and all(label_kind(el.text) == "ordinal" for el in left):  # 맨 왼쪽 열이 "STEP 1, 2, 3": 행 배치 표
+            xs = [0] * len(xs)  # 아래 행 배치로 읽는다 (행마다 라벨 오른쪽 글이 제목, _label_head)
     if len(set(xs)) >= 3:  # 카드(열) 배치: 열마다 항목 하나, 첫 줄이 제목
         cols: dict[int, list[_El]] = {}
         for el, c in zip(narrow, xs, strict=True):
@@ -1149,12 +1153,12 @@ def screen_title(title_para: _Para, body: list["_El"]) -> str | None:
 
 
 def _has_detail(it: Item) -> bool:
-    """항목 제목(kw_source) 말고 설명 글이 있는가. 순서 라벨("STEP 01")과 일반 소제목 낱말("현 상황")은 설명으로 치지 않는다."""
+    """항목 제목(kw_source) 말고 설명이 있는가 (글자 2개 이상이나 숫자). 순서 라벨("STEP 01")과 일반 소제목 낱말("현 상황")은 설명으로 치지 않는다."""
     head = norm(it.kw_source)
     for part in it.parts:
         rest = _ORDINAL_LABEL.sub(" ", norm(part).replace(head, " ", 1))
-        words = [w for w in rest.split() if re.sub(r"[.:：·,]", "", w) not in GENERIC_LABELS]
-        if len(_LETTER.findall(" ".join(words))) >= 2:
+        words = " ".join(w for w in rest.split() if re.sub(r"[.:：·,]", "", w) not in GENERIC_LABELS)
+        if len(_LETTER.findall(words)) >= 2 or re.search(r"\d", words):  # 숫자 값("85", "85%")도 설명이다
             return True
     return False
 

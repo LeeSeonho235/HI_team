@@ -180,3 +180,23 @@ def test_too_long_combined_title_is_not_renamed():
     outcomes, scenes = convert(titled(2, long_sub[:40], ["예약이 번거롭다", "알림이 늦다"], title="나" * 45),
                                titled(3, long_sub[:39], ["가격이 비싸다", "매장이 멀다"], title="나" * 45))  # fmt: skip
     assert scenes[1]["title"] == "나" * 45 and codes(outcomes[2])["repeated_title"] == 1
+
+
+def test_numeric_description_is_not_empty():
+    """설명이 숫자뿐("85%")이어도 설명이 있는 것이다 (값을 빈 항목으로 표시하면 대본이 값을 말하지 않는다)."""
+    _, scenes = convert(cards(("만족도", "85%"), ("재방문", "높아짐"), ("남은 과업", None)))
+    assert scenes[1]["empty_items"] == [2]
+    rows = [["항목", "값"], ["사용자 만족도 조사 결과", "85"], ["재방문 의향 조사", "높음"], ["추천 의향 조사 결과", "보통"]]
+    _, scenes = convert(slide(2, tx("설문 결과", 60), {"type": "table", "box": [800, 300, 900, 600], "rows": rows}))
+    assert "empty_items" not in scenes[1]
+
+
+def test_step_label_grid_is_read_as_rows():
+    """맨 왼쪽 열이 "STEP 1, 2, 3"인 표 모양 배치는 카드가 아니라 행이다 (예전: 첫 카드 제목이 "STEP 1")."""
+    els = [tx("진행", 100, pt=36)]
+    for y, (lab, head, desc) in zip((300, 420, 540), [("STEP 1", "자료 모으기", "원문 수집"), ("STEP 2", "대본 쓰기", None),
+                                                    ("STEP 3", "녹음하기", "음성 생성")]):  # fmt: skip
+        els += [tx(lab, y, x=100, w=150), tx(head, y, x=300, w=300), *([tx(desc, y, x=700, w=600)] if desc else [])]
+    outcomes, scenes = convert(slide(2, *els))
+    assert scenes[1]["template"] == "steps" and scenes[1]["bullets"] == ["자료 모으기", "대본 쓰기", "녹음하기"]
+    assert scenes[1]["empty_items"] == [1]
