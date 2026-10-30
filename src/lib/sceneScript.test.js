@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   checkMessage, countChars, cueTime, draftStats, fakeCheck, formatClock, formatDuration, joinScript, lengthDeltaSec, lengthRange, reasonText,
-  baseLines, circledToMarkers, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
+  baseLines, circledToMarkers, removeSentence, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from './sceneScript.js'
 
 const sample = JSON.parse(readFileSync(new URL('../../docs/scene_edit/sample_scenes.json', import.meta.url), 'utf8'))
@@ -161,4 +161,14 @@ test('baseLines: 바뀐 문장만 저장된 문장과 짝짓고, 나누거나 �
   assert.deepEqual(baseLines(tl('하나 고침. 둘 고침. 셋이에요.'), base), ['하나예요.', '둘이에요.', null])
   assert.deepEqual(baseLines(tl('하나예요. 둘. 나눔. 셋이에요.'), base), [null, null, null, null])
   assert.deepEqual(baseLines(base, base), [null, null, null])
+})
+
+test('removeSentence: 문장을 빼고 앞뒤를 한 칸으로 잇는다. 강조 표시가 있으면 오류', () => {
+  const s = '하나예요. 새 문장. 셋이에요.'
+  const lines = sentenceTimeline(s, 10, [])
+  assert.equal(removeSentence(s, lines[1]).script, '하나예요. 셋이에요.')
+  assert.equal(removeSentence(s, lines[2]).script, '하나예요. 새 문장.')
+  assert.equal(removeSentence(s, lines[0]).script, '새 문장. 셋이에요.')
+  const m = '앞이에요. {{e1}}강조 문장.'
+  assert.ok(removeSentence(m, sentenceTimeline(m, 10, [{ t: 1 }])[1]).error)
 })

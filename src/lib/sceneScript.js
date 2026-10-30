@@ -126,11 +126,11 @@ export function formatDuration(sec) {
   return s ? `${m}분 ${s}초` : `${m}분`
 }
 
-// 편집 화면을 열 수 없을 때(editable: false)의 reason → 문구
-const REASON_TEXT = {
+// 편집 화면을 열 수 없을 때(editable: false)의 reason → 문구. 같은 코드가 check/edit 오류로도 오므로 errorText 도 이 문구를 쓴다
+export const REASON_TEXT = {
   not_done: '아직 영상을 만드는 중이에요. 다 만든 뒤에 고칠 수 있어요',
   real_edit_not_supported: '진짜 음성으로 만든 영상은 아직 화면에서 고칠 수 없어요',
-  flow_not_supported: '문서로 만든 영상은 아직 고칠 수 없어요 (다음 단계)',
+  flow_not_supported: '문서로 만든 영상의 대본 수정은 곧 지원돼요',
 }
 export const reasonText = (reason) => REASON_TEXT[reason] || `이 작업은 고칠 수 없어요 (${reason || '이유 없음'})`
 
@@ -229,6 +229,15 @@ export function baseLines(lines, baseLines) {
   }
   flush()
   return out
+}
+
+// 줄 지우기: 새로 생긴 문장(저장된 대본에 짝이 없는 문장)을 대본에서 뺀다. 강조 표시가 든 문장은 지울 수 없다
+export function removeSentence(script, line) {
+  if (markerList(line.raw).length) return { error: '강조 표시(①②…)가 있는 문장은 지울 수 없어요' }
+  const before = script.slice(0, line.from).replace(/[ \t]+$/, '')
+  const after = script.slice(line.to).replace(/^[ \t]+/, '')
+  const gap = before && after && !/\s$/.test(before) && !/^\s/.test(after) ? ' ' : ''
+  return { script: before + gap + after }
 }
 
 // 전체 대본 칸에서 고친 대본 (①②로 보이는 글). 강조 표시를 지우거나 옮기거나 더하면 {error}

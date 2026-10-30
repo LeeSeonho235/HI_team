@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { checkScene, editScene, getEditState, getScenes } from '../api'
 import { errorText } from '../lib/format'
 import {
-  DEFAULT_LIMITS, baseLines, checkMessage, cueTime, draftStats, formatClock, formatDuration, itemLabel, lengthDeltaSec, reasonText,
+  DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, formatClock, formatDuration, itemLabel, lengthDeltaSec, reasonText,
   markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from '../lib/sceneScript'
 
@@ -39,6 +39,7 @@ function SlotField({ id, value, disabled, onChange }) {
 const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
 const CHECK = 'M5 12l5 5L20 7'
 const RESET = 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5'
+const REMOVE = 'M6 6l12 12M18 6L6 18'
 const WARN = 'M12 3L2 20h20L12 3zM12 10v4M12 17h.01'
 
 // 대본 아래 안내 한 줄: 앞에 경고 아이콘, sub 는 다음 줄 (글자 수처럼 따로 보여 줄 것)
@@ -58,9 +59,10 @@ function Meter({ children, sub }) {
 // 따라 읽기 줄: 지금 대본(고치는 중이면 고친 대본)의 문장들. 지금 문장이 상자 맨 위(영상 쪽)로 올라오고
 // 다음 문장들이 그 아래에서 기다린다. 상자 안에서만 스크롤한다 (페이지는 그대로).
 // 줄 오른쪽 연필을 누르거나 줄을 두 번 누르면 그 줄이 입력 칸이 된다. 강조 표시는 ①②로 보이고 지우거나 옮기면 onEdit 이 오류 문구를 돌려준다.
-// 고친 줄은 연필 옆 되돌리기 아이콘으로 저장된 대사로 돌린다 (origins[i]: 그 줄의 저장된 문장, 짝을 모르면 아이콘이 없다).
+// 고친 줄은 연필 옆 되돌리기 아이콘으로 저장된 대사로 돌린다 (origins[i]: 그 줄의 저장된 문장).
+// 저장된 대본에 짝이 없는 새 문장은 그 자리에 × 를 두어 문장째 지운다.
 // 오른쪽 체크(또는 Enter)로 끝내기, Esc 취소. 고치는 중에 다른 줄이나 연필을 누르면 먼저 완료한다. 한글 조합 중의 Enter 는 건드리지 않는다 (마지막 글자가 두 번 들어가거나 빠진다).
-function FollowLines({ timeline, offset, current, editedSet, origins, disabled, onPick, onEdit, onStartEdit, onReset, finishRef }) {
+function FollowLines({ timeline, offset, current, editedSet, origins, disabled, onPick, onEdit, onStartEdit, onReset, onRemove, finishRef }) {
   const boxRef = useRef(null)
   const [editing, setEditing] = useState(-1)
   const [value, setValue] = useState('')
@@ -143,7 +145,7 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
                   <path d={PENCIL} />
                 </svg>
               </button>
-              {origins[i] !== null && (
+              {origins[i] !== null ? (
                 <button
                   type="button" className="scene-edit-follow-edit" disabled={disabled}
                   aria-label={`${i + 1}번째 문장 되돌리기`} title="원래 대사로 되돌리기" onClick={() => onReset(i, line.raw)}
@@ -151,6 +153,16 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
                   <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
                     fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d={RESET} />
+                  </svg>
+                </button>
+              ) : editedSet && !editedSet.has(line.raw) && !/\{\{e\d+\}\}/.test(line.raw) && (
+                <button
+                  type="button" className="scene-edit-follow-edit" disabled={disabled}
+                  aria-label={`${i + 1}번째 문장 지우기`} title="이 문장 지우기" onClick={() => onRemove(i, line.raw)}
+                >
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
+                    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d={REMOVE} />
                   </svg>
                 </button>
               )}
@@ -308,7 +320,7 @@ export default function SceneEditor({ jobId, onClose, onSaved }) {
     return (
       <section className="panel scene-edit" aria-labelledby="scene-edit-title">
         <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
-        <p className="notice">{scene ? reasonText(data.reason) : '고칠 씬이 없어요'}</p>
+        <p className="notice">{data.editable ? '고칠 씬이 없어요' : reasonText(data.reason)}</p>
         <div className="actions">
           <button type="button" onClick={onClose}>결과로 돌아가기</button>
         </div>
@@ -450,22 +462,26 @@ export default function SceneEditor({ jobId, onClose, onSaved }) {
     }
   }
 
-  // 줄 되돌리기: 고치던 줄이 있으면 먼저 완료하고, 바뀐 대본에서 그 문장을 다시 찾아 저장된 대사로 바꾼다
-  function resetLine(i, raw) {
+  // 줄 되돌리기·지우기: 고치던 줄이 있으면 먼저 완료하고, 바뀐 대본에서 그 문장을 다시 찾아 바꾼다
+  function lineAction(i, raw, apply) {
     lineScript.current = null
     if (!finishRef.current()) return
     const now = lineScript.current ?? text
     const lines = sentenceTimeline(now, scene.duration_sec, scene.cues)
     const k = lines[i] && lines[i].raw === raw ? i : lines.findIndex((l) => l.raw === raw)
-    const base = k >= 0 ? baseLines(lines, baseTimeline)[k] : null
-    if (base === null) return
-    const res = replaceSentence(now, lines[k], base)
-    if (res.error) return
+    const res = k >= 0 ? apply(now, lines, k) : null
+    if (!res || res.error) return
     setParts(splitScript(res.script, items.length))
     setCheck(null)
     setNotice('')
     setActionError('')
   }
+  // 되돌리기: 저장된 대사로 / 지우기: 새로 생긴 문장을 뺀다
+  const resetLine = (i, raw) => lineAction(i, raw, (now, lines, k) => {
+    const base = baseLines(lines, baseTimeline)[k]
+    return base === null ? null : replaceSentence(now, lines[k], base)
+  })
+  const removeLine = (i, raw) => lineAction(i, raw, (now, lines, k) => removeSentence(now, lines[k]))
 
   const result = checkFresh ? check.result : null
   const notes = result ? slotNotes(parts, items) : []
@@ -549,7 +565,7 @@ export default function SceneEditor({ jobId, onClose, onSaved }) {
 
           <FollowLines key={scene.n}
             timeline={timeline} offset={scene.start_sec} current={current} editedSet={editedSet} disabled={busy} onPick={pickLine} onEdit={editLine}
-            origins={origins} onStartEdit={startLineEdit} onReset={resetLine} finishRef={finishRef}
+            origins={origins} onStartEdit={startLineEdit} onReset={resetLine} onRemove={removeLine} finishRef={finishRef}
           />
 
           <div className="scene-edit-slots">

@@ -1,4 +1,5 @@
 // 화면 표시용 순수 함수 (React 없음). 테스트: format.test.js (node --test)
+import { REASON_TEXT } from './sceneScript.js'
 
 // 흐름마다 단계가 다르다: deck = PPT → 영상, doc = 문서 → 목차 → (확인) → 영상과 PPT
 export const STAGE_ORDERS = {
@@ -41,9 +42,9 @@ export function formatElapsed(ms) {
 // 업로드 전 검사: 오류 문구 또는 null. 서버도 같은 기준으로 다시 검사한다.
 export function validateFile(file, config) {
   if (!file) return null
-  if (!file.name.toLowerCase().endsWith('.pptx')) return '.pptx 파일만 올릴 수 있습니다'
+  if (!file.name.toLowerCase().endsWith('.pptx')) return '.pptx 파일만 올릴 수 있어요'
   if (config && file.size > config.max_upload_mb * 1024 * 1024) {
-    return `파일이 업로드 상한(${config.max_upload_mb}MB)을 넘습니다 (${formatBytes(file.size)})`
+    return `파일이 업로드 상한(${config.max_upload_mb}MB)을 넘어요 (${formatBytes(file.size)})`
   }
   return null
 }
@@ -65,54 +66,56 @@ export function validateDocFiles(files, docConfig) {
   if (!files || files.length === 0) return null
   const exts = (docConfig && docConfig.extensions) || DOC_EXTENSIONS
   const bad = files.find((f) => !exts.some((e) => f.name.toLowerCase().endsWith(e)))
-  if (bad) return `${bad.name}: .txt, .md, .pdf 파일만 올릴 수 있습니다`
-  if (docConfig && files.length > docConfig.max_files) return `문서는 ${docConfig.max_files}개까지 올릴 수 있습니다`
+  if (bad) return `${bad.name}: .txt, .md, .pdf 파일만 올릴 수 있어요`
+  if (docConfig && files.length > docConfig.max_files) return `문서는 ${docConfig.max_files}개까지 올릴 수 있어요`
   const total = files.reduce((sum, f) => sum + f.size, 0)
   if (docConfig && total > docConfig.max_upload_mb * 1024 * 1024) {
-    return `문서 합계가 업로드 상한(${docConfig.max_upload_mb}MB)을 넘습니다 (${formatBytes(total)})`
+    return `문서 합계가 업로드 상한(${docConfig.max_upload_mb}MB)을 넘어요 (${formatBytes(total)})`
   }
   return null
 }
 
 // 서버 오류 코드 → 사용자 문구 (모르는 코드는 식별자를 그대로 보여 준다)
 const ERROR_TEXT = {
-  busy: '다른 작업이 실행 중입니다, 잠시 후 다시 시도하세요',
-  rate_limited: '요청이 너무 잦습니다, 잠시 후 다시 시도하세요',
-  bad_extension: '.pptx 파일만 올릴 수 있습니다',
-  file_too_large: '파일이 업로드 상한을 넘습니다',
-  not_a_pptx: '올바른 PPTX 파일이 아닙니다',
-  too_many_slides: '슬라이드 수가 상한을 넘습니다',
-  zip_too_large: '압축을 풀면 너무 큽니다',
-  storage_full: '저장된 작업이 너무 많습니다, 관리자에게 알려 주세요',
-  job_not_found: '작업을 찾을 수 없습니다',
-  network_error: '서버에 연결할 수 없습니다',
-  bad_topic: '주제는 100자 이내로 입력하세요',
+  busy: '다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요',
+  rate_limited: '요청이 너무 잦아요. 잠시 뒤에 다시 시도해 주세요',
+  bad_extension: '.pptx 파일만 올릴 수 있어요',
+  file_too_large: '파일이 업로드 상한을 넘어요',
+  not_a_pptx: '올바른 PPTX 파일이 아니에요',
+  too_many_slides: '슬라이드 수가 상한을 넘어요',
+  zip_too_large: '압축을 풀면 너무 커요',
+  storage_full: '저장된 작업이 너무 많아요. 관리자에게 알려 주세요',
+  job_not_found: '작업을 찾을 수 없어요',
+  network_error: '서버에 연결할 수 없어요',
+  bad_topic: '주제는 100자 이내로 입력해 주세요',
   missing_doc: '문서를 한 개 이상 올려 주세요',
-  bad_audience: '대상은 60자 이내로 입력하세요',
-  bad_minutes: '분량은 2~10분 사이로 고르세요',
-  too_many_files: '문서 파일이 너무 많습니다',
-  bad_doc_extension: '.txt, .md, .pdf 파일만 올릴 수 있습니다',
+  bad_audience: '대상은 60자 이내로 입력해 주세요',
+  bad_minutes: '분량은 2~10분 사이로 골라 주세요',
+  too_many_files: '문서 파일이 너무 많아요',
+  bad_doc_extension: '.txt, .md, .pdf 파일만 올릴 수 있어요',
   pptx_in_doc: 'PPT 파일은 문서로 올릴 수 없어요. PPT로 만들기에서 올려 주세요',
-  not_a_pdf: '올바른 PDF 파일이 아닙니다',
-  sources_empty: '올린 문서에서 읽을 글을 찾지 못했습니다',
+  not_a_pdf: '올바른 PDF 파일이 아니에요',
+  sources_empty: '올린 문서에서 읽을 글을 찾지 못했어요',
   pdf_scanned: '올린 PDF가 스캔본이라 글자를 읽지 못했어요. Acrobat 같은 프로그램에서 텍스트 인식(OCR)을 한 뒤 다시 올려 주세요',
-  not_in_review: '이미 승인했거나 목차 확인을 기다리는 작업이 아닙니다',
-  outline_not_found: '목차를 찾을 수 없습니다',
-  bad_outline: '목차 형식이 올바르지 않습니다',
-  outline_empty: '비어 있는 칸이 있습니다. 내용을 쓰거나 항목을 지우세요',
-  outline_no_sections: '섹션이 하나 이상 있어야 합니다',
-  outline_empty_section: '핵심 내용이 없는 섹션이 있습니다. 핵심 내용을 추가하거나 섹션을 지우세요',
-  outline_no_objectives: '학습 목표가 하나 이상 있어야 합니다',
-  outline_too_long: '글이 너무 깁니다 (강의 제목·학습 목표 100자, 섹션 제목·핵심 내용 60자까지)',
-  outline_too_many: '항목이 너무 많습니다 (섹션 8개, 섹션마다 핵심 내용 8개, 학습 목표 6개까지)',
-  outline_changed: '다른 곳에서 목차가 바뀌었습니다. 최신 목차를 다시 불러왔으니 확인한 뒤 다시 고쳐 주세요',
-  outline_too_large: '보낸 목차가 너무 큽니다',
-  outline_bad_char: '줄바꿈이나 제어 문자는 쓸 수 없습니다',
-  outline_reserved_title: "섹션 제목으로 '학습 목표'는 쓸 수 없습니다",
-  script_invalid: '저장할 수 없어요. 검사 결과를 확인해 주세요',
+  not_in_review: '이미 승인했거나 목차 확인을 기다리는 작업이 아니에요',
+  outline_not_found: '목차를 찾을 수 없어요',
+  bad_outline: '목차 형식이 올바르지 않아요',
+  outline_empty: '비어 있는 칸이 있어요. 내용을 쓰거나 항목을 지워 주세요',
+  outline_no_sections: '섹션이 하나 이상 있어야 해요',
+  outline_empty_section: '핵심 내용이 없는 섹션이 있어요. 핵심 내용을 추가하거나 섹션을 지워 주세요',
+  outline_no_objectives: '학습 목표가 하나 이상 있어야 해요',
+  outline_too_long: '글이 너무 길어요 (강의 제목·학습 목표 100자, 섹션 제목·핵심 내용 60자까지)',
+  outline_too_many: '항목이 너무 많아요 (섹션 8개, 섹션마다 핵심 내용 8개, 학습 목표 6개까지)',
+  outline_changed: '다른 곳에서 목차가 바뀌었어요. 최신 목차를 다시 불러왔으니 확인한 뒤 다시 고쳐 주세요',
+  outline_too_large: '보낸 목차가 너무 커요',
+  outline_bad_char: '줄바꿈이나 제어 문자는 쓸 수 없어요',
+  outline_reserved_title: "섹션 제목으로 '학습 목표'는 쓸 수 없어요",
+  script_invalid: '만들기 전에 대본을 다시 확인해야 해요. [이대로 만들기]를 다시 눌러 주세요',
   edit_busy: '이 영상을 다시 만드는 중이에요',
   scene_out_of_range: '씬을 찾을 수 없어요',
   not_editable: '이 작업은 고칠 수 없어요',
+  script_too_large: '대본이 너무 길어요',
+  ...REASON_TEXT, // not_done, real_edit_not_supported, flow_not_supported
 }
 export const errorText = (code) => ERROR_TEXT[code] || `오류: ${code}`
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
