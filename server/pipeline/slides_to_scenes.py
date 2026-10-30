@@ -143,6 +143,7 @@ WIDE_TEXT_MIN_CHARS = 20  # 글자 수가 이 값 이상이면 폭이 넓고 긴
 # 본문·노트가 없는 그림만 있는 씬의 분량 (실호출 결과로 조정할 것)
 IMAGE_ONLY_TARGET_CHARS = {"intro": 100, "body": 60, "outro": 100}
 IMAGE_TEMPLATE = "image_focus"
+SLIDE_IMAGE_TEMPLATE = "slide_image"  # 원본 슬라이드 그림 (표·도형이 많아 다시 그리기 어려운 슬라이드, pipeline.import_ 가 그림을 만든다)
 # section_title 씬 (표지, title_only 구분 슬라이드). 렌더러의 어두운 템플릿이며 항목이 없다.
 DIVIDER_TEMPLATE = "section_title"
 COVER_TITLE_MAX_CHARS = 30  # 표지 title 이 이보다 길면 옛 동작(첫 본문 씬 source_text 에 합침)
@@ -190,7 +191,7 @@ EXPLAINER_MAP = {  # classic 템플릿 -> 설명형 후보 (순서대로 시도)
     "definition": ("explain_lines",),
     "big_statement": ("explain_callout",),
 }
-EXPLAINER_KEEP = (IMAGE_TEMPLATE, "section_title")  # 설명형에 대응하는 것이 없어 그대로 둔다
+EXPLAINER_KEEP = (IMAGE_TEMPLATE, SLIDE_IMAGE_TEMPLATE, "section_title")  # 설명형에 대응하는 것이 없어 그대로 둔다
 CALLOUT_BADGES = {"info": "핵심", "warn": "주의"}  # big_statement -> explain_callout 의 강조 라벨 (tone 별)
 WARN_SIGNALS = ("주의", "경고")  # 제목에 있거나 보조 접두어가 "주의"로 시작하면 warn
 ICON_TEMPLATES = ("explain_lines", "explain_fanout", "explain_flow")  # 항목마다 아이콘을 받는 설명형
@@ -1433,10 +1434,16 @@ def analyze_slide(
     tables = sum(1 for e in elements if e.get("type") == "table") or int(stats.get("table_count", 0))
     images = sum(1 for e in elements if e.get("type") == "image") or int(stats.get("image_count", 0))
     if empty_shapes >= SKIP_EMPTY_SHAPE_THRESHOLD:
+        if _slide_image_ok(slide, base_dir):  # 원본 슬라이드 그림이 있으면 건너뛰지 않고 그림 씬으로
+            out.warnings.append({"code": "slide_image_shapes", "count": 1})
+            return _slide_image_scene(out, slide, base_dir=base_dir, footers=footers)
         return out.skip("complex_shapes", empty_shape_count=empty_shapes, threshold=SKIP_EMPTY_SHAPE_THRESHOLD)
     from_table = table_items(elements) if tables else None
     compare = compare_table(elements) if tables and from_table is None else None
     if tables and from_table is None and compare is None:
+        if _slide_image_ok(slide, base_dir):
+            out.warnings.append({"code": "slide_image_table", "count": 1})
+            return _slide_image_scene(out, slide, base_dir=base_dir, footers=footers)
         return out.skip("table_slide")
     if compare:  # 행 이름이 항목이다 (2열 짧은 표와 같은 경로)
         from_table = compare[0], compare[1]
@@ -1711,6 +1718,70 @@ def _enforce(out: SlideOutcome, corpus: list[str]) -> SlideOutcome:
     except ScriptInputError:
         return out.skip("validation_failed")
     return out
+
+
+def _slide_image_ok(slide: dict, base_dir: Path | None) -> bool:
+    """slides.json 의 slide_image(원본 슬라이드 그림)가 있고 파일이 slides.json 옆에 있는가."""
+    path = slide.get("slide_image")
+    if not path or base_dir is None:
+        return False
+    try:
+        return resolve_in(base_dir, {"path": str(path)}).is_file()
+    except ImageRefError:
+        return False
+
+
+def _slide_image_scene(
+    out: SlideOutcome, slide: dict, *, base_dir: Path | None, footers: frozenset[int] | set[int]
+) -> SlideOutcome:
+    """표·도형이 많은 슬라이드 -> slide_image 씬 1개 (원본 그림이 e1, 짧은 글 상자 최대 3개가 e2.. 와 그 영역 regions).
+
+    제목: 위치상 첫 글 요소 (SECTION 라벨 제외, 한 문단, 글머리 없음, MAX_TITLE_CHARS 이내). 없으면 예전처럼 건너뛴다.
+    항목: 제목 말고 한 문단짜리 짧은 글(2자 이상 MAX_BULLET_CHARS 이하, 글자 포함, 장식 아님)을 읽는 순서로 모아 pick_even 으로 최대 3개.
+    대본 근거: 노트 + 제목 말고 모든 글 + 표의 줄("칸 | 칸 | 칸."). 그림 내용은 대본이 글로만 안다 (image_focus 와 같은 프롬프트).
+    """
+    elements = slide.get("elements") or []
+    texts = sorted(
+        (e for i, e in enumerate(elements) if i not in footers and e.get("type") == "text" and norm(e.get("text", ""))
+         and isinstance(e.get("box"), list) and len(e["box"]) == 4),
+        key=lambda e: (e["box"][1], e["box"][0]),
+    )  # fmt: skip
+    label_name = None
+    rest = []
+    for e in texts:
+        m = _LABEL_RE.match(norm(e["text"])) if label_name is None else None
+        if m and len(_paragraphs(e)) == 1:
+            label_name = (m.group(1) or "").strip()
+        else:
+            rest.append(e)
+    head = _paragraphs(rest[0]) if rest else []
+    if len(head) != 1 or head[0].bullet or len(head[0].text) > MAX_TITLE_CHARS:
+        return out.skip("no_title" if texts else "no_text")
+    title = head[0].text
+    pool = []
+    for e in rest[1:]:
+        paras = _paragraphs(e)
+        t = paras[0].text if len(paras) == 1 else ""
+        if 2 <= len(t) <= MAX_BULLET_CHARS and _LETTER.search(t) and not is_decoration(t) and t != title:
+            pool.append((t, [round(float(v)) for v in e["box"]]))
+    picked = [pool[i] for i in pick_even(len(pool), IMAGE_MAX_CAPTIONS)]
+    notes_clean, n_removed = strip_greetings(slide.get("notes") or "")
+    if n_removed:
+        out.warnings.append({"code": "greeting_removed_notes", "count": n_removed})
+    notes_sents = split_sentences(notes_clean)
+    body = [p.text for e in rest[1:] for p in _paragraphs(e)]
+    rows = [" | ".join(norm(str(c or "")) for c in r) + "." for e in elements if e.get("type") == "table" for r in e.get("rows") or []]
+    out.notes_used = bool(notes_sents)
+    out.scenes.append(
+        {"section": (label_name or "").strip() or title, "title": title, "template": SLIDE_IMAGE_TEMPLATE,
+         "bullets": [t for t, _ in picked], "image": {"path": str(slide["slide_image"])}, "regions": [b for _, b in picked],
+         "source_text": " ".join(p for p in (" ".join(notes_sents), " ".join(body), " ".join(rows)) if p)}
+    )  # fmt: skip
+    out.reasons.append(SLIDE_IMAGE_TEMPLATE)
+    out.adjust.append(None)
+    corpus = [norm(e.get("text", "")) for e in elements if e.get("type") == "text"] + [norm(slide.get("notes") or "")]
+    out.corpus = corpus
+    return _enforce(out, corpus)
 
 
 def _image_scene(

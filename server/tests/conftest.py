@@ -17,6 +17,14 @@ def session():
         yield s
 
 
+@pytest.fixture(scope="session", autouse=True)
+def no_slide_images_by_default():
+    """모듈·세션 단위 fixture(덱 하나를 미리 만들어 두는 것)도 원본 슬라이드 그림을 만들지 않게 세션 시작부터 끈다 (isolated_settings 보다 먼저 돈다)."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("SLIDE_IMAGES", "0")
+        yield
+
+
 @pytest.fixture(autouse=True)
 def isolated_settings():
     """테스트는 저장소 루트 .env 와 셸의 설정 환경 변수를 읽지 않는다 (값을 붙여 실행해도 결과가 같게).
@@ -37,4 +45,7 @@ def isolated_settings():
         for key in list(os.environ):
             if key.upper() in fields or key.upper().startswith("ELEVENLABS_"):
                 mp.delenv(key)
+        # 원본 슬라이드 그림(LibreOffice 렌더)은 무겁고 공용 서버 부하가 커서 테스트에서는 기본으로 끈다.
+        # 그림을 만드는 테스트는 monkeypatch.setenv("SLIDE_IMAGES", "1") 이나 import_pptx(slide_images=True) 로 켠다.
+        mp.setenv("SLIDE_IMAGES", "0")
         yield

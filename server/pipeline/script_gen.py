@@ -42,6 +42,7 @@ from media.templates import (
     MAX_LABEL_CHARS,
     PALETTE_IDS,
     TEMPLATES,
+    check_regions,
     check_shape,
     expected_markers,
     max_item_chars,
@@ -237,6 +238,9 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
         guide = raw.get("guide")
         if guide is not None and guide not in GUIDES:
             raise ScriptInputError(f"{where}: guide 는 {'|'.join(GUIDES)} 중 하나여야 합니다 (현재: {guide!r})")
+        regions = raw.get("regions")  # slide_image: 항목 영역 (렌더러 스포트라이트). 다른 템플릿은 무시한다
+        if template == "slide_image" and regions is not None and (err := check_regions(regions, len(bullets))):
+            raise ScriptInputError(f"{where}: {err}")
         empty_items = raw.get("empty_items")  # 원문 설명이 빈 항목 번호 (slides_to_scenes 가 붙인다. 프롬프트에만 쓴다)
         if empty_items is not None and (
             not isinstance(empty_items, list) or not empty_items
@@ -274,6 +278,8 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
             scene["guide"] = guide
         if context is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
             scene["context"] = {k: (v.strip() if v else None) for k, v in context.items()}
+        if template == "slide_image" and regions is not None:  # 렌더 입력으로 그대로 전달한다 (scenes.json -> scene props)
+            scene["regions"] = regions
         if empty_items is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
             scene["empty_items"] = sorted(empty_items)
         if is_explainer(template):  # 추가 필드 검사·정리 (slideIn·slideOut 은 형식만 보고 넘기지 않는다: lecture 가 덱 순서로 정함)
@@ -1075,7 +1081,7 @@ def run_script_gen(
         }
         if scene.get("image"):  # 그림은 이 단계의 <out>/media/ 로 복사하고 JSON 에는 상대경로만 둔다
             out_scene["image"] = copy_into(base_dir, scene["image"], out_dir)
-        for key in ("label", "theme", *EXPLAINER_FIELDS.get(scene["template"], ())):
+        for key in ("label", "theme", "regions", *EXPLAINER_FIELDS.get(scene["template"], ())):
             if key in scene:
                 out_scene[key] = scene[key]
         out_scenes.append(out_scene)

@@ -37,6 +37,7 @@ TEMPLATES: dict[str, TemplateSpec] = {
     for s in (
         TemplateSpec("title_bullets", 1, 4, "none"),
         TemplateSpec("image_focus", 0, 3, "required"),
+        TemplateSpec("slide_image", 0, 3, "required"),  # 원본 슬라이드 그림 (e1) + 강조 항목 0~3개 (영역 regions 로 스포트라이트)
         TemplateSpec("steps", 2, 4, "none"),
         TemplateSpec("cards", 2, 4, "none"),
         TemplateSpec("section_title", 0, 0, "none"),
@@ -53,6 +54,17 @@ TEMPLATES: dict[str, TemplateSpec] = {
 }
 
 EXPLAINER_TEMPLATES = tuple(name for name, s in TEMPLATES.items() if s.explainer)
+
+
+def check_regions(regions: object, n_bullets: int) -> str | None:
+    """slide_image 의 regions: bullets 와 같은 개수의 [x, y, w, h] (1920x1080 기준 픽셀, 폭·높이 양수). 틀리면 한국어 메시지."""
+    if not isinstance(regions, list) or len(regions) != n_bullets:
+        return f"regions 는 bullets 와 같은 개수({n_bullets})의 목록이어야 합니다"
+    for r in regions:
+        if not (isinstance(r, list) and len(r) == 4 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in r)
+                and r[2] > 0 and r[3] > 0):  # fmt: skip
+            return "regions 의 각 항목은 [x, y, w, h] 숫자 4개이고 폭·높이가 양수여야 합니다"
+    return None
 # 설명형 템플릿별 추가 필드 (renderer/src/types.ts 와 같은 이름). 이 순서로 props 에 넣는다.
 # 모든 설명형은 slideIn·slideOut(bool, 장면 전환)도 받는다 (덱 순서로 pipeline.lecture 가 정한다).
 EXPLAINER_FIELDS: dict[str, tuple[str, ...]] = {
@@ -72,7 +84,7 @@ EXPLAINER_DEFAULT_THEME = "navy"
 # 새 템플릿은 TEMPLATES, 렌더러 구현, 여기를 함께 추가한다.
 # 설명형 5종은 렌더러에서 임시로 renderer/src/explainer/layouts.tsx 의 EXPLAINER_LAYOUTS 에 있다 (테스트는 두 표의 키를 합쳐 비교).
 RENDERABLE = frozenset(
-    {"title_bullets", "image_focus", "steps", "cards", "section_title", "big_statement", "definition", "checklist",
+    {"title_bullets", "image_focus", "slide_image", "steps", "cards", "section_title", "big_statement", "definition", "checklist",
      "explain_lines", "explain_fanout", "explain_table", "explain_flow", "explain_callout"}
 )  # fmt: skip
 

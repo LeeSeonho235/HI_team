@@ -827,6 +827,15 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
 - 그림은 이 단계의 `<out>/media/`로 복사하고 `scenes_input.json`에는 `image: {"path": "media/<이름>"}` (JSON 기준 상대경로, 절대경로 없음)만 쓴다. 이후 단계도 같은 방식이다: `script_gen`은 `<out>/media/`, `lecture`는 `scenes/NN/media/`로 복사한다.
 - 본문과 노트가 모두 없는 그림 씬(제목 제외)은 `image_without_text` 경고를 남기고 `target_chars`를 intro 100 / body 60 / outro 100으로 낮춘다 (실호출 결과로 조정할 값). 표지 title이 너무 길어 첫 씬에 합쳐져 `source_text`가 생긴 첫 씬은 보통 값을 쓴다.
 
+**원본 슬라이드 그림 → `slide_image` 씬 (2026-10-30, ⑤, 렌더러 협의 완료)**
+
+- 표·도형이 많아 다시 그리기 어려운 슬라이드(지금까지 `table_slide`, `complex_shapes`로 건너뛰던 것)를 Architecture 4.1의 original 모드로 살린다.
+- **가져오기**: `pipeline.import_`가 그런 슬라이드(`slide_image_candidates`: 표가 있는데 2열 짧은 표·O/X 비교표가 아닌 것, `empty_shape_count` ≥ 10, 숨긴 슬라이드 제외)만 `media/slide_render.py`로 그린다. LibreOffice(임시 사용자 프로필, 숨긴 슬라이드 포함 PDF로 쪽 번호 = 슬라이드 번호, 쪽 수가 다르면 쓰지 않음) → `pdftoppm` 폭 1920 PNG `media/slide_NN.png`. 그 슬라이드의 `slides.json` 항목에만 `"slide_image"`가 붙는다. 설정 `slide_images`(환경 변수 `SLIDE_IMAGES`, 기본 켬)나 `--no-slide-images`로 끈다. 그리지 못하면 경고 한 줄이고 그 슬라이드는 예전처럼 건너뛴다. bad_deck 2장 약 1.3초. 서버에 맑은 고딕이 없어 나눔·Noto CJK로 대체되어 그려진다.
+- **씬**: 그림 파일이 있으면 건너뛰지 않고 `slide_image` 씬 1개(`slide_image_table`, `slide_image_shapes`). 제목은 위치상 첫 글(없으면 예전처럼 `no_title`), 원본 그림이 e1, 제목 말고 한 문단짜리 짧은 글(2~15자)을 읽는 순서로 모아 `pick_even`으로 최대 3개가 e2..이고 그 box가 `regions`([x, y, w, h], 1920x1080 기준). 대본 근거는 노트 + 제목 말고 모든 글 + 표의 줄(`"칸 | 칸 | 칸."`). 대본 프롬프트는 그림 씬과 같다(그림 내용은 글로만 안다). 설명형에서도 그대로 둔다(`EXPLAINER_KEEP`).
+- **계약**: `TEMPLATES`에 `slide_image`(0~3개, 그림 필수), `RENDERABLE` 14종(보호 테스트 `test_templates`의 기대값을 13 → 14로 늘림, 기존 13종 그대로). `regions`는 `templates.check_regions`로 `script_gen`(검사 후 `scenes.json`에 전달)과 `scene`(props `image` 다음 키)이 같이 검사한다.
+- **렌더러** `renderer/src/layouts/SlideImage.tsx`: 원본 슬라이드를 여백 48px 안에 꽉 차게(제목은 그리지 않음, 원본에 있다). 항목 큐가 오면 그 영역만 밝게 두고 나머지를 어둡게 덮고(최대 0.55) 영역 둘레에 강조 테두리, 그 영역 쪽으로 최대 1.18배 확대. 잘못된 영역은 강조 없이 넘어간다. 정지 화면 3장(강조 전, e2, e4)으로 확인했다(bad_deck 5번).
+- 샘플 영향(그림 켬): good_deck 5번(3열 비교표)과 bad_deck 5번(도식)·6번(비교표)이 씬이 된다(good 7 → 8씬, bad 8 → 10씬). 테스트는 `conftest.py`가 `SLIDE_IMAGES=0`을 기본으로 둬서 기존 결과와 같고, `tests/test_slide_image.py`만 켜서 확인한다.
+
 **경고 코드 (슬라이드별 `warnings`, 개수와 코드만, 본문 없음)**
 
 | 코드 | 의미 |
@@ -853,6 +862,7 @@ c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지�
 | `repeated_title`, `title_with_subtitle` | 서로 다른 슬라이드의 씬이 같은 제목으로 연달아 나올 때 (2026-10-30, PR #66 요청: G1·G3 원인). 묶음의 슬라이드마다 서로 다른 부제(`subtitle_to_source`)가 있고 "제목 · 부제"가 `MAX_TITLE_CHARS`와 설명형 제목 한 줄에 들어가면 씬 제목을 "제목 · 부제"로 바꾸고 각 슬라이드에 `title_with_subtitle`(섹션은 그대로라 한 주제 아래 소주제가 된다). 아니면 둘째 슬라이드부터 `repeated_title`만 남긴다(대본은 `context` same_title로 이어지는 장면으로 다룬다). 한 슬라이드가 나뉜 씬, 구분 씬, 표지는 대상이 아니다 |
 | `notes_split_by_items` | 슬라이드가 씬 여러 개로 나뉠 때 노트 문장을 개수로 고르게 나누지 않고, 그 문장이 말하는 항목(그 씬에만 있는 낱말)이 있는 씬으로 보낸 경우 씬 수 (2026-10-26). 순서는 지킨다: 앞 씬으로 돌아가지 않고 항목을 언급하지 않는 문장은 앞 문장과 같은 씬. 어떤 문장도 항목을 언급하지 않거나 결과가 옛 동작과 같으면 옛 동작이고 경고도 없다 |
 | `subtitle_to_source` | 제목 바로 아래 부제 한 줄(글머리 없는 한 문단, `SUBTITLE_MAX_CHARS` 40자 이하, 제목 아래 끝과 간격 `SUBTITLE_MAX_GAP` 40px 이내, 글자가 제목의 `SUBTITLE_FONT_RATIO` 0.7배 이하, 같은 줄에 다른 요소 없음, 부제를 빼도 본문 요소 `SUBTITLE_MIN_REST` 2개 이상)을 화면 항목에서 빼고 `source_text` 맨 앞에 둔 경우 1. 진짜 제목을 고른 슬라이드(`eyebrow_title_replaced`)와 표 슬라이드에는 적용하지 않는다 (2026-10-28) |
+| `slide_image_table`, `slide_image_shapes` | 건너뛰던 표·도형 슬라이드를 원본 슬라이드 그림 씬(`slide_image`)으로 만든 경우 1 |
 | `heading_box_merged` | 위아래로 쌓인 배치에서 소제목(한 문단)과 바로 아래 내용 상자(세로 간격 `HEADING_BOX_MAX_GAP` 40px 이내, 가로로 겹침, 소제목 글자가 상자의 가장 큰 글자의 `HEADING_BOX_FONT_RATIO` 1.15배 이상)를 한 항목으로 묶은 수. 키워드는 소제목(앞의 순서 라벨 "첫 번째." 등은 떼고 `num_label`로 남김), 상자 문단은 `source_text`. 묶이지 않는 여러 문단 상자는 첫 문단만 제목 후보 (2026-10-28) |
 | `label_as_item_head` | 라벨만 있는 글("첫 번째", "STEP 02", "현 상황") 대신 바로 뒤 글을 항목 제목으로 쓴 항목 수 |
 | `manual_bullet_removed` | 손으로 친 글머리 기호("- ", "• ")를 문단 앞에서 뗀 개수 |

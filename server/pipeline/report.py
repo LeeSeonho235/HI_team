@@ -18,8 +18,8 @@ from pipeline.deck_to_video import STAGE_DIRS, STAGES
 # slides_to_scenes.py 에 코드가 생기거나 없어지면 tests/test_report.py 가 알려 준다. 여기에 없는 코드는 보고서에 "알 수 없는 코드"로 나온다.
 CODE_TEXT: dict[str, str] = {
     # 건너뜀 사유 (슬라이드 reason)
-    "complex_shapes": "글·그림·표가 아닌 도형(선, 화살표, 빈 상자 등)이 10개 이상이라 도식이 복잡한 슬라이드로 보고 건너뛰었어요",  # :976-980, media/pptx_parse.py:168-178
-    "table_slide": "2열 짧은 표나 O/X 비교표가 아닌 표가 들어 있어 건너뛰었어요 (그런 표를 보여 주는 화면이 아직 없어요)",  # table_items, compare_table
+    "complex_shapes": "글·그림·표가 아닌 도형(선, 화살표, 빈 상자 등)이 10개 이상이라 도식이 복잡한 슬라이드로 보고 건너뛰었어요 (원본 슬라이드 그림도 만들지 못했어요)",  # :976-980, media/pptx_parse.py:168-178
+    "table_slide": "2열 짧은 표나 O/X 비교표가 아닌 표가 들어 있어 건너뛰었어요 (원본 슬라이드 그림도 만들지 못했어요)",  # table_items, compare_table
     "no_title": "글은 있지만 제목으로 쓸 글(맨 위 글 상자가 한 문단, 글머리 없음, 80자 이하)이 없어 건너뛰었어요",  # :1042-1045
     "no_text": "글이 하나도 없어(반복 푸터 제외) 건너뛰었어요",  # :984-987, :1045
     "greeting_only": "본문 없이 제목만 있고 그 제목이나 본문이 인사말(감사합니다, 질문 있으신가요 등)뿐이라 건너뛰었어요",  # :1075-1077
@@ -54,6 +54,8 @@ CODE_TEXT: dict[str, str] = {
     "subtitle_to_source": "제목 바로 아래의 짧은 부제 한 줄은 화면 항목으로 쓰지 않고 대본 근거 맨 앞에 남겼어요",  # _subtitle
     "heading_box_merged": "소제목 바로 아래의 내용 상자를 소제목과 한 항목으로 묶었어요 (화면 글은 소제목, 상자 내용은 대본 근거)",  # _is_heading_over_box
     "manual_bullet_removed": "글머리 기능 없이 손으로 친 기호('- ', '• ' 등)를 문단 앞에서 뗐어요",  # _MANUAL_BULLET
+    "slide_image_table": "보여 줄 화면이 없는 표 슬라이드라 원본 슬라이드 그림으로 보여 줘요 (짧은 글 상자는 대본이 말할 때 그 자리를 강조)",  # _slide_image_scene
+    "slide_image_shapes": "도형이 많은 도식 슬라이드라 원본 슬라이드 그림으로 보여 줘요 (짧은 글 상자는 대본이 말할 때 그 자리를 강조)",  # _slide_image_scene
     "empty_divider_short": "제목만 있고 노트가 없는 구분 장면이라, 대본이 내용을 지어내지 않게 한 문장 분량(35자)으로 줄였어요",  # convert_deck target_chars
     "empty_items": "제목만 있고 설명 글이 없는 항목이 있어, 대본이 이름만 말하고 내용을 지어내지 않도록 표시했어요",  # empty_item_flags
     "repeated_title": "바로 앞 슬라이드와 제목이 같아요. 대본이 같은 소개를 되풀이하지 않게 이어지는 장면으로 다뤄요",  # mark_repeated_titles
