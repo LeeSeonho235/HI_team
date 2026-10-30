@@ -156,7 +156,7 @@ export default function App() {
   } else if (job && job.state === 'review') {
     main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onRestart={startNew} />
   } else if (job && job.state === 'done') {
-    main = <ResultPanel key={job.job_id} job={job} onNew={startNew} />
+    main = <ResultPanel key={job.job_id} job={job} onNew={startNew} onRefresh={() => getJob(job.job_id).then(setJob).catch(() => {})} />
   } else if (job) {
     main = (
       <ProgressPanel

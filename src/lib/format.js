@@ -109,6 +109,10 @@ const ERROR_TEXT = {
   outline_too_large: '보낸 목차가 너무 큽니다',
   outline_bad_char: '줄바꿈이나 제어 문자는 쓸 수 없습니다',
   outline_reserved_title: "섹션 제목으로 '학습 목표'는 쓸 수 없습니다",
+  script_invalid: '저장할 수 없어요. 검사 결과를 확인해 주세요',
+  edit_busy: '이 영상을 다시 만드는 중이에요',
+  scene_out_of_range: '씬을 찾을 수 없어요',
+  not_editable: '이 작업은 고칠 수 없어요',
 }
 export const errorText = (code) => ERROR_TEXT[code] || `오류: ${code}`
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때

@@ -50,3 +50,30 @@ export const getOutlineEdit = (jobId) => request(`/api/jobs/${encodeURIComponent
 export const saveOutline = (jobId, body) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline`, {
   method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
+
+// 대본 수정 화면 (SceneEditor): 대본 본문은 이 편집용 주소에서만 받는다 (작업 목록·상태 응답에는 없다). 계약: docs/scene_edit/README.md
+// VITE_SCENE_EDIT_FAKE=1 일 때만 가짜 응답(lib/sceneEditFake.js)을 쓰고, 기본값은 진짜 API다.
+const SCENE_EDIT_FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'
+const fake = () => import('./lib/sceneEditFake.js')
+const sceneUrl = (jobId, n, action) => `/api/jobs/${encodeURIComponent(jobId)}/scenes/${encodeURIComponent(n)}/${action}`
+const postScript = (url, script) => request(url, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ script }),
+})
+export const getScenes = (jobId) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.getScenes(jobId))
+  : request(`/api/jobs/${encodeURIComponent(jobId)}/scenes`))
+// [검사]: 저장하지 않는다. {ok, changed, chars, target_chars, errors, warnings} (숫자만, 문구는 화면이 만든다)
+export const checkScene = (jobId, n, script) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.checkScene(jobId, n, script)).catch(rethrow)
+  : postScript(sceneUrl(jobId, n, 'check'), script))
+// [저장하고 이 씬 다시 만들기]: 202 {job_id, state: running}. 진행은 getEditState 로 본다
+export const editScene = (jobId, n, script) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.editScene(jobId, n, script)).catch(rethrow)
+  : postScript(sceneUrl(jobId, n, 'edit'), script))
+// 다시 만드는 진행: GET /api/jobs/{id} 의 edit 필드 {state, scene, error} (없으면 null)
+export const getEditState = (jobId) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.getEditState(jobId))
+  : getJob(jobId).then((j) => j.edit || null))
+function rethrow(e) {
+  throw e instanceof ApiError ? e : new ApiError(e.code || 'bad_response', e.status || 0)
+}

@@ -1060,3 +1060,429 @@ progress::-moz-progress-bar {
   color: var(--color-mute);
   font-size: var(--font-size-caption);
 }
+
+/* ---- 대본 수정 (SceneEditor): 결과 카드 자리를 페이지 폭으로 바꿔 왼쪽 영상과 칸, 오른쪽 씬 목록 ---- */
+.panel.scene-edit {
+  max-width: var(--page-width);
+}
+
+.scene-edit-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.scene-edit-head .panel-title {
+  margin-bottom: var(--space-1);
+}
+
+.scene-edit-head .muted {
+  margin: 0;
+}
+
+.scene-edit-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
+  gap: var(--space-3) var(--space-5);
+  align-items: start;
+}
+
+/* 씬 목록은 코드에서 먼저 나오지만(키보드 순서) 화면에서는 오른쪽에 둔다.
+   제목 줄은 위 칸에 따로 두어 목록 윗선이 영상 윗선과 맞는다 */
+.scene-edit-title {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.scene-edit-list {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.scene-edit-main {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.scene-edit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* 씬 버튼: 알약 대신 카드 모양 (제목이 여러 줄일 수 있다) */
+.scene-edit-list button {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  width: 100%;
+  min-height: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--color-canvas);
+  text-align: left;
+  line-height: 1.3;
+}
+
+.scene-edit-list button[aria-current='true'] {
+  background: var(--color-body); /* 따라 읽기 상자의 대사 칸과 같은 회색 */
+  color: var(--color-on-dark);
+}
+
+.scene-edit-list button[aria-current='true'] .muted {
+  color: var(--color-stone);
+}
+
+.scene-edit-n {
+  grid-row: span 2;
+  font-weight: 700;
+}
+
+.scene-edit-name {
+  font-size: var(--font-size-small);
+}
+
+.scene-edit-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  font-weight: 400;
+}
+
+.scene-edit-tags .mark-tag {
+  margin-left: 0;
+}
+
+.mark-tag.is-busy {
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+}
+
+.scene-edit-main {
+  min-width: 0;
+}
+
+.scene-edit-title .outline-heading {
+  margin-top: 0;
+}
+
+.scene-edit-title > .muted {
+  margin: 0;
+}
+
+.scene-edit-slots {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-6); /* 따라 읽기 상자와 띄운다 */
+}
+
+.scene-edit-slot label {
+  display: block;
+  margin-bottom: var(--space-1);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.scene-edit-slot textarea {
+  display: block;
+  width: 100%;
+  font: inherit;
+  font-size: var(--font-size-base);
+  line-height: 1.5;
+  min-height: var(--button-height);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius);
+  background: var(--color-canvas);
+  color: var(--color-body);
+  resize: none;
+  overflow: hidden;
+}
+
+.scene-edit-slot textarea:focus-visible {
+  outline: 4px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.scene-edit-slot textarea:disabled {
+  color: var(--color-ash);
+}
+
+/* 바로 보이는 숫자와 검사 결과: 통과 초록, 경고 노랑, 거절 빨강, 안내 회색 */
+.scene-edit-meters,
+.scene-edit-checks {
+  list-style: none;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  display: flex;
+  gap: var(--space-2);
+  font-size: var(--font-size-small);
+}
+
+.scene-edit-meters {
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* 안내 한 줄: 배경 없이 [이대로 만들기] 버튼과 같은 버건디 글자, 앞에 경고 아이콘 */
+.scene-edit-meters li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: var(--space-2);
+  align-items: center;
+  color: var(--color-primary);
+}
+
+.scene-edit-meter-sub {
+  grid-column: 2;
+  white-space: nowrap; /* "230자 (권장 180~220자)"가 중간에서 꺾이지 않게 */
+}
+
+.scene-edit-checks {
+  flex-direction: column;
+}
+
+.scene-edit-checks li {
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius);
+}
+
+.scene-edit-checks .is-ok {
+  background: var(--color-success-pale);
+  color: var(--color-success);
+}
+
+.scene-edit-checks .is-warn {
+  background: var(--color-warn-bg);
+  color: var(--color-warn-text);
+}
+
+.scene-edit-checks .is-err {
+  background: var(--color-primary-pale);
+  color: var(--color-error);
+}
+
+.scene-edit-checks .is-info {
+  background: var(--color-canvas);
+  color: var(--color-mute);
+}
+
+.scene-edit-progress,
+.scene-edit-notice {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  font-size: var(--font-size-small);
+}
+
+.scene-edit-progress {
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+}
+
+.scene-edit-notice {
+  background: var(--color-success-pale);
+  color: var(--color-success);
+}
+
+/* 좁은 화면: 씬 목록이 위로 올라가 가로로 넘긴다 */
+@media (max-width: 767px) {
+  .scene-edit-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .scene-edit-title,
+  .scene-edit-list,
+  .scene-edit-main {
+    grid-column: 1;
+    grid-row: auto;
+  }
+  .scene-edit-list {
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: var(--space-2);
+  }
+  .scene-edit-list li {
+    flex: 0 0 200px;
+  }
+}
+
+/* 따라 읽기: 영상 아래 진한 회색 상자. 대사마다 둥근 칸, 지금 대사 칸은 맨 위에 안쪽 버건디 선(진행 단계와 같은 표시).
+   스크롤 막대는 숨긴다 (휠과 자동 이동은 그대로). 네 모서리 모두 둥글게 */
+.scene-edit-follow {
+  position: relative; /* 줄의 offsetTop 기준 */
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2);
+  height: calc((var(--font-size-base) * 1.5 + var(--space-2) * 2) * 3 + var(--space-2) * 4);
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-radius: var(--radius);
+  background: var(--color-surface-dark);
+}
+
+.scene-edit-follow::-webkit-scrollbar {
+  display: none;
+}
+
+/* 마지막 대사도 맨 위까지 올라올 수 있게 아래 여백 */
+.scene-edit-follow::after {
+  content: '';
+  display: block;
+  height: calc((var(--font-size-base) * 1.5 + var(--space-2) * 2) * 2 + var(--space-2) * 2);
+}
+
+.scene-edit-follow li {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  padding-right: var(--space-1);
+  border-radius: var(--radius);
+  background: var(--color-body);
+}
+
+.scene-edit-follow li + li {
+  margin-top: var(--space-2);
+}
+
+.scene-edit-follow li:has([aria-current='true']) {
+  box-shadow: inset 0 0 0 1px #6c4ab6;
+}
+
+.scene-edit-follow-line {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-ash);
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.scene-edit-follow-line.is-past {
+  color: var(--color-mute);
+}
+
+.scene-edit-follow-line[aria-current='true'] {
+  color: var(--color-on-dark);
+  font-weight: 600;
+}
+
+.scene-edit-follow-line:active {
+  background: transparent;
+}
+
+.scene-edit-follow-time {
+  flex: none;
+  min-width: 3em;
+  color: var(--color-ash);
+  font-size: var(--font-size-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.scene-edit-follow-line[aria-current='true'] .scene-edit-follow-time {
+  color: #6c4ab6;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .scene-edit-follow {
+    scroll-behavior: smooth;
+  }
+}
+
+.scene-edit-follow-line .mark-tag {
+  flex: none;
+  align-self: center; /* 줄 가운데에, 글자 위아래 여백도 같게 */
+  margin-left: auto;
+  padding: 4px var(--space-2);
+  line-height: 1;
+}
+
+/* 줄 오른쪽 연필: 동그란 아이콘 버튼 */
+.scene-edit-follow-edit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px; /* 수정됨·연필·되돌리기가 붙어 보이게 (높이는 그대로 40px) */
+  min-height: var(--chip-height);
+  padding: 0;
+  background: transparent;
+  color: var(--color-stone);
+}
+
+.scene-edit-follow-edit svg {
+  flex: none; /* 줄이 좁아져도 아이콘은 줄지 않는다 */
+}
+
+.scene-edit-follow-edit:disabled {
+  background: transparent;
+  color: var(--color-mute);
+}
+
+.scene-edit-follow-edit:active:not(:disabled) {
+  background: var(--color-body);
+}
+
+.scene-edit-follow-field {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+}
+
+/* 입력 칸 모양은 이 줄이 맡고, 체크 버튼은 칸 안 오른쪽 끝에 들어간다.
+   색은 고치기 전 줄과 같다 (어두운 칸, 지금 대사였으면 보라 테두리) */
+.scene-edit-follow-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius);
+  background: transparent;
+}
+
+.scene-edit-follow-field .scene-edit-follow-row {
+  box-shadow: inset 0 0 0 1px #6c4ab6;
+}
+
+.scene-edit-follow-field input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: var(--font-size-base);
+  line-height: 1.5; /* 고치는 줄은 지금 대사처럼 흰 굵은 글자 + 보라 테두리 */
+  min-height: var(--chip-height);
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--color-on-dark);
+  font-weight: 600;
+  caret-color: var(--color-on-dark);
+}
+
+.scene-edit-follow-field input:focus-visible {
+  outline: none;
+}
+
+.scene-edit-follow-row .scene-edit-follow-edit:active {
+  background: transparent;
+  color: var(--color-on-dark);
+}
+
+.scene-edit-follow-field .error-text {
+  color: var(--color-warn-bg);
+  font-size: var(--font-size-caption);
+}
