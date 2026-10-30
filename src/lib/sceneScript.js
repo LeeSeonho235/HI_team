@@ -231,6 +231,15 @@ export function baseLines(lines, baseLines) {
   return out
 }
 
+// 줄 지우기: 새로 생긴 문장(저장된 대본에 짝이 없는 문장)을 대본에서 뺀다. 강조 표시가 든 문장은 지울 수 없다
+export function removeSentence(script, line) {
+  if (markerList(line.raw).length) return { error: '강조 표시(①②…)가 있는 문장은 지울 수 없어요' }
+  const before = script.slice(0, line.from).replace(/[ \t]+$/, '')
+  const after = script.slice(line.to).replace(/^[ \t]+/, '')
+  const gap = before && after && !/\s$/.test(before) && !/^\s/.test(after) ? ' ' : ''
+  return { script: before + gap + after }
+}
+
 // 전체 대본 칸에서 고친 대본 (①②로 보이는 글). 강조 표시를 지우거나 옮기거나 더하면 {error}
 export function replaceWholeScript(script, edited) {
   const raw = circledToMarkers(edited)
