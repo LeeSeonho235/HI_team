@@ -243,9 +243,13 @@ def norm(text: str) -> str:
 
 
 def is_decoration(text: str) -> bool:
-    """본문에서 버릴 장식 텍스트인가: DECOR_MAX_CHARS 자 이하이되, 한글·영문 단어(2글자)는 장식이 아니다."""
+    """본문에서 버릴 장식 텍스트인가: DECOR_MAX_CHARS 자 이하이되, 한글·영문 단어(2글자)와 한글 한 글자 낱말("둘", "셋")은 장식이 아니다.
+
+    숫자 배지("1"), 기호("→", "·", "①"), 목록 번호로 쓰는 한글 한 글자(가나다…하)는 지금처럼 장식이다.
+    """
     t = norm(text)
-    return len(t) <= DECOR_MAX_CHARS and not _WORD_RE.fullmatch(t)
+    word1 = len(t) == 1 and "가" <= t <= "힣" and t not in "가나다라마바사아자차카타파하"
+    return len(t) <= DECOR_MAX_CHARS and not _WORD_RE.fullmatch(t) and not word1
 
 
 def split_aux(text: str) -> tuple[bool, str]:
