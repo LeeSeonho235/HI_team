@@ -3,6 +3,7 @@
 // 강조 대상 id 는 e1..eN (N = 강조할 항목 수). 큐의 target 이 이 id 와 맞으면 강조하고, 모르는 id 는 무시한다.
 //   - title_bullets: 글머리 i 의 id 는 e{i+1}
 //   - image_focus  : 그림이 e1, 캡션이 e2.. (최소 구현: 제목, 그림 contain, 캡션 0~3, cue 강조)
+//   - slide_image  : 원본 슬라이드 그림이 e1, 항목이 e2.. (0~3개). regions[i] 는 항목 i 의 영역 [x,y,w,h] (1920x1080 기준), 강조 때 스포트라이트·확대
 //   - steps, cards : 항목 i 의 id 는 e{i+1}
 //   - section_title: 강조 항목 없음, cues 는 비어 있다 (있어도 무시)
 //   - big_statement: 핵심 문장 1개 (e1). 한글 40자 이내를 기준으로 글자 크기를 길이 단계로 정한다
@@ -24,6 +25,7 @@ export type SubtitleCue = { start: number; end: number; lines: string[] };
 export type TemplateName =
   | "title_bullets"
   | "image_focus"
+  | "slide_image"
   | "steps"
   | "cards"
   | "section_title"
@@ -55,6 +57,14 @@ export type TitleBulletsProps = SceneBaseProps & {
 
 // 구현됨 (최소): 그림 src 는 --public-dir 기준 상대경로(images/img_<sha8>.<ext>), width·height 는 원본 픽셀
 export type ImageFocusProps = SceneBaseProps & { template: "image_focus"; image: SceneImage; bullets: string[] }; // 캡션 0~3개
+
+// 원본 슬라이드 그림 (표·도형이 많은 슬라이드, layouts/SlideImage.tsx). 제목은 그리지 않는다(원본에 있다)
+export type SlideImageProps = SceneBaseProps & {
+  template: "slide_image";
+  image: SceneImage;
+  bullets: string[]; // 강조 항목 0~3개 (화면에 따로 쓰지 않고 영역만 강조)
+  regions?: number[][]; // bullets 와 같은 순서. 없거나 잘못된 영역은 강조 없이 넘어간다
+};
 
 // 구현됨
 export type StepsProps = SceneBaseProps & { template: "steps"; bullets: string[] }; // 2~4개
@@ -115,6 +125,7 @@ export type ExplainCalloutProps = SceneBaseProps & ExplainSlideProps & {
 export type SceneProps =
   | TitleBulletsProps
   | ImageFocusProps
+  | SlideImageProps
   | StepsProps
   | CardsProps
   | SectionTitleProps

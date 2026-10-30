@@ -6,6 +6,7 @@ import { Checklist } from "./layouts/Checklist";
 import { Definition } from "./layouts/Definition";
 import { ImageFocus } from "./layouts/ImageFocus";
 import { SectionTitle } from "./layouts/SectionTitle";
+import { SlideImage } from "./layouts/SlideImage";
 import { Steps } from "./layouts/Steps";
 import { TitleBulletsV2 } from "./layouts/TitleBulletsV2";
 import { EXPLAINER_LAYOUTS } from "./explainer/layouts";
@@ -20,6 +21,7 @@ import type {
   ImageFocusProps,
   SceneProps,
   SectionTitleProps,
+  SlideImageProps,
   StepsProps,
   TemplateName,
   TitleBulletsProps,
@@ -33,6 +35,7 @@ type Layout = { render: (props: SceneProps) => ReactElement; bg: (theme: Theme) 
 const LAYOUTS: Partial<Record<TemplateName, Layout>> = {
   title_bullets: { render: (p) => <TitleBulletsV2 {...(p as TitleBulletsProps)} />, bg: (t) => t.bg },
   image_focus: { render: (p) => <ImageFocus {...(p as ImageFocusProps)} />, bg: (t) => t.bg },
+  slide_image: { render: (p) => <SlideImage {...(p as SlideImageProps)} />, bg: (t) => t.bg },
   steps: { render: (p) => <Steps {...(p as StepsProps)} />, bg: (t) => t.bg },
   cards: { render: (p) => <Cards {...(p as CardsProps)} />, bg: (t) => t.bg },
   section_title: { render: (p) => <SectionTitle {...(p as SectionTitleProps)} />, bg: (t) => t.dark.bg },

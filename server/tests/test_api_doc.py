@@ -13,6 +13,7 @@ from test_sources import make_pdf, needs_pdftotext
 from api.jobs import JobManager
 from api.main import create_app
 from api.settings import ApiSettings
+from pipeline.deck_to_video import run_deck_to_video
 from pipeline.outline_to_video import run_outline_to_video
 
 SRC_DIR = Path(__file__).resolve().parents[2] / "samples" / "sources"
@@ -38,7 +39,9 @@ def make(tmp_path, render=None, **kw):
     settings = ApiSettings(_env_file=None, **kw)
     render = render or FakeRender()
     video_fn = partial(run_outline_to_video, render=render, probe=render.probe, concat=render.concat)
-    manager = JobManager(settings, video_fn=video_fn)
+    # 흐름 A(PPT) 작업도 가짜 렌더러로: 기본값(진짜 Remotion 렌더)이면 renderer 의존성이 설치된 곳에서 백그라운드 렌더가 돈다
+    run_fn = partial(run_deck_to_video, render=render, probe=render.probe, concat=render.concat)
+    manager = JobManager(settings, run_fn=run_fn, video_fn=video_fn)
     return create_app(settings, manager=manager), manager, settings
 
 
@@ -253,3 +256,22 @@ def test_review_survives_restart(tmp_path):
         assert c.get(f"/api/jobs/{job_id}").json()["state"] == "review"  # 서버를 다시 켜도 interrupted 로 바꾸지 않는다
         status = json.loads((settings.resolved_jobs_dir() / job_id / "status.json").read_text(encoding="utf-8"))
         assert status["flow"] == "doc"
+
+
+def test_state_between_review_and_next_stage_is_running_not_review(tmp_path):
+    """승인 뒤 review 단계가 끝나고 다음 단계가 시작되기 전 순간에도 전체 state 는 running 이다.
+
+    예전에는 이 순간 review 로 계산되어 승인된 작업의 목차를 저장(PUT)할 수 있었다 (test_put_rejects_running_jobs 가 가끔 실패한 원인).
+    """
+    from api import doc_flow
+
+    st = doc_flow._Status(tmp_path)
+    for s in ("sources", "outline"):
+        st.update(s, state="done")
+    assert st.data["state"] == "review"  # 확인 대기
+    st.update("review", state="running")
+    assert st.data["state"] == "running"
+    st.update("review", state="done")  # 다음 단계는 아직 pending
+    assert st.data["state"] == "running"
+    with pytest.raises(doc_flow.ApiError):
+        doc_flow.claim_review(tmp_path)

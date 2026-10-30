@@ -282,14 +282,15 @@ def parse_pptx(path: str | Path) -> ParsedDeck:
         counters = {"n": 0, "img": 0, "empty_shapes": 0}
         _walk(slide.shapes, _Transform(), slide_w, slide_h, no, media, elements, counters, slide)
         notes = slide.notes_slide.notes_text_frame.text if slide.has_notes_slide else ""
-        slides.append(
-            {
-                "index": no,
-                "notes": notes,
-                "elements": elements,
-                "stats": _stats(elements, counters["empty_shapes"]),
-            }
-        )
+        entry = {
+            "index": no,
+            "notes": notes,
+            "elements": elements,
+            "stats": _stats(elements, counters["empty_shapes"]),
+        }
+        if slide._element.get("show") == "0":  # 숨긴 슬라이드 (슬라이드쇼에서 안 보임). 숨기지 않은 슬라이드는 키가 없다
+            entry["hidden"] = True
+        slides.append(entry)
     data = {
         "source": path.name,
         "slide_size": {"width_emu": slide_w, "height_emu": slide_h, "canvas": [CANVAS_W, CANVAS_H]},

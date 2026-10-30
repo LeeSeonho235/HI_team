@@ -28,6 +28,7 @@ from media.templates import (
     PALETTE_IDS,
     RENDERABLE,
     TEMPLATES,
+    check_regions,
     check_shape,
 )
 from providers.base import CharTimestamp, TTSProvider
@@ -87,6 +88,8 @@ def validate_input(data: dict) -> None:
         raise SceneInputError(shape_error)
     if not all(isinstance(b, str) and b.strip() for b in bullets):
         raise SceneInputError("bullets 의 각 항목은 비어 있지 않은 문자열이어야 합니다")
+    if template == "slide_image" and data.get("regions") is not None and (err := check_regions(data["regions"], len(bullets))):
+        raise SceneInputError(err)
     if is_explainer(template):  # 설명형: 추가 필드와 줄 수 한도 (media/explainer.py)
         err = check_explainer(template, data).error
         if err:
@@ -300,6 +303,7 @@ def run_scene(
         "bullets": data["bullets"],
         **(explainer.fields if explainer is not None else {}),  # hub, columns, cells, badge, tone, icons, marks, tones
         **({"image": image_props} if image_props else {}),
+        **({"regions": data["regions"]} if template == "slide_image" and data.get("regions") is not None else {}),
         "audioSrc": audio_rel,
         "durationInSeconds": duration,
         # 장면 전환 (설명형만): 이웃 씬은 pipeline.lecture 가 덱 순서로 정해 넣는다. 씬 하나만 렌더하면 이웃이 없어 false

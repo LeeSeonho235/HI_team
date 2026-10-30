@@ -62,7 +62,16 @@ class _Status:
         elif all(s == "done" for s in states):
             overall = "done"
         else:
-            overall = "review" if states[: STAGES.index("review")] == ["done"] * STAGES.index("review") else "pending"
+            # review 단계가 아직 pending 일 때만 확인 대기다. review 가 끝나고 뒤 단계가 남은 순간(승인 뒤 다음 단계 시작 전)은
+            # 같은 작업이 이어서 도는 중이라 running 이다 (예전에는 이 순간 review 로 보여 승인된 목차를 다시 저장할 수 있었다)
+            r = STAGES.index("review")
+            before_done = states[:r] == ["done"] * r
+            if before_done and states[r] == "pending":
+                overall = "review"
+            elif before_done and states[r] == "done":
+                overall = "running"
+            else:
+                overall = "pending"
         self.data.update(state=overall, updated_at=now_iso())
         write_json_atomic(self.path, self.data)
 

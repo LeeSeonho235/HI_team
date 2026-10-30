@@ -103,8 +103,9 @@ def test_bad_deck_actions(decks, tmp_path):
 def test_bad_deck_roles_and_targets(decks, tmp_path):
     _, scenes, _ = run(decks["bad"], tmp_path)
     assert [s["role"] for s in scenes] == ["intro", *["body"] * 6, "outro"]
-    # section_title 은 첫 씬이면 100, 아니면 60 (표지가 intro 100, 7번 구분 씬이 60). 옛 첫 본문 씬은 body 200
-    assert [s["target_chars"] for s in scenes] == [100, 200, 200, 200, 200, 200, 60, 230]
+    # section_title 은 첫 씬이면 100, 아니면 60. 단 원문(노트)이 없는 구분 씬은 35 (empty_divider_short, PR #66):
+    # 표지가 intro 100, 7번 "실제 사례"(제목뿐, 노트 없음)가 35. 옛 첫 본문 씬은 body 200
+    assert [s["target_chars"] for s in scenes] == [100, 200, 200, 200, 200, 200, 35, 230]
     assert [len(s["bullets"]) for s in scenes] == [0, 3, 3, 3, 3, 2, 0, 3]
     assert scenes[5]["section"] == "구조도"  # 4번 슬라이드(작은 그림 무시)의 씬
     # D1a: 템플릿은 내용에 따라 고르고(규칙은 test_template_select.py), 3연속 방지로 title_bullets 와 cards 가 섞인다
@@ -710,6 +711,150 @@ def test_other_skip_rules_still_win_over_pictures(tmp_path, kind):
     assert by_index(plan)[2]["reason"] == reason and len(scenes) == 2
 
 
+def table(rows):
+    return {"type": "table", "box": [800, 300, 900, 600], "rows": rows}
+
+
+ROLE_ROWS = [["파트", "담당"], ["웹 화면", "윤서"], ["대본", "은석"], ["자막", "찬민"]]
+
+
+def test_short_two_column_table_becomes_items(tmp_path):
+    """2열 짧은 표: 첫 줄은 열 이름(화면에서 뺀다), 나머지 줄은 "이름 · 값" 항목. 표 밖의 글과 열 이름은 source_text 로."""
+    d = deck(plain(1), slide(2, [tx("역할 배분", 60), tx("역할을 나누어 개발", 200), table(ROLE_ROWS)]), plain(3))
+    plan, scenes, _ = run(d, tmp_path)
+    s = by_index(plan)[2]
+    assert s["action"] == "converted" and {"code": "table_to_items", "count": 3} in s["warnings"]
+    sc = scenes[1]
+    assert sc["title"] == "역할 배분" and sc["bullets"] == ["웹 화면 · 윤서", "대본 · 은석", "자막 · 찬민"]
+    assert sc["source_text"].startswith("파트 / 담당. 역할을 나누어 개발")
+    assert "웹 화면: 윤서." in sc["source_text"] and "자막: 찬민." in sc["source_text"]
+
+
+def test_long_row_makes_the_whole_table_show_names_only(tmp_path):
+    """한 줄이라도 "이름 · 값"이 15자를 넘으면 모든 줄을 이름만 화면에 쓴다 (값 일부만 잘려 보이지 않게). 값은 source_text 에."""
+    rows = [["파트", "담당"], ["슬라이드 분석 후 개선", "정민서, 조한울"], ["대본", "은석"]]
+    plan, scenes, _ = run(deck(plain(1), slide(2, [tx("역할 배분", 60), table(rows)]), plain(3)), tmp_path)
+    assert scenes[1]["bullets"] == ["슬라이드 분석 후 개선", "대본"]
+    assert "슬라이드 분석 후 개선: 정민서, 조한울." in scenes[1]["source_text"]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [["구분", "TCP", "UDP"], ["연결", "확인", "바로"], ["속도", "느림", "빠름"]],  # 3열 비교표
+        [["파트", "담당"], ["웹", "윤서"]],  # 내용 1줄
+        [["파트", "담당"], ["웹", ""], ["대본", "은석"]],  # 빈 칸
+        [["파트", "담당"], ["웹", "가" * 31], ["대본", "은석"]],  # 긴 칸
+        [["파트", "담당"]] + [[f"항목 {i}", "값"] for i in range(13)],  # 13줄
+    ],
+)
+def test_other_tables_are_still_skipped(tmp_path, rows):
+    plan, _, _ = run(deck(plain(1), slide(2, [tx("제목", 60), table(rows)]), plain(3)), tmp_path)
+    assert by_index(plan)[2]["action"] == "skipped" and by_index(plan)[2]["reason"] == "table_slide"
+
+
+def test_two_tables_are_still_skipped(tmp_path):
+    plan, _, _ = run(deck(plain(1), slide(2, [tx("제목", 60), table(ROLE_ROWS), table(ROLE_ROWS)]), plain(3)), tmp_path)
+    assert by_index(plan)[2]["reason"] == "table_slide"
+
+
+COMPARE_ROWS = [["", "우리 앱", "A사", "B사"], ["예약 기능", "O", "X", "O"], ["실시간 알림", "○", "○", "×"], ["포인트 적립", "✓", "", "-"]]
+
+
+def compare_deck(rows=COMPARE_ROWS):
+    return deck(plain(1), slide(2, [tx("경쟁 서비스 비교", 60), table(rows)]), plain(3))
+
+
+def test_ox_compare_table_becomes_row_items_in_classic(tmp_path):
+    """O/X 비교표: 행 이름이 항목, 칸 원문은 source_text 로 (classic 화면에는 표시가 없고 대본이 말한다)."""
+    plan, scenes, _ = run(compare_deck(), tmp_path)
+    s, sc = by_index(plan)[2], scenes[1]
+    assert s["action"] == "converted" and {"code": "table_compare", "count": 3} in s["warnings"]
+    assert sc["bullets"] == ["예약 기능", "실시간 알림", "포인트 적립"]
+    assert sc["source_text"].startswith("우리 앱 / A사 / B사. 예약 기능: 우리 앱 O, A사 X, B사 O.")
+    assert "포인트 적립: 우리 앱 ✓, A사 -, B사 -." in sc["source_text"]
+
+
+def test_ox_compare_table_becomes_explain_table_in_explainer():
+    outcomes, scenes = s2s.convert_deck(compare_deck(), s2s.Chooser(), style="explainer")
+    sc = scenes[1]
+    assert sc["template"] == "explain_table" and sc["bullets"] == ["예약 기능", "실시간 알림", "포인트 적립"]
+    assert sc["columns"] == ["우리 앱", "A사", "B사"]
+    assert sc["cells"] == [["check", "x", "check"], ["check", "check", "x"], ["check", "none", "none"]]
+    assert outcomes[1].ex_from == ["cards"] and outcomes[1].ex_rejects == [[]]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [["", "우리", "A사"], ["예약", "O", "△"], ["알림", "O", "X"]],  # O/X 가 아닌 표시
+        [["", "우리", "A사"], ["예약", "", "-"], ["알림", "-", ""]],  # 모두 빈칸
+        [["", "우리", "A사"]] + [[f"기능 {i}", "O", "X"] for i in range(5)],  # 5행 (explain_table 최대 4행)
+        [["", "가", "나", "다", "라", "마"], ["예약", "O", "X", "O", "X", "O"], ["알림", "O", "X", "O", "X", "O"]],  # 값 열 5개
+        [["", "우리", ""], ["예약", "O", "X"], ["알림", "O", "X"]],  # 열 이름 빈칸
+    ],
+)
+def test_other_compare_like_tables_are_still_skipped(tmp_path, rows):
+    plan, _, _ = run(compare_deck(rows), tmp_path)
+    assert by_index(plan)[2]["reason"] == "table_slide"
+
+
+# ---------------------------------------------------------------- 아이콘 그림 (주인공 그림에서 뺀다)
+
+ICON_BOX = (100, 400, 450, 450)  # 슬라이드 면적의 약 9.8% (면적 기준 8%는 넘고 아이콘 기준 15% 미만)
+
+
+def icon(tmp_path, name, w=256, h=256, transparent=True, box=ICON_BOX, color=(20, 120, 200)):
+    """가운데에 색 도형이 있고 배경이 투명한(또는 흰) png."""
+    from PIL import Image, ImageDraw
+
+    (tmp_path / "media").mkdir(parents=True, exist_ok=True)
+    im = Image.new("RGBA" if transparent else "RGB", (w, h), (0, 0, 0, 0) if transparent else (255, 255, 255))
+    ImageDraw.Draw(im).ellipse((w // 4, h // 4, w * 3 // 4, h * 3 // 4), fill=color)
+    im.save(tmp_path / "media" / name)
+    return {"type": "image", "name": name, "box": list(box), "path": f"media/{name}", "pixel_size": [w, h],
+            "display_size_emu": [1, 1]}  # fmt: skip
+
+
+def test_transparent_square_icon_is_not_the_main_picture(tmp_path):
+    plan, scenes, _ = run(deck(plain(1), content(2, "장바구니", PLAIN, icon(tmp_path, "cart.png")), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert scenes[1]["template"] != "image_focus" and "image" not in scenes[1]
+    assert s["image"]["image_icon_like"] == 1 and s["image"]["usable"] == 0
+    assert {"code": "image_not_usable", "count": 1} in s["warnings"]
+
+
+def test_opaque_single_small_square_picture_is_still_used(tmp_path):
+    """배경이 있는 그림 한 장은 아이콘인지 알 수 없으므로 옛 동작 (작은 사진일 수 있다)."""
+    pic = icon(tmp_path, "photo.png", transparent=False)
+    plan, scenes, _ = run(deck(plain(1), content(2, "사진", PLAIN, pic), plain(3)), tmp_path)
+    assert scenes[1]["template"] == "image_focus" and "image_icon_like" not in by_index(plan)[2]["image"]
+
+
+def test_two_small_square_pictures_are_icons(tmp_path):
+    pics = [icon(tmp_path, "a.png", transparent=False, color=(1, 1, 1)),
+            icon(tmp_path, "b.png", transparent=False, color=(2, 2, 2), box=(900, 400, 450, 450))]  # fmt: skip
+    plan, scenes, _ = run(deck(plain(1), content(2, "기능 두 개", PLAIN, *pics), plain(3)), tmp_path)
+    assert scenes[1]["template"] != "image_focus" and by_index(plan)[2]["image"]["image_icon_like"] == 2
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [{"box": (0, 0, 600, 600)},  # 면적 17%: 크게 놓인 그림
+     {"w": 512, "h": 256, "box": (0, 0, 600, 300)}],  # 가로로 긴 그림 (다이어그램)
+)  # fmt: skip
+def test_large_or_wide_transparent_picture_is_still_used(tmp_path, kw):
+    plan, scenes, _ = run(deck(plain(1), content(2, "그림", PLAIN, icon(tmp_path, "d.png", **kw)), plain(3)), tmp_path)
+    assert scenes[1]["template"] == "image_focus"
+
+
+def test_icon_next_to_a_real_picture_leaves_the_real_picture(tmp_path):
+    pics = [icon(tmp_path, "cam.png"), img(tmp_path, "photo.png")]
+    plan, scenes, _ = run(deck(plain(1), content(2, "카메라", PLAIN, *pics), plain(3)), tmp_path)
+    assert scenes[1]["image"] == {"path": "media/photo.png"}
+    assert by_index(plan)[2]["image"]["image_icon_like"] == 1 and by_index(plan)[2]["image"]["usable"] == 1
+
+
 def test_picture_slide_without_title_is_still_skipped(tmp_path):
     plan, _, _ = run(deck(plain(1), slide(2, [img(tmp_path, "f.png")]), plain(3)), tmp_path)
     assert by_index(plan)[2]["action"] == "skipped" and by_index(plan)[2]["reason"] == "no_text"
@@ -810,3 +955,167 @@ def test_plan_has_no_section_names(tmp_path):
     plan, _, out = _sections(tmp_path, "비밀섹션이름", "비밀 섹션 이름")
     raw = (out / "plan.json").read_text(encoding="utf-8")
     assert "비밀" not in raw and plan["section_merged_count"] == 1
+
+
+def paras_box(texts, y, x=980):
+    return {
+        "type": "text", "name": "t", "box": [x, y, 880, 88], "text": "\n".join(texts), "min_font_pt": 22,
+        "paragraphs": [{"text": t, "level": 0, "bullet": False, "font_pt": 22} for t in texts],
+    }  # fmt: skip
+
+
+def test_keyword_across_manual_bullet_paragraphs_passes_the_source_check(tmp_path):
+    """손 글머리("- ")를 뗀 두 문단에 걸친 키워드도 원문으로 인정한다 (예전: keyword_not_in_source 로 슬라이드가 빠짐)."""
+    box1 = paras_box(["- 슬라이드와 음성의 타이밍을 맞춰 시청은 더 자연스럽게", "- 자연스러운 음성, 핵심이 드러나는 화면 구성으로"], 400)
+    box2 = paras_box(["- 기존에 제작한 영상도 다시 수정할 수 있게", "- 원하는 구간을 잘라 길이를 조절하고"], 600)
+    plan, scenes, _ = run(deck(plain(1), slide(2, [tx("프로그램 밑그림", 60), box1, box2]), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert s["action"] == "converted", s.get("reason")
+    assert any(w["code"] == "manual_bullet_removed" for w in s["warnings"])
+    assert all(not b.startswith("- ") for b in scenes[1]["bullets"])
+
+
+def soft_box(text, y, x=980):
+    """한 문단 안에 줄바꿈(Shift+Enter)이 든 글 상자."""
+    return {
+        "type": "text", "name": "t", "box": [x, y, 880, 88], "text": text, "min_font_pt": 22,
+        "paragraphs": [{"text": text, "level": 0, "bullet": False, "font_pt": 22}],
+    }  # fmt: skip
+
+
+def body_paras(e):
+    return [p.text for p in s2s._body_paragraphs(e)]
+
+
+def test_soft_line_breaks_with_manual_bullets_become_separate_paragraphs():
+    assert body_paras(soft_box("- 영상 형식은 자유\n- 제공해 줄 수 있는 자료 없음", 400)) == [
+        "- 영상 형식은 자유", "- 제공해 줄 수 있는 자료 없음",
+    ]  # fmt: skip
+    # 손 글머리가 2줄 이상이면 기호 없는 줄도 따로 (화살표 결론 줄)
+    assert body_paras(soft_box("- 도구가 분리됨\n- 비용 부담\n→ 통합 환경 필요", 400)) == ["- 도구가 분리됨", "- 비용 부담", "→ 통합 환경 필요"]
+
+
+def test_soft_line_breaks_without_two_manual_bullets_are_joined_as_before():
+    assert body_paras(soft_box("컴퓨터 → 공유기 → 서버\n각 장비는 서로 다른 역할", 400)) == ["컴퓨터 → 공유기 → 서버 각 장비는 서로 다른 역할"]
+    assert body_paras(soft_box("- 하나뿐인 기호 줄\n이어지는 설명", 400)) == ["- 하나뿐인 기호 줄 이어지는 설명"]
+
+
+def test_no_dash_left_inside_keywords_from_soft_line_breaks(tmp_path):
+    """예전: 둘째 줄의 "- "가 남아 "- 제공해 줄 수 있는 자료" 같은 키워드가 됐다."""
+    box = soft_box("- 영상 형식은 자유\n- 제공해 줄 수 있는 자료 없음", 300)
+    plan, scenes, _ = run(deck(plain(1), slide(2, [tx("기타 정보", 60), box]), plain(3)), tmp_path)
+    assert by_index(plan)[2]["action"] == "converted"
+    assert scenes[1]["bullets"] and all("- " not in b for b in scenes[1]["bullets"])
+
+
+def sized_box(texts, y, pt, h, x=980):
+    return {
+        "type": "text", "name": "t", "box": [x, y, 880, h], "text": "\n".join(texts), "min_font_pt": pt,
+        "paragraphs": [{"text": t, "level": 0, "bullet": False, "font_pt": pt} for t in texts],
+    }  # fmt: skip
+
+
+def stacked_slide(n, head_pt=28, gap=8):
+    """소제목(한 줄) + 바로 아래 내용 상자(두 줄)가 세 번 쌓인 슬라이드 (중간보고 7쪽 꼴)."""
+    els, y = [tx("프로그램 밑그림", 60)], 400
+    for head, lines in (
+        ("첫 번째. 필요한 모든 도구", ["툴을 하나로", "오가는 번거로움 없이"]),
+        ("두 번째. 완성도 높은 영상", ["타이밍을 맞춰 자연스럽게", "자연스러운 음성"]),
+        ("세 번째. 언제든 수정 가능", ["다시 수정할 수 있게", "구간을 잘라 조절"]),
+    ):
+        els += [sized_box([head], y, head_pt, 55), sized_box(lines, y + 55 + gap, 22, 88)]
+        y += 200
+    return slide(n, els)
+
+
+def test_heading_over_box_becomes_one_item(tmp_path):
+    plan, scenes, _ = run(deck(plain(1), stacked_slide(2), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert {"code": "heading_box_merged", "count": 3} in s["warnings"] and s["scenes"] == 1
+    assert scenes[1]["bullets"] == ["필요한 모든 도구", "완성도 높은 영상", "언제든 수정 가능"]
+    assert "타이밍을 맞춰 자연스럽게 자연스러운 음성" in scenes[1]["source_text"]  # 상자 내용은 대본 근거로
+
+
+@pytest.mark.parametrize(("head_pt", "gap"), [(22, 8), (28, 80)])  # 같은 크기 / 멀리 떨어짐
+def test_heading_and_box_are_not_merged_without_size_or_closeness(tmp_path, head_pt, gap):
+    plan, scenes, _ = run(deck(plain(1), stacked_slide(2, head_pt=head_pt, gap=gap), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert all(w["code"] != "heading_box_merged" for w in s["warnings"])
+    bullets = [b for i in s["scene_indexes"] for b in scenes[i]["bullets"]]
+    assert "자연스럽게 자연스러운 음성" not in bullets  # 여러 문단 상자는 첫 문단으로만 키워드 (두 문단에 걸치지 않는다)
+
+
+def card_slide(n, gap=38):
+    """가운데 정렬 카드 제목 + 그 아래 왼쪽 정렬 내용 상자가 3칸 (중간보고 2쪽 꼴). 제목과 내용의 왼쪽 x 가 다르다."""
+    els = [tx("교육용 영상 자동 생성", 60)]
+    for (hx, bx), head, lines in zip(
+        [(220, 105), (837, 696), (1455, 1324)],
+        ["문제점 정리", "핵심 기능", "추가 기능"],
+        [["제작에 많은 시간", "수작업으로 다시 제작"], ["대본 자동 작성", "음성으로 변환"], ["아바타 화자", "다국어 버전"]],
+        strict=True,
+    ):
+        els.append({"type": "text", "name": "t", "box": [hx, 559, 247, 56], "text": head,
+                    "paragraphs": [{"text": head, "level": 0, "bullet": False, "font_pt": 28}]})  # fmt: skip
+        els.append({"type": "text", "name": "t", "box": [bx, 559 + 56 + gap, 551, 96], "text": "\n".join(lines),
+                    "paragraphs": [{"text": t, "level": 0, "bullet": False, "font_pt": 22} for t in lines]})  # fmt: skip
+    return slide(n, els)
+
+
+def test_centered_card_heading_and_left_aligned_body_are_one_column(tmp_path):
+    """예전: 왼쪽 x 로만 열을 나눠 제목 3개와 내용 3개가 6칸이 됐다. 가로로 겹치고 위아래로 붙으면 같은 카드다."""
+    plan, scenes, _ = run(deck(plain(1), card_slide(2), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert s["scenes"] == 1 and scenes[1]["template"] == "cards"
+    assert scenes[1]["bullets"] == ["문제점 정리", "핵심 기능", "추가 기능"]
+    src = scenes[1]["source_text"]
+    assert src.index("문제점 정리") < src.index("제작에 많은 시간") < src.index("핵심 기능") < src.index("대본 자동 작성")
+
+
+def test_far_apart_heading_and_body_are_not_merged_into_one_column(tmp_path):
+    plan, scenes, _ = run(deck(plain(1), card_slide(2, gap=300), plain(3)), tmp_path)
+    bullets = [b for i in by_index(plan)[2]["scene_indexes"] for b in scenes[i]["bullets"]]
+    assert len(bullets) > 3  # 합치지 않으면 예전처럼 제목과 내용이 따로 항목이 된다
+
+
+def test_generic_card_label_is_kept_when_other_cards_have_real_titles(tmp_path):
+    """한 카드만 일반 라벨("문제점")이면 바꾸지 않는다 (카드 제목이 어긋나지 않게). 예전: "제작에 많은 시간 / 핵심 기능 / 추가 기능"."""
+    s = card_slide(2)
+    s["elements"][1]["text"] = s["elements"][1]["paragraphs"][0]["text"] = "문제점"
+    plan, scenes, _ = run(deck(plain(1), s, plain(3)), tmp_path)
+    assert scenes[1]["bullets"] == ["문제점", "핵심 기능", "추가 기능"]
+    assert all(w["code"] != "label_as_item_head" for w in by_index(plan)[2]["warnings"])
+
+
+def boxed(text, x, y, w, h, pt):
+    return {"type": "text", "name": "t", "box": [x, y, w, h], "text": text,
+            "paragraphs": [{"text": text, "level": 0, "bullet": False, "font_pt": pt}]}  # fmt: skip
+
+
+def subtitle_slide(n, sub_y=313, sub_pt=24, beside=False):
+    """제목(48pt, y 208~300) + 바로 아래 부제 한 줄 + 아래 항목 3줄 (중간보고 7쪽 꼴)."""
+    els = [boxed("프로그램 밑그림", 184, 208, 603, 92, 48), boxed("영상 제작의 복잡함을 간결하게", 141, sub_y, 829, 47, sub_pt)]
+    if beside:  # 같은 줄 오른쪽에 다른 요소 (표의 첫 줄)
+        els.append(boxed("오른쪽 칸 설명", 1000, sub_y, 600, 47, sub_pt))
+    els += [boxed(t, 141, 500 + i * 120, 829, 60, 22) for i, t in enumerate(["하나로 모은 도구", "자연스러운 음성", "언제든 수정"])]
+    return slide(n, els)
+
+
+def test_subtitle_under_the_title_goes_to_source_text(tmp_path):
+    plan, scenes, _ = run(deck(plain(1), subtitle_slide(2), plain(3)), tmp_path)
+    s = by_index(plan)[2]
+    assert {"code": "subtitle_to_source", "count": 1} in s["warnings"]
+    assert "영상 제작의 복잡함을 간결하게" not in scenes[1]["bullets"]
+    assert scenes[1]["source_text"].startswith("영상 제작의 복잡함을 간결하게")
+
+
+@pytest.mark.parametrize("kw", [{"sub_y": 400}, {"sub_pt": 40}, {"beside": True}])  # 멀리 / 제목만큼 큼 / 같은 줄에 다른 요소
+def test_not_a_subtitle(tmp_path, kw):
+    plan, scenes, _ = run(deck(plain(1), subtitle_slide(2, **kw), plain(3)), tmp_path)
+    assert all(w["code"] != "subtitle_to_source" for w in by_index(plan)[2]["warnings"])
+
+
+def test_single_body_paragraph_is_never_a_subtitle(tmp_path):
+    """본문이 제목 아래 문단 하나뿐이면 그것이 내용이다 (bad_deck 2쪽 꼴)."""
+    s = slide(2, [boxed("OSI 7계층이란?", 100, 29, 800, 101, 30), boxed("OSI 7계층은 통신을 일곱 단계로 나눈 표준 모델", 100, 158, 1600, 60, 15)])
+    plan, _, _ = run(deck(plain(1), s, plain(3)), tmp_path)
+    assert all(w["code"] != "subtitle_to_source" for w in by_index(plan)[2]["warnings"])

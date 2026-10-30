@@ -18,8 +18,8 @@ from pipeline.deck_to_video import STAGE_DIRS, STAGES
 # slides_to_scenes.py 에 코드가 생기거나 없어지면 tests/test_report.py 가 알려 준다. 여기에 없는 코드는 보고서에 "알 수 없는 코드"로 나온다.
 CODE_TEXT: dict[str, str] = {
     # 건너뜀 사유 (슬라이드 reason)
-    "complex_shapes": "글·그림·표가 아닌 도형(선, 화살표, 빈 상자 등)이 10개 이상이라 도식이 복잡한 슬라이드로 보고 건너뛰었어요",  # :976-980, media/pptx_parse.py:168-178
-    "table_slide": "표가 들어 있어 건너뛰었어요 (표를 보여 주는 화면이 아직 없어요)",  # :981-982
+    "complex_shapes": "글·그림·표가 아닌 도형(선, 화살표, 빈 상자 등)이 10개 이상이라 도식이 복잡한 슬라이드로 보고 건너뛰었어요 (원본 슬라이드 그림도 만들지 못했어요)",  # :976-980, media/pptx_parse.py:168-178
+    "table_slide": "2열 짧은 표나 O/X 비교표가 아닌 표가 들어 있어 건너뛰었어요 (원본 슬라이드 그림도 만들지 못했어요)",  # table_items, compare_table
     "no_title": "글은 있지만 제목으로 쓸 글(맨 위 글 상자가 한 문단, 글머리 없음, 80자 이하)이 없어 건너뛰었어요",  # :1042-1045
     "no_text": "글이 하나도 없어(반복 푸터 제외) 건너뛰었어요",  # :984-987, :1045
     "greeting_only": "본문 없이 제목만 있고 그 제목이나 본문이 인사말(감사합니다, 질문 있으신가요 등)뿐이라 건너뛰었어요",  # :1075-1077
@@ -29,6 +29,8 @@ CODE_TEXT: dict[str, str] = {
     "cover_only": "표지만 남고 이어지는 본문 씬이 없어요 (영상으로 만들 씬이 0개)",  # :1658-1661, :1638-1639
     "trailing_divider_skipped": "덱 끝에 있는 구분 슬라이드(제목만 있음)라 뒤에 이어질 내용이 없어 뺐어요",  # :1658-1664, 최상위 합계 :1756-1758
     "cover": "첫 슬라이드를 표지로 봤어요 (글머리 없는 짧은 글 1~5개, 합계 120자 이하)",  # :1002-1007, :1015, :1022
+    "hidden_slide": "PowerPoint에서 숨긴 슬라이드라 슬라이드쇼처럼 건너뛰었어요",  # convert_deck .skip("hidden_slide")
+    "build_step": "다음 슬라이드가 이 슬라이드 내용을 모두 담고 한 줄씩 더 보여 주는 '쌓아 보여 주기' 단계라 다음 슬라이드에 합쳤어요 (노트는 다음 슬라이드로 옮김)",  # build_step_slides
     # 슬라이드 경고
     "repeated_footer": "3장 이상의 슬라이드에서 같은 아래쪽 위치에 반복되는 글(쪽 번호, 푸터)을 본문에서 뺐어요",  # :988-989, :674-720
     "cover_image_ignored": "표지 슬라이드의 그림은 쓰지 않았어요",  # :1008-1009
@@ -45,6 +47,20 @@ CODE_TEXT: dict[str, str] = {
     "split_scenes": "항목이 5개 이상이라 씬을 여러 개로 나눴어요 (한 씬에 최대 4개)",  # :1113-1123, :1188-1189
     "captions_trimmed": "그림 화면에는 캡션을 3개까지만 올리고 나머지 항목은 대본 근거에만 남겼어요",  # :1225-1226, :1243-1244
     "image_without_text": "그림만 있고 본문과 노트가 없어 대본 목표 길이를 줄였어요",  # :1247-1248, :1642-1646
+    "eyebrow_title_replaced": "맨 위의 작은 소제목 바로 아래에 1.5배 이상 큰 글이 있어 그 글을 화면 제목으로 썼어요 (섹션 이름은 소제목 그대로)",  # analyze_slide, screen_title
+    "table_to_items": "2열 짧은 표를 줄마다 화면 항목으로 바꿨어요. 첫 줄은 열 이름으로 보고 뺐고, 줄이 길면 첫 칸만 화면에 올리고 줄 전체는 대본 근거에 남겼어요",  # table_items
+    "table_compare": "O/X 비교표를 행 이름 항목으로 바꿨어요. 칸의 O/X는 대본 근거에 남기고, 설명형에서는 표 화면(explain_table)으로 보여 줘요",  # compare_table
+    "label_as_item_head": "'첫 번째', 'STEP 02' 같은 라벨만 있는 글 대신 바로 뒤 글을 항목 제목으로 썼어요",  # analyze_slide, label_kind
+    "subtitle_to_source": "제목 바로 아래의 짧은 부제 한 줄은 화면 항목으로 쓰지 않고 대본 근거 맨 앞에 남겼어요",  # _subtitle
+    "heading_box_merged": "소제목 바로 아래의 내용 상자를 소제목과 한 항목으로 묶었어요 (화면 글은 소제목, 상자 내용은 대본 근거)",  # _is_heading_over_box
+    "manual_bullet_removed": "글머리 기능 없이 손으로 친 기호('- ', '• ' 등)를 문단 앞에서 뗐어요",  # _MANUAL_BULLET
+    "slide_image_table": "보여 줄 화면이 없는 표 슬라이드라 원본 슬라이드 그림으로 보여 줘요 (짧은 글 상자는 대본이 말할 때 그 자리를 강조)",  # _slide_image_scene
+    "slide_image_shapes": "도형이 많은 도식 슬라이드라 원본 슬라이드 그림으로 보여 줘요 (짧은 글 상자는 대본이 말할 때 그 자리를 강조)",  # _slide_image_scene
+    "empty_divider_short": "제목만 있고 노트가 없는 구분 장면이라, 대본이 내용을 지어내지 않게 한 문장 분량(35자)으로 줄였어요",  # convert_deck target_chars
+    "empty_items": "제목만 있고 설명 글이 없는 항목이 있어, 대본이 이름만 말하고 내용을 지어내지 않도록 표시했어요",  # empty_item_flags
+    "repeated_title": "바로 앞 슬라이드와 제목이 같아요. 대본이 같은 소개를 되풀이하지 않게 이어지는 장면으로 다뤄요",  # mark_repeated_titles
+    "title_with_subtitle": "앞뒤 슬라이드와 제목이 같아 각 슬라이드의 부제를 붙여 '제목 · 부제'로 구분했어요",  # mark_repeated_titles
+    "notes_split_by_items": "씬이 여러 개로 나뉠 때 발표자 노트 문장을 그 문장이 말하는 항목이 있는 씬으로 보냈어요 (순서는 그대로)",  # analyze_slide 노트 나누기
     # 덱 전체 경고 (plan.json 최상위)
     "template_run": "같은 화면 모양이 3번 이상 연달아 나오거나, 카드형 화면(cards, steps, checklist)이 섞여 3번 이상 이어져요",  # :1571-1587
     "dark_adjacent": "어두운 배경 화면(big_statement)이 다른 어두운 화면(section_title, big_statement)과 붙어 있어요",  # :1588, :1284-1287

@@ -34,6 +34,7 @@ from pipeline.lecture import (
 )
 from pipeline.scene import PADDING_SEC, Renderer, RenderError, SceneInputError, remotion_render
 from pipeline.script_gen import ScriptGenError, ScriptInputError, ScriptLimitError, run_script_gen
+from pipeline.slide_timeline import write_timeline
 from pipeline.slides_to_scenes import (
     STYLES,
     SlidesInputError,
@@ -662,6 +663,10 @@ def run_deck_to_video(
         "elapsed_sec": round(time.monotonic() - started, 1),
     }
     _write_json_atomic(out_dir / "deck_result.json", result)
+    try:  # 원본 슬라이드 ↔ 강의 시각. 영상 결과와 별개라 실패해도 중단하지 않는다
+        write_timeline(out_dir, pptx_path.name)
+    except (OSError, ValueError, KeyError) as e:
+        say(f"경고: 슬라이드 시간표(slide_timeline.json)를 만들지 못했습니다 ({type(e).__name__})")
     return result
 
 
@@ -706,6 +711,8 @@ def format_result(result: dict, out_dir: Path) -> list[str]:
         (f"재사용한 단계: {', '.join(result['reused_stages'])}" if result["reused_stages"] else "재사용한 단계 없음") + f", 소요 {result['elapsed_sec']}초",
         f"결과 파일: {Path(out_dir) / 'deck_result.json'}",
     ]  # fmt: skip
+    if (Path(out_dir) / "slide_timeline.json").is_file():
+        lines.append(f"슬라이드 시간표: {Path(out_dir) / 'slide_timeline.json'}")
     return lines
 
 

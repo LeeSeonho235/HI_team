@@ -31,6 +31,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from core.config import Settings, get_settings
+from media.cue_align import align_markers
 from media.cues import CueMarkerError, parse_markers
 from media.explainer import check_explainer, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, copy_into, resolve_in
@@ -41,6 +42,7 @@ from media.templates import (
     MAX_LABEL_CHARS,
     PALETTE_IDS,
     TEMPLATES,
+    check_regions,
     check_shape,
     expected_markers,
     max_item_chars,
@@ -236,6 +238,16 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
         guide = raw.get("guide")
         if guide is not None and guide not in GUIDES:
             raise ScriptInputError(f"{where}: guide 는 {'|'.join(GUIDES)} 중 하나여야 합니다 (현재: {guide!r})")
+        regions = raw.get("regions")  # slide_image: 항목 영역 (렌더러 스포트라이트). 다른 템플릿은 무시한다
+        if template == "slide_image" and regions is not None and (err := check_regions(regions, len(bullets))):
+            raise ScriptInputError(f"{where}: {err}")
+        empty_items = raw.get("empty_items")  # 원문 설명이 빈 항목 번호 (slides_to_scenes 가 붙인다. 프롬프트에만 쓴다)
+        if empty_items is not None and (
+            not isinstance(empty_items, list) or not empty_items
+            or any(isinstance(k, bool) or not isinstance(k, int) or not 0 <= k < len(bullets) for k in empty_items)
+            or len(set(empty_items)) != len(empty_items)
+        ):  # fmt: skip
+            raise ScriptInputError(f"{where}: empty_items 는 bullets 번호(0부터, 중복 없음)의 비어 있지 않은 목록이어야 합니다")
         context = raw.get("context")
         if context is not None:
             if not isinstance(context, dict) or set(context) - set(CONTEXT_KEYS) or any(
@@ -266,6 +278,10 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
             scene["guide"] = guide
         if context is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
             scene["context"] = {k: (v.strip() if v else None) for k, v in context.items()}
+        if template == "slide_image" and regions is not None:  # 렌더 입력으로 그대로 전달한다 (scenes.json -> scene props)
+            scene["regions"] = regions
+        if empty_items is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
+            scene["empty_items"] = sorted(empty_items)
         if is_explainer(template):  # 추가 필드 검사·정리 (slideIn·slideOut 은 형식만 보고 넘기지 않는다: lecture 가 덱 순서로 정함)
             chk = check_explainer(template, {**raw, "title": scene["title"], "bullets": scene["bullets"]})
             if chk.error:
@@ -556,6 +572,13 @@ def scene_markers(scene: dict) -> list[str]:
     return expected_markers(len(scene["bullets"]), bool(scene.get("image")))
 
 
+def cue_targets(scene: dict) -> list[str | None]:
+    """마커마다 대본에서 찾을 항목 글 (media.cue_align). 그림 e1 은 None, 설명형 밑줄 핵심어가 있으면 그것을 먼저."""
+    marks = scene.get("marks") or []
+    words = [marks[i] if i < len(marks) and marks[i] else b for i, b in enumerate(scene["bullets"])]
+    return [None, *words] if scene.get("image") else list(words)
+
+
 def build_prompts(scene: dict, violations: list[Violation] | None = None, previous: str = "") -> tuple[str, str]:
     """(system, user) 프롬프트. violations 가 있으면 재요청용 지시를 덧붙인다."""
     sec = _load_prompt_sections()
@@ -603,13 +626,18 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
         [_fill(sec["system"], {"SCREEN": _fill(sec[f"screen:{kind}"], count_values)}), rules, sec[f"role:{scene['role']}"]]
         + ([sec[f"guide:{scene['guide']}"]] if scene.get("guide") else [])
     )
+    empty = set(scene.get("empty_items") or ())
+
+    def tag(j: int) -> str:  # 원문 설명이 빈 항목 표시 (없으면 프롬프트가 예전과 글자까지 같다)
+        return " " + sec["items:empty"] if j in empty else ""
+
     if has_image:
-        caps = "\n".join(f"{mid}: {b}" for mid, b in zip(markers[1:], scene["bullets"], strict=True))
+        caps = "\n".join(f"{mid}: {b}{tag(j)}" for j, (mid, b) in enumerate(zip(markers[1:], scene["bullets"], strict=True)))
         items = "\n".join(x for x in (sec["items:image"], caps) if x)
     elif is_explainer(kind):
-        items = _explainer_items(sec, scene, markers)
+        items = _explainer_items(sec, scene, markers, tag)
     else:
-        items = "\n".join(f"{mid}: {b}" for mid, b in zip(markers, scene["bullets"], strict=True)) if n else sec["items:none"]
+        items = "\n".join(f"{mid}: {b}{tag(j)}" for j, (mid, b) in enumerate(zip(markers, scene["bullets"], strict=True))) if n else sec["items:none"]
     user = _fill(
         sec["user"],
         {
@@ -688,7 +716,7 @@ def length_guidance(scene: dict, violations: list[Violation], previous: str) -> 
     return head
 
 
-def _explainer_items(sec: dict[str, str], scene: dict, markers: list[str]) -> str:
+def _explainer_items(sec: dict[str, str], scene: dict, markers: list[str], tag: Callable[[int], str] = lambda j: "") -> str:
     """설명형 키워드 목록: 마커 없는 추가 글(hub, columns, badge) 줄 + eN 줄 (표는 칸 표시, 밑줄 핵심어, 경고 항목은 표시)."""
     template = scene["template"]
     warn = sec["items:warn"]
@@ -710,7 +738,7 @@ def _explainer_items(sec: dict[str, str], scene: dict, markers: list[str]) -> st
             line += " " + _fill(sec["items:mark"], {"MARK": marks[i]})
         if i < len(tones) and tones[i] == "warn":
             line += " " + warn
-        lines.append(line)
+        lines.append(line + tag(i))
     return "\n".join(lines)
 
 
@@ -992,6 +1020,7 @@ def run_script_gen(
     out_scenes: list[dict] = []
     stats: list[dict] = []
     warned_scenes: list[int] = []
+    moved_total = 0
     marker_scenes: list[int] = []
     for i, scene in enumerate(scenes):
         cause: LLMError | None = None
@@ -1037,6 +1066,10 @@ def run_script_gen(
                 f"씬 {i} 대본 생성 실패, 중단합니다 ({error or ', '.join(v.kind for v in violations)}). "
                 f"{out_dir / 'errors.json'} 참고"
             ) from cause
+        script, cue_moves = align_markers(script, cue_targets(scene))  # 강조 마커를 그 항목을 말하는 어절 앞으로 (음성 글자는 그대로)
+        moved_total += len(cue_moves)
+        if cue_moves and marker_warn:  # 마커를 낱말 앞으로 옮겨 고쳐진 곳은 경고에서 뺀다 (옮긴 뒤 대본으로 다시 검사)
+            marker_warn = marker_word_violations(script, bool(scene.get("image")))
         parsed = parse_markers(script)
         out_scene = {
             "section": scene["section"],
@@ -1048,7 +1081,7 @@ def run_script_gen(
         }
         if scene.get("image"):  # 그림은 이 단계의 <out>/media/ 로 복사하고 JSON 에는 상대경로만 둔다
             out_scene["image"] = copy_into(base_dir, scene["image"], out_dir)
-        for key in ("label", "theme", *EXPLAINER_FIELDS.get(scene["template"], ())):
+        for key in ("label", "theme", "regions", *EXPLAINER_FIELDS.get(scene["template"], ())):
             if key in scene:
                 out_scene[key] = scene[key]
         out_scenes.append(out_scene)
@@ -1075,6 +1108,7 @@ def run_script_gen(
                 **({"context_dropped": True} if scene.get("context_dropped") else {}),
                 **({"length_warnings": length_warnings} if warned else {}),
                 **({"marker_warnings": [{"marker": v.detail["marker"], "reason": v.detail["reason"]} for v in marker_warn]} if marker_warn else {}),
+                **({"cue_moves": [m.as_dict() for m in cue_moves]} if cue_moves else {}),
                 # 참고 항목 (합격/불합격에 영향 없음)
                 "soft": [
                     v.as_dict()
@@ -1103,6 +1137,8 @@ def run_script_gen(
         **({"allow_length_warning": True, "length_warning_scenes": warned_scenes} if allow_length_warning else {}),
         **({"explainer_warnings": explainer_warnings} if explainer_warnings else {}),
     }
+    if moved_total:
+        say(f"강조 위치 맞춤: 마커 {moved_total}개를 그 항목을 말하는 곳으로 옮김 (result.json 의 cue_moves)")
     if marker_scenes:
         say(f"⚠ 마커 경고로 통과한 씬 {len(marker_scenes)}개: {marker_scenes} (result.json 의 marker_warnings 확인)")
     if warned_scenes:

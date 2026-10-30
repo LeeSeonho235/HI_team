@@ -90,11 +90,12 @@ def test_new_templates_do_not_change_max_items_or_default_split():
 
 
 def test_renderable_is_explicit_and_matches_renderer_layouts():
-    assert t.RENDERABLE == {"title_bullets", "image_focus", "steps", "cards", "section_title",
+    # 2026-10-30: slide_image(원본 슬라이드 그림) 추가로 13 -> 14종. 기존 13종은 그대로다 (렌더러 협의 완료, ⑤)
+    assert t.RENDERABLE == {"title_bullets", "image_focus", "slide_image", "steps", "cards", "section_title",
                             "big_statement", "definition", "checklist",
                             "explain_lines", "explain_fanout", "explain_table", "explain_flow", "explain_callout"}  # fmt: skip
-    assert len(t.RENDERABLE) == 13 and t.RENDERABLE <= set(t.TEMPLATES)
-    # 렌더러는 기존 8종을 Scene.tsx 의 LAYOUTS 에, 설명형 5종을 explainer/layouts.tsx 의 EXPLAINER_LAYOUTS 에 둔다 (두 표를 합쳐 비교)
+    assert len(t.RENDERABLE) == 14 and t.RENDERABLE <= set(t.TEMPLATES)
+    # 렌더러는 기존 9종을 Scene.tsx 의 LAYOUTS 에, 설명형 5종을 explainer/layouts.tsx 의 EXPLAINER_LAYOUTS 에 둔다 (두 표를 합쳐 비교)
     text = (REPO / "renderer/src/Scene.tsx").read_text(encoding="utf-8")
     block = text.split("const LAYOUTS", 1)[1].split("\n};", 1)[0]
     layouts = set(re.findall(r"^\s{2}(\w+): \{ render", block, re.M))

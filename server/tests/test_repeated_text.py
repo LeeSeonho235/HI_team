@@ -208,16 +208,39 @@ def test_short_prefix_of_the_title_is_kept():
     assert "title_duplicate_removed" not in codes(outcomes[1])
 
 
-def test_screen_title_under_a_small_eyebrow_is_removed_and_scene_title_is_unchanged():
-    """api_adult 꼴: 위치상 첫 요소는 작은 소제목이라 제목이 되고, 진짜 제목(큰 글씨)은 본문에 들어 있다."""
+def eyebrow_slide(n=2, eyebrow_pt=13, title_pt=36):
+    """api_adult 꼴: 위치상 첫 요소는 작은 소제목, 진짜 제목(큰 글씨)은 그 바로 아래, 카드 3개."""
     cards = [
         tx(h, 360, x=x, pt=20) for h, x in (("카드 하나", 177), ("카드 둘", 742), ("카드 셋", 1307))
     ]
-    s = slide(2, tx("01 · 정의", 128, pt=13), tx("API란 무엇인가요?", 180, pt=36), *cards)
+    return slide(n, tx("01 · 정의", 128, pt=eyebrow_pt), tx("API란 무엇인가요?", 180, pt=title_pt), *cards)
+
+
+def test_screen_title_under_a_small_eyebrow_becomes_the_scene_title():
+    """진짜 제목이 씬 title 이 되고 본문에서는 빠진다. section 은 위치상 첫 글(소제목)을 그대로 쓴다 (강의 묶기 유지)."""
+    s = eyebrow_slide()
     outcomes, scenes = convert(cover(), s, bullets_slide(3, "다음 제목", ["항목 가", "항목 나"]))  # 마지막 슬라이드는 checklist 로 승격되므로 뒤에 하나 더
-    assert scenes[1]["title"] == "01 · 정의"  # 제목 선정은 바꾸지 않는다
+    assert scenes[1]["title"] == "API란 무엇인가요?"
+    assert scenes[1]["section"] == "01 · 정의"
     assert scenes[1]["bullets"] == ["카드 하나", "카드 둘", "카드 셋"] and scenes[1]["template"] == "cards"
     assert codes(outcomes[1])["title_duplicate_removed"] == 1
+    assert codes(outcomes[1])["eyebrow_title_replaced"] == 1
+
+
+def test_small_size_gap_keeps_the_top_text_as_title():
+    """크기 차이가 EYEBROW_FONT_RATIO(1.5배) 미만이면 소제목으로 보지 않는다."""
+    outcomes, scenes = convert(cover(), eyebrow_slide(eyebrow_pt=30, title_pt=36), bullets_slide(3, "다음 제목", ["항목 가", "항목 나"]))
+    assert scenes[1]["title"] == "01 · 정의"
+    assert "eyebrow_title_replaced" not in codes(outcomes[1])
+
+
+def test_explainer_uses_the_screen_title():
+    """설명형에서도 진짜 제목이 쓰인다 (fanout 가운데 상자에 작은 소제목이 나오던 문제)."""
+    _, scenes = s2s.convert_deck(
+        {"slides": [cover(), eyebrow_slide(), bullets_slide(3, "다음 제목", ["항목 가", "항목 나"])]}, s2s.Chooser(), style="explainer"
+    )
+    assert scenes[1]["template"] == "explain_fanout"
+    assert scenes[1]["title"] == scenes[1]["hub"] == "API란 무엇인가요?"
 
 
 def test_big_first_body_element_is_kept_when_title_is_not_small():
@@ -230,8 +253,9 @@ def test_big_first_body_element_is_kept_when_title_is_not_small():
 
 def test_unknown_font_size_never_triggers_screen_title():
     s = slide(2, tx("01 · 정의", 128), tx("API란 무엇인가요?", 180), tx("항목 가", 400, bullet=True))
-    outcomes, _ = convert(cover(), s)
+    outcomes, scenes = convert(cover(), s)
     assert "title_duplicate_removed" not in codes(outcomes[1])
+    assert "eyebrow_title_replaced" not in codes(outcomes[1]) and scenes[1]["title"] == "01 · 정의"
 
 
 # ---------------------------------------------------------------- 제외 뒤 항목이 1개 이하일 때

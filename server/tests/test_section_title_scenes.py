@@ -351,7 +351,8 @@ def test_cover_only_deck_fails_the_run(tmp_path):
 def test_cover_with_a_divider_then_body_keeps_both():
     _, scenes = convert(cover(("제목", 40)), divider(2, "구분"), body(3, "본문"))
     assert [s["template"] for s in scenes] == ["section_title", "section_title", "checklist"]  # S2b: 마지막 씬은 짧은 두 항목이라 checklist
-    assert [s["role"] for s in scenes] == ["intro", "body", "outro"] and [s["target_chars"] for s in scenes] == [100, 60, 230]
+    # 구분 씬은 노트가 없어 원문이 비므로 한 문장 분량 35 (empty_divider_short, PR #66)
+    assert [s["role"] for s in scenes] == ["intro", "body", "outro"] and [s["target_chars"] for s in scenes] == [100, 35, 230]
 
 
 def test_invariant_raises_if_a_section_title_would_end_the_deck(monkeypatch):
