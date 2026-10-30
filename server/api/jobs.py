@@ -21,12 +21,14 @@ from api.settings import ApiSettings
 from api.uploads import JOB_ID_RE, ApiError
 from pipeline import deck_to_video as d2v
 from pipeline import outline_to_video as o2v
+from pipeline.edit_scene import apply_scene_edit
 
 log = logging.getLogger("api.jobs")
 
 INPUT_NAME = "input.pptx"
 LECTURE_FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}\.mp4$")
 STATE_KEYS = ("pending", "running", "done", "failed")
+EDIT_PENDING_NAME = ".edit_pending.json"  # 씬 수정을 시작하기 전 3_script/scenes.json 복사본 (서버가 끊겼을 때 되돌리는 용도)
 FLOW_DECK, FLOW_DOC = "deck", "doc"
 KIND_UPLOAD, KIND_EXAMPLE = "upload", "example"  # example = 서버 관리자가 register_result 로 등록한 미리 만든 결과
 SECTION_MAX_LEN, SECTION_MAX_COUNT = 80, 60
@@ -139,14 +141,51 @@ class JobStore:
         write_json_atomic(job_dir / "status.json", st)
 
     def sweep_interrupted(self) -> list[str]:
-        """서버 시작 시: running/pending 으로 남은 작업은 이 프로세스가 돌리지 않으므로 failed(interrupted)."""
+        """서버 시작 시: running/pending 으로 남은 작업은 이 프로세스가 돌리지 않으므로 failed(interrupted).
+        씬 수정(edit.state: running)이 끊긴 작업은 영상이 이미 있으므로 failed 가 아니라 done 으로 되돌린다 (수정만 interrupted)."""
         fixed = []
         for job_id in self.all_ids():
             d = self.root / job_id
-            if self.status(d).get("state") in ("pending", "running"):
+            st = self.status(d)
+            if (st.get("edit") or {}).get("state") == "running":
+                self.finish_edit_failed(d, None, "interrupted")
+                fixed.append(job_id)
+            elif st.get("state") in ("pending", "running"):
                 self.mark_failed(d, "interrupted")
                 fixed.append(job_id)
         return fixed
+
+    def start_edit_record(self, job_dir: Path, scene: int) -> dict:
+        """수정을 시작하기 전: 되돌릴 상태(status.json 원본)를 돌려주고, edit 를 running 으로 기록하고, scenes.json 을 백업한다.
+        202 를 돌려주기 전에 불러서, 화면의 첫 폴링에서 edit 가 running 으로 보이게 한다."""
+        saved = read_json(job_dir / "status.json") or {}
+        scenes = job_dir / d2v.STAGE_DIRS["script"] / "scenes.json"
+        pending = job_dir / EDIT_PENDING_NAME
+        pending.write_bytes(scenes.read_bytes())
+        write_json_atomic(job_dir / "status.json", {**saved, "edit": {**(saved.get("edit") or {}), "state": "running", "scene": scene,
+                                                                       "started_at": now_iso(), "finished_at": None, "error": None}})  # fmt: skip
+        return saved
+
+    def finish_edit_failed(self, job_dir: Path, saved: dict | None, code: str) -> None:
+        """수정이 실패하거나 끊겼을 때: 작업 state 를 done 으로 되돌리고 edit 에는 실패 코드만 남긴다.
+        영상(/video)과 PPT 받기는 state 가 done 이어야 나가므로, 고치기 전 영상이 그대로 보이게 한다.
+        saved 가 없으면(서버 재시작) 지금 status.json 의 단계를 done 으로 돌린다. scenes.json 은 백업으로 되돌린다 (edit_scene 이 이미 했으면 같은 내용)."""
+        pending = job_dir / EDIT_PENDING_NAME
+        scenes = job_dir / d2v.STAGE_DIRS["script"] / "scenes.json"
+        if pending.is_file() and not pending.is_symlink() and scenes.is_file() and not scenes.is_symlink():
+            tmp = scenes.with_name(scenes.name + ".tmp")
+            tmp.write_bytes(pending.read_bytes())
+            os.replace(tmp, scenes)
+        pending.unlink(missing_ok=True)
+        (job_dir / "edits" / ".lock").unlink(missing_ok=True)  # 끊긴 수정이 남긴 잠금
+        now = read_json(job_dir / "status.json") or {}
+        base = saved if saved is not None else now
+        edit = {**(now.get("edit") or {}), "state": "failed", "finished_at": now_iso(), "error": code}
+        stages = {k: {**v, "state": "done", "error": None} if isinstance(v, dict) else v for k, v in (base.get("stages") or {}).items()}
+        write_json_atomic(job_dir / "status.json", {**base, "stages": stages, "state": "done", "updated_at": now_iso(), "edit": edit})
+
+    def finish_edit_ok(self, job_dir: Path) -> None:
+        (job_dir / EDIT_PENDING_NAME).unlink(missing_ok=True)
 
     def lecture_file(self, job_dir: Path, n: int, subdir: str = d2v.STAGE_DIRS["lecture"]) -> Path:
         """lectures.json 에 있는 n 번째(1부터) 강의의 mp4. 이름 형식, 심볼릭 링크, 폴더 밖을 거절한다."""
@@ -220,8 +259,9 @@ class JobStore:
 
 class JobManager:
     def __init__(self, settings: ApiSettings, run_fn: RunFn = d2v.run_deck_to_video,
-                 video_fn: RunFn = o2v.run_outline_to_video) -> None:  # fmt: skip
+                 video_fn: RunFn = o2v.run_outline_to_video, edit_fn: RunFn = apply_scene_edit) -> None:  # fmt: skip
         self.settings = settings
+        self.edit_fn = edit_fn  # 씬 수정 (api/scene_edit.py). 테스트는 가짜 렌더러를 넣은 것을 준다
         self.store = JobStore(settings.resolved_jobs_dir())
         self.run_fn = run_fn  # deck 흐름
         self.video_fn = video_fn  # 흐름 B 의 승인 뒤 단계
@@ -236,6 +276,10 @@ class JobManager:
 
     def is_busy(self) -> bool:
         return self.running_count() >= self.settings.max_running_jobs
+
+    def is_active(self, job_id: str) -> bool:
+        with self._lock:
+            return job_id in self._active
 
     def progress(self, job_id: str) -> dict | None:
         with self._lock:

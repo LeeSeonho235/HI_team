@@ -51,6 +51,14 @@ ERROR_MESSAGES = {
     "outline_too_many": "항목이 너무 많습니다",
     "outline_changed": "그사이 목차가 바뀌었습니다. 목차를 다시 불러온 뒤 고치세요",
     "outline_too_large": "보낸 목차가 너무 큽니다",
+    # 대본 수정 (씬 하나, 흐름 A만)
+    "scene_out_of_range": "씬을 찾을 수 없습니다",
+    "script_invalid": "대본이 규칙에 맞지 않습니다. 검사 결과를 확인하세요",
+    "script_too_large": "보낸 대본이 너무 큽니다",
+    "edit_busy": "이 작업의 씬을 이미 다시 만드는 중입니다",
+    "not_done": "아직 영상을 만드는 중이라 고칠 수 없습니다",
+    "real_edit_not_supported": "진짜 음성으로 만든 영상은 아직 고칠 수 없습니다",
+    "flow_not_supported": "문서로 만든 영상은 아직 고칠 수 없습니다",
 }
 STATUS_CODES = {
     "bad_form": 400, "unsupported_param": 400, "missing_file": 400, "bad_extension": 400, "not_a_pptx": 400,
@@ -59,7 +67,8 @@ STATUS_CODES = {
     "bad_topic": 400, "missing_doc": 400, "bad_audience": 400, "bad_minutes": 400, "too_many_files": 400, "bad_doc_extension": 400,
     "not_a_pdf": 400, "pptx_in_doc": 400, "sources_empty": 400, "pdf_scanned": 400, "not_in_review": 409, "outline_not_found": 404, "pptx_not_found": 404,
     "bad_outline": 400, "outline_empty": 400, "outline_no_sections": 400, "outline_empty_section": 400, "outline_no_objectives": 400, "outline_too_long": 400, "outline_too_many": 400, "outline_changed": 409,
-    "outline_too_large": 413,
+    "outline_too_large": 413, "scene_out_of_range": 404, "script_invalid": 422, "script_too_large": 413, "edit_busy": 409,
+    "not_done": 409, "real_edit_not_supported": 409, "flow_not_supported": 409,
 }  # fmt: skip
 
 

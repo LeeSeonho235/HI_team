@@ -1,7 +1,7 @@
 # 대본 수정 화면 넘겨받기 (③ 수정 기능 → ① 웹 화면)
 
 > 2026-10-29 · 작성 임채진(③) · 받는 사람 이윤서(①)
-> 이 폴더만 읽으면 화면 작업을 시작할 수 있게 정리했다. API는 아직 초안이다. 바뀌면 ③이 이 문서를 고치고 알린다.
+> 이 폴더만 읽으면 화면 작업을 시작할 수 있게 정리했다. API는 구현됐다(`server/api/scene_edit.py`, 아래 표가 구현 기준). 바뀌면 이 문서를 고치고 알린다.
 
 ## 한 줄 요약
 
@@ -48,7 +48,7 @@
 
 | 필드 | 뜻 |
 |------|------|
-| `editable`, `reason` | 고칠 수 있는지. `false`면 `reason`: `not_done`(아직 만드는 중), `real_edit_not_supported`(진짜 음성 결과), `flow_not_supported`(문서로 만든 영상, 다음 단계) |
+| `editable`, `reason` | 고칠 수 있는지. `false`면 `reason`: `not_done`(아직 만드는 중), `real_edit_not_supported`(진짜 음성 결과, 등록한 예시), `flow_not_supported`(문서로 만든 영상, 다음 단계). 이때 `scenes`, `lectures`는 빈 목록이고 대본은 나가지 않는다 |
 | `lectures[]` | `n`, `video_url`, `duration_sec` |
 | `scenes[].items` | 강조 항목 이름. 순서대로 `e1, e2, …`. 그림이 있는 화면은 첫 항목이 `"그림"` |
 | `scenes[].script` | 지금 대본(`{{e1}}` 마커 포함) |
@@ -74,21 +74,25 @@
 
 ### 3. `POST /api/jobs/{id}/scenes/{n}/edit` — [저장하고 이 씬 다시 만들기]
 
-요청은 check와 같다. `202 {"job_id": "...", "state": "running"}`을 바로 돌려주고 뒤에서 다시 만든다(30초쯤).
+요청은 check와 같다(`{"script": ...}` 하나만, 다른 필드와 쿼리는 400). `202 {"job_id": "...", "state": "running"}`을 바로 돌려주고 뒤에서 다시 만든다(30초쯤). 바뀐 게 없으면 다시 만들지 않고 `200 {"job_id", "state": "done", "changed": false}`.
 
 - 진행은 지금처럼 `GET /api/jobs/{id}`를 폴링한다. `state`가 `running` → `done`이 되면 `GET …/scenes`를 다시 불러 영상과 기록을 새로 고친다
-- `GET /api/jobs/{id}`에 `edit: {state, scene, error}`가 추가된다(③). 실패하면 `state: "failed"`, `edit.error`에 코드가 오고 대본은 고치기 전으로 돌아가 있다
+- `GET /api/jobs/{id}`에 `edit: {state, scene, error}`가 추가된다(수정한 적이 없으면 키가 없다). 202를 돌려주기 전에 `running`으로 기록하므로 첫 폴링부터 보인다. 실패하면 `edit.state: "failed"`, `edit.error`에 코드가 오고 **작업의 `state`는 `done`으로 되돌아가 있다**(영상과 결과가 그대로 나간다). 대본도 고치기 전으로 돌아가 있다. 서버가 다시 켜지며 끊긴 수정은 `error: "interrupted"`
+- **고치면 대본만 바뀐다.** 화면에 보이는 글(제목, 키워드)과 흐름 B의 PPT 받기 파일은 그대로다. 이 사실은 GET scenes 응답에 필드로 알리지 않는다(화면 문구는 ①과 나중에 맞춘다)
 
 ### 오류 코드와 문구 예시
 
 | code | 언제 | 문구 예시 |
 |------|------|------|
 | `script_invalid` | 검사에서 거절(edit 요청) | 저장할 수 없어요. 검사 결과를 확인해 주세요 |
-| `busy` | 다른 작업이 렌더 중 | 다른 영상을 만드는 중이에요. 잠시 뒤에 다시 눌러 주세요 |
+| `busy` | 다른 작업이 렌더 중(렌더 슬롯 하나, 429) | 다른 영상을 만드는 중이에요. 잠시 뒤에 다시 눌러 주세요 |
 | `edit_busy` | 같은 작업을 이미 고치는 중 | 이 영상을 다시 만드는 중이에요 |
 | `scene_out_of_range` | 없는 씬 번호 | 씬을 찾을 수 없어요 |
-| `not_editable` | `editable: false`인데 요청 | 이 작업은 고칠 수 없어요 |
+| `real_edit_not_supported`, `flow_not_supported`, `not_done` | `editable: false`인데 check/edit 요청 (`not_editable` 대신 `reason` 코드를 그대로 쓴다) | 진짜 음성으로 만든 영상은 아직 고칠 수 없어요 / 문서로 만든 영상은 아직 고칠 수 없어요 / 아직 영상을 만드는 중이에요 |
+| `script_too_large` | 대본이 8192바이트를 넘음 | 대본이 너무 길어요 |
 | `rate_limited`, `network_error` | 지금과 같음 | 지금 화면의 문구를 그대로 쓴다 |
+
+HTTP 상태: `script_invalid` 422, `edit_busy`와 `editable: false` 이유 3개 409, `busy` 429, `scene_out_of_range` 404, `script_too_large` 413, 모양이 틀린 요청 `bad_request` 400, 알 수 없는 쿼리 `unsupported_param` 400.
 
 ### 검사 결과 `kind`
 

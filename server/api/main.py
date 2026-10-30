@@ -22,6 +22,7 @@ from starlette.formparsers import MultiPartException
 
 from api import doc_flow
 from api import outline_edit
+from api import scene_edit
 from api.jobs import (
     FLOW_DOC,
     INPUT_NAME,
@@ -210,6 +211,9 @@ def create_app(
         prog = manager.progress(job_id)
         if prog and st.get("state") == "running":
             body["progress"] = prog
+        edit = scene_edit.edit_view(st)  # 씬 수정 진행 (state, scene, error 만. 대본은 없다)
+        if edit:
+            body["edit"] = edit
         if st.get("state") == "done":
             body["result"] = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
         return body
@@ -248,6 +252,43 @@ def create_app(
         return FileResponse(  # Range 요청(206)은 FileResponse 가 처리한다
             path, media_type="video/mp4", content_disposition_type="inline", filename=f"lecture_{int(n)}.mp4"
         )
+
+    # ------------------------------------------------------------ 대본 수정 (씬 하나, 흐름 A만): 대본 본문은 GET .../scenes 에서만 나간다
+    @app.get("/api/jobs/{job_id}/scenes")
+    def get_scenes(job_id: str):
+        return scene_edit.view(job_id, store)
+
+    async def read_script(request: Request) -> str:
+        if request.url.query:  # llm, tts 등 어떤 쿼리도 받지 않는다
+            raise ApiError("unsupported_param")
+        if not request.headers.get("content-type", "").lower().startswith("application/json"):
+            raise ApiError("bad_request")
+        raw = bytearray()
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            raw += part
+            if len(raw) > scene_edit.MAX_BODY_BYTES:
+                raise ApiError("script_too_large")
+        return scene_edit.parse_script(bytes(raw))
+
+    @app.post("/api/jobs/{job_id}/scenes/{n}/check")
+    async def check_scene(request: Request, job_id: str, n: str):
+        """[검사]: 저장하지 않는다. 숫자와 코드만 돌려준다."""
+        script = await read_script(request)
+        return await run_in_threadpool(scene_edit.check, job_id, n, script, store)
+
+    @app.post("/api/jobs/{job_id}/scenes/{n}/edit", status_code=202)
+    async def edit_scene(request: Request, job_id: str, n: str):
+        """[저장하고 이 씬 다시 만들기]: 검사를 통과하면 202 를 돌려주고 뒤에서 그 씬만 다시 만든다. 진행은 GET /api/jobs/{id} 의 edit."""
+        script = await read_script(request)
+
+        def work() -> dict:
+            with approve_lock:  # 같은 작업의 다른 수정, 목차 저장과 겹치지 않게
+                return scene_edit.start_edit(job_id, n, script, manager)
+
+        res = await run_in_threadpool(work)
+        if res["state"] == "done":  # 바뀐 게 없어 다시 만들지 않았다 (202 대신 200)
+            return JSONResponse(res, status_code=200)
+        return res
 
     # ------------------------------------------------------------ 업로드 -> 실행
     def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True) -> None:
