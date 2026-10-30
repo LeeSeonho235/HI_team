@@ -120,6 +120,15 @@ class JobStore:
         """deck(PPT → 영상) | doc(자료 → 목차 → 영상과 PPT)."""
         return FLOW_DOC if self.meta(job_dir).get("flow") == FLOW_DOC else FLOW_DECK
 
+    def edit_scenes_path(self, job_dir: Path) -> Path:
+        """씬 수정이 고치는 scenes.json: 흐름 A 는 <작업>/3_script, 흐름 B 는 <작업>/video/2_script."""
+        if self.flow(job_dir) == FLOW_DOC:
+            return job_dir / "video" / o2v.STAGE_DIRS["script"] / "scenes.json"
+        return job_dir / d2v.STAGE_DIRS["script"] / "scenes.json"
+
+    def edit_lock_path(self, job_dir: Path) -> Path:
+        return (job_dir / "video" if self.flow(job_dir) == FLOW_DOC else job_dir) / "edits" / ".lock"
+
     def kind(self, job_dir: Path) -> str:
         return KIND_EXAMPLE if self.meta(job_dir).get("kind") == KIND_EXAMPLE else KIND_UPLOAD
 
@@ -159,11 +168,18 @@ class JobStore:
         """수정을 시작하기 전: 되돌릴 상태(status.json 원본)를 돌려주고, edit 를 running 으로 기록하고, scenes.json 을 백업한다.
         202 를 돌려주기 전에 불러서, 화면의 첫 폴링에서 edit 가 running 으로 보이게 한다."""
         saved = read_json(job_dir / "status.json") or {}
-        scenes = job_dir / d2v.STAGE_DIRS["script"] / "scenes.json"
+        scenes = self.edit_scenes_path(job_dir)
         pending = job_dir / EDIT_PENDING_NAME
         pending.write_bytes(scenes.read_bytes())
-        write_json_atomic(job_dir / "status.json", {**saved, "edit": {**(saved.get("edit") or {}), "state": "running", "scene": scene,
-                                                                       "started_at": now_iso(), "finished_at": None, "error": None}})  # fmt: skip
+        running = {**saved, "edit": {**(saved.get("edit") or {}), "state": "running", "scene": scene,
+                                     "started_at": now_iso(), "finished_at": None, "error": None}}  # fmt: skip
+        if self.flow(job_dir) == FLOW_DOC:
+            # 흐름 A 는 edit_scene 이 이 파일의 state 를 running 으로 바꾼다. B 는 edit_scene 이 video/status.json 만 쓰므로 여기서 같이 맞춘다
+            # (고치는 동안 영상 받기가 닫히고, 목차 저장과 승인이 not_in_review 로 막힌다)
+            stages = {**(saved.get("stages") or {})}
+            stages["lecture"] = {**stages.get("lecture", {}), "state": "running", "error": None}
+            running = {**running, "state": "running", "stage": "lecture", "stages": stages, "updated_at": now_iso()}
+        write_json_atomic(job_dir / "status.json", running)
         return saved
 
     def finish_edit_failed(self, job_dir: Path, saved: dict | None, code: str) -> None:
@@ -171,21 +187,33 @@ class JobStore:
         영상(/video)과 PPT 받기는 state 가 done 이어야 나가므로, 고치기 전 영상이 그대로 보이게 한다.
         saved 가 없으면(서버 재시작) 지금 status.json 의 단계를 done 으로 돌린다. scenes.json 은 백업으로 되돌린다 (edit_scene 이 이미 했으면 같은 내용)."""
         pending = job_dir / EDIT_PENDING_NAME
-        scenes = job_dir / d2v.STAGE_DIRS["script"] / "scenes.json"
+        scenes = self.edit_scenes_path(job_dir)
         if pending.is_file() and not pending.is_symlink() and scenes.is_file() and not scenes.is_symlink():
             tmp = scenes.with_name(scenes.name + ".tmp")
             tmp.write_bytes(pending.read_bytes())
             os.replace(tmp, scenes)
         pending.unlink(missing_ok=True)
-        (job_dir / "edits" / ".lock").unlink(missing_ok=True)  # 끊긴 수정이 남긴 잠금
+        self.edit_lock_path(job_dir).unlink(missing_ok=True)  # 끊긴 수정이 남긴 잠금
         now = read_json(job_dir / "status.json") or {}
         base = saved if saved is not None else now
         edit = {**(now.get("edit") or {}), "state": "failed", "finished_at": now_iso(), "error": code}
         stages = {k: {**v, "state": "done", "error": None} if isinstance(v, dict) else v for k, v in (base.get("stages") or {}).items()}
         write_json_atomic(job_dir / "status.json", {**base, "stages": stages, "state": "done", "updated_at": now_iso(), "edit": edit})
+        video = job_dir / "video" / "status.json"
+        if self.flow(job_dir) == FLOW_DOC and video.is_file() and not video.is_symlink():
+            # 흐름 B: edit_scene 은 video/status.json 의 lecture 를 failed(또는 끊기면 running)로 남긴다. 그대로면 같은 영상을 다시 고칠 수 없다
+            vs = read_json(video) or {}
+            if vs.get("stages"):
+                vstages = {k: {**v, "state": "done", "error": None} if isinstance(v, dict) else v for k, v in vs["stages"].items()}
+                write_json_atomic(video, {**vs, "stages": vstages, "state": "done", "updated_at": now_iso()})
 
     def finish_edit_ok(self, job_dir: Path) -> None:
         (job_dir / EDIT_PENDING_NAME).unlink(missing_ok=True)
+        if self.flow(job_dir) == FLOW_DOC:  # 흐름 A 는 edit_scene 이 이미 done 으로 써 두었다 (바이트 그대로 둔다)
+            now = read_json(job_dir / "status.json") or {}
+            stages = {k: {**v, "state": "done", "error": None} if isinstance(v, dict) else v for k, v in (now.get("stages") or {}).items()}
+            edit = {**(now.get("edit") or {}), "state": "done", "finished_at": now_iso(), "error": None}
+            write_json_atomic(job_dir / "status.json", {**now, "stages": stages, "state": "done", "updated_at": now_iso(), "edit": edit})
 
     def lecture_file(self, job_dir: Path, n: int, subdir: str = d2v.STAGE_DIRS["lecture"]) -> Path:
         """lectures.json 에 있는 n 번째(1부터) 강의의 mp4. 이름 형식, 심볼릭 링크, 폴더 밖을 거절한다."""
