@@ -13,6 +13,7 @@ from test_sources import make_pdf, needs_pdftotext
 from api.jobs import JobManager
 from api.main import create_app
 from api.settings import ApiSettings
+from pipeline.deck_to_video import run_deck_to_video
 from pipeline.outline_to_video import run_outline_to_video
 
 SRC_DIR = Path(__file__).resolve().parents[2] / "samples" / "sources"
@@ -38,7 +39,9 @@ def make(tmp_path, render=None, **kw):
     settings = ApiSettings(_env_file=None, **kw)
     render = render or FakeRender()
     video_fn = partial(run_outline_to_video, render=render, probe=render.probe, concat=render.concat)
-    manager = JobManager(settings, video_fn=video_fn)
+    # 흐름 A(PPT) 작업도 가짜 렌더러로: 기본값(진짜 Remotion 렌더)이면 renderer 의존성이 설치된 곳에서 백그라운드 렌더가 돈다
+    run_fn = partial(run_deck_to_video, render=render, probe=render.probe, concat=render.concat)
+    manager = JobManager(settings, run_fn=run_fn, video_fn=video_fn)
     return create_app(settings, manager=manager), manager, settings
 
 
