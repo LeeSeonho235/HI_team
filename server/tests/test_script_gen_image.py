@@ -11,8 +11,20 @@ from PIL import Image
 from pipeline import script_gen as sg
 
 # 그림이 없는 씬의 프롬프트(system, user, 재요청 포함)를 그림 지원을 넣기 전 코드(HEAD)로 계산한 해시. 바뀌면 안 된다.
+# 2026-10-29 갱신 (대본 말투 C1안·순서 표현): script.md 규칙 1(역할별 말투, 씬 안에서 섞지 않기, 맞장구 말투 금지),
+# 역할 문구 3개(도입·마무리 합니다체, 본론 해요체, 마무리 예고 예시 "뵙겠습니다"), 새 규칙 8(rules:order)만 바뀌었다.
+# 30가지 모두 이전 프롬프트(3de8e2c)에서 이 부분만 다른 것을 확인한 뒤 값을 바꿨다. 다른 문구가 바뀌면 여전히 실패해야 한다.
+# 2026-10-30 갱신 (마커 단어 누락): 마커가 있는 title_bullets 24가지에 script.md 끝 markers:word_common 한 줄만 더해졌다.
+# 마커가 없는 section_title 6가지는 그대로다. 이전 프롬프트(1e258eb)와 비교해 이 한 줄만 다른 것을 확인했다.
+# 2026-10-30 갱신 (길이 안내·지어내지 않기·말하기): 규칙 2(쉼표로 잇지 않기, 같은 말끝 반복 금지), 3(STEP 표기),
+# 5("정확히 N문장, 문장당 약 c자, 어떤 문장도 45자 이하"), 6(평가·효과·인과·순위 금지, 빈 원문)과 마커 단어 규칙 줄의 들여쓰기만 바뀌었다.
+# 30가지 모두 이전 프롬프트(c77321d)에서 이 부분만 다른 것을 확인했다.
+# 2026-10-30 갱신 (빈 원문 문구): 규칙 6의 "아직 정해지지 않았다고만 말합니다"를 "말하지 않고 넘어갑니다"로 바꾼 한 줄만 다르다
+# (정해지지 않았다는 말도 원문에 없는 주장이라 J1 에 걸렸다). 함께 규칙 3의 STEP 표기 문구를 "번호로 세지 말고 그 단계의 이름으로
+# 바꿔 말합니다"로 바꿨다 ("두 번째 단계"처럼 말해 규칙 8 순서 표현과 부딪혔다). 30가지 모두 이전 프롬프트(de30194)와 비교해
+# 이 두 줄만 다른 것을 확인했다.
 NO_IMAGE_PROMPT_HASHES = json.loads(
-    r'''{"section_title|0|body|nosrc": "5931bb60ac8f701a", "section_title|0|body|src": "f0cc8c9b7fa0d61b", "section_title|0|intro|nosrc": "24579b080205f135", "section_title|0|intro|src": "44ec2f58a8ba6298", "section_title|0|outro|nosrc": "c04b1ab82d91a474", "section_title|0|outro|src": "abc669038095742b", "title_bullets|1|body|nosrc": "2ab4105cc7d93d5d", "title_bullets|1|body|src": "c93c8d22c631667e", "title_bullets|1|intro|nosrc": "923978215b8c4654", "title_bullets|1|intro|src": "1b43c46be7635350", "title_bullets|1|outro|nosrc": "8a4032bc0abc8581", "title_bullets|1|outro|src": "e7ec437cc0b0b832", "title_bullets|2|body|nosrc": "e386194aad0ee92f", "title_bullets|2|body|src": "f63885402bf2221d", "title_bullets|2|intro|nosrc": "702b6a27394007d4", "title_bullets|2|intro|src": "f0cd9a55b4885b07", "title_bullets|2|outro|nosrc": "8dd5c23661e7fe7c", "title_bullets|2|outro|src": "ebd0b2c658f8d46f", "title_bullets|3|body|nosrc": "6710bc50553cef87", "title_bullets|3|body|src": "eaf2e6189c8f833d", "title_bullets|3|intro|nosrc": "8165b153a475773c", "title_bullets|3|intro|src": "f2f8ef46a56b7ef8", "title_bullets|3|outro|nosrc": "466435a35e3cf665", "title_bullets|3|outro|src": "43a209ee2d78f186", "title_bullets|4|body|nosrc": "f765f971dfa7b343", "title_bullets|4|body|src": "f25004348e31bceb", "title_bullets|4|intro|nosrc": "e7fc24594fec3fa2", "title_bullets|4|intro|src": "b61134c03726310f", "title_bullets|4|outro|nosrc": "f40f669d2398a2a4", "title_bullets|4|outro|src": "14f32ad341ea2050"}'''
+    r'''{"section_title|0|body|nosrc": "f67b904272216e3e", "section_title|0|body|src": "8173f76ddb0d6742", "section_title|0|intro|nosrc": "bb937f2aa23145ef", "section_title|0|intro|src": "e518bfd818ac475d", "section_title|0|outro|nosrc": "4feae15a57d4561c", "section_title|0|outro|src": "e683a74ea1d9503e", "title_bullets|1|body|nosrc": "a670519b3e951e84", "title_bullets|1|body|src": "aae4e3b0c8d903f4", "title_bullets|1|intro|nosrc": "9421c3c49212e66e", "title_bullets|1|intro|src": "be2f7220a747fdf7", "title_bullets|1|outro|nosrc": "6e94252dbc3972ea", "title_bullets|1|outro|src": "5b6152de35c4a73f", "title_bullets|2|body|nosrc": "9edbfa7834529995", "title_bullets|2|body|src": "7ea4fa7318cf1faf", "title_bullets|2|intro|nosrc": "7a62bb2c61adf8c6", "title_bullets|2|intro|src": "bcf8a7245beed06d", "title_bullets|2|outro|nosrc": "aafc6f34835aef4e", "title_bullets|2|outro|src": "a31d149d5c53cd84", "title_bullets|3|body|nosrc": "2ed2fcdddb12595f", "title_bullets|3|body|src": "3c10ad683e9305bd", "title_bullets|3|intro|nosrc": "a232eaa846ce2e40", "title_bullets|3|intro|src": "39b85a4235a79a24", "title_bullets|3|outro|nosrc": "dadbc7bdc87aff60", "title_bullets|3|outro|src": "e1bec0b8a28878f1", "title_bullets|4|body|nosrc": "1ff1c46925e11ffc", "title_bullets|4|body|src": "64f8eb81661725ef", "title_bullets|4|intro|nosrc": "534514e7d90ee223", "title_bullets|4|intro|src": "0920b24857cf1716", "title_bullets|4|outro|nosrc": "8abf058dd8d9bc8e", "title_bullets|4|outro|src": "1e181b8ce4587d09"}'''
 )
 
 

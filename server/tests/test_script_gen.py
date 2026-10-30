@@ -442,11 +442,12 @@ def test_length_violation_direction_and_diff():
 
 
 def test_retry_prompt_has_concrete_numbers():
+    # 2단계: 분량 안내를 한 줄로 합쳤다 (직전 문장 수·글자 수, 목표와 허용 범위, 줄이는/늘리는 방법)
     n = len(sg.parse_markers(LONG).clean_text)
     _, user = sg.build_prompts(scene(), sg.validate_script(LONG, 70), LONG)
-    assert f"약 {n - 70}자 줄이세요" in user and "목표는 70자" in user
+    assert f"직전 대본은 6문장, {n}자" in user and "목표는 70자(63~77자)" in user and "줄일 때는" in user
     _, user2 = sg.build_prompts(scene(target_chars=140), sg.validate_script(GOOD, 140), GOOD)
-    assert "자 늘리세요" in user2
+    assert "늘릴 때는 새 내용을 더하지 말고 원문을 다른 말로 한 번 더 풀어 말하세요" in user2
 
 
 def test_describe_numbers_has_no_text():
@@ -645,10 +646,10 @@ def test_prompt_uses_sentence_plan_and_priority():
     for role, target in [("intro", 230), ("body", 200), ("outro", 230)]:
         p = sg.sentence_plan(role, target)
         system, _ = sg.build_prompts(scene(role=role, target_chars=target))
-        assert f"정확히 {p.sentences}문장" in system
-        assert f"{p.min_chars}자 이상 {p.max_chars}자 이하" in system
+        # 2단계: 문장당 범위(lo~hi) 대신 "문장당 약 c자, 어떤 문장도 L자 이하" (L 은 프롬프트 전용, 검사는 50자)
+        assert f"**정확히 {p.sentences}문장**, 문장당 약 {p.avg_chars:.0f}자, 어떤 문장도 {sg.PROMPT_SENTENCE_CHARS}자 이하" in system
         assert "문장 수를 지키는 것이 글자 수를 맞추는 것보다 우선" in system
-        assert "{{N}}" not in system and "{{SLO}}" not in system  # 치환 누락 없음
+        assert "{{N}}" not in system and "{{L}}" not in system  # 치환 누락 없음
 
 
 SIX = " ".join(["가나다라마바사아자차카타파하가나다라마바사."] * 6)  # 문장 6개, 문장당 약 20자
@@ -686,15 +687,15 @@ def test_validate_script_unchanged_by_soft_rules():
 
 
 def test_retry_guidance_leads_with_sentence_count_and_numbers(tmp_path):
-    # 분량 초과 + 문장 수 불일치 -> 재요청 프롬프트의 첫 항목이 문장 수 안내
+    # 분량 초과 + 문장 수 불일치 -> 재요청 프롬프트의 첫 항목이 문장 수를 앞세운 분량 안내 한 줄 (2단계: 따로 말하던 안내를 합침)
     llm = FakeLLM(LONG, GOOD)
     run(tmp_path, [scene()], llm)
     retry_user = llm.calls[1][1]
     items = [ln for ln in retry_user.splitlines() if ln.startswith("- ")]
-    assert items[0].startswith("- 현재 6문장입니다. 정확히 3문장으로 줄이세요.")
-    assert any("자 줄이세요" in ln for ln in items)
+    assert items[0].startswith("- 분량을 다시 맞추세요. 정확히 3문장, 문장당 약 23자")
+    assert "직전 대본은 6문장" in items[0] and len([ln for ln in items if "문장" in ln and "자" in ln]) == 1
     under = sg.build_prompts(scene(role="outro", target_chars=230), sg.soft_violations(GOOD, "outro", 230), GOOD)[1]
-    assert "정확히 6문장으로 늘리세요" in under  # GOOD 은 5문장, outro 230 은 6문장 기대
+    assert "정확히 6문장" in under and "직전 대본은 5문장" in under  # GOOD 은 5문장, outro 230 은 6문장 기대
 
 
 def test_errors_json_soft_flagged_numbers_only(tmp_path):
