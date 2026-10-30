@@ -1,0 +1,456 @@
+"""웹 API 대본 수정 (GET scenes, POST check, POST edit): TestClient + 가짜 렌더러만. 실제 API·실제 Remotion 렌더 없음."""
+
+import json
+import threading
+from functools import partial
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from test_api import GOOD, KEY, FakeRender, pipeline_run_fn, strings, upload, wait_state
+
+from api.jobs import EDIT_PENDING_NAME, JobManager
+from api.main import create_app
+from api.settings import ApiSettings
+from pipeline.edit_scene import apply_scene_edit
+
+OLD = "잠깐 숨을 고르고 이어 갈게요."
+NEW = "잠시 쉬었다가 다음 내용으로 넘어갈게요."  # 길이가 달라야 mock 음성(글자 수로 길이)과 영상이 바뀐다
+SCENE = 2
+pytestmark = pytest.mark.skipif(not GOOD.exists(), reason="samples/ missing")
+
+
+class _NoSubprocess:
+    def run(self, *a, **k):
+        raise AssertionError("진짜 Remotion(subprocess) 호출 시도")
+
+    Popen = run
+
+
+@pytest.fixture(autouse=True)
+def no_real_calls(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("실제 네트워크 호출 시도")
+
+    monkeypatch.setattr("providers.llm.claude._urllib_post", boom)
+    monkeypatch.setattr("providers.tts.elevenlabs._urllib_post", boom)
+    monkeypatch.setattr("pipeline.scene.subprocess", _NoSubprocess())  # 진짜 렌더(npx remotion)가 뜨면 테스트가 실패한다
+    monkeypatch.setenv("ANTHROPIC_API_KEY", KEY)
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "el-SECRET456")
+
+
+class EditRender(FakeRender):
+    """수정에 쓰는 가짜 렌더러: 렌더한 씬 폴더 번호를 기록한다."""
+
+    def __init__(self, gate=None, fail=False):
+        super().__init__(gate, fail)
+        self.scenes: list[int] = []
+
+    def __call__(self, props_path, public_dir, out_mp4):
+        self.scenes.append(int(Path(out_mp4).parent.name))
+        super().__call__(props_path, public_dir, out_mp4)
+
+
+class Env:
+    def __init__(self, client, manager, settings, job_id, render):
+        self.c, self.manager, self.job_id, self.render = client, manager, job_id, render
+        self.dir = settings.resolved_jobs_dir() / job_id
+
+    def scenes(self):
+        return self.c.get(f"/api/jobs/{self.job_id}/scenes").json()
+
+    def url(self, n, action):
+        return f"/api/jobs/{self.job_id}/scenes/{n}/{action}"
+
+    def post(self, n, action, script, **kw):
+        return self.c.post(self.url(n, action), json={"script": script}, **kw)
+
+    def new_script(self, n=SCENE):
+        script = self.scenes()["scenes"][n - 1]["script"]
+        assert OLD in script
+        return script.replace(OLD, NEW)
+
+    def wait_edit(self, states=("done", "failed"), timeout=30):
+        import time
+
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            body = self.c.get(f"/api/jobs/{self.job_id}").json()
+            if (body.get("edit") or {}).get("state") in states and body["state"] in ("done", "failed"):
+                return body
+            time.sleep(0.02)
+        raise AssertionError(f"timeout: {body}")
+
+
+def build(tmp_path, render=None, edit_render=None, **kw):
+    kw.setdefault("jobs_dir", tmp_path / "jobs")
+    kw.setdefault("upload_rate_per_min", 0)
+    settings = ApiSettings(_env_file=None, **kw)
+    edit_render = edit_render or EditRender()
+    edit_fn = partial(apply_scene_edit, render=edit_render, probe=edit_render.probe, concat=edit_render.concat)
+    manager = JobManager(settings, pipeline_run_fn(render or FakeRender()), edit_fn=edit_fn)
+    return create_app(settings, manager=manager), manager, settings, edit_render
+
+
+@pytest.fixture
+def env(tmp_path):
+    app, manager, settings, render = build(tmp_path)
+    with TestClient(app) as c:
+        job_id = upload(c).json()["job_id"]
+        wait_state(c, job_id, ("done",))
+        yield Env(c, manager, settings, job_id, render)
+        assert manager.wait_idle()
+
+
+# ---------------------------------------------------------------- GET scenes
+
+
+def test_scenes_view_has_the_documented_shape(env):
+    body = env.scenes()
+    assert set(body) == {"job_id", "editable", "reason", "lectures", "scenes", "edits", "limits"}
+    assert body["editable"] is True and body["reason"] is None and body["job_id"] == env.job_id
+    assert body["limits"] == {"length_tolerance": 0.1, "max_length_ratio": 2.0, "sentence_max_chars": 50}
+    assert body["edits"] == {"count": 0, "history": []}
+    lec = body["lectures"][0]
+    assert lec["n"] == 1 and lec["video_url"] == f"/api/jobs/{env.job_id}/lectures/1/video" and lec["duration_sec"] > 0
+    assert env.c.get(lec["video_url"]).status_code == 200
+    scenes = body["scenes"]
+    assert [s["n"] for s in scenes] == list(range(1, len(scenes) + 1)) and len(scenes) >= 5
+    keys = {"n", "lecture", "title", "template", "items", "script", "original_script", "edited", "chars", "target_chars",
+            "start_sec", "duration_sec", "cues"}  # fmt: skip
+    assert all(set(s) == keys for s in scenes)
+    assert scenes[0]["start_sec"] == 0 and scenes[1]["start_sec"] == pytest.approx(scenes[0]["duration_sec"])  # 강의 안에서 이어 붙인다
+    assert all(s["script"] == s["original_script"] and s["edited"] is False for s in scenes)
+    with_items = next(s for s in scenes if s["items"])
+    assert "{{e1}}" in with_items["script"] and [c["marker"] for c in with_items["cues"]] == [f"e{i}" for i in range(1, len(with_items["items"]) + 1)]
+    assert with_items["cues"][0]["t"] == 0 and all(isinstance(c["t"], int | float) for c in with_items["cues"])
+    image = [s for s in scenes if s["template"] == "image_focus"]
+    assert image and image[0]["items"][0] == "그림"  # 그림이 있는 화면은 첫 항목이 "그림"
+
+
+# ---------------------------------------------------------------- 대본 본문 규칙: GET .../scenes 에서만
+
+
+def script_strings(env) -> list[str]:
+    data = json.loads((env.dir / "3_script" / "scenes.json").read_text(encoding="utf-8"))
+    return [s for sc in data["scenes"] for s in (sc["script"], *sc["script"].replace("}}", "{{").split("{{")) if len(s) >= 12]
+
+
+def test_script_text_is_only_in_the_scenes_response(env):
+    texts = script_strings(env)
+    assert len(texts) > 20
+    others = [env.c.get("/api/jobs").text, env.c.get(f"/api/jobs/{env.job_id}").text, env.c.get("/api/config").text,
+              env.c.get("/api/health").text, env.c.get(f"/api/jobs/{env.job_id}/scenes/99/check").text,
+              env.post(99, "check", "x").text, env.post(SCENE, "check", "").text, env.c.get(f"/api/jobs/{'0' * 32}/scenes").text]  # fmt: skip
+    check = env.post(SCENE, "check", env.new_script())
+    assert check.status_code == 200
+    others.append(check.text)  # 검사 응답에도 대본 문장은 없다 (숫자와 코드만)
+    bad = env.post(SCENE, "check", "{{e1}}" + "가" * 500)
+    others.append(bad.text)
+    res = env.post(SCENE, "edit", env.new_script())
+    assert res.status_code == 202
+    others.append(res.text)
+    body = env.wait_edit()  # 수정 중과 수정 뒤의 상태·목록 응답에도 없다
+    others += [json.dumps(body, ensure_ascii=False), env.c.get("/api/jobs").text, env.c.get(f"/api/jobs/{env.job_id}").text]
+    blob = "\n".join(others)
+    assert [t for t in texts if t in blob] == []
+    assert NEW not in blob
+    view = json.dumps(env.scenes(), ensure_ascii=False)  # 본문은 이 응답에만 있다
+    assert NEW in view and sum(t in view for t in texts) > 10
+
+
+def test_job_and_error_responses_have_no_script_or_paths_after_edit(env, tmp_path):
+    env.post(SCENE, "edit", env.new_script())
+    body = env.wait_edit()
+    assert set(body["edit"]) == {"state", "scene", "error"} and body["edit"] == {"state": "done", "scene": SCENE, "error": None}
+    blob = json.dumps(body, ensure_ascii=False)
+    for forbidden in (str(tmp_path), "/home", "3_script", "edits/", EDIT_PENDING_NAME, "scenes.json", KEY):
+        assert forbidden not in blob, forbidden
+
+
+# ---------------------------------------------------------------- check
+
+def snapshot(d: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(d)): p.read_bytes() for p in sorted(d.rglob("*")) if p.is_file()}
+
+
+def test_check_does_not_save_or_render(env):
+    before = snapshot(env.dir)
+    r = env.post(SCENE, "check", env.new_script())
+    body = r.json()
+    assert r.status_code == 200 and set(body) == {"ok", "changed", "chars", "target_chars", "errors", "warnings"}
+    assert body["ok"] is True and body["changed"] is True and body["errors"] == [] and body["target_chars"] > 0
+    same = env.post(SCENE, "check", env.scenes()["scenes"][SCENE - 1]["script"]).json()
+    assert same["changed"] is False
+    assert snapshot(env.dir) == before and env.render.scenes == []
+
+
+@pytest.mark.parametrize("make,kind", [
+    (lambda s: "", "empty_script"),
+    (lambda s: s.replace("{{e2}}", ""), "marker_"),
+    (lambda s: s + "{{e9}}", "marker_"),
+    (lambda s: "{{e1}}" + "가" * 900, "too_long"),
+])  # fmt: skip
+def test_check_reports_rejections_as_numbers_and_codes(env, make, kind):
+    r = env.post(SCENE, "check", make(env.scenes()["scenes"][SCENE - 1]["script"]))
+    body = r.json()
+    assert r.status_code == 200 and body["ok"] is False and body["errors"]
+    assert any(e["kind"].startswith(kind) for e in body["errors"]), body
+    assert all(isinstance(v, int | float | str | bool) for e in body["errors"] for v in e.values())
+    assert set(body) == {"ok", "changed", "chars", "target_chars", "errors", "warnings"}
+
+
+def test_check_too_long_has_numbers(env):
+    body = env.post(SCENE, "check", "{{e1}}" + "가" * 900).json()
+    err = next(e for e in body["errors"] if e["kind"] == "too_long")
+    assert err["chars"] > err["max"] == 2 * err["target"]
+
+
+def test_check_warns_on_long_sentence_but_passes(env):
+    script = env.scenes()["scenes"][SCENE - 1]["script"]
+    long = script.replace(OLD, "가" * 55 + "에 대해 천천히 설명을 이어서 해 볼게요.")
+    body = env.post(SCENE, "check", long).json()
+    assert any(w["kind"] == "sentence_too_long" and w["max"] == 50 for w in body["warnings"])
+    assert not [e for e in body["errors"] if e["kind"] == "too_long"]
+
+
+# ---------------------------------------------------------------- edit 흐름
+
+def test_edit_rebuilds_only_that_scene(tmp_path):
+    gate = threading.Event()
+    render = EditRender(gate)
+    app, manager, settings, _ = build(tmp_path, edit_render=render)
+    with TestClient(app) as c:
+        job_id = upload(c).json()["job_id"]
+        wait_state(c, job_id, ("done",))
+        e = Env(c, manager, settings, job_id, render)
+        before_view = e.scenes()
+        new = e.new_script()
+        r = e.post(SCENE, "edit", new)
+        assert r.status_code == 202 and r.json() == {"job_id": job_id, "state": "running"}
+        first = c.get(f"/api/jobs/{job_id}").json()  # 202 직후 첫 폴링에서 edit 가 running
+        assert first["edit"] == {"state": "running", "scene": SCENE, "error": None}
+        # 렌더 중 겹치는 요청은 거절: 같은 작업의 다른 수정은 edit_busy, 다른 업로드는 busy, 목차 저장은 흐름 B 전용이라 not_in_review
+        other = e.post(SCENE + 1, "edit", e.scenes()["scenes"][SCENE]["script"].replace(OLD, NEW))
+        assert other.status_code == 409 and other.json()["error"] == "edit_busy"
+        assert upload(c).status_code == 429
+        put = c.put(f"/api/jobs/{job_id}/outline", json={})
+        assert put.status_code == 409 and put.json()["error"] == "not_in_review"
+        gate.set()
+        done = e.wait_edit()
+        assert done["state"] == "done" and done["edit"] == {"state": "done", "scene": SCENE, "error": None}
+        assert manager.wait_idle()
+        assert sorted(set(render.scenes)) == [SCENE]  # 고친 씬만 렌더
+        view = e.scenes()
+        assert view["scenes"][SCENE - 1]["script"] == new and view["scenes"][SCENE - 1]["edited"] is True
+        assert view["scenes"][SCENE - 1]["original_script"] == before_view["scenes"][SCENE - 1]["script"]
+        assert view["scenes"][SCENE - 1]["chars"] == before_view["scenes"][SCENE - 1]["chars"] - len(OLD) + len(NEW)
+        assert view["edits"]["count"] == 1 and view["edits"]["history"][0]["scene"] == SCENE
+        assert view["edits"]["history"][0]["rendered_scenes"] == [SCENE] and view["edits"]["history"][0]["state"] == "done"
+        assert [s["script"] for i, s in enumerate(view["scenes"]) if i != SCENE - 1] == \
+            [s["script"] for i, s in enumerate(before_view["scenes"]) if i != SCENE - 1]  # fmt: skip
+        assert view["lectures"][0]["duration_sec"] != before_view["lectures"][0]["duration_sec"]
+        assert c.get(view["lectures"][0]["video_url"]).status_code == 200
+        assert not (env_dir(settings, job_id) / EDIT_PENDING_NAME).exists()
+        again = e.post(SCENE, "edit", new)  # 끝난 뒤 같은 대본: 바뀐 게 없으면 다시 만들지 않는다
+        assert again.status_code == 200 and again.json() == {"job_id": job_id, "state": "done", "changed": False}
+
+
+def env_dir(settings, job_id) -> Path:
+    return settings.resolved_jobs_dir() / job_id
+
+
+def test_edit_changes_script_only_not_screen_text(env):
+    folder = env.dir / "3_script" / "scenes.json"
+    before = json.loads(folder.read_text(encoding="utf-8"))["scenes"]
+    env.post(SCENE, "edit", env.new_script())
+    env.wait_edit()
+    after = json.loads(folder.read_text(encoding="utf-8"))["scenes"]
+    assert after[SCENE - 1]["script"] != before[SCENE - 1]["script"]
+    strip = lambda scenes: [{k: v for k, v in s.items() if k != "script"} for s in scenes]  # noqa: E731
+    assert strip(after) == strip(before)  # 제목, 화면 글(bullets), 템플릿은 그대로
+
+
+def test_edit_refuses_what_check_refuses(env):
+    r = env.post(SCENE, "edit", "{{e1}}" + "가" * 900)
+    assert r.status_code == 422 and r.json()["error"] == "script_invalid"
+    assert env.post(SCENE, "edit", "").status_code == 422
+    assert env.post(SCENE, "edit", env.scenes()["scenes"][SCENE - 1]["script"].replace("{{e2}}", "")).json()["error"] == "script_invalid"
+    assert env.render.scenes == [] and not (env.dir / "edits").exists()
+
+
+# ---------------------------------------------------------------- 실패와 재시작: 영상과 PPT 받기가 그대로 나간다
+
+def test_failed_edit_returns_job_to_done_and_keeps_video(tmp_path):
+    render = EditRender(fail=True)
+    app, manager, settings, _ = build(tmp_path, edit_render=render)
+    with TestClient(app) as c:
+        job_id = upload(c).json()["job_id"]
+        wait_state(c, job_id, ("done",))
+        e = Env(c, manager, settings, job_id, render)
+        view = e.scenes()
+        video = c.get(view["lectures"][0]["video_url"]).content
+        script_before = (e.dir / "3_script" / "scenes.json").read_bytes()
+        new = e.new_script()
+        assert e.post(SCENE, "edit", new).status_code == 202
+        body = e.wait_edit(("failed",))
+        assert manager.wait_idle()
+        assert body["state"] == "done" and body["edit"] == {"state": "failed", "scene": SCENE, "error": "render_failed"}
+        assert body["result"]["lecture_count"] >= 1 and all(s["state"] == "done" for s in body["stages"].values())
+        assert c.get(view["lectures"][0]["video_url"]).status_code == 200  # 영상 API 그대로
+        assert c.get(view["lectures"][0]["video_url"]).content == video
+        assert (e.dir / "3_script" / "scenes.json").read_bytes() == script_before  # 대본은 고치기 전으로
+        assert e.scenes()["scenes"][SCENE - 1]["edited"] is False and e.scenes()["edits"]["count"] == 0
+        assert not (e.dir / EDIT_PENDING_NAME).exists() and not (e.dir / "edits" / ".lock").exists()
+        render.fail = False  # 같은 작업을 다시 고칠 수 있다
+        assert e.post(SCENE, "edit", new).status_code == 202
+        assert e.wait_edit(("done",))["edit"]["error"] is None
+        assert manager.wait_idle()
+
+
+def test_pptx_download_survives_failed_edit_on_doc_style_state(tmp_path):
+    """흐름 B 의 PPT 받기는 상태가 done 일 때 나간다: 같은 되돌림(finish_edit_failed)이 그 상태를 지키는지 확인한다."""
+    app, manager, settings, _ = build(tmp_path)
+    with TestClient(app):
+        d = settings.resolved_jobs_dir() / ("a" * 32)
+        (d / "video").mkdir(parents=True)
+        (d / "video" / "deck.pptx").write_bytes(b"PK\x03\x04x")
+        (d / "job.json").write_text(json.dumps({"flow": "doc", "display_name": "x", "created_at": "2026-10-30T00:00:00+00:00"}), encoding="utf-8")
+        st = {"flow": "doc", "state": "running", "stage": "lecture", "stages": {"lecture": {"state": "failed", "error": "x"}},
+              "edit": {"state": "running", "scene": 1}}
+        (d / "status.json").write_text(json.dumps(st), encoding="utf-8")
+        manager.store.finish_edit_failed(d, None, "interrupted")
+        assert json.loads((d / "status.json").read_text())["state"] == "done"
+        r = TestClient(app).get(f"/api/jobs/{'a' * 32}/deck.pptx")
+        assert r.status_code == 200 and r.content[:4] == b"PK\x03\x04"
+
+
+def test_restart_during_edit_returns_job_to_done(tmp_path):
+    gate = threading.Event()
+    render = EditRender(gate)
+    app, manager, settings, _ = build(tmp_path, edit_render=render)
+    with TestClient(app) as c:
+        job_id = upload(c).json()["job_id"]
+        wait_state(c, job_id, ("done",))
+        e = Env(c, manager, settings, job_id, render)
+        view = e.scenes()
+        url = view["lectures"][0]["video_url"]
+        original = (e.dir / "3_script" / "scenes.json").read_bytes()
+        assert e.post(SCENE, "edit", e.new_script()).status_code == 202
+        import time
+        end = time.monotonic() + 10
+        while (e.dir / "3_script" / "scenes.json").read_bytes() == original and time.monotonic() < end:
+            time.sleep(0.02)  # edit_scene 이 새 대본을 쓰고 렌더에서 멈춘 상태 (서버가 끊긴 순간)
+        assert (e.dir / "edits" / ".lock").exists() and (e.dir / EDIT_PENDING_NAME).exists()
+        # 서버를 다시 켠다 (새 앱의 lifespan 이 sweep_interrupted 를 부른다). 옛 스레드는 끝까지 풀어 주고 아래에서 정리한다
+        app2, manager2, _, _ = build(tmp_path)
+        with TestClient(app2) as c2:
+            body = c2.get(f"/api/jobs/{job_id}").json()
+            assert body["state"] == "done" and body["edit"] == {"state": "failed", "scene": SCENE, "error": "interrupted"}
+            assert c2.get(url).status_code == 200  # 영상 API 그대로
+            assert (e.dir / "3_script" / "scenes.json").read_bytes() == original
+            assert not (e.dir / "edits" / ".lock").exists() and not (e.dir / EDIT_PENDING_NAME).exists()
+        gate.set()
+        assert manager.wait_idle()
+
+
+def test_restart_still_marks_plain_running_jobs_interrupted(tmp_path):
+    app, manager, settings, _ = build(tmp_path)
+    with TestClient(app):
+        pass
+    d = settings.resolved_jobs_dir() / ("b" * 32)
+    d.mkdir(parents=True)
+    st = {"state": "running", "stage": "lecture", "stages": {"lecture": {"state": "running"}}}
+    (d / "status.json").write_text(json.dumps(st), encoding="utf-8")
+    app2, *_ = build(tmp_path)
+    with TestClient(app2) as c:
+        assert c.get(f"/api/jobs/{'b' * 32}").json()["state"] == "failed"
+
+
+# ---------------------------------------------------------------- 고칠 수 없는 작업
+
+def test_real_voice_result_is_not_editable(env):
+    res = env.dir / "deck_result.json"
+    data = json.loads(res.read_text(encoding="utf-8"))
+    data["models"]["tts"] = "real"
+    res.write_text(json.dumps(data), encoding="utf-8")
+    body = env.scenes()
+    assert body["editable"] is False and body["reason"] == "real_edit_not_supported" and body["scenes"] == [] and body["lectures"] == []
+    for action in ("check", "edit"):
+        r = env.post(SCENE, action, "x")
+        assert r.status_code == 409 and r.json()["error"] == "real_edit_not_supported", action
+    assert not (env.dir / "edits").exists() and env.render.scenes == []
+
+
+def test_doc_flow_job_is_not_editable(env):
+    meta = json.loads((env.dir / "job.json").read_text(encoding="utf-8"))
+    (env.dir / "job.json").write_text(json.dumps({**meta, "flow": "doc"}), encoding="utf-8")
+    body = env.scenes()
+    assert body["editable"] is False and body["reason"] == "flow_not_supported" and body["scenes"] == []
+    for action in ("check", "edit"):
+        r = env.post(SCENE, action, "x")
+        assert r.status_code == 409 and r.json()["error"] == "flow_not_supported", action
+
+
+def test_example_job_is_not_editable(env):
+    meta = json.loads((env.dir / "job.json").read_text(encoding="utf-8"))
+    (env.dir / "job.json").write_text(json.dumps({**meta, "kind": "example"}), encoding="utf-8")
+    assert env.scenes()["reason"] == "real_edit_not_supported"
+    assert env.post(SCENE, "edit", "x").json()["error"] == "real_edit_not_supported"
+
+
+def test_unfinished_job_is_not_editable(tmp_path):
+    gate = threading.Event()
+    app, manager, settings, render = build(tmp_path, render=FakeRender(gate))
+    with TestClient(app) as c:
+        job_id = upload(c).json()["job_id"]
+        e = Env(c, manager, settings, job_id, render)
+        body = e.scenes()
+        assert body["editable"] is False and body["reason"] == "not_done" and body["scenes"] == []
+        r = e.post(SCENE, "edit", "x")
+        assert r.status_code == 409 and r.json()["error"] == "not_done"
+        gate.set()
+        wait_state(c, job_id, ("done",))
+        assert manager.wait_idle()
+
+
+# ---------------------------------------------------------------- 입력 검사
+
+@pytest.mark.parametrize("n", ["0", "99", "abc", "-1", "1.5", "٣"])
+def test_scene_number_out_of_range(env, n):
+    for action in ("check", "edit"):
+        r = env.post(n, action, "x")
+        assert r.status_code == 404 and r.json()["error"] == "scene_out_of_range", (n, action, r.text)
+
+
+def test_bad_requests(env):
+    url = env.url(SCENE, "check")
+    assert env.c.post(url, content=b"not json", headers={"Content-Type": "application/json"}).json()["error"] == "bad_request"
+    assert env.c.post(url, json={"script": 5}).json()["error"] == "bad_request"
+    assert env.c.post(url, json={"script": "x", "tts": "real"}).json()["error"] == "bad_request"  # 다른 필드는 무시하지 않고 거절
+    assert env.c.post(url, json=["x"]).json()["error"] == "bad_request"
+    assert env.c.post(url, data={"script": "x"}).json()["error"] == "bad_request"  # JSON 이 아님
+    assert env.c.post(url + "?llm=real", json={"script": "x"}).json()["error"] == "unsupported_param"
+    big = env.c.post(url, json={"script": "가" * 9000})
+    assert big.status_code == 413 and big.json()["error"] == "script_too_large"
+    assert env.c.post(f"/api/jobs/{'0' * 32}/scenes/1/check", json={"script": "x"}).status_code == 404
+    assert env.c.post(f"/api/jobs/nope/scenes/1/edit", json={"script": "x"}).status_code == 404
+    assert env.c.get(f"/api/jobs/{env.job_id}/scenes/1/check").status_code in (404, 405)
+    assert env.render.scenes == [] and not (env.dir / "edits").exists()
+
+
+def test_new_error_codes_are_registered():
+    from api.uploads import ERROR_MESSAGES, STATUS_CODES
+
+    for code, status in {"scene_out_of_range": 404, "script_invalid": 422, "script_too_large": 413, "edit_busy": 409, "not_done": 409,
+                         "real_edit_not_supported": 409, "flow_not_supported": 409}.items():  # fmt: skip
+        assert STATUS_CODES[code] == status and ERROR_MESSAGES[code]
+
+
+def test_web_edit_is_always_mock(env):
+    """수정 요청에 llm/tts/voice 를 실을 방법이 없고, 결과 폴더는 mock 음성 그대로다."""
+    assert env.post(SCENE, "edit", env.new_script()).status_code == 202
+    env.wait_edit()
+    models = json.loads((env.dir / "deck_result.json").read_text(encoding="utf-8"))["models"]
+    assert models["tts"] == "mock"
+    assert env.c.post(env.url(SCENE, "edit") + "?tts=real", json={"script": "x"}).json()["error"] == "unsupported_param"
