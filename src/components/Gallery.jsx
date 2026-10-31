@@ -30,26 +30,46 @@ const monthLabel = (key) => {
 // 카드는 왼쪽→오른쪽, 줄 단위로 놓는다 (눈이 읽는 순서 = 정렬 순서). 썸네일 색은 최신순 순서로 카드마다 정해 두어 자리를 옮겨도 같은 카드로 보인다.
 export default function Gallery({ jobs, selectedId, onSelect }) {
   const [order, setOrder] = useState('new')
+  const [leftMonth, setLeftMonth] = useState(false) // 날짜별에서 다른 정렬로 막 바꿨다: 날짜별 칩이 다른 칩처럼 천천히 꺼진다
   const [month, setMonth] = useState('')
   const monthRef = useRef(null)
-  // 달 고르기 칸이 커지는 동안 목록을 열면 목록이 칸을 따라 떨린다: 다 커진 뒤(animationend)에 연다
+  const monthChipRef = useRef(null)
+  const fromWidth = useRef(0) // 바꾸기 직전 날짜별 자리의 폭 (칩 ↔ 달 고르기 칸): 새 폭까지 천천히 바뀌게
+  const pick = (key) => {
+    const leaving = order === 'month' && key !== 'month'
+    const entering = order !== 'month' && key === 'month'
+    const before = leaving ? monthRef.current : entering ? monthChipRef.current : null
+    fromWidth.current = before ? before.offsetWidth : 0
+    setLeftMonth(leaving)
+    setOrder(key)
+  }
+  // 날짜별 자리가 칩 ↔ 달 고르기 칸으로 바뀌면 폭이 툭 바뀌어 옆 칩들이 한 번에 튀었다:
+  // 그 자리의 폭을 0.4초 동안 이전 폭에서 새 폭으로 바꿔 옆 칩들도 함께 천천히 옮긴다 (들어갈 때·나올 때 같다)
+  useLayoutEffect(() => {
+    const el = order === 'month' ? monthRef.current : monthChipRef.current
+    const from = fromWidth.current
+    fromWidth.current = 0
+    if (!el || !from || reducedMotion()) return
+    const to = el.offsetWidth
+    if (from === to) return
+    el.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: 400, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+  }, [order])
+  // 달 고르기 칸이 넓어지는 동안 목록을 열면 목록이 칸을 따라 떨린다: 다 넓어진 뒤에 연다
   useEffect(() => {
     const el = monthRef.current
     if (order !== 'month' || !el) return undefined
     el.focus()
+    let stopped = false
     const open = () => {
+      if (stopped) return
       try {
         el.showPicker() // 지원하는 브라우저에서만 목록을 연다
       } catch {
         // 지원하지 않으면 포커스만
       }
     }
-    if (reducedMotion() || !el.getAnimations().length) {
-      open()
-      return undefined
-    }
-    el.addEventListener('animationend', open, { once: true })
-    return () => el.removeEventListener('animationend', open)
+    Promise.all(el.getAnimations().map((a) => a.finished)).then(open, open)
+    return () => { stopped = true }
   }, [order])
   const made = jobs.filter((j) => j.kind !== 'example' && j.state === 'done').sort((a, b) => time(b) - time(a))
   const months = [...new Set(made.map(monthOf))] // 최신 달부터
@@ -82,7 +102,7 @@ export default function Gallery({ jobs, selectedId, onSelect }) {
               {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
             </select>
           ) : (
-            <button key={o.key} type="button" className="chip" aria-pressed={order === o.key} onClick={() => setOrder(o.key)}>
+            <button key={o.key} ref={o.key === 'month' ? monthChipRef : undefined} type="button" className={o.key === 'month' && leftMonth ? 'chip is-leaving' : 'chip'} aria-pressed={order === o.key} onClick={() => pick(o.key)}>
               {o.label}
             </button>
           )))}

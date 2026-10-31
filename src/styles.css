@@ -234,6 +234,28 @@ button.chip[aria-pressed='true'] {
   transition: none;
 }
 
+/* 날짜별(달 고르기)에서 다른 정렬로 바꾸면 다시 나타난 날짜별 칩이 검정에서 천천히 꺼진다 (다른 칩끼리 바꿀 때와 같은 0.4초) */
+.gallery-head button.chip.is-leaving {
+  overflow: hidden;
+  white-space: nowrap; /* 폭이 줄어드는 동안 글자가 줄바꿈되지 않게 */
+  animation: gallery-chip-leave 0.4s var(--ease-out-soft);
+}
+
+@keyframes gallery-chip-leave {
+  from { background: var(--color-ink); color: var(--color-on-dark); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gallery-head button.chip.is-leaving { animation: none; }
+}
+
+/* 고르지 않은 정렬 칩에 마우스를 올리면 바탕이 조금 어두워진다 (고른 칩은 그대로) */
+@media (hover: hover) {
+  .gallery-head button.chip:not([aria-pressed='true']):hover {
+    background: var(--color-surface-pressed);
+  }
+}
+
 .lecture-list button[aria-pressed='true'] {
   color: var(--color-on-dark);
 }
@@ -521,6 +543,14 @@ a:focus-visible {
 
 .mode-switch button.chip[aria-pressed='true'] {
   color: var(--color-on-primary);
+}
+
+/* 고르지 않은 쪽에 마우스를 올리면 바탕이 조금 어두워진다 (고른 쪽은 그대로).
+   바탕은 바로 바뀌게 둔다: 천천히 빠지면 누를 때 미끄러지는 버건디 위에 회색이 남아 보인다 */
+@media (hover: hover) {
+  .mode-switch button.chip:not([aria-pressed='true']):hover {
+    background: var(--color-surface-pressed);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1113,20 +1143,12 @@ a.pptx-download:hover {
   color: var(--color-on-dark);
   appearance: none;
   cursor: pointer;
-  animation: gallery-month-in 0.8s var(--ease-out-soft) both;
-}
-
-/* 날짜별 칩이 달 고르기로 바뀔 때 툭 바뀌지 않고 옆으로 살짝 넓어지며 나타난다.
-   처음부터 검은색 그대로 (흐리게 시작하면 앞의 회색 칩이 남아 있는 것처럼 보였다) */
-@keyframes gallery-month-in {
-  /* 높이는 그대로, 양옆에서 넓어진다 (글자가 눌려 보이지 않게 크기 대신 보이는 폭을 연다) */
-  from { clip-path: inset(0 8% round var(--radius-pill)); }
-  to { clip-path: inset(0 0 round var(--radius-pill)); }
+  overflow: hidden;
+  white-space: nowrap; /* 폭이 넓어지는 동안(Gallery.jsx, 0.4초) 글자가 줄바꿈되지 않게 */
 }
 
 @media (prefers-reduced-motion: reduce) {
   .gallery-head button.chip { transition: none; }
-  .gallery-month { animation: none; }
 }
 
 .gallery-month option {
@@ -1192,6 +1214,17 @@ a.pptx-download:hover {
   border-radius: var(--radius);
   background: var(--color-surface-card);
   overflow: hidden;
+}
+
+/* 둘러보기 카드: 마우스를 올리면 썸네일이 살짝 어두워진다 */
+.pin-thumb {
+  transition: filter 0.2s var(--ease-out-soft);
+}
+
+@media (hover: hover) {
+  .pin-button:hover .pin-thumb {
+    filter: brightness(0.94);
+  }
 }
 
 .pin-button[aria-pressed='true'] .pin-thumb {
