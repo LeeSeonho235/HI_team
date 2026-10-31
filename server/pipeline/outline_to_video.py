@@ -6,6 +6,7 @@
 --allow-length-warning, --dry-run(외부 호출 0회, 파일 안 씀).
 status.json(진행)과 video_result.json(결과)에는 대본·자료 본문·키·절대경로를 쓰지 않는다.
 --pptx: 대본 단계가 끝나면 <폴더>/deck.pptx 도 만든다 (pipeline.scenes_to_pptx, 외부 호출 없음). 없으면 출력은 그대로다.
+--subtitles off|file|burn (기본 off): deck_to_video 와 같다. file 은 강의마다 3_lecture/lecture_N.srt·vtt, burn 은 화면 자막까지. off 면 결과와 재사용 키가 그대로다.
 """
 
 import argparse
@@ -17,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from core.config import get_settings, resolve_voice
+from media.subtitles import SUBTITLE_MODES
 
 from pipeline.deck_to_video import (
     DEFAULT_MAX_CHARS,
@@ -178,6 +180,7 @@ def run_outline_to_video(
     probe: Callable[[Path], dict] = probe_media,
     concat: Callable = ffmpeg_concat,
     settings: DeckSettings | None = None,
+    subtitles: str = "off",  # off | file(강의 SRT·VTT) | burn(파일 + 화면). off 면 결과와 단계 재사용 키가 예전과 같다
 ) -> dict:
     """승인된 목차 하나를 강의 영상으로. 성공하면 video_result.json 과 같은 dict (dry_run 이면 예상만 담은 dict).
 
@@ -199,6 +202,8 @@ def run_outline_to_video(
         raise DeckParamError("voice_required", "--tts real 에는 실제 보이스 ID(--voice)가 필요합니다. 아무 단계도 시작하지 않았습니다")
     if max_scenes <= 0 or max_chars <= 0:
         raise DeckParamError("bad_limit", "--max-scenes, --max-chars 는 0보다 커야 합니다")
+    if subtitles not in SUBTITLE_MODES:
+        raise DeckParamError("bad_subtitles", f"--subtitles 는 {'|'.join(SUBTITLE_MODES)} 중 하나여야 합니다")
     if not outline_path.is_file():
         raise DeckParamError("input_missing", "outline.json 을 찾을 수 없습니다")
     ctx = load_context(outline_path, sources_path)  # 승인 안 됨·해시 다름·다른 sources.json 이면 OutlineNotApproved
@@ -282,6 +287,8 @@ def run_outline_to_video(
     keys["script"] = _key(keys["scenes"], llm_mode, model if llm_mode == "real" else "", allow_length_warning)
     keys["lecture"] = _key(keys["script"], tts_mode, voice if tts_mode == "real" else "",
                            *([fp] if (fp := tts_fingerprint(get_settings(), tts_mode)) else []))  # 목소리 설정이 기본이면 키가 예전과 같다
+    if subtitles != "off":  # 자막을 켜면 강의 단계만 다시 (음성·클립은 캐시). 끄면 키가 예전과 같다
+        keys["lecture"] = _key(keys["lecture"], "subtitles", subtitles)
     outputs = {
         "scenes": lambda: (dirs["scenes"] / "scenes_input.json").is_file() and (dirs["scenes"] / "plan.json").is_file(),
         "script": lambda: (dirs["script"] / "scenes.json").is_file() and (dirs["script"] / "result.json").is_file(),
@@ -403,12 +410,15 @@ def run_outline_to_video(
         summary, lectures = summarize_lecture(res, script_scenes)
         for lec in lectures:  # deck_to_video 와 폴더 이름만 다르다
             lec["file"] = f"{STAGE_DIRS['lecture']}/{Path(lec['file']).name}"
+            if "subtitles" in lec:  # 자막 경로도 (summarize_lecture 는 흐름 A 폴더 이름을 붙인다)
+                lec["subtitles"] = {k: f"{STAGE_DIRS['lecture']}/{Path(v).name}" for k, v in lec["subtitles"].items()}
         return {**summary, "scene_count": len(script_scenes), "lectures": lectures}
 
     def do_lecture() -> dict:
         return lecture_info(run_lecture(
             dirs["script"] / "scenes.json", dirs["lecture"], tts_mode=tts_mode, voice_id=voice if tts_mode == "real" else None,
             tts=tts_proxy, render=progress_render, probe=probe, concat=concat,
+            **({"subtitles": subtitles} if subtitles != "off" else {}),
         ))  # fmt: skip
 
     summaries["lecture"] = run_stage("lecture", do_lecture, lambda: lecture_info(_read_json(dirs["lecture"] / "lectures.json")))
@@ -476,6 +486,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--yes", action="store_true", help="real 확인 프롬프트를 건너뜀 (비대화형 실행에 필요)")
     ap.add_argument("--dry-run", action="store_true", help="mock 장면 목록과 예상 호출만 (외부 호출 0회, 파일 안 씀)")
     ap.add_argument("--pptx", action="store_true", help=f"대본 단계 뒤 고칠 수 있는 PPTX(<out>/{PPTX_NAME})도 만든다 (외부 호출 없음)")
+    ap.add_argument("--subtitles", choices=SUBTITLE_MODES, default="off",
+                    help="file: 강의마다 SRT·VTT 자막 파일, burn: 파일 + 화면 자막 (기본 off)")  # fmt: skip
     args = ap.parse_args(argv)
     args.voice = resolve_voice(args.voice)
     settings = DeckSettings()
@@ -484,6 +496,7 @@ def main(argv: list[str] | None = None) -> int:
             args.outline, args.out, sources_path=args.sources, llm_mode=args.llm, tts_mode=args.tts, voice=args.voice,
             max_scenes=args.max_scenes, max_chars=args.max_chars, allow_length_warning=args.allow_length_warning,
             yes=args.yes, dry_run=args.dry_run, pptx=args.pptx, settings=settings,
+            subtitles=args.subtitles,
         )  # fmt: skip
     except DeckAborted as e:
         print(f"중단: {_scrub(str(e), settings)}", file=sys.stderr)
