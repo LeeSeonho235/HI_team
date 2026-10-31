@@ -225,6 +225,7 @@ def create_app(
             body["edit"] = edit
         if st.get("state") == "done":
             body["result"] = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
+            subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
         return body
 
     @app.get("/api/jobs/{job_id}/outline")
@@ -261,6 +262,12 @@ def create_app(
         return FileResponse(  # Range 요청(206)은 FileResponse 가 처리한다
             path, media_type="video/mp4", content_disposition_type="inline", filename=f"lecture_{int(n)}.mp4"
         )
+
+    @app.get("/api/jobs/{job_id}/lectures/{n}/subtitles.{ext}")
+    def get_subtitles(job_id: str, n: str, ext: str):
+        """강의 자막 파일: vtt(영상의 <track>, inline) 또는 srt(내려받기). 작업이 done 이고 그 강의에 자막이 있을 때만."""
+        d = store.job_dir(job_id)
+        return subtitles.file_response(subtitles.subtitle_file(store.status(d), d, store.flow(d) == FLOW_DOC, n, ext), n, ext)
 
     # ------------------------------------------------------------ 대본 수정 (씬 하나, 흐름 A만): 대본 본문은 GET .../scenes 에서만 나간다
     @app.get("/api/jobs/{job_id}/scenes")
