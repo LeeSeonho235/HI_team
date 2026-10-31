@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -20,11 +21,13 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartException
 
+from api import deck_real
 from api import doc_flow
 from api import outline_edit
 from api import real_run
 from api import scene_edit
 from api.jobs import (
+    FLOW_DECK,
     FLOW_DOC,
     INPUT_NAME,
     KIND_EXAMPLE,
@@ -49,7 +52,9 @@ from api.uploads import (
     validate_pptx,
 )
 from pipeline.outline import DEFAULT_MINUTES, MAX_MINUTES, MIN_MINUTES
+from pipeline.deck_to_video import COPYRIGHT_NOTICE as DECK_NOTICE
 from pipeline.deck_to_video import STAGE_KEYS, DeckSettings
+from pipeline.outline_to_video import COPYRIGHT_NOTICE as DOC_NOTICE
 
 log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
@@ -137,6 +142,7 @@ def create_app(
     max_upload = settings.max_upload_mb * 1024 * 1024
     approve_lock = threading.Lock()  # 같은 작업의 승인을 두 번 시작하지 않게
     usage = real_run.Usage(settings.resolved_real_dir())  # 진짜 실행의 하루 누적 글자 (작업 폴더 밖)
+    estimate_slot = threading.Semaphore(1)  # 흐름 A 예상 계산(LibreOffice)은 한 번에 하나
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -410,7 +416,7 @@ def create_app(
         log.info("doc job %s approved", job_id)
         return {"job_id": job_id, "state": "running"}
 
-    # ------------------------------------------------------------ 진짜 실행 (관리자만, 흐름 B): 예상 → 승인. 기존 approve 는 항상 mock
+    # ------------------------------------------------------------ 진짜 실행 (관리자만): 예상 → 승인. 흐름 B 는 승인 전 목차, 흐름 A 는 끝난 mock 작업(새 real 작업을 만든다). 기존 approve 와 업로드는 항상 mock
     def real_guard(request: Request) -> None:
         precheck(request, forms=(), busy=False)  # 속도 제한(토큰 추측도 센다)과 쿼리 거절(llm, tts, voice 등)
         real_run.check_admin(settings, request.headers.get(real_run.ADMIN_HEADER))
@@ -424,8 +430,19 @@ def create_app(
         est = doc_flow.estimate_for_review(d, run_video=manager.video_fn, settings=deck, voice=voice,
                                            max_scenes=settings.real_max_scenes, max_chars=settings.real_max_chars)  # fmt: skip
         quote = real_run.make_quote(settings, deck, voice, flow=FLOW_DOC, job_id=job_id, digest=doc_flow.review_digest(d), est=est,
-                                    usage=usage, busy=manager.is_busy())  # fmt: skip
+                                    usage=usage, busy=manager.is_busy(), notice=DOC_NOTICE)  # fmt: skip
         return d, deck, voice, quote
+
+    def deck_quote(job_id: str) -> tuple[Path, Path, DeckSettings, str, real_run.Quote]:
+        """흐름 A: 끝난 mock 작업(원본)의 input.pptx 로 같은 방식. 원본 자격을 먼저 보고, 그다음에야 키를 읽는다."""
+        d = store.job_dir(job_id)
+        pptx = deck_real.check_source(store, d)
+        deck, voice = real_run.load_real_settings()
+        est = deck_real.estimate_for_deck(pptx, run_fn=manager.run_fn, settings=deck, voice=voice, max_scenes=settings.real_max_scenes,
+                                          max_chars=settings.real_max_chars, timeout=settings.real_estimate_timeout_sec, slot=estimate_slot)  # fmt: skip
+        quote = real_run.make_quote(settings, deck, voice, flow=FLOW_DECK, job_id=job_id, digest=deck_real.deck_digest(pptx), est=est,
+                                    usage=usage, busy=manager.is_busy(), notice=DECK_NOTICE)  # fmt: skip
+        return d, pptx, deck, voice, quote
 
     @app.post("/api/jobs/{job_id}/real-estimate")
     async def real_estimate(request: Request, job_id: str):
@@ -434,6 +451,9 @@ def create_app(
         async for part in request.stream():
             if part:
                 raise ApiError("unsupported_param")
+        d = store.job_dir(job_id)
+        if store.flow(d) == FLOW_DECK:
+            return (await run_in_threadpool(deck_quote, job_id))[4].view
         return (await run_in_threadpool(real_quote, job_id))[3].view
 
     @app.post("/api/jobs/{job_id}/real-approve", status_code=202)
@@ -458,6 +478,47 @@ def create_app(
         given = body["estimate_hash"]
         if not isinstance(given, str) or not re.fullmatch(real_run.HASH_RE, given):
             raise ApiError("bad_request")
+
+        def work_deck() -> dict:
+            with approve_lock:  # 같은 원본의 승인이 겹치지 않게 (real_job 표시도 이 잠금 안에서). 해시도 이 안에서 다시 계산한다
+                src, pptx, deck, voice, quote = deck_quote(job_id)
+                if not real_run.hash_matches(quote, given):
+                    raise ApiError("estimate_changed")
+                if manager.is_busy():
+                    raise ApiError("busy")
+                if len(store.all_ids()) >= settings.max_stored_jobs:
+                    raise ApiError("storage_full")
+                new_id, day, src_meta = uuid.uuid4().hex, usage.day(), store.meta(src)
+                new_dir = store.root / new_id
+                usage.reserve(new_id, quote.reserve, settings.real_daily_chars, day)  # 예약은 새 작업 id 로
+                try:
+                    new_dir.mkdir(mode=0o700)
+                    shutil.copyfile(pptx, new_dir / INPUT_NAME)
+                    write_json_atomic(new_dir / "job.json", {"display_name": src_meta.get("display_name", ""), "created_at": now_iso(), "mode": "real",
+                                                             "real": {"reserved_chars": quote.reserve, "hash8": quote.hash[:8], "source": job_id}})  # fmt: skip
+                    write_json_atomic(new_dir / "status.json", initial_status(sha256_file(new_dir / INPUT_NAME)))
+                    deck_real.mark_real_job(src, src_meta, new_id)
+                    real = {"voice": voice, "max_scenes": settings.real_max_scenes, "max_chars": settings.real_max_chars,
+                            "confirm": real_run.confirm_matching(quote.approved)}  # fmt: skip
+
+                    def run(job_dir: Path, on_progress) -> None:  # noqa: ANN001
+                        try:
+                            deck_real.run_real(manager.run_fn, job_dir, on_progress, settings=deck, real=real)
+                        except BaseException:
+                            if not deck_real.tts_started(job_dir):
+                                usage.release(new_id, day)  # 음성 전에 실패하면 환불하고 원본에서 다시 real 을 시작할 수 있게 푼다
+                                with approve_lock:
+                                    if store.meta(src).get("real_job") == new_id:
+                                        deck_real.mark_real_job(src, store.meta(src), None)
+                            raise
+
+                    manager.start(new_id, run)
+                except BaseException:
+                    usage.release(new_id, day)  # 시작하지 못했다: 되돌린다 (예약, 새 작업 폴더, 원본 표시)
+                    safe_rmtree(new_dir, store.root)
+                    deck_real.mark_real_job(src, src_meta, None)
+                    raise
+            return {"job_id": new_id, "state": "running", "mode": "real", "source_job_id": job_id}
 
         def work() -> dict:
             with approve_lock:  # 같은 작업의 승인, 목차 저장, 수정과 겹치지 않게. 해시도 이 안에서 다시 계산한다
@@ -493,8 +554,9 @@ def create_app(
                     raise
             return {"job_id": job_id, "state": "running", "mode": "real"}
 
-        res = await run_in_threadpool(work)
-        log.info("doc job %s approved (real)", job_id)
+        is_deck = store.flow(store.job_dir(job_id)) == FLOW_DECK
+        res = await run_in_threadpool(work_deck if is_deck else work)
+        log.info("%s job %s approved (real)", "deck" if is_deck else "doc", job_id)
         return res
 
     @app.put("/api/jobs/{job_id}/outline")

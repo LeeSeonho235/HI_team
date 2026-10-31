@@ -1,4 +1,4 @@
-"""웹 진짜 실행(real-estimate → real-approve, 흐름 B): 가짜 video_fn(진짜 dry-run + mock 으로 끝까지)과 가짜 렌더러만 쓴다.
+"""웹 진짜 실행(real-estimate → real-approve, 흐름 B와 끝난 mock PPT 작업 = 흐름 A): 가짜 video_fn·run_fn(진짜 dry-run + mock 으로 끝까지)과 가짜 렌더러만 쓴다.
 진짜 Claude·ElevenLabs 호출 없음: 네트워크 함수는 부르면 실패하게 막아 두고, 영상은 mock 모드로 만든다. 키가 환경에 있어도 통과한다."""
 
 import json
@@ -93,6 +93,50 @@ class FakeVideo:
         return sum(1 for k in self.calls if k.get("dry_run"))
 
 
+class FakeDeck:
+    """흐름 A 의 run_fn 자리 (JobManager.run_fn). mock 실행과 dry_run 은 진짜 파이프라인 그대로.
+    진짜 모드로 불리면 FakeVideo 처럼 확인(confirm)을 거친 뒤 mock 으로 끝까지 만든다.
+    drift 면 진짜 파이프라인이 진짜 모드로 확인 단계까지 가서(키는 있지만 호출은 없다) 예상이 다르다고 중단한다.
+    dry_gate 가 있으면 dry_run 이 풀어 줄 때까지 기다린다 (예상 시간 제한 시험)."""
+
+    def __init__(self, render: FakeRender, fail: str | None = None, drift: bool = False) -> None:
+        self.render, self.fail, self.drift = render, fail, drift
+        self.dry_gate: threading.Event | None = None
+        self.calls: list[dict] = []
+        self.real_runs: list[dict] = []
+        self.confirmed: list[dict] = []
+
+    def _run(self, pptx, out, **kw):
+        return run_deck_to_video(pptx, out, render=self.render, probe=self.render.probe, concat=self.render.concat, **kw)
+
+    def __call__(self, pptx, out, **kw):
+        self.calls.append(kw)
+        if kw.get("dry_run"):
+            if self.dry_gate is not None:
+                assert self.dry_gate.wait(20), "dry_gate timeout"
+            return self._run(pptx, out, **kw)
+        if kw["llm_mode"] == "real" or kw["tts_mode"] == "real":
+            self.real_runs.append(kw)
+            if self.drift:
+                confirm = kw["confirm"]
+                return self._run(pptx, out, **{**kw, "confirm": lambda est: confirm({**est, "scenes": est["scenes"] + 1})})
+            est = self._run(pptx, out, **{**kw, "dry_run": True, "say": lambda _m: None})["estimate"]
+            if not kw["yes"] and not kw["confirm"](est):
+                raise DeckAborted("user_aborted", "사용자가 중단했습니다 (호출 0회)")
+            self.confirmed.append(est)
+            if self.fail == "before":
+                raise DeckError("render_failed", "x")
+            if self.fail == "after_tts":
+                Path(out).mkdir(parents=True, exist_ok=True)
+                (Path(out) / "status.json").write_text(json.dumps({"stages": {"lecture": {"state": "running"}}}), encoding="utf-8")
+                raise DeckError("render_failed", "x")
+            kw = {**kw, "llm_mode": "mock", "tts_mode": "mock", "voice": None}
+        return self._run(pptx, out, **kw)
+
+    def dry_calls(self) -> int:
+        return sum(1 for k in self.calls if k.get("dry_run"))
+
+
 def build(tmp_path, *, fail=None, drift=False, render=None, script_llm=None, **kw):
     kw.setdefault("jobs_dir", tmp_path / "jobs")
     kw.setdefault("real_storage_dir", tmp_path / "real")
@@ -100,12 +144,25 @@ def build(tmp_path, *, fail=None, drift=False, render=None, script_llm=None, **k
     settings = ApiSettings(_env_file=None, **kw)
     render = render or FakeRender()
     video = FakeVideo(render, fail, drift, script_llm)
-    from functools import partial
-
-    run_fn = partial(run_deck_to_video, render=render, probe=render.probe, concat=render.concat)
-    manager = JobManager(settings, run_fn=run_fn, video_fn=video)
+    deck = FakeDeck(render, fail, drift)
+    manager = JobManager(settings, run_fn=deck, video_fn=video)
     app = create_app(settings, manager=manager)
-    return SimpleNamespace(app=app, manager=manager, settings=settings, video=video, usage=app.state.usage, root=settings.resolved_jobs_dir())
+    return SimpleNamespace(app=app, manager=manager, settings=settings, video=video, deck=deck, usage=app.state.usage, root=settings.resolved_jobs_dir())
+
+
+FLOWS = ["doc", "deck"]
+
+
+def new_job(c, e, flow):
+    """안전 테스트의 준비 단계. doc: 목차 확인 대기 작업 / deck: 끝난 mock PPT 작업 (스레드까지 끝나 폴더가 더 바뀌지 않는다).
+    돌려주는 것: (job_id, 시작 상태, 호출을 기록하는 가짜)."""
+    if flow == "doc":
+        job_id, _ = review_job(c)
+        return job_id, "review", e.video
+    job_id = upload(c).json()["job_id"]
+    assert wait_done(c, job_id)["state"] == "done"
+    assert e.manager.wait_idle()
+    return job_id, "done", e.deck
 
 
 def estimate(c, job_id, headers=HDR):
@@ -149,20 +206,22 @@ def read(path: Path) -> dict:
     ],
 )
 @pytest.mark.parametrize("route", ["real-estimate", "real-approve"])
-def test_real_is_impossible_without_setting_and_correct_token(tmp_path, monkeypatch, env, headers, status, code, route):
+@pytest.mark.parametrize("flow", FLOWS)
+def test_real_is_impossible_without_setting_and_correct_token(tmp_path, monkeypatch, env, headers, status, code, route, flow):
     for k, v in env.items():
         monkeypatch.setenv(k, v)
     e = build(tmp_path)
     with TestClient(e.app) as c:
-        job_id, _ = review_job(c)
-        before = tree(e.root / job_id)
-        calls = len(e.video.calls)
+        job_id, start, fake = new_job(c, e, flow)
+        before, ids = tree(e.root / job_id), sorted(e.manager.store.all_ids())
+        calls = len(fake.calls)
         kw = {"json": {"estimate_hash": "0" * 64}} if route == "real-approve" else {}
         r = c.post(f"/api/jobs/{job_id}/{route}", headers=headers, **kw)
         assert r.status_code == status and r.json()["error"] == code
         assert c.get("/api/config").json()["real_allowed"] is (code != "real_disabled")
-        assert len(e.video.calls) == calls and e.video.real_runs == []  # dry-run 도 부르지 않았다
-        assert tree(e.root / job_id) == before and c.get(f"/api/jobs/{job_id}").json()["state"] == "review"
+        assert len(fake.calls) == calls and fake.real_runs == []  # dry-run 도 부르지 않았다
+        assert tree(e.root / job_id) == before and c.get(f"/api/jobs/{job_id}").json()["state"] == start
+        assert sorted(e.manager.store.all_ids()) == ids  # 새 작업도 만들지 않았다
         assert not (tmp_path / "real").exists()
         assert e.manager.wait_idle()
 
@@ -181,43 +240,46 @@ def test_config_real_allowed_follows_the_setting_only(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("query", ["llm=real", "tts=real", "voice=x", "x=1"])
-def test_queries_are_rejected_on_every_route_even_with_a_valid_token(tmp_path, query):
+@pytest.mark.parametrize("flow", FLOWS)
+def test_queries_are_rejected_on_every_route_even_with_a_valid_token(tmp_path, query, flow):
     e = build(tmp_path)
     with TestClient(e.app) as c:
-        job_id, _ = review_job(c)
-        calls = len(e.video.calls)
+        job_id, _, fake = new_job(c, e, flow)
+        calls = len(fake.calls)
         for path, kw in ((f"/api/jobs/{job_id}/real-estimate", {}), (f"/api/jobs/{job_id}/real-approve", {"json": {"estimate_hash": "0" * 64}}),
                          (f"/api/jobs/{job_id}/approve", {}), ("/api/doc-jobs", {"data": {"topic": "x"}})):  # fmt: skip
             r = c.post(f"{path}?{query}", headers=HDR, **kw)
             assert r.status_code == 400 and r.json()["error"] == "unsupported_param", path
         assert upload(c, params={query.split("=")[0]: "real"}, headers=HDR).json()["error"] == "unsupported_param"
-        assert len(e.video.calls) == calls and e.video.real_runs == []
+        assert len(fake.calls) == calls and fake.real_runs == []
         assert e.manager.wait_idle()
 
 
 @pytest.mark.parametrize("extra", [{"llm": "real"}, {"tts": "real"}, {"voice": "v"}, {"yes": True}, {"max_chars": 99999}, {"mode": "real"}])
-def test_body_fields_are_rejected_not_ignored(tmp_path, extra):
+@pytest.mark.parametrize("flow", FLOWS)
+def test_body_fields_are_rejected_not_ignored(tmp_path, extra, flow):
     e = build(tmp_path)
     with TestClient(e.app) as c:
-        job_id, _ = review_job(c)
+        job_id, _, fake = new_job(c, e, flow)
         h = estimate(c, job_id).json()["estimate_hash"]
         r = real_approve(c, job_id, h, **extra)
         assert r.status_code == 400 and r.json()["error"] == "unsupported_param"
         r = c.post(f"/api/jobs/{job_id}/real-estimate", headers=HDR, json=extra)  # 예상은 본문이 없다
         assert r.status_code == 400 and r.json()["error"] == "unsupported_param"
-        assert e.video.real_runs == [] and not (tmp_path / "real").exists()
+        assert fake.real_runs == [] and not (tmp_path / "real").exists()
         assert e.manager.wait_idle()
 
 
 @pytest.mark.parametrize("body", ["not json", "[]", '{"estimate_hash": 1}', '{"estimate_hash": "abc"}', '{"estimate_hash": "' + "G" * 64 + '"}'])
-def test_bad_approve_bodies_are_bad_request(tmp_path, body):
+@pytest.mark.parametrize("flow", FLOWS)
+def test_bad_approve_bodies_are_bad_request(tmp_path, body, flow):
     e = build(tmp_path)
     with TestClient(e.app) as c:
-        job_id, _ = review_job(c)
+        job_id, _, fake = new_job(c, e, flow)
         r = c.post(f"/api/jobs/{job_id}/real-approve", headers={**HDR, "Content-Type": "application/json"}, content=body)
         assert r.status_code == 400 and r.json()["error"] == "bad_request"
         assert c.post(f"/api/jobs/{job_id}/real-approve", headers=HDR, content=b"{}").json()["error"] == "bad_request"  # JSON 이 아니다
-        assert e.video.real_runs == []
+        assert fake.real_runs == []
 
 
 # ---------------------------------------------------------------- 기존 approve 는 항상 mock
@@ -581,11 +643,12 @@ def test_restart_marks_the_run_interrupted_and_keeps_the_counter(tmp_path):
 def test_other_jobs_and_states_are_refused_before_any_call(tmp_path):
     e = build(tmp_path)
     with TestClient(e.app) as c:
-        deck = upload(c).json()["job_id"]  # 흐름 A (이번 PR 범위 밖)
-        assert wait_state(c, deck, {"done", "failed"})["state"] == "done"
-        for jid in (deck, "0" * 32, "../x"):
+        for jid in ("0" * 32, "../x"):
             for r in (estimate(c, jid), real_approve(c, jid, "0" * 64)):
                 assert r.status_code in (404, 409) and r.json()["error"] in ("not_in_review", "job_not_found"), jid
+        deck = upload(c).json()["job_id"]  # 흐름 A: 끝난 mock 작업은 이제 원본이 될 수 있다 (자세한 거절 조건은 test_api_real_deck.py)
+        assert wait_done(c, deck)["state"] == "done"
+        assert e.manager.wait_idle() and e.deck.real_runs == []
         doc, _ = review_job(c)
         assert c.post(f"/api/jobs/{doc}/approve").status_code == 202
         wait_state(c, doc, {"done", "failed"})
@@ -595,28 +658,33 @@ def test_other_jobs_and_states_are_refused_before_any_call(tmp_path):
 
 
 @pytest.mark.parametrize("missing", ["ANTHROPIC_API_KEY", "ELEVENLABS_API_KEY", "ELEVENLABS_DEFAULT_VOICE_ID"])
-def test_missing_keys_or_voice_is_not_configured_with_zero_calls(tmp_path, monkeypatch, missing):
+@pytest.mark.parametrize("flow", FLOWS)
+def test_missing_keys_or_voice_is_not_configured_with_zero_calls(tmp_path, monkeypatch, missing, flow):
     e = build(tmp_path)
     with TestClient(e.app) as c:
-        job_id, _ = review_job(c)
+        job_id, start, fake = new_job(c, e, flow)
         monkeypatch.delenv(missing)
         for r in (estimate(c, job_id), real_approve(c, job_id, "0" * 64)):
             assert r.status_code == 503 and r.json()["error"] == "real_not_configured"
-        assert e.video.dry_calls() == 0 and e.video.real_runs == [] and not (tmp_path / "real").exists()
-        assert c.get(f"/api/jobs/{job_id}").json()["state"] == "review"
+        assert fake.dry_calls() == 0 and fake.real_runs == [] and not (tmp_path / "real").exists()
+        assert c.get(f"/api/jobs/{job_id}").json()["state"] == start
         assert e.manager.wait_idle()
 
 
 # ---------------------------------------------------------------- 진짜 음성 영상은 수정이 거절된다 (기존 동작)
 
-def test_real_result_is_not_editable(tmp_path):
+@pytest.mark.parametrize("flow", FLOWS)
+def test_real_result_is_not_editable(tmp_path, flow):
     e = build(tmp_path)
     with TestClient(e.app) as c:
-        job_id, _ = review_job(c)
-        assert real_approve(c, job_id, estimate(c, job_id).json()["estimate_hash"]).status_code == 202
+        source, _, _ = new_job(c, e, flow)
+        ap = real_approve(c, source, estimate(c, source).json()["estimate_hash"])
+        assert ap.status_code == 202
+        job_id = ap.json()["job_id"]  # doc: 같은 작업, deck: 새 real 작업
+        assert (job_id == source) is (flow == "doc")
         wait_done(c, job_id)
         assert c.get(f"/api/jobs/{job_id}/scenes").json()["editable"] is True  # 이 가짜 실행은 mock 음성으로 끝났다
-        result = e.root / job_id / "video" / "video_result.json"
+        result = e.root / job_id / ("video/video_result.json" if flow == "doc" else "deck_result.json")
         data = read(result)
         data["models"]["tts"] = "real"  # 진짜 음성으로 만든 결과의 표시
         result.write_text(json.dumps(data), encoding="utf-8")
@@ -629,23 +697,25 @@ def test_real_result_is_not_editable(tmp_path):
 
 # ---------------------------------------------------------------- 키, 토큰, 보이스 ID 는 어디에도 없다
 
-def test_secrets_never_reach_responses_logs_or_files(tmp_path, caplog):
+@pytest.mark.parametrize("flow", FLOWS)
+def test_secrets_never_reach_responses_logs_or_files(tmp_path, caplog, flow):
     caplog.set_level(logging.DEBUG)
     e = build(tmp_path, real_daily_chars=10)
     seen: list[str] = []
     with TestClient(e.app) as c:
-        job_id, _ = review_job(c)
+        job_id, _, _ = new_job(c, e, flow)
         low = estimate(c, job_id)  # 상한 초과 응답
         seen += [low.text, json.dumps(dict(low.headers))]
         e.settings.real_daily_chars = 6000
         q = estimate(c, job_id)
         seen += [q.text]
-        for r in (estimate(c, job_id, {}), estimate(c, job_id, {"X-Admin-Token": "wrong"}), real_approve(c, job_id, "0" * 64),
-                  real_approve(c, job_id, q.json()["estimate_hash"])):  # fmt: skip
+        ap = real_approve(c, job_id, q.json()["estimate_hash"])
+        for r in (estimate(c, job_id, {}), estimate(c, job_id, {"X-Admin-Token": "wrong"}), real_approve(c, job_id, "0" * 64), ap):
             seen += [r.text, json.dumps(dict(r.headers))]
-        done = wait_state(c, job_id, {"done", "failed"})
+        run_id = ap.json()["job_id"]  # deck 은 새 real 작업
+        done = wait_state(c, run_id, {"done", "failed"})
         seen += [json.dumps(done)] + strings(c.get("/api/jobs").json()) + strings(c.get("/api/config").json())
-        seen += [c.get(f"/api/jobs/{job_id}/scenes").text]
+        seen += [c.get(f"/api/jobs/{run_id}/scenes").text, c.get(f"/api/jobs/{job_id}").text]
         assert e.manager.wait_idle()
     seen += [caplog.text, *[r.getMessage() for r in caplog.records]]
     for path in (tmp_path).rglob("*"):
