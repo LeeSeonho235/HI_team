@@ -1,0 +1,63 @@
+{
+  "note": "원문 설명의 순서와 화면 키워드 순서가 엇갈리는 씬 (마커 순서 시험). 1번은 samples/good_deck.pptx 4번 씬 그대로(앞 장면과 제목이 같음), 2~3번은 원문이 화면과 반대 순서, 4번 checklist 는 대조군. 그림 씬은 그림 파일이 있어야 돌아가서 넣지 않았다(단위 테스트로 확인). 사용: python -m quality.generate quality/inputs/order_mismatch.json --out ../tmp/order_gen --no-judge --allow-length-warning",
+  "scenes": [
+    {
+      "section": "OSI 7계층",
+      "title": "OSI 7계층 한눈에 보기",
+      "template": "cards",
+      "bullets": [
+        "네트워크",
+        "데이터 링크",
+        "물리"
+      ],
+      "source_text": "오늘은 아래쪽 1계층부터 4계층까지, 즉 데이터를 실제로 실어 나르는 층을 먼저 볼 거예요. 3 네트워크 목적지까지 길 찾기 (IP) 2 데이터 링크 옆 장비로 전달 (MAC) 1 물리 전선·전파로 신호 전송",
+      "role": "body",
+      "target_chars": 200,
+      "context": {
+        "prev_title": "OSI 7계층 한눈에 보기",
+        "prev_section": "OSI 7계층",
+        "next_title": "택배로 보는 데이터 전달",
+        "next_section": "OSI 7계층"
+      }
+    },
+    {
+      "section": "데이터 처리",
+      "title": "입력한 값이 저장되기까지",
+      "template": "title_bullets",
+      "bullets": [
+        "저장",
+        "검증",
+        "입력"
+      ],
+      "source_text": "데이터는 입력, 검증, 저장 순서로 지나가요. 먼저 사용자가 화면에 값을 입력해요. 이어서 서버가 형식이 맞는지 검증해요. 마지막으로 검증을 통과한 값만 데이터베이스에 저장해요.",
+      "role": "body",
+      "target_chars": 200
+    },
+    {
+      "section": "데이터 처리",
+      "title": "주문이 나가는 과정",
+      "template": "steps",
+      "bullets": [
+        "출고",
+        "포장",
+        "주문 확인"
+      ],
+      "source_text": "주문은 확인부터 시작해요. 먼저 주문 내용이 맞는지 확인하고, 이어서 상자에 포장하고, 마지막으로 창고에서 트럭에 실어 출고해요. 출고 트럭에 실어 보내요 포장 상자에 담아요 주문 확인 주문 내용을 확인해요",
+      "role": "body",
+      "target_chars": 200
+    },
+    {
+      "section": "데이터 처리",
+      "title": "보안 점검 항목",
+      "template": "checklist",
+      "bullets": [
+        "백업은 주 1회 확인한다",
+        "비밀번호는 90일마다 바꾼다",
+        "자리를 비우면 화면을 잠근다"
+      ],
+      "source_text": "가장 기본은 화면 잠금이에요. 자리를 비울 때는 화면을 잠가요. 다음으로 비밀번호는 90일마다 바꿔요. 끝으로 백업이 잘 되는지 주 1회 확인해요.",
+      "role": "body",
+      "target_chars": 200
+    }
+  ]
+}
