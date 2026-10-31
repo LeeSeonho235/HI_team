@@ -26,6 +26,7 @@ from api import doc_flow
 from api import outline_edit
 from api import real_run
 from api import scene_edit
+from api import subtitles
 from api.jobs import (
     FLOW_DECK,
     FLOW_DOC,
@@ -60,7 +61,7 @@ log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
-ALLOWED_FORM_FIELDS = {"file"}
+ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
 DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes"}
 UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -324,11 +325,12 @@ def create_app(
                 if not isinstance(upload, UploadFile):
                     raise ApiError("missing_file")
                 check_extension(upload.filename)
-                return await run_in_threadpool(_accept, upload)
+                subs = subtitles.form_value(form)  # 없으면 off
+                return await run_in_threadpool(_accept, upload, subs)
         except (MultiPartException, HTTPException):
             raise ApiError("bad_form") from None
 
-    def _accept(upload: UploadFile) -> dict:
+    def _accept(upload: UploadFile, subs: str = subtitles.OFF) -> dict:
         job_id = uuid.uuid4().hex
         job_dir = store.root / job_id
         store.root.mkdir(parents=True, exist_ok=True)
@@ -338,6 +340,8 @@ def create_app(
             save_limited(upload.file, pptx, max_upload)
             validate_pptx(pptx, max_unzipped_bytes=settings.max_unzipped_mb * 1024 * 1024, max_slides=settings.max_slides)
             write_json_atomic(job_dir / "job.json", {"display_name": display_name(upload.filename), "created_at": now_iso()})
+            if subs != subtitles.OFF:  # 자막을 고른 경우만 기록 (off 면 job.json 이 자막 전과 같다). 실행 스레드가 시작하기 전에 쓴다
+                write_json_atomic(job_dir / "job.json", {**store.meta(job_dir), **subtitles.meta(subs)})
             write_json_atomic(job_dir / "status.json", initial_status(sha256_file(pptx)))
             manager.start(job_id)  # 슬롯이 없으면 busy
         except BaseException:
