@@ -290,7 +290,7 @@ def test_query_params_are_rejected(tmp_path, query):
     assert job_dirs(tmp_path) == []
 
 
-def test_deck_upload_stays_mock_even_when_real_is_enabled(tmp_path, monkeypatch):  # 진짜 실행은 흐름 B 의 real-approve 로만 (PPT 연결은 다음 PR)
+def test_deck_upload_stays_mock_even_when_real_is_enabled(tmp_path, monkeypatch):  # 업로드는 항상 mock. PPT 의 진짜 실행은 끝난 mock 작업에서 real-estimate 로 (test_api_real_deck.py)
     monkeypatch.setenv("WEB_ALLOW_REAL", "1")
     monkeypatch.setenv("WEB_ADMIN_TOKEN", "tok-123")
     calls = []

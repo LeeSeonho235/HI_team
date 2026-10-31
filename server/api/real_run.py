@@ -1,4 +1,4 @@
-"""진짜 실행(진짜 Claude, 진짜 ElevenLabs)의 공통 장치. 흐름에 중립이다: 흐름마다 예상을 계산하는 함수만 다르다 (흐름 B: doc_flow.estimate_for_review).
+"""진짜 실행(진짜 Claude, 진짜 ElevenLabs)의 공통 장치. 흐름에 중립이다: 흐름마다 예상을 계산하는 함수와 저작권 문구만 다르다 (흐름 B: doc_flow.estimate_for_review, 흐름 A: deck_real.estimate_for_deck).
 
 2단계다 (docs/Architecture.md 11-6):
   1) real-estimate: 호출 0회로 예상(씬 수, Claude 호출 수, ElevenLabs 글자 수)과 해시를 돌려준다. 사람이 숫자를 보고 정한다.
@@ -27,7 +27,6 @@ from zoneinfo import ZoneInfo
 from api.settings import ApiSettings
 from api.uploads import ApiError
 from pipeline.deck_to_video import DeckSettings
-from pipeline.outline_to_video import COPYRIGHT_NOTICE  # 웹 real 은 문서로 만들기(흐름 B)만 있어 목차·참고 자료 문구를 쓴다
 
 TZ = ZoneInfo("Asia/Seoul")
 RESERVE_FACTOR = 1.1  # 예상 글자는 씬 목표 글자의 근사(실제 대본 ±10%)라 예약은 10% 더 센다
@@ -143,7 +142,7 @@ class Quote:
 
 
 def make_quote(
-    api: ApiSettings, deck: DeckSettings, voice: str, *, flow: str, job_id: str, digest: str, est: dict, usage: Usage, busy: bool,
+    api: ApiSettings, deck: DeckSettings, voice: str, *, flow: str, job_id: str, digest: str, est: dict, usage: Usage, busy: bool, notice: str,
 ) -> Quote:  # fmt: skip
     """파이프라인 dry-run 예상(est) → 사람에게 보일 숫자와 해시. 상한을 넘으면 estimate_exceeded (예상을 같이 돌려준다)."""
     day = usage.day()
@@ -165,14 +164,14 @@ def make_quote(
         raise ApiError("estimate_exceeded", {"exceeded": exceeded, "estimate": shown})
     payload = {
         "job_id": job_id, "flow": flow, "inputs": digest, "day": day, "used": used, "estimate": shown,
-        "scenes_prompt_chars": est["scenes_prompt"]["input_chars"],
+        "scenes_prompt_chars": (est.get("scenes_prompt") or {}).get("input_chars"),  # 흐름 B 만 (장면 구성 호출). 흐름 A 는 없다
         "limits": {"tts_max_chars": deck.tts_max_chars, "llm_max_tokens": deck.llm_max_tokens,
                    "llm_scenes_max_tokens": deck.llm_scenes_max_tokens, "llm_scenes_max_input_chars": deck.llm_scenes_max_input_chars},
         "models": {"llm": llm["model"], "tts": deck.elevenlabs_model_id, "voice": voice},  # 보이스 ID 는 해시 입력에만 쓴다
     }  # fmt: skip
     token = api.web_admin_token.get_secret_value()  # type: ignore[union-attr]
     digest_hex = hmac.new(token.encode("utf-8"), json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8"), hashlib.sha256).hexdigest()
-    view = {"job_id": job_id, "estimate_hash": digest_hex, "estimate": shown, "copyright_notice": COPYRIGHT_NOTICE, "busy": busy}
+    view = {"job_id": job_id, "estimate_hash": digest_hex, "estimate": shown, "copyright_notice": notice, "busy": busy}
     approved = {"scenes": shown["scenes"], "chars": chars, "min_calls": shown["claude"]["min_calls"], "max_calls": shown["claude"]["max_calls"]}
     return Quote(view=view, hash=digest_hex, reserve=reserve, approved=approved)
 

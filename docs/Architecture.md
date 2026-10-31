@@ -1003,7 +1003,7 @@ curl -s localhost:8000/api/jobs/<job_id>                                  # 상�
 curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영상 (Range 지원)
 ```
 
-#### 환경변수 (서버 환경 또는 루트 `.env`. API 키는 `ApiSettings`가 읽지 않고, 흐름 B의 `real-approve`가 모든 검사를 통과한 뒤에만 읽는다)
+#### 환경변수 (서버 환경 또는 루트 `.env`. API 키는 `ApiSettings`가 읽지 않고, `real-estimate`와 `real-approve`가 모든 검사를 통과한 뒤에만 읽는다)
 
 | 변수 | 기본 | 설명 |
 |------|------|------|
@@ -1016,8 +1016,9 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 | `MAX_SLIDES` | `60` | 슬라이드 수 상한 |
 | `UPLOAD_RATE_PER_MIN` | `5` | IP당 분당 업로드 시도 (실패 포함, 0이면 끔) |
 | `CORS_ORIGINS` | `http://localhost:3007,http://localhost:3008` | 쉼표 구분. `*`가 들어 있으면 서버가 시작되지 않는다 |
-| `WEB_ALLOW_REAL`, `WEB_ADMIN_TOKEN` | 꺼짐, 없음 | **둘 다 있어야** 흐름 B의 진짜 실행(`real-estimate`, `real-approve`)이 열린다. 다른 모든 경로(PPT 업로드, 기존 `approve`)는 값과 무관하게 계속 mock (아래) |
+| `WEB_ALLOW_REAL`, `WEB_ADMIN_TOKEN` | 꺼짐, 없음 | **둘 다 있어야** 진짜 실행(`real-estimate`, `real-approve`: 흐름 B는 승인 전 목차, 흐름 A는 끝난 mock PPT 작업)이 열린다. 다른 모든 경로(PPT 업로드, 기존 `approve`)는 값과 무관하게 계속 mock (아래) |
 | `REAL_MAX_SCENES`, `REAL_MAX_CHARS` | `12`, `2500` | 진짜 실행 한 번의 씬 수·ElevenLabs 예상 글자 상한 (파이프라인 기본값과 같다. 요청에서 못 바꾼다) |
+| `REAL_ESTIMATE_TIMEOUT_SEC` | `90` | 흐름 A 예상 계산(LibreOffice 포함)의 제한 시간(초). 넘으면 504 `estimate_timeout`(호출 0회) |
 | `REAL_DAILY_CHARS` | `6000` | 서버 하루(Asia/Seoul) 누적 글자 상한. 예상 글자의 110%를 예약으로 센다 |
 | `REAL_STORAGE_DIR` | `<저장소>/storage/real` | 하루 카운터 파일(`usage-YYYY-MM-DD.json`). 작업 폴더 밖 (`storage/`는 `.gitignore`) |
 
@@ -1056,8 +1057,8 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 | POST | `/api/doc-jobs` | multipart(파일이 없으면 urlencoded도 됨). `topic`(선택, 100자 이내. 비우면 문서에서 정한다), `audience`(선택, 60자), `minutes`(선택, 2~10, 기본 4), `files`(**1~10개, 없으면 400 `missing_doc`**, `.txt .md .markdown .pdf`, 합계 `MAX_UPLOAD_MB`). PDF는 `%PDF-` 시그니처. **PPTX는 400 `pptx_in_doc`**: 웹에서는 PPT를 "PPT로 만들기"(deck 흐름)로만 받는다. 같은 PPT를 두 군데 넣을 수 있으면 헷갈려서다 (파이프라인 `pipeline.sources`는 그대로 PPTX를 받으므로 CLI에서는 PPT를 참고 자료로 쓸 수 있다). 다른 필드·쿼리는 400 `unsupported_param`. `202 {job_id, state: "pending"}` |
 | GET | `/api/jobs/{id}/outline` | 확인 화면용 목차: `title, audience, minutes, grounding, objectives, sections[{title, points[{text, sources}]}], warning_count, approved, scanned_files`. `scanned_files`는 스캔본으로 보여(`pdf_no_text`) 건너뛴 PDF의 올린 이름 목록이고, 화면은 이게 있을 때만 "텍스트 인식(OCR) 후 처음부터 다시" 안내를 띄운다. `sources`는 "올린 파일 이름 + 쪽/줄" 표시 문자열만 (원문 조각은 보내지 않는다) |
 | POST | `/api/jobs/{id}/approve` | 본문 없음. 상태가 `review`인 흐름 B 작업만 (아니면 409 `not_in_review`). 목차를 `apply_md --approve --by "웹 화면"`과 같게 승인한 뒤 영상과 PPT를 만든다. 슬롯이 없으면 429 `busy`이고 `review` 상태로 남아 다시 승인할 수 있다 |
-| POST | `/api/jobs/{id}/real-estimate` | **관리자만** (`X-Admin-Token`). 본문·쿼리 없음. 승인 전 목차의 진짜 실행 예상 (외부 호출 0회, 작업 폴더에 쓰지 않음). `200 {job_id, estimate_hash, estimate{scenes, claude{model,min_calls,max_calls}, tts{chars,chars_reserved}, limits{max_scenes,max_chars}, daily{limit,used,remaining_after}}, copyright_notice, busy}`. 상한 초과는 400 `estimate_exceeded`(`exceeded`, `estimate` 포함) |
-| POST | `/api/jobs/{id}/real-approve` | **관리자만**. JSON `{"estimate_hash"}` 하나(다른 필드는 400 `unsupported_param`). 해시가 지금 계산과 같을 때만 하루 글자를 예약하고 `202 {job_id, state:"running", mode:"real"}`. 진짜 Claude·ElevenLabs로 장면 구성·대본·음성을 만든다 (목차 만들기는 mock). 기존 `approve`는 항상 mock |
+| POST | `/api/jobs/{id}/real-estimate` | **관리자만** (`X-Admin-Token`). 본문·쿼리 없음. 승인 전 목차(흐름 B) 또는 끝난 mock PPT 작업(흐름 A, 아래 "웹의 흐름 A 진짜 실행")의 진짜 실행 예상 (외부 호출 0회, 작업 폴더에 쓰지 않음). `200 {job_id, estimate_hash, estimate{scenes, claude{model,min_calls,max_calls}, tts{chars,chars_reserved}, limits{max_scenes,max_chars}, daily{limit,used,remaining_after}}, copyright_notice, busy}`. 상한 초과는 400 `estimate_exceeded`(`exceeded`, `estimate` 포함) |
+| POST | `/api/jobs/{id}/real-approve` | **관리자만**. JSON `{"estimate_hash"}` 하나(다른 필드는 400 `unsupported_param`). 해시가 지금 계산과 같을 때만 하루 글자를 예약하고 `202 {job_id, state:"running", mode:"real"}`. 진짜 Claude·ElevenLabs로 장면 구성·대본·음성을 만든다 (목차 만들기는 mock). 흐름 A는 새 작업을 만든다 (아래). 기존 `approve`는 항상 mock |
 | GET | `/api/jobs/{id}/deck.pptx` | 만든 PPT (영상 단계가 실패해도 대본 단계 뒤에 만들어졌으면 받을 수 있다) |
 
 - **작업 폴더**: `job.json`(`flow: "doc"`, 주제·대상·분량, 올린 파일의 표시 이름), `status.json`, `inputs/01.pdf …`(저장 이름은 순번 + 확장자), `src/sources.json`, `outline/`, `video/`(= `outline_to_video`의 `--out`, 자기 `status.json`이 따로 있다).
@@ -1070,6 +1071,19 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 - **노출**: 목차 문장(자료에서 뽑은 문장)과 올린 파일 이름이 인증 없는 `GET /api/jobs/{id}/outline`으로 보인다. 섹션 이름과 같은 판단(데모 서버라 허용, 외부 공개 시 접근 제한이 먼저).
 - 테스트: `server/tests/test_api_doc.py` (가짜 렌더러, 실제 API 호출 없음). 실제 렌더로 끝까지 확인(2분, 강의 1개 2분 10초, PPT 5장, 약 110초).
 - 화면: 히어로 아래 `문서로 만들기 | PPT로 만들기` 전환(`App.jsx`, 첫 화면은 문서로 만들기), `components/DocPanel.jsx`(입력: 문서(필수)·주제(선택)·분량. 문서 칸에 PPT가 들어오면 넣지 않고 안내와 "PPT로 만들기로 옮기기" 버튼, .docx·.hwp 같은 다른 형식은 "PDF로 저장해서 올리기" 안내. 대상 입력란은 화면에서 뺐다, API의 `audience`는 선택으로 남아 있다), `components/OutlinePanel.jsx`(목차 확인), 결과 화면의 "PPT 받기".
+
+#### 웹의 흐름 A 진짜 실행 (PPT로 만들기, `server/api/deck_real.py`, 2026-10-31)
+
+PPT 업로드는 그대로 바로 mock으로 만든다. 진짜 실행은 **끝난 mock 작업의 `input.pptx`로 새 real 작업을 만드는 방식**이다 (사람이 무료 mock 결과로 변환 품질을 본 뒤 정한다). 같은 두 경로 `real-estimate`, `real-approve`를 작업의 flow로 나눠 쓰고, 토큰, 해시, 하루 카운터, 상한은 `real_run.py` 그대로다.
+
+- **원본 자격**: 올려서 만든(`kind: upload`) 흐름 A 작업이 `done`이고, real로 만든 것이 아니고, `input.pptx`가 있어야 한다. 아니면 409 `real_source_invalid`와 이유 필드 `reason`(`example`, `real_made`, `not_done`, `already_real`, `input_missing`). 키는 이 검사 뒤에 읽는다 (호출 0회).
+- **같은 원본에서 real은 한 번**: 승인하면 원본 `job.json`에 `real_job: <새 작업 id>`를 적는다(승인 잠금 안). 있으면 `already_real`이다. 하루 누적에 기대지 않는다. **음성 단계 전에 실패해 환불되면 `real_job`을 지워** 다시 시작할 수 있고, 음성 단계에 들어간 뒤 실패하거나 서버가 끊기면 지우지 않는다(예약도 유지).
+- **예상**: 파이프라인 `dry_run`(외부 호출 0회). import·scenes 단계가 실제로 돌아 **슬라이드 그림용 LibreOffice가 뜨므로**(그림이 씬 수를 바꿔 생략할 수 없다) 임시 폴더에만 쓰고 원본 `input.pptx`는 읽기만 한다. 제한 시간 `REAL_ESTIMATE_TIMEOUT_SEC`(기본 90초)을 넘으면 504 `estimate_timeout`. 파이썬 스레드는 죽일 수 없어 계산 일꾼이 끝나는 순간(LibreOffice 자체 제한 안) 임시 폴더를 지우고, 그때까지 새 예상은 429 `busy`다. 응답 모양은 흐름 B와 같고 Claude 호출은 씬 수 n~2n(장면 구성 호출이 없다), 저작권 문구는 PPT용이다.
+- **해시**: 흐름 B의 입력 대신 `input.pptx`의 sha256, `SLIDE_IMAGES` 설정값, 고정한 style·자막을 넣는다 (예상과 실행이 같은 원본·같은 설정이어야 한다).
+- **승인**: 새 작업을 만들어(`input.pptx` 복사, `job.json`에 `mode: real`과 `real{reserved_chars, hash8, source}`) 시작하고 `202 {job_id(새 작업), state, mode: "real", source_job_id}`를 돌려준다. 하루 카운터 예약은 새 작업 id로 한다. 시작하지 못하면 예약, 새 작업 폴더, 원본 표시를 되돌린다.
+- **고정한 값**: `style=classic`, `subtitles=off`, `allow_length_warning=True`(서버 고정, 길이 위반만 남은 씬은 경고로 통과하고 마커 위반은 중단), 씬 12·글자 2500·하루 6000자. 설명형(explainer) real은 요청 본문이 필요해 별도 PR이다. 흐름 A에는 도입·마무리 장면이 없다.
+- 진짜 음성 영상은 대본 수정이 `real_edit_not_supported`(`deck_result.json`의 `models.tts`), 갤러리 `mode: real`(flow `deck`). 새 작업이 생기므로 갤러리에 원본 mock과 real이 둘 다 보인다.
+- 테스트: 안전 조건은 `test_api_real.py`가 flow(doc, deck)로 같이 고정하고, 흐름 A 전용은 `test_api_real_deck.py`.
 
 #### 웹의 대본 수정 (씬 하나, `server/api/scene_edit.py`, 2026-10-31)
 
@@ -1171,7 +1185,7 @@ DB를 쓰지 않는 이유: 상태의 원천이 이미 `status.json`이고, 작�
 |------|------|
 | 항상 mock | 러너가 `llm_mode="mock"`, `tts_mode="mock"`, `voice=None`을 고정해 넘기고 provider를 직접 주입하지 않으며, 키가 없는 `DeckSettings`를 넘긴다 (환경변수에 키가 있어도 파이프라인에 가지 않는다). `ApiSettings`에는 키 필드가 없다 |
 | llm/tts/voice 거절 | 요청 본문의 `file` 외 모든 필드와 모든 쿼리 문자열은 **무시하지 않고** 400 `unsupported_param`. 작업 폴더도 만들지 않는다 |
-| real | **흐름 B만 2단계로 연다** (`server/api/real_run.py`, 흐름에 중립이라 흐름 A는 같은 모듈로 다음 PR). ① `real-estimate`: `WEB_ALLOW_REAL=1`과 `X-Admin-Token`(상수 시간 비교, 틀리거나 없으면 같은 401)이 맞아야 하고, 서버 환경의 키 둘과 `ELEVENLABS_DEFAULT_VOICE_ID`가 있어야 한다(없으면 503 `real_not_configured`, 호출 0회). 승인 전 목차를 임시 폴더에 복사해 거기서만 승인한 뒤 파이프라인 `dry_run`으로 예상을 계산한다. ② `real-approve`: 해시를 같은 잠금 안에서 다시 계산해 다르면 409 `estimate_changed`. 해시 = `HMAC-SHA256(관리자 토큰, {작업 id, 흐름, outline.md·outline.json·sources.json 지문, 오늘 날짜와 누적, 예상 숫자, 씬·글자·토큰 상한, 모델, 보이스 ID})`라 목차 수정, 날짜 변경, 다른 작업의 예약이 있으면 무효가 된다. 파이프라인에는 `yes=False`와 `confirm`(실행 직전 파이프라인의 예상이 사람이 본 숫자와 같을 때만 True)을 넘겨 확인 단계를 우회하지 않는다. 상한은 씬 12·글자 2500(파이프라인 기본값)과 하루 6000자이고 넘으면 estimate 단계에서 400 `estimate_exceeded`다. 작업 슬롯은 하나(`busy` 429), 같은 작업은 승인 잠금과 `not_in_review`로 두 번 시작되지 않는다. 정산: 성공하거나 음성 단계에 들어간 뒤 실패하거나 서버가 끊기면 예약을 유지하고, 음성 전에 실패하거나 시작하지 못하면 환불한다. `python -m api.real_run --show`는 오늘의 예약·남은 글자를 숫자로만 보여 준다. 키·토큰·보이스 ID는 응답, 로그, `status.json`, `job.json`에 쓰지 않는다. 진짜 음성 결과는 대본 수정이 계속 `real_edit_not_supported`다. 갤러리 목록 행의 `mode`가 `real`이다 (숨기지 않고 라벨만). 화면 입력칸은 아직 없다(curl). 흐름 A(PPT 업로드)는 여전히 항상 mock |
+| real | **2단계로 연다** (`server/api/real_run.py`, 흐름에 중립. 흐름 B는 승인 전 목차, 흐름 A는 끝난 mock PPT 작업에서 `api/deck_real.py`). ① `real-estimate`: `WEB_ALLOW_REAL=1`과 `X-Admin-Token`(상수 시간 비교, 틀리거나 없으면 같은 401)이 맞아야 하고, 서버 환경의 키 둘과 `ELEVENLABS_DEFAULT_VOICE_ID`가 있어야 한다(없으면 503 `real_not_configured`, 호출 0회). 승인 전 목차를 임시 폴더에 복사해 거기서만 승인한 뒤 파이프라인 `dry_run`으로 예상을 계산한다. ② `real-approve`: 해시를 같은 잠금 안에서 다시 계산해 다르면 409 `estimate_changed`. 해시 = `HMAC-SHA256(관리자 토큰, {작업 id, 흐름, outline.md·outline.json·sources.json 지문, 오늘 날짜와 누적, 예상 숫자, 씬·글자·토큰 상한, 모델, 보이스 ID})`라 목차 수정, 날짜 변경, 다른 작업의 예약이 있으면 무효가 된다. 파이프라인에는 `yes=False`와 `confirm`(실행 직전 파이프라인의 예상이 사람이 본 숫자와 같을 때만 True)을 넘겨 확인 단계를 우회하지 않는다. 상한은 씬 12·글자 2500(파이프라인 기본값)과 하루 6000자이고 넘으면 estimate 단계에서 400 `estimate_exceeded`다. 작업 슬롯은 하나(`busy` 429), 같은 작업은 승인 잠금과 `not_in_review`로 두 번 시작되지 않는다. 정산: 성공하거나 음성 단계에 들어간 뒤 실패하거나 서버가 끊기면 예약을 유지하고, 음성 전에 실패하거나 시작하지 못하면 환불한다. `python -m api.real_run --show`는 오늘의 예약·남은 글자를 숫자로만 보여 준다. 키·토큰·보이스 ID는 응답, 로그, `status.json`, `job.json`에 쓰지 않는다. 진짜 음성 결과는 대본 수정이 계속 `real_edit_not_supported`다. 갤러리 목록 행의 `mode`가 `real`이다 (숨기지 않고 라벨만). 화면 입력칸은 아직 없다(curl). **PPT 업로드(`POST /api/jobs`)와 기존 `approve`는 여전히 항상 mock**이고, 흐름 A의 real은 업로드가 아니라 끝난 mock 작업에서만 시작한다 |
 | 업로드 검증 | 확장자 `.pptx`(대소문자 무시), 크기 상한(읽는 도중에 끊는다: Content-Length가 없거나 거짓이어도), `PK\x03\x04` 시그니처, zip 구조(`[Content_Types].xml`, `ppt/presentation.xml`), 항목 5000개 이하, 해제 총 크기 상한, 슬라이드 수 상한. 실패하면 폴더를 지우고 짧은 코드로 거절 |
 | 파일 이름 | 저장에 쓰지 않는다 (`input.pptx` 고정). 표시용은 경로 부분과 제어문자를 지우고 80자로 줄여 `job.json`에만 저장 |
 | 경로 | `job_id`는 `^[0-9a-f]{32}$`가 아니면 404. 폴더가 심볼릭 링크이거나 `JOBS_DIR`의 직접 하위가 아니면 404. 영상은 `lectures.json`의 n번째 항목의 파일 이름(`[A-Za-z0-9_.-]+\.mp4`)만, `n`은 `[0-9]{1,3}`이고 범위 안일 때만, 심볼릭 링크와 `4_lecture` 밖은 거절. 작업이 `done`일 때만 |
