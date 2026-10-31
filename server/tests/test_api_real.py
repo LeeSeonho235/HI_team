@@ -24,6 +24,8 @@ from api.main import create_app
 from api.settings import ApiSettings
 from pipeline import script_gen as sg
 from pipeline.deck_to_video import DeckAborted, DeckError, run_deck_to_video
+from pipeline.deck_to_video import COPYRIGHT_NOTICE as PPT_NOTICE
+from pipeline.outline_to_video import COPYRIGHT_NOTICE as DOC_NOTICE
 from pipeline.outline_to_video import run_outline_to_video
 
 pytestmark = pytest.mark.skipif(not MD.exists() or not GOOD.exists(), reason="samples/ missing")
@@ -253,6 +255,7 @@ def test_estimate_is_free_read_only_and_shaped(tmp_path, monkeypatch):
         body = r.json()
         assert set(body) == {"job_id", "estimate_hash", "estimate", "copyright_notice", "busy"} and body["job_id"] == job_id
         assert len(body["estimate_hash"]) == 64 and body["busy"] is False and "외부 API" in body["copyright_notice"]
+        assert body["copyright_notice"] == DOC_NOTICE and "목차와 참고 자료" in DOC_NOTICE and body["copyright_notice"] != PPT_NOTICE
         est = body["estimate"]
         assert set(est) == {"scenes", "claude", "tts", "limits", "daily"}
         assert set(est["claude"]) == {"model", "min_calls", "max_calls"} and set(est["tts"]) == {"chars", "chars_reserved"}

@@ -26,7 +26,8 @@ from zoneinfo import ZoneInfo
 
 from api.settings import ApiSettings
 from api.uploads import ApiError
-from pipeline.deck_to_video import COPYRIGHT_NOTICE, DeckSettings
+from pipeline.deck_to_video import DeckSettings
+from pipeline.outline_to_video import COPYRIGHT_NOTICE  # 웹 real 은 문서로 만들기(흐름 B)만 있어 목차·참고 자료 문구를 쓴다
 
 TZ = ZoneInfo("Asia/Seoul")
 RESERVE_FACTOR = 1.1  # 예상 글자는 씬 목표 글자의 근사(실제 대본 ±10%)라 예약은 10% 더 센다
