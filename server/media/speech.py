@@ -17,6 +17,7 @@ from providers.base import CharTimestamp
 DICTIONARY_PATH = Path(__file__).with_name("pronunciation_ko.json")
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 _HANGUL = re.compile(r"[가-힣ㄱ-ㅎㅏ-ㅣ]")
+_DIGITS = re.compile(r"[0-9]+")
 _PHRASE = re.compile(r"\S+(?: \S+)*")  # 앞뒤 공백 없고 사이는 띄어쓰기 한 칸
 TIMING_VERSION = 1
 
@@ -53,13 +54,13 @@ def check_dictionary(data: object) -> dict[str, str]:
 
 
 def check_phrases(data: object) -> dict[str, str]:
-    """선택 키 "phrases": 한국어가 든 구절 -> 발음. 없으면 {}."""
+    """선택 키 "phrases": 한국어가 든 구절 또는 숫자만으로 된 낱말 -> 발음. 없으면 {}."""
     phrases = data.get("phrases", {}) if isinstance(data, dict) else None
     if not isinstance(phrases, dict):
         raise PronunciationError('"phrases" 는 {"구절": "발음", ...} 형식이어야 합니다')
     for k, v in phrases.items():
-        if not _HANGUL.search(k) or not _PHRASE.fullmatch(k) or "{" in k or "}" in k:
-            raise PronunciationError(f"구절 {k!r}: 한글이 들어가고, 앞뒤 공백 없이 띄어쓰기는 한 칸만 됩니다")
+        if not (_HANGUL.search(k) or _DIGITS.fullmatch(k)) or not _PHRASE.fullmatch(k) or "{" in k or "}" in k:
+            raise PronunciationError(f"구절 {k!r}: 한글이 들어가거나 숫자만으로 되어야 하고, 앞뒤 공백 없이 띄어쓰기는 한 칸만 됩니다")
         if not isinstance(v, str) or not v.strip() or "{" in v or "}" in v:
             raise PronunciationError(f"구절 {k!r}: 발음은 비어 있지 않은 문자열이고 {{ }} 를 넣을 수 없습니다")
     return dict(phrases)
@@ -77,7 +78,10 @@ def load_phrases(path: Path = DICTIONARY_PATH) -> dict[str, str]:
 
 def _alt(w: str) -> str:
     """영어 단어는 앞뒤가 영어·숫자가 아닐 때만. 한국어 구절은 어절 첫머리에서만 (뒤에 조사·어미가 붙어도 됨),
-    구절이 영어·숫자로 끝나면 뒤에 영어·숫자가 이어지지 않을 때만 (파쇄함 B -> 파쇄함 BC 는 그대로)."""
+    구절이 영어·숫자로 끝나면 뒤에 영어·숫자가 이어지지 않을 때만 (파쇄함 B -> 파쇄함 BC 는 그대로).
+    숫자만으로 된 낱말(7700)은 다른 숫자의 일부가 아닐 때만: 앞에 숫자(또는 `숫자.`)가 없고 뒤에 숫자(또는 `.숫자`)가 없어야 한다 (17700, 77001, 7700.5 는 그대로)."""
+    if _DIGITS.fullmatch(w):
+        return rf"(?<![0-9])(?<![0-9]\.){re.escape(w)}(?![0-9])(?!\.[0-9])"
     if not _HANGUL.search(w):
         return re.escape(w)
     tail = "(?![A-Za-z0-9])" if re.match(r"[A-Za-z0-9]", w[-1]) else ""

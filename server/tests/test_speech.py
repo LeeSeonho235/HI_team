@@ -145,11 +145,13 @@ def test_clean_char_times_identity_without_replacements_and_none_on_mismatch():
 
 # ---------------------------------------------------------------- 한국어 구절 (phrases)
 
-PHRASES = {"넣으면": "너으면", "파쇄함 B": "파쇄함 비"}
+PHRASES = {"넣으면": "너으면", "파쇄함 B": "파쇄함 비", "7700": "칠칠공공"}
 
 
 def test_dictionary_file_phrases():
-    assert load_phrases() == PHRASES
+    got = load_phrases()
+    assert PHRASES.items() <= got.items()  # 합의된 핵심 항목이 모두 들어 있다 (항목을 더 넣어도 이 테스트는 그대로)
+    assert check_phrases({"phrases": got}) == got  # 모든 항목이 검사를 통과한다
 
 
 @pytest.mark.parametrize(
@@ -239,6 +241,111 @@ def test_scene_sends_phrase_and_keeps_original_in_timing(tmp_path):
     timing = json.loads((tmp_path / "o" / "timing.json").read_text(encoding="utf-8"))
     assert timing["clean_text"] == res["clean_text"] and timing["speech_text"] == tts.texts[0]
     assert [r["word"] for r in timing["replacements"]] == ["파쇄함 B", "넣으면"]
+
+
+# ---------------------------------------------------------------- 숫자만으로 된 낱말 (7700)
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("내선 7700으로 전화해요.", "내선 칠칠공공으로 전화해요."),
+        ("7700번으로 걸어요", "칠칠공공번으로 걸어요"),
+        ("내선 7700.", "내선 칠칠공공."),
+        ("(7700)", "(칠칠공공)"),
+        ("7700 또는 7700", "칠칠공공 또는 칠칠공공"),
+        ("17700", "17700"),  # 앞에 다른 숫자가 붙으면 그대로
+        ("77001", "77001"),  # 뒤에 다른 숫자가 이어지면 그대로
+        ("7700.5", "7700.5"),  # 소수
+        ("3.7700", "3.7700"),  # 소수의 소수부
+        ("77007700", "77007700"),
+    ],
+)
+def test_digit_phrase_boundaries(text, want):
+    assert to_speech(parse_markers(text), WORDS, PHRASES).text == want
+
+
+def test_digit_phrase_rules_and_existing_entries_unchanged():
+    assert check_phrases({"phrases": {"7700": "칠칠공공"}}) == {"7700": "칠칠공공"}
+    for bad in ("77a", "7700 7700", "7.7", "A7700"):
+        with pytest.raises(PronunciationError):
+            check_phrases({"phrases": {bad: "x"}})
+    old = {"넣으면": "너으면", "파쇄함 B": "파쇄함 비"}
+    text = "GET은 파쇄함 B에 넣으면 돼요. 파쇄함 BC 1234 77001"
+    assert to_speech(parse_markers(text), WORDS, PHRASES).text == to_speech(parse_markers(text), WORDS, old).text
+
+
+def test_digit_phrase_markers_cues_and_timing():
+    clean = "내선 7700으로 알려요"
+    s = to_speech(parse_markers("{{e1}}내선 {{e2}}7700으로 {{e3}}알려요"), {}, PHRASES)
+    assert s.text == "내선 칠칠공공으로 알려요"
+    assert [(r.word, r.say, r.clean, r.speech) for r in s.replacements] == [("7700", "칠칠공공", (3, 7), (3, 7))]
+    assert {m.id: m.char_index for m in s.parsed.markers} == {"e1": 0, "e2": 3, "e3": 10}
+    stamps = synth(s.text).char_timestamps
+    r = compute_cues(s.parsed, stamps)
+    assert [c["t"] for c in r.cues] == [0.0, round(3 * SEC_PER_CHAR, 3), round(10 * SEC_PER_CHAR, 3)]
+    rec = timing_record(s, clean, stamps, "mock")
+    t = SEC_PER_CHAR
+    assert rec["clean_text"] == clean and len(rec["chars"]) == len(clean)
+    assert rec["chars"][3:7] == [[round(3 * t, 3), round(7 * t, 3)]] * 4  # 7700 네 글자 = 음성 3~7 전체
+    assert rec["chars"][7] == [round(7 * t, 3), round(8 * t, 3)]  # 으
+    assert rec["replacements"] == [{"word": "7700", "say": "칠칠공공", "clean": [3, 7], "speech": [3, 7]}]
+
+
+def test_scene_sends_7700_as_spoken_and_keeps_original_in_timing(tmp_path):
+    tts = SpyTTS()
+    res = run_scene(_scene_input(tmp_path, "{{e1}}30분 안에 내선 7700으로 알려 주세요."), tmp_path / "o", tts=tts,
+                    render=lambda *a: None)  # fmt: skip
+    assert tts.texts == ["30분 안에 내선 칠칠공공으로 알려 주세요."]
+    assert res["clean_text"] == "30분 안에 내선 7700으로 알려 주세요."
+    timing = json.loads((tmp_path / "o" / "timing.json").read_text(encoding="utf-8"))
+    assert timing["clean_text"] == res["clean_text"] and timing["speech_text"] == tts.texts[0]
+    assert [r["word"] for r in timing["replacements"]] == ["7700"]
+
+
+# ---------------------------------------------------------------- "넣" 활용형 (ㅎ 탈락)
+
+NEO = {"넣었": "너었", "넣어": "너어", "넣은": "너은", "넣을": "너을", "넣는": "넌는", "넣고": "너코"}
+
+
+def test_dictionary_file_has_neo_forms():
+    assert NEO.items() <= load_phrases().items() and load_phrases()["넣으면"] == "너으면"
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("넣었습니다.", "너었습니다."),
+        ("넣었어요", "너었어요"),
+        ("서랍에 넣는다", "서랍에 넌는다"),
+        ("넣어서 보내요", "너어서 보내요"),
+        ("넣어야 해요", "너어야 해요"),
+        ("넣고는 닫아요", "너코는 닫아요"),
+        ("파일을 넣은 뒤 넣을지 정해요", "파일을 너은 뒤 너을지 정해요"),
+        ("(넣어)", "(너어)"),
+        ("집어넣었습니다", "집어넣었습니다"),  # 낱말 안쪽은 그대로
+        ("새넣어", "새넣어"),
+        ("집어넣고", "집어넣고"),
+        ("넣지 마세요", "넣지 마세요"),  # 목록에 없는 활용형은 그대로
+        ("넣으면 안 돼요", "너으면 안 돼요"),  # 기존 항목은 그대로
+    ],
+)
+def test_neo_forms_only_at_word_start(text, want):
+    assert to_speech(parse_markers(text), WORDS, {**PHRASES, **NEO}).text == want
+
+
+def test_neo_forms_markers_cues_and_timing():
+    clean = "서류를 넣었습니다"
+    s = to_speech(parse_markers("{{e1}}서류를 {{e2}}넣었습니다"), {}, NEO)
+    assert s.text == "서류를 너었습니다"  # 글자 수가 같아 위치가 밀리지 않는다
+    assert {m.id: m.char_index for m in s.parsed.markers} == {"e1": 0, "e2": 4}
+    stamps = synth(s.text).char_timestamps
+    rec = timing_record(s, clean, stamps, "mock")
+    t = SEC_PER_CHAR
+    assert rec["chars"][4:6] == [[round(4 * t, 3), round(6 * t, 3)]] * 2  # 넣었 = 음성 4~6 전체
+    assert rec["chars"][6] == [round(6 * t, 3), round(7 * t, 3)]
+    assert rec["replacements"] == [{"word": "넣었", "say": "너었", "clean": [4, 6], "speech": [4, 6]}]
+    assert all(len(v) == len(k) for k, v in NEO.items())
 
 
 # ---------------------------------------------------------------- 씬: 음성 요청, result, timing.json
