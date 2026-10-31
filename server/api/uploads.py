@@ -70,6 +70,7 @@ ERROR_MESSAGES = {
     # 자막 선택 (api/subtitles.py)
     "bad_subtitles": "자막 값은 off, file, burn 중 하나여야 합니다",
     "subtitles_not_found": "자막 파일을 찾을 수 없습니다",
+    "approve_body_too_large": "요청 내용이 너무 커요.",
 }
 STATUS_CODES = {
     "bad_form": 400, "unsupported_param": 400, "missing_file": 400, "bad_extension": 400, "not_a_pptx": 400,
@@ -84,6 +85,7 @@ STATUS_CODES = {
     "real_source_invalid": 409, "estimate_timeout": 504,
     "bad_subtitles": 400,
     "subtitles_not_found": 404,
+    "approve_body_too_large": 413,
 }  # fmt: skip
 
 

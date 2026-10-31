@@ -63,12 +63,13 @@ def run_kwargs(job_meta: dict, *, real: bool = False) -> dict:
 
 
 async def _read_approve_body(request: Request) -> bytes:
-    """승인 본문을 읽기만 한다 (상한을 넘으면 읽는 도중에 bad_request). 검사는 approve_value 가 속도 제한·작업 확인 뒤에 한다."""
+    """승인 본문을 읽기만 한다. 상한을 넘으면 거기서 읽기를 멈추고 상한+1 바이트까지만 돌려준다 (거절하지 않는다).
+    크기·형식 검사는 approve_value 가 속도 제한·쿼리·작업 확인 뒤에 한다."""
     raw = bytearray()
     async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
         raw += part
         if len(raw) > APPROVE_MAX_BYTES:
-            raise ApiError("bad_request")
+            return bytes(raw[: APPROVE_MAX_BYTES + 1])
     return bytes(raw)
 
 
@@ -77,10 +78,13 @@ APPROVE_BODY = Depends(_read_approve_body)
 
 
 def approve_value(raw: bytes, content_type: str | None) -> str:
-    """승인 본문의 subtitles. 본문이 없으면 off (지금 화면과 같은 요청). 있으면 JSON 객체여야 하고 키는 subtitles 만,
-    {} 이면 off. JSON 이 아니면 bad_request, 다른 키(llm, tts ...)는 unsupported_param, 목록 밖 값은 bad_subtitles."""
+    """승인 본문의 subtitles. 본문이 없으면 off (지금 화면과 같은 요청). 상한(1KB)을 넘으면 형식과 상관없이 approve_body_too_large.
+    그 밖에는 JSON 객체여야 하고 키는 subtitles 만, {} 이면 off. JSON 이 아니면 bad_request, 다른 키(llm, tts ...)는 unsupported_param,
+    목록 밖 값은 bad_subtitles."""
     if not raw:
         return OFF
+    if len(raw) > APPROVE_MAX_BYTES:
+        raise ApiError("approve_body_too_large")
     if not (content_type or "").lower().startswith("application/json"):
         raise ApiError("bad_request")
     try:

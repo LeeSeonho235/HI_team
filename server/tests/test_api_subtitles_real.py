@@ -99,7 +99,6 @@ def test_approve_with_choice_passes_it_to_the_mock_run(tmp_path, mode):
         ({"content": b"not json", "headers": {"Content-Type": "application/json"}}, "bad_request"),
         ({"content": b'{"subtitles": "file"}', "headers": {"Content-Type": "text/plain"}}, "bad_request"),
         ({"content": b"\xff\xfe", "headers": {"Content-Type": "application/json"}}, "bad_request"),
-        ({"content": b'{"subtitles": "' + b"x" * 2000 + b'"}', "headers": {"Content-Type": "application/json"}}, "bad_request"),
         ({"json": {"subtitles": "file"}, "params": {"subtitles": "file"}}, "unsupported_param"),  # 쿼리는 계속 거절
     ],
 )
@@ -115,6 +114,83 @@ def test_bad_approve_body_keeps_review(tmp_path, kw, code):
         assert e.video.calls == []
         assert approve(c, job_id).status_code == 202  # 그대로 다시 승인할 수 있다
         assert wait_done(c, job_id)["state"] == "done" and e.manager.wait_idle()
+
+
+# ---------------------------------------------------------------- 흐름 B: 1KB 를 넘는 본문은 approve_body_too_large (413)
+
+PAD = b'{"subtitles": "burn"}'
+JSON_HDR = {"Content-Type": "application/json"}
+
+
+def padded(size, head=PAD):
+    return head + b" " * (size - len(head))  # 뒤 공백은 JSON 으로 그대로 읽힌다
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"content": padded(subtitles.APPROVE_MAX_BYTES + 1), "headers": JSON_HDR},  # 형식은 맞지만 1바이트 넘음
+        {"content": b'{"subtitles": "' + b"x" * 2000 + b'"}', "headers": JSON_HDR},
+        {"content": b"x" * 5000, "headers": {"Content-Type": "text/plain"}},  # 크면 형식은 보지 않는다
+        {"content": (b"x" * 600 for _ in range(4)), "headers": JSON_HDR},  # Content-Length 없이 나눠 보내도 같다
+    ],
+)
+def test_too_large_approve_body_keeps_review(tmp_path, kw):
+    e = build(tmp_path)
+    with TestClient(e.app) as c:
+        job_id, _ = review_job(c)
+        meta_before = (e.root / job_id / "job.json").read_bytes()
+        r = c.post(f"/api/jobs/{job_id}/approve", **kw)
+        assert r.status_code == 413
+        assert r.json() == {"error": "approve_body_too_large", "message": "요청 내용이 너무 커요."}
+        assert c.get(f"/api/jobs/{job_id}").json()["state"] == "review"
+        assert (e.root / job_id / "job.json").read_bytes() == meta_before
+        assert e.video.calls == []
+        assert approve(c, job_id).status_code == 202  # 그대로 다시 승인할 수 있다
+        assert wait_done(c, job_id)["state"] == "done" and e.manager.wait_idle()
+
+
+def test_approve_body_at_the_limit_uses_the_usual_checks(tmp_path):
+    """1KB 이하는 지금처럼: 형식이 맞으면 승인, 틀리면 기존 코드 (400)."""
+    limit = subtitles.APPROVE_MAX_BYTES
+    e = build(tmp_path)
+    with TestClient(e.app) as c:
+        job_id, _ = review_job(c)
+        for body, code in [
+            (padded(limit, b"not json"), "bad_request"),
+            (padded(limit, b'{"llm": "real"}'), "unsupported_param"),
+            (padded(limit, b'{"subtitles": "on"}'), "bad_subtitles"),
+        ]:
+            r = c.post(f"/api/jobs/{job_id}/approve", content=body, headers=JSON_HDR)
+            assert len(body) == limit and r.status_code == 400 and r.json()["error"] == code
+        r = c.post(f"/api/jobs/{job_id}/approve", content=padded(limit), headers=JSON_HDR)
+        assert r.status_code == 202
+        assert wait_done(c, job_id)["state"] == "done" and e.manager.wait_idle()
+    assert video_kw(e)["subtitles"] == "burn"
+
+
+def test_too_large_body_is_checked_after_query_and_flow(tmp_path):
+    big = {"content": b"x" * 5000, "headers": JSON_HDR}
+    e = build(tmp_path)
+    with TestClient(e.app) as c:
+        job_id, _ = review_job(c)
+        r = c.post(f"/api/jobs/{job_id}/approve", params={"subtitles": "burn"}, **big)  # 쿼리 거절이 먼저
+        assert r.status_code == 400 and r.json()["error"] == "unsupported_param"
+        deck = post_deck(c).json()["job_id"]
+        assert wait_done(c, deck)["state"] == "done" and e.manager.wait_idle()
+        r = c.post(f"/api/jobs/{deck}/approve", **big)  # 흐름 확인이 먼저
+        assert r.status_code == 409 and r.json()["error"] == "not_in_review"
+        r = c.post(f"/api/jobs/{'0' * 32}/approve", **big)
+        assert r.status_code == 404 and r.json()["error"] == "job_not_found"
+
+
+def test_too_large_body_is_checked_after_rate_limit(tmp_path, monkeypatch):
+    e = build(tmp_path)
+    with TestClient(e.app) as c:
+        job_id, _ = review_job(c)
+        monkeypatch.setattr("api.main.RateLimiter.allow", lambda *_a, **_k: False)
+        r = c.post(f"/api/jobs/{job_id}/approve", content=b"x" * 5000, headers=JSON_HDR)
+        assert r.status_code == 429 and r.json()["error"] == "rate_limited"
 
 
 def test_busy_rolls_back_the_choice(tmp_path, monkeypatch):
@@ -229,3 +305,20 @@ def test_run_kwargs_is_empty_for_real():
 )
 def test_approve_value(raw, ctype, expected):
     assert subtitles.approve_value(raw, ctype) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "ctype", "code"),
+    [
+        (b'{"subtitles": "burn"}' + b" " * 1004, "application/json", "approve_body_too_large"),  # 1025 바이트
+        (b"x" * 1025, "text/plain", "approve_body_too_large"),
+        (b"x" * 1024, "application/json", "bad_request"),
+        (b'{"subtitles": "burn"}' + b" " * 1003, "text/plain", "bad_request"),  # 1024 바이트: 지금처럼 형식 검사
+    ],
+)
+def test_approve_value_size_limit(raw, ctype, code):
+    with pytest.raises(ApiError) as err:
+        subtitles.approve_value(raw, ctype)
+    assert err.value.code == code
+    assert err.value.status == (413 if code == "approve_body_too_large" else 400)
+    assert ERROR_MESSAGES["approve_body_too_large"] == "요청 내용이 너무 커요."
