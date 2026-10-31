@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { formatCounts, formatDuration } from '../lib/format'
-import { lectureSubtitles } from '../lib/subtitles'
 import SceneEditor from './SceneEditor'
 
 // 결과 영역: 강의 목록, HTML5 video 재생, 요약. 예시(kind: example)는 웹이 만든 게 아니라는 배지를 반드시 붙인다.
@@ -26,7 +25,6 @@ export default function ResultPanel({ job, onNew, onRefresh }) {
     )
   }
   const videoUrl = lecture && (version ? `${lecture.video_url}?v=${version}` : lecture.video_url)
-  const subs = lectureSubtitles(result, lecture, version) // 자막 파일이 있을 때만 (없으면 null 이라 화면이 그대로)
 
   return (
     <section className="panel" aria-labelledby="result-title">
@@ -49,15 +47,8 @@ export default function ResultPanel({ job, onNew, onRefresh }) {
             ))}
           </div>
           <video key={videoUrl} className="video" controls preload="metadata" src={videoUrl}>
-            {subs && subs.trackUrl && <track kind="subtitles" srcLang="ko" label="한국어" src={subs.trackUrl} default />}
             이 브라우저는 영상 재생을 지원하지 않습니다.
           </video>
-          {subs && (
-            <p className="row subtitles-files">
-              <a className="button-link" href={subs.vttUrl} download>자막 받기 .vtt</a>
-              <a className="button-link" href={subs.srtUrl} download>.srt</a>
-            </p>
-          )}
         </>
       )}
 

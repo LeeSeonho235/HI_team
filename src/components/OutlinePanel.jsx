@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getOutline, getOutlineEdit } from '../api'
 import { errorText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
-import { OFF } from '../lib/subtitles'
 import OutlineEditor from './OutlineEditor'
-import SubtitlesPicker from './SubtitlesPicker'
 
 // 목차 확인 (흐름 B): 문서로 만든 목차를 보여 주고, 사람이 승인해야 영상과 PPT를 만든다.
 // 승인하거나, 박스(학습 목표·섹션) 오른쪽 위 연필로 화면에서 고친 뒤 다시 확인한다 (연필을 누른 박스로 바로 간다). 사람이 고친 핵심 내용에는 표시(수정됨·직접 추가)를 붙인다.
@@ -16,7 +14,6 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
   const [editNotice, setEditNotice] = useState('') // 저장하려는데 그사이 목차가 바뀌었을 때의 안내
   const [showSources, setShowSources] = useState(false) // 출처 표시는 [출처 보기]를 눌렀을 때만
   const [editFocus, setEditFocus] = useState(null) // 연필을 누른 박스: 'objectives' 또는 섹션 번호(0부터)
-  const [subtitles, setSubtitles] = useState(OFF) // 자막 선택 (기본 자막 없음). 승인할 때 함께 보낸다
 
   useEffect(() => {
     let cancelled = false
@@ -145,8 +142,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
       {approveError && <p className="error-text" role="alert">{approveError}</p>}
       <div className="actions">
         <button type="button" className="ghost" onClick={onRestart}>돌아가기</button>
-        <SubtitlesPicker value={subtitles} onChange={setSubtitles} disabled={approving} />
-        <button type="button" className="primary" disabled={!outline || approving} onClick={() => onApprove(subtitles)}>
+        <button type="button" className="primary" disabled={!outline || approving} onClick={onApprove}>
           {approving ? '시작하는 중…' : '영상 만들기'}
         </button>
       </div>

@@ -1,13 +1,10 @@
 import { useRef, useState } from 'react'
 import { formatBytes, validateFile } from '../lib/format'
-import { OFF } from '../lib/subtitles'
-import SubtitlesPicker from './SubtitlesPicker'
 
 // 업로드 영역: .pptx 선택(드래그 앤 드롭 포함), 즉시 검사, "영상 만들기"
 export default function UploadPanel({ config, configError, file, onFileChange, onSubmit, submitting, submitError }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
-  const [subtitles, setSubtitles] = useState(OFF) // 자막 선택 (기본 자막 없음)
   const fileError = validateFile(file, config)
 
   function pick(files) {
@@ -53,8 +50,7 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
       {submitError && <p className="error-text" role="alert">{submitError}</p>}
 
       <div className="actions">
-        <SubtitlesPicker value={subtitles} onChange={setSubtitles} disabled={submitting} />
-        <button type="button" className="primary" disabled={!file || !!fileError || submitting || !config} onClick={() => onSubmit(subtitles)}>
+        <button type="button" className="primary" disabled={!file || !!fileError || submitting || !config} onClick={onSubmit}>
           {submitting ? '올리는 중…' : '영상 만들기'}
         </button>
       </div>
