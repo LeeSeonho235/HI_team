@@ -85,7 +85,8 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
               <p className="guide-title">읽지 못한 PDF가 있어요</p>
               <p>
                 {outline.scanned_files.map((n) => `'${n}'`).join(', ')}은(는) 스캔본이라 글자를 읽지 못해서 이 목차에 쓰지 않았어요.
-                넣으려면 Acrobat 같은 프로그램에서 <strong>텍스트 인식(OCR)</strong>을 한 뒤 <strong>돌아가기</strong>를 눌러 다시 만들어 주세요.
+                <br />
+                <strong>돌아가기</strong>를 눌러 Acrobat 같은 프로그램에서 <strong>텍스트 인식(OCR)</strong>을 한 뒤 다시 만들어 주세요.
               </p>
             </div>
           )}

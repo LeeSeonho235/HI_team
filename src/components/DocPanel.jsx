@@ -32,7 +32,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       {configError && <p className="error-text" role="alert">{configError}</p>}
 
       <div className="field">
-        <label htmlFor="doc-topic">주제 <span className="muted">선택</span></label>
+        <label htmlFor="doc-topic">주제 선택</label>
         <input
           id="doc-topic" type="text" value={form.topic} maxLength={topicMax} placeholder="비워 두면 문서를 읽고 정해요"
           onChange={(e) => set('topic', e.target.value)}
@@ -66,6 +66,8 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
           onChange={(e) => { add(e.target.files); e.target.value = '' }}
         />
         {doc && <p className="muted">최대 {doc.max_files}개 · 합계 {doc.max_upload_mb}MB</p>}
+        {/* 스캔본인지는 서버가 문서를 읽을 때에야 알 수 있어 미리 알려만 준다 */}
+        <p className="muted">스캔한 PDF는 글자를 읽지 못해요. 텍스트 인식(OCR)을 한 뒤 올려 주세요.</p>
       </div>
 
       {rejected && (

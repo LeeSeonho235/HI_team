@@ -1,14 +1,30 @@
-import { useState } from 'react'
-import { formatCounts, formatDuration } from '../lib/format'
+import { useEffect, useRef, useState } from 'react'
+import { formatDuration } from '../lib/format'
 import SceneEditor from './SceneEditor'
 
-// 결과 영역: 강의 목록, HTML5 video 재생, 요약. 예시(kind: example)는 웹이 만든 게 아니라는 배지를 반드시 붙인다.
-// 문서로 만든 작업(flow: doc)은 만든 PPT 받기 링크와 그 흐름의 요약을 보여 준다.
+const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
+const CHECK = 'M5 12l5 5L20 7'
+
+// 결과 영역: 강의 목록, HTML5 video 재생. PPT로 만든 결과도 문서로 만든 결과와 같은 모양 (요약 상자 없음). 예시(kind: example)는 웹이 만든 게 아니라는 배지를 반드시 붙인다.
+// 문서로 만든 작업(flow: doc)은 만든 PPT 받기 링크를 보여 준다.
 // [대본 수정하기]는 이 자리를 페이지 폭의 대본 수정 화면(SceneEditor)으로 바꾼다. 고칠 수 있는지는 그 화면이 서버에 묻는다.
+// 대본 수정 화면에서 [이대로 만들기]가 끝나면 최종 영상 화면이 된다: 모양은 결과 화면과 같고 [대본 수정하기] 자리에 [최종 영상] 받기가 있다.
+// [최종 영상]을 누르면 받기를 시작하고 바로 첫 화면(onNew)으로 간다 (링크의 받기가 먼저 시작되게 조금 뒤에).
+// 최종 영상 화면은 제목이 영상 아래에 작게 있고 연필로 고칠 수 있다 (서버에 이름 바꾸기 API가 없어 화면과 받는 파일 이름에만 쓴다).
 // 씬을 다시 만들면 onRefresh(작업 상태 다시 읽기)를 부르고, 영상 주소는 같으므로 ?v= 를 붙여 새 영상을 받는다.
-export default function ResultPanel({ job, onNew, onRefresh }) {
+export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false }) {
   const [selected, setSelected] = useState(0)
   const [editing, setEditing] = useState(false)
+  const [final, setFinal] = useState(initialFinal) // 최종 영상 화면
+  const [title, setTitle] = useState(job.name || '')
+  const [titleDraft, setTitleDraft] = useState(null) // 제목을 고치는 중이면 입력 값
+  const titleInput = useRef(null)
+  const titleOpen = titleDraft !== null
+  // 연필로 열면 커서는 제목 맨 끝에
+  useEffect(() => {
+    const el = titleInput.current
+    if (titleOpen && el) el.setSelectionRange(el.value.length, el.value.length)
+  }, [titleOpen])
   const [version, setVersion] = useState(0)
   const result = job.result
   const lectures = (result && result.lectures) || []
@@ -19,16 +35,35 @@ export default function ResultPanel({ job, onNew, onRefresh }) {
     return (
       <SceneEditor
         jobId={job.job_id}
+        title={job.name}
         onClose={() => setEditing(false)}
+        onFinish={() => { setEditing(false); setFinal(true) }}
         onSaved={() => { setVersion((v) => v + 1); onRefresh() }}
       />
     )
   }
+  // 빈 제목은 받지 않고 원래대로 둔다
+  function finishTitle() {
+    if (titleDraft.trim()) setTitle(titleDraft.trim())
+    setTitleDraft(null)
+  }
   const videoUrl = lecture && (version ? `${lecture.video_url}?v=${version}` : lecture.video_url)
 
   return (
-    <section className="panel" aria-labelledby="result-title">
-      <h2 id="result-title" className="panel-title">{job.name || '결과'}</h2>
+    <section className={final ? 'panel result-panel is-final' : 'panel result-panel'} aria-labelledby="result-title">
+      {(!final || (isDoc && result && result.pptx)) && <div className="result-head">
+        {!final && <h2 id="result-title" className="panel-title">{job.name || '결과'}</h2>}
+        {result && isDoc && result.pptx && (
+          <a className="button-link pptx-download" href={result.pptx.url} download
+            title={`PPT 받기 (슬라이드 ${result.pptx.slides}장)`} aria-label={`PPT 받기 (슬라이드 ${result.pptx.slides}장)`}>
+            PPT
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+              fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
+            </svg>
+          </a>
+        )}
+      </div>}
       {isExample && (
         <p>
           <span className="badge">예시 결과 · 웹이 만든 것이 아님 (진짜 음성, 미리 만든 영상)</span>
@@ -41,46 +76,76 @@ export default function ResultPanel({ job, onNew, onRefresh }) {
           <div className="lecture-list" role="group" aria-label="강의 목록">
             {lectures.map((lec, i) => (
               <button key={lec.n} type="button" aria-pressed={lec === lecture} onClick={() => setSelected(i)}>
-                {lec.n}강 · {formatDuration(lec.duration_sec)} · 씬 {lec.scene_count}개
-                {lec.sections && lec.sections.length > 0 && <span className="muted"> · {lec.sections.join(' / ')}</span>}
+                {/* 길이·씬 수만 (섹션 이름은 넣지 않는다). 강의가 여러 개면 구분하려고 몇 강인지 붙인다 */}
+                {lectures.length > 1 && `${lec.n}강 · `}{formatDuration(lec.duration_sec)} · 씬 {lec.scene_count}개
               </button>
             ))}
           </div>
           <video key={videoUrl} className="video" controls preload="metadata" src={videoUrl}>
             이 브라우저는 영상 재생을 지원하지 않습니다.
           </video>
+          {/* 최종 영상 화면: 영상 아래 제목·안내, 다음 줄 오른쪽에 [최종 영상] */}
+          {final && (
+            <div className="final-foot">
+              <div className="final-foot-text">
+                <div className="final-title">
+                  {titleDraft === null ? (
+                    <>
+                      <h2 id="result-title" className="panel-title">{title || '결과'}</h2>
+                      <button type="button" className="final-title-edit" aria-label="제목 고치기" title="제목 고치기"
+                        onClick={() => setTitleDraft(title)}>
+                        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                          fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d={PENCIL} />
+                        </svg>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <input
+                        ref={titleInput} id="result-title" type="text" autoFocus value={titleDraft} aria-label="영상 제목"
+                        onChange={(e) => setTitleDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing) return
+                          if (e.key === 'Enter') { e.preventDefault(); finishTitle() }
+                          if (e.key === 'Escape') { e.preventDefault(); setTitleDraft(null) }
+                        }}
+                      />
+                      <button type="button" className="final-title-edit" aria-label="제목 고치기 완료" title="고치기 완료"
+                        onClick={finishTitle}>
+                        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                          fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d={CHECK} />
+                        </svg>
+                      </button>
+                    </>
+                  )}
+                </div>
+                <p className="final-title-hint">영상을 받기 전에 제목을 정해 주세요</p>
+              </div>
+              {!isExample && (
+                <a className="button-link result-final" href={videoUrl} download={`${title.trim() || '강의'}_${lecture.n}강.mp4`}
+                  aria-label={`최종 영상 받기 (${lecture.n}강)`}
+                  onClick={() => setTimeout(onNew, 100)}>
+                  최종 영상
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
+                  </svg>
+                </a>
+              )}
+            </div>
+          )}
         </>
       )}
 
-      {result && isDoc && result.pptx && (
-        <p className="row">
-          <a className="button-link" href={result.pptx.url} download>PPT 받기 (슬라이드 {result.pptx.slides}장)</a>
+
+      {!final && (
+        <p className="row result-actions">
+          <button type="button" className="result-new" onClick={onNew}>새로 만들기</button>
+          {!isExample && lecture && <button type="button" className="primary result-edit" onClick={() => setEditing(true)}>대본 수정하기</button>}
         </p>
       )}
-
-      {result && isDoc && (
-        <dl className="summary">
-          <dt>핵심 내용</dt><dd>{result.point_count}개 → 씬 {result.scene_count}개</dd>
-          <dt>경고</dt><dd>{result.warning_count}개</dd>
-          <dt>템플릿</dt><dd>{formatCounts(result.templates)}</dd>
-          <dt>총 길이</dt><dd>{formatDuration(result.total_duration_sec)}</dd>
-        </dl>
-      )}
-
-      {result && !isDoc && (
-        <dl className="summary">
-          <dt>슬라이드</dt><dd>{result.slide_count}장 (건너뛴 슬라이드 {result.skipped_slides}장)</dd>
-          <dt>경고</dt><dd>{result.warning_count}개</dd>
-          <dt>템플릿</dt><dd>{formatCounts(result.templates)}</dd>
-          <dt>테마 색</dt><dd>{result.themes ? Object.keys(result.themes).length : 0}개</dd>
-          <dt>총 길이</dt><dd>{formatDuration(result.total_duration_sec)}</dd>
-        </dl>
-      )}
-
-      <p className="row">
-        {!isExample && lecture && <button type="button" onClick={() => setEditing(true)}>대본 수정하기</button>}
-        <button type="button" className="primary" onClick={onNew}>새로 만들기</button>
-      </p>
     </section>
   )
 }

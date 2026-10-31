@@ -7,7 +7,7 @@ const DOING = {
 }
 
 // 진행 영역: 박스 하나에 지금 하는 일(씬 만드는 중… 대본 만드는 중… 영상 만드는 중…)이 차례로 바뀌어 뜨고,
-// 아래 막대가 전체 진행을 채운다 (영상 만들기는 씬 진행만큼 조금씩, 남은 시간 어림도 함께). 실패하면 멈춘 단계와 오류 식별자, 다시 시도
+// 아래 막대가 전체 진행을 채운다 (영상 만들기는 씬 진행만큼 조금씩, 남은 시간 어림도 함께). 실패하면 멈춘 단계와 (아는 오류면) 안내, 오른쪽 아래 [다시 시도]. 오류 식별자는 화면에 보이지 않는다
 export default function ProgressPanel({ job, nowMs, onRetry, retryError }) {
   // 문서 흐름에서 목차를 승인한 뒤에는 이미 끝난 앞 단계(문서 읽기·목차 만들기·목차 확인)를 빼고 영상 쪽 단계만 보여 준다
   const all = computeStages(job)
@@ -22,7 +22,7 @@ export default function ProgressPanel({ job, nowMs, onRetry, retryError }) {
   if (index < 0) index = stages.findIndex((s) => s.state === 'pending')
   if (index < 0) index = stages.length - 1
   const now = stages[index]
-  const doingText = now.state === 'failed' ? `${now.label}에서 멈췄어요` : job.state === 'pending' ? '곧 시작해요…' : `${DOING[now.key] || now.label} 중…`
+  const doingText = now.state === 'failed' ? '영상을 만들지 못했어요' : job.state === 'pending' ? '곧 시작해요…' : `${DOING[now.key] || now.label} 중…`
   // 진행 막대: 끝난 단계 + 지금 단계의 일부 (영상 만들기는 씬 진행만큼, 나머지는 반쯤으로 본다)
   const done = stages.filter((s) => s.state === 'done').length
   const progress = job.progress
@@ -47,18 +47,31 @@ export default function ProgressPanel({ job, nowMs, onRetry, retryError }) {
 
   return (
     <section className="panel progress-panel" aria-labelledby="progress-title">
-      <h2 id="progress-title" className="panel-title">
+      {/* 실패하면 제목은 흐리게: 어떤 작업인지만 알려 준다 */}
+      <h2 id="progress-title" className={failed ? 'panel-title progress-title-failed' : 'panel-title'}>
         {job.name || '작업'}
       </h2>
 
-      <div className="progress-now">
+      <div className={failed ? 'progress-now is-failed' : 'progress-now'}>
         {/* key: 단계가 바뀔 때마다 문구가 새로 떠오른다 */}
-        <p key={`${now.key}-${now.state}`} className="progress-doing" aria-live="polite">{doingText}</p>
-        <p className="progress-detail muted">
-          {stages.length}단계 중 {index + 1}단계
-          {now.sceneText && ` · 씬 ${now.sceneText}`}
-          {timeText}
+        <p key={`${now.key}-${now.state}`} className={failed ? 'progress-doing progress-failed' : 'progress-doing'} aria-live="polite">
+          {/* 실패: 문구 앞에 경고 삼각형 */}
+          {failed && (
+            <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"
+              fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 3.5L2.5 20h19L12 3.5zM12 10v4.5M12 17.2v.1" />
+            </svg>
+          )}
+          {doingText}
         </p>
+        {/* 실패하면 몇 단계인지는 빼고 [다시 시도] 안내만 */}
+        {!failed && (
+          <p className="progress-detail muted">
+            {stages.length}단계 중 {index + 1}단계
+            {now.sceneText && ` · 씬 ${now.sceneText}`}
+            {timeText}
+          </p>
+        )}
         {!failed && (
           <div className="progress-bar" role="progressbar" aria-label="전체 진행" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
             <span className="progress-fill" style={{ width: `${percent}%` }} />
@@ -68,10 +81,12 @@ export default function ProgressPanel({ job, nowMs, onRetry, retryError }) {
 
       {failed && (
         <div role="alert">
-          <p className="error-text">작업이 실패했습니다. 오류 식별자: <code>{code}</code></p>
+          <p className="error-text">다시 시도하면 처음부터 새로 만들어요.</p>
           {knownErrorText(code) && <p className="guide">{knownErrorText(code)}</p>}
           {retryError && <p className="error-text">{retryError}</p>}
-          <button type="button" className="primary" onClick={onRetry}>다시 시도</button>
+          <p className="actions progress-retry">
+            <button type="button" className="primary" onClick={onRetry}>다시 시도</button>
+          </p>
         </div>
       )}
     </section>

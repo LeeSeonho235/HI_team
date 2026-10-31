@@ -42,7 +42,10 @@ export const createDocJob = ({ topic, audience, minutes, files }) => {
   for (const f of files || []) form.append('files', f)
   return request('/api/doc-jobs', { method: 'POST', body: form })
 }
+// 개발 미리 보기: 가짜 모드(VITE_SCENE_EDIT_FAKE=1)에서 주소에 ?ocr-demo 가 있으면 스캔본 PDF가 있었던 것처럼 OCR 안내를 띄운다
+const OCR_DEMO = import.meta.env.VITE_SCENE_EDIT_FAKE === '1' && new URLSearchParams(window.location.search).has('ocr-demo')
 export const getOutline = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline`)
+  .then((o) => (OCR_DEMO ? { ...o, scanned_files: ['스캔본_보안교육.pdf'] } : o))
 export const approveJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/approve`, { method: 'POST' })
 // 목차 확인 화면의 표시(수정됨·직접 추가)와 편집용: GET /outline 내용 + 섹션·핵심 내용 id, mark, editable, base_sha256
 export const getOutlineEdit = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline/edit`)

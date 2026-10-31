@@ -85,6 +85,7 @@
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
   --switch-duration: 0.35s; /* 문서로/PPT로 스위치의 버건디 배경이 미끄러지는 시간 */
   --video-max-width: 100%;
+  --stage-top: 10vh; /* 만드는 중·결과·최종 영상 박스의 위쪽 시작 위치 (셋 다 같은 높이에서 시작) */
 }
 
 /* ---- 공통 ---- */
@@ -162,23 +163,32 @@ button:disabled {
 button.primary {
   background: var(--color-primary);
   color: var(--color-on-primary);
+  transition: background-color 0.2s var(--ease-out-soft);
 }
 
-button.primary:active {
+/* 버건디 버튼(button.primary, 최종 영상 받기): 마우스를 올리면 살짝 어둡게, 누르면 더 어둡게 */
+@media (hover: hover) {
+  button.primary:hover:not(:disabled),
+  a.result-final:hover {
+    background: #960030;
+  }
+}
+
+button.primary:active:not(:disabled) {
   background: var(--color-primary-pressed);
 }
 
-/* 평소엔 회색, 마우스를 올리면 버건디 (파일 선택) */
+/* 평소엔 회색, 마우스를 올리면 연분홍 바탕 + 버건디 글자, 누르면 조금 진한 분홍 (파일 선택. [출처 보기]·[새로 만들기]와 같다) */
 @media (hover: hover) {
   button.hover-primary:hover:not(:disabled) {
-    background: var(--color-primary);
-    color: var(--color-on-primary);
+    background: var(--color-primary-pale);
+    color: var(--color-primary-pressed);
   }
 }
 
 button.hover-primary:active:not(:disabled) {
-  background: var(--color-primary-pressed);
-  color: var(--color-on-primary);
+  background: #efd2dd;
+  color: var(--color-primary-pressed);
 }
 
 /* 버건디 버튼은 누를 수 없을 때도 버건디 (흐리게) */
@@ -196,14 +206,47 @@ button.chip,
   font-size: var(--font-size-small);
 }
 
-button.chip[aria-pressed='true'],
-.lecture-list button[aria-pressed='true'] {
+/* 강의 알약: 대본 수정 화면의 따라 읽기 줄과 같은 색 (어두운 회색 칸). 글씨 색은 전과 같다. 갤러리 필터(button.chip)는 그대로 */
+.lecture-list button {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap; /* 섹션 이름이 길어도 문서 결과처럼 한 줄 알약, 넘치면 … */
+  text-overflow: ellipsis;
+  background: var(--color-body);
+  color: var(--color-ash); /* 고르지 않은 강의: 어두운 바탕에서도 읽히게 밝은 회색 (고른 강의는 흰 글자) */
+}
+
+.lecture-list button:active {
+  background: var(--color-body);
+}
+
+button.chip[aria-pressed='true'] {
   background: var(--color-ink);
   color: var(--color-on-dark);
 }
 
-.lecture-list button[aria-pressed='true'] .muted {
-  color: var(--color-stone);
+/* 갤러리 정렬 칩: 눌린 색으로 천천히 바뀐다 */
+.gallery-head button.chip {
+  transition: background-color 0.4s var(--ease-out-soft), color 0.4s var(--ease-out-soft);
+}
+
+.gallery-head .is-month button.chip {
+  transition: none;
+}
+
+.lecture-list button[aria-pressed='true'] {
+  color: var(--color-on-dark);
+}
+
+/* 강의가 여러 개일 때: 고르지 않은 강의에 마우스를 올리면 글자만 흰색으로 (바탕은 그대로, 고른 강의도 그대로) */
+.lecture-list button {
+  transition: color 0.2s var(--ease-out-soft);
+}
+
+@media (hover: hover) {
+  .lecture-list button:not([aria-pressed='true']):hover {
+    color: var(--color-on-dark);
+  }
 }
 
 /* 포커스: 키보드로 이동할 때만 파란 링 */
@@ -270,7 +313,7 @@ a:focus-visible {
 /* ---- Hero (업로드 화면) ---- */
 .hero {
   text-align: center;
-  padding: var(--space-5) 0 var(--space-2);
+  padding: calc(var(--space-5) + 6vh) 0 var(--space-5); /* 첫 화면 전체를 메뉴 줄에서 조금 더 띄우고, 아래 입력 칸과도 띄운다 */
 }
 
 /* 아래에서 떠오르며 선명해진다. rise-2, rise-3은 차례로 늦게 */
@@ -330,7 +373,7 @@ a:focus-visible {
   justify-content: center;
   align-items: center;
   gap: var(--space-2) 0;
-  margin: var(--space-5) 0 0;
+  margin: 40px 0 0; /* 안내 문구와 더 띄운다 */
   padding: 0;
   list-style: none;
   color: var(--color-ash);
@@ -383,9 +426,9 @@ a:focus-visible {
 }
 
 /* ---- 업로드·진행·결과 카드 ---- */
-/* 만드는 중 화면: 박스를 화면 가운데보다 살짝 위에 둔다 (박스 높이를 300px쯤으로 보고 가운데가 화면 높이의 42%에 오게) */
+/* 만드는 중 화면: 박스 위쪽을 결과·최종 영상 박스와 같은 높이에 둔다 */
 .panel.progress-panel {
-  margin-top: max(0px, calc((100vh - var(--nav-height)) * 0.42 - 150px - var(--space-6)));
+  margin-top: var(--stage-top);
 }
 
 .panel {
@@ -599,18 +642,32 @@ a:focus-visible {
   background: var(--color-canvas);
 }
 
-/* [출처 보기]: 배경 없이 얇은 테두리만. 켜져 있을 때는 테두리·글자만 진하게 */
+/* [출처 보기]: 꺼져 있으면 배경 없이 얇은 테두리만 (결과 화면 [새로 만들기]와 같은 테두리).
+   켜져 있으면 출처 태그와 같은 연분홍 바탕 + 버건디 글자 (이 버튼이 그 태그를 켰다는 게 보이게) */
 button.outline-source-toggle,
 button.outline-source-toggle:active {
-  border: 1px solid var(--color-hairline);
+  border: 1px solid var(--color-stone);
   background: transparent;
   color: var(--color-mute);
 }
 
 button.outline-source-toggle[aria-pressed='true'] {
-  border-color: var(--color-ink);
-  background: transparent;
-  color: var(--color-ink);
+  border-color: var(--color-primary-pale);
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+}
+
+@media (hover: hover) {
+  button.outline-source-toggle:hover {
+    border-color: var(--color-primary-pale);
+    background: var(--color-primary-pale);
+    color: var(--color-primary-pressed);
+  }
+
+  button.outline-source-toggle[aria-pressed='true']:hover {
+    border-color: #efd2dd;
+    background: #efd2dd;
+  }
 }
 
 /* 연필로 연 박스의 오른쪽 아래 [취소] [완료] */
@@ -702,6 +759,13 @@ button.ghost {
   color: var(--color-primary-pressed);
 }
 
+/* 연분홍 버튼([취소]·[돌아가기])은 마우스를 올리거나 누르면 조금 진한 분홍 (PPT 받기와 같다) */
+@media (hover: hover) {
+  button.ghost:hover:not(:disabled) {
+    background: #efd2dd;
+  }
+}
+
 button.ghost:active:not(:disabled) {
   background: #efd2dd;
 }
@@ -724,7 +788,215 @@ a.button-link {
   text-decoration: none;
 }
 
+/* 결과·최종 영상 화면: 박스 위쪽을 같은 높이에 둔다 (만드는 중 박스보다 조금 위). 아래 갤러리는 첫 화면 밖으로 민다 */
+.app:has(> .result-panel) {
+  min-height: calc(100dvh - var(--nav-height));
+  padding-top: calc(var(--space-6) + var(--stage-top) / 2); /* 박스가 커서 만드는 중 박스보다 조금 위에서 시작 (결과·최종 영상 같은 위치) */
+}
+
+/* 결과 제목 줄: 제목 왼쪽, PPT 받기 오른쪽 위 */
+.result-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3); /* 아래 강의 버튼을 제목 쪽에 가깝게 (제목 12px, 영상 20px) */
+}
+
+.result-head .panel-title {
+  margin-bottom: 0;
+}
+
+/* 결과 아래 버튼 줄: 오른쪽 정렬. 아래 여백은 패널 안쪽 여백(32px)만 남겨 위·옆과 맞춘다 */
+.result-actions {
+  justify-content: flex-end;
+  margin: var(--space-5) 0 0;
+}
+
+/* [새로 만들기]: 목차 확인 화면 [출처 보기]와 같은 모양. 배경 없이 얇은 테두리 (inset 이라 크기는 그대로),
+   마우스를 올리면 연분홍 바탕 + 버건디 글자, 누르면 조금 진한 분홍 */
+.result-actions .result-new {
+  box-shadow: inset 0 0 0 1px var(--color-stone);
+  background: transparent;
+  color: var(--color-mute);
+}
+
+@media (hover: hover) {
+  .result-actions .result-new:hover {
+    box-shadow: inset 0 0 0 1px var(--color-primary-pale);
+    background: var(--color-primary-pale);
+    color: var(--color-primary-pressed);
+  }
+}
+
+.result-actions .result-new:active {
+  box-shadow: inset 0 0 0 1px #efd2dd;
+  background: #efd2dd;
+  color: var(--color-primary-pressed);
+}
+
+.result-actions .result-new,
+.result-actions .result-edit,
+a.result-final {
+  min-height: 42px;
+  padding: 0 18px;
+  font-size: 15px;
+}
+
+/* 최종 영상 화면: [대본 수정하기] 자리의 받기 버튼. 같은 버건디 */
+a.result-final {
+  gap: 6px;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  transition: background-color 0.2s var(--ease-out-soft);
+}
+
+a.result-final:active {
+  background: var(--color-primary-pressed);
+}
+
+a.result-final svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* 최종 영상 화면: 영상 아래 작은 제목 + 연필 (대본 수정 화면의 줄 연필과 같은 모양) */
+/* 영상 아래: 제목·안내, 그 다음 줄 오른쪽에 [최종 영상] (안내와 16px, 박스 아래 여백은 24px) */
+.final-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.panel.result-panel.is-final {
+  padding-bottom: var(--space-5);
+}
+
+.final-foot-text {
+  min-width: 0;
+}
+
+.final-foot .result-final {
+  align-self: flex-end;
+}
+
+.final-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 40px; /* 제목 글자든 고치는 칸이든 같은 높이: 연필을 눌러도 아래가 움직이지 않게 */
+}
+
+.final-title .panel-title {
+  margin-bottom: 0;
+  padding-left: 11px; /* 고치는 칸(왼쪽 끝이 영상 선)의 안쪽 여백 + 테두리만큼: 연필을 눌러도 글자가 제자리 */
+  font-size: 24px;
+  letter-spacing: -0.4px;
+}
+
+.final-title input {
+  flex: 1;
+  min-width: 0;
+  font: inherit; /* 입력 칸은 글꼴을 물려받지 않아 제목보다 커 보였다 */
+  font-size: 24px; /* 고치는 동안에도 제목과 같은 크기 */
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.4px;
+  padding: 4px 10px;
+  border: 1px solid var(--color-stone);
+  border-radius: 12px;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+.final-title input:focus,
+.final-title input:focus-visible {
+  outline: none; /* 브라우저 기본 노란 테두리 대신 목차 수정 칸과 같은 테두리 ([취소] 글자색) */
+  border-color: var(--color-primary-pressed);
+  box-shadow: inset 0 0 0 1px var(--color-primary-pressed);
+}
+
+/* 제목 아래 작은 안내 */
+.final-title-hint {
+  margin: 2px 0 0;
+  padding-left: 11px; /* 제목 글자와 같은 선 */
+  font-size: var(--font-size-small);
+  color: var(--color-mute);
+}
+
+.final-title-edit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+  background: transparent;
+  color: var(--color-ash);
+}
+
+/* 목차 확인 화면의 연필과 같게: 마우스를 올리거나 누르면 연분홍 바탕 + 버건디 */
+.final-title-edit:hover,
+.final-title-edit:active {
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+}
+
+/* 목차 화면의 출처 알약과 같은 색 */
+a.pptx-download {
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 11px 0 14px;
+  font-size: 14px;
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+}
+
+a.pptx-download svg {
+  width: 16px;
+  height: 16px;
+}
+
+a.pptx-download:hover {
+  background: #efd2dd;
+}
+
 /* ---- ProgressPanel ---- */
+/* 실패하면 흰 상자에 문구 한 줄만 남는다: 만드는 중일 때와 비슷한 높이로 두고 문구는 가운데 */
+.progress-now.is-failed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  padding: var(--space-5);
+}
+
+/* [다시 시도] 줄: 아래 여백은 패널 안쪽 여백(32px)만 남겨 위·옆과 맞춘다 (결과 화면 버튼 줄과 같다) */
+.progress-retry {
+  margin: var(--space-5) 0 0;
+}
+
+/* 실패: 제목은 크기는 그대로, 흐린 회색 */
+.panel-title.progress-title-failed {
+  color: var(--color-mute);
+}
+
+/* 실패: 흰 상자의 큰 문구 앞 경고 삼각형 (빨간색) */
+.progress-failed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.progress-failed svg {
+  flex: none;
+  color: var(--color-error);
+}
+
 /* 만드는 중: 박스 하나에 지금 하는 일 + 진행 막대 */
 .progress-now {
   padding: var(--space-6) var(--space-5) var(--space-5);
@@ -804,25 +1076,13 @@ a.button-link {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-bottom: var(--space-4);
+  margin-bottom: 20px;
 }
 
-.summary {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: var(--space-2) var(--space-5);
-  margin: var(--space-5) 0;
-  padding: var(--space-4) var(--space-5);
-  border-radius: var(--radius);
-  background: var(--color-canvas);
-}
-
-.summary dt {
-  color: var(--color-mute);
-}
-
-.summary dd {
-  margin: 0;
+/* 최종 영상 화면은 위에 제목이 없어 강의 버튼을 영상에 붙인다 */
+.result-panel.is-final .lecture-list {
+  margin-top: -4px; /* 영상 자리는 그대로, 버튼만 살짝 위로 */
+  margin-bottom: var(--space-3);
 }
 
 /* ---- Gallery (메이슨리 카드 그리드) ---- */
@@ -853,6 +1113,20 @@ a.button-link {
   color: var(--color-on-dark);
   appearance: none;
   cursor: pointer;
+  animation: gallery-month-in 0.8s var(--ease-out-soft) both;
+}
+
+/* 날짜별 칩이 달 고르기로 바뀔 때 툭 바뀌지 않고 옆으로 살짝 넓어지며 나타난다.
+   처음부터 검은색 그대로 (흐리게 시작하면 앞의 회색 칩이 남아 있는 것처럼 보였다) */
+@keyframes gallery-month-in {
+  /* 높이는 그대로, 양옆에서 넓어진다 (글자가 눌려 보이지 않게 크기 대신 보이는 폭을 연다) */
+  from { clip-path: inset(0 8% round var(--radius-pill)); }
+  to { clip-path: inset(0 0 round var(--radius-pill)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gallery-head button.chip { transition: none; }
+  .gallery-month { animation: none; }
 }
 
 .gallery-month option {
@@ -860,9 +1134,10 @@ a.button-link {
   color: var(--color-ink);
 }
 
+/* 날짜별을 누르면 달 고르기에 바로 포커스가 가서 파란 테두리가 떴다: 테두리 없이 둔다 */
+.gallery-month:focus,
 .gallery-month:focus-visible {
-  outline: 4px solid var(--color-focus);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .section-title {
@@ -873,17 +1148,18 @@ a.button-link {
   color: var(--color-ink);
 }
 
-.masonry {
+/* 카드 격자: 왼쪽→오른쪽으로 줄을 채운다 (정렬 순서 그대로 읽히게). 카드 높이는 모두 같다 */
+.gallery-grid {
   list-style: none;
   margin: 0;
   padding: 0;
-  column-count: var(--grid-columns);
-  column-gap: var(--grid-gap);
+  display: grid;
+  grid-template-columns: repeat(var(--grid-columns), minmax(0, 1fr));
+  gap: var(--space-5) var(--grid-gap);
 }
 
 .pin-card {
-  break-inside: avoid;
-  margin-bottom: var(--grid-gap);
+  min-width: 0;
 }
 
 .pin-button {
@@ -910,6 +1186,7 @@ a.button-link {
   display: flex;
   align-items: flex-end;
   width: 100%;
+  aspect-ratio: 16 / 9; /* 영상 비율 하나로 */
   margin-bottom: var(--space-2);
   padding: var(--space-4);
   border-radius: var(--radius);
@@ -925,11 +1202,6 @@ a.button-link {
   background: var(--color-surface-card);
   opacity: 0.6;
 }
-
-.ratio-3-4 { aspect-ratio: 3 / 4; }
-.ratio-1-1 { aspect-ratio: 1 / 1; }
-.ratio-4-5 { aspect-ratio: 4 / 5; }
-.ratio-2-3 { aspect-ratio: 2 / 3; }
 
 .tone-1 { background: var(--color-thumb-1); }
 .tone-2 { background: var(--color-thumb-2); }
@@ -949,19 +1221,16 @@ a.button-link {
 }
 
 .pin-thumb-title {
-  font-size: var(--font-size-heading-xl);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; /* 16:9 칸에 맞게 두 줄까지 */
+  overflow: hidden;
+  font-size: 18px;
   font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.8px;
+  line-height: 1.3;
+  letter-spacing: -0.4px;
   color: var(--color-ink);
   word-break: keep-all;
-}
-
-.pin-title {
-  padding: 0 var(--space-1);
-  font-size: var(--font-size-base);
-  font-weight: 600;
-  color: var(--color-ink);
 }
 
 .pin-meta {
@@ -1045,13 +1314,13 @@ a.button-link {
   border-color: var(--color-error);
 }
 
-/* 포커스 테두리는 칸 안쪽 2px (칸 밖으로 나가 옆 버튼·태그와 겹치지 않게) */
+/* 포커스 테두리는 칸 안쪽 2px (칸 밖으로 나가 옆 버튼·태그와 겹치지 않게). 색은 [취소] 버튼의 글자색 */
 .outline-edit-title textarea:focus,
 .outline-edit-row textarea:focus,
 .outline-edit-section-head textarea:focus {
   outline: none;
-  border-color: var(--color-focus);
-  box-shadow: inset 0 0 0 1px var(--color-focus);
+  border-color: var(--color-primary-pressed);
+  box-shadow: inset 0 0 0 1px var(--color-primary-pressed);
 }
 
 /* 학습 목표·핵심 내용 목록: 글머리표 없이 입력 칸 줄을 쌓는다 */
@@ -1271,6 +1540,13 @@ a.button-link {
 
 .scene-edit-head .panel-title {
   margin-bottom: var(--space-1);
+}
+
+/* [이대로 만들기]: 결과 화면 버튼과 같은 조금 작은 크기 */
+.scene-edit-head .scene-edit-make {
+  min-height: 42px;
+  padding: 0 18px;
+  font-size: 15px;
 }
 
 .scene-edit-head .muted {
