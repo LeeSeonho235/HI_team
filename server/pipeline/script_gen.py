@@ -78,6 +78,9 @@ SCREEN_KIND_TEMPLATES = ("big_statement", "definition", "checklist")  # 프롬�
 # 마커 없는 씬을 뺀 나머지에 붙인다. 그림 씬은 e1 예외(markers:word_image)와 "이 그림을 보면" 반복 금지(markers:image_vary)를 붙인다.
 WORD_RULE_KINDS = ("items", "big_statement", "checklist", "image_items")
 IMAGE_KINDS = ("image_items", "image_only")
+# 원문 순서가 화면 순서와 달라도 화면 순서대로 말하기(script.md 끝 markers:screen_order). 마커가 2개 이상일 때만 붙인다.
+# checklist·설명형은 자기 섹션에 "목록 순서대로"가 있고, definition 은 용어→정의 순서 규칙이 있어 붙이지 않는다.
+ORDER_RULE_KINDS = ("items", "image_items")
 # 설명형 5종도 섹션 이름이 템플릿 이름이다. markers: 뒤에 공통 규칙 markers:explain_common 을 붙이고,
 # 마커 없는 추가 글(hub, columns, badge)은 items:explain_* 줄로 키워드 목록 앞에 넣는다.
 TABLE_CELL_MARKS = {"check": "✓", "x": "✗", "none": "-"}  # 프롬프트 items:explain_table 의 범례와 같은 기호
@@ -508,7 +511,13 @@ def _marker_names(n: int) -> str:
     return ", ".join(f"{{{{e{i}}}}}" for i in range(1, n + 1))
 
 
-def _describe(v: Violation, n_markers: int = DEFAULT_ITEMS) -> str:
+def _marker_eun(i: int) -> str:
+    """e{i} 뒤 조사: 숫자 읽기 끝 받침으로 (일·삼·육·칠·팔·십은 "은", 이·사·오·구는 "는")."""
+    return "는" if i % 10 in (2, 4, 5, 9) else "은"
+
+
+def _describe(v: Violation, n_markers: int = DEFAULT_ITEMS, names: list[str] | None = None) -> str:
+    """재요청 안내 한 줄. names: 마커마다 화면 키워드(cue_targets, 그림은 "그림"). marker_order 안내에만 쓴다."""
     d = v.detail
     if v.kind == "marker_format":
         return "마커 형식이 틀렸습니다. {{e1}} 처럼 띄어쓰기 없이, 짝이 맞게 쓰세요."
@@ -519,6 +528,10 @@ def _describe(v: Violation, n_markers: int = DEFAULT_ITEMS) -> str:
             return f"마커가 {d['found']}개입니다. 이 씬에는 강조할 항목이 없으므로 마커를 쓰지 마세요."
         return f"마커가 {d['found']}개입니다. {_marker_names(n_markers)}를 각각 정확히 한 번씩 넣으세요."
     if v.kind == "marker_order":
+        if names and len(names) == n_markers >= 2:  # 원문 순서를 따라 같은 선택을 되풀이하지 않게 마커마다 키워드를 짚어 준다
+            which = ", ".join(f"e{i}{_marker_eun(i)} {name}" for i, name in enumerate(names, start=1))
+            order = ", ".join(f"e{i}" for i in range(1, n_markers + 1))
+            return f"마커 순서가 틀렸습니다. {which}입니다. 원문 설명의 순서와 달라도 {order} 순서대로 말하세요."
         return f"마커 순서가 틀렸습니다. {' → '.join(f'e{i}' for i in range(1, n_markers + 1))} 순서로 넣으세요."
     if v.kind == "sentence_too_long":
         return f"{d['sentence']}번째 문장이 {d['chars']}자입니다. 한 문장은 {d['max']}자 이내로 나누세요."
@@ -608,7 +621,8 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
                 + ("\n   " + sec["markers:explain_common"] + "\n   " + sec["rules:explain_pace"] if is_explainer(kind) else "")
                 + ("\n   " + sec["markers:word_common"] if kind in WORD_RULE_KINDS else "")
                 + ("\n   " + sec["markers:word_image"] if kind == "image_items" else "")
-                + ("\n   " + sec["markers:image_vary"] if kind in IMAGE_KINDS else ""),
+                + ("\n   " + sec["markers:image_vary"] if kind in IMAGE_KINDS else "")
+                + ("\n   " + sec["markers:screen_order"] if kind in ORDER_RULE_KINDS and n >= 2 else ""),
                 count_values,
             ),
             "TARGET": str(scene["target_chars"]),
@@ -657,7 +671,7 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
                 "VIOLATIONS": "\n".join(
                     f"- {line}"
                     for line in [length_guidance(scene, violations, previous)]
-                    + [_describe(v, n) for v in violations if v.kind not in LENGTH_KINDS]
+                    + [_describe(v, n, [t or "그림" for t in cue_targets(scene)]) for v in violations if v.kind not in LENGTH_KINDS]
                     if line
                 ),
                 "PREVIOUS": previous,
