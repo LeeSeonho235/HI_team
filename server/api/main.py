@@ -403,19 +403,25 @@ def create_app(
         return {"job_id": job_id, "state": "pending"}
 
     @app.post("/api/jobs/{job_id}/approve", status_code=202)
-    def approve(request: Request, job_id: str):
-        """확인 화면의 "이 목차로 만들기". 본문 없음. review 대기 중인 흐름 B 작업만."""
+    def approve(request: Request, job_id: str, raw: bytes = subtitles.APPROVE_BODY):
+        """확인 화면의 "이 목차로 만들기". 본문은 선택: 없거나 {} 이면 자막 off, {"subtitles": ...} 만 받는다. review 대기 중인 흐름 B 작업만."""
         precheck(request, forms=(), busy=False)  # busy 는 아래 start 가 확인한다 (상태 오류를 먼저 알려 준다)
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
+        subs = subtitles.approve_value(raw, request.headers.get("content-type"))
         with approve_lock:
             doc_flow.claim_review(d)
+            meta = store.meta(d)
+            if subs != subtitles.OFF:  # 자막을 고른 경우만 기록 (off 면 job.json 이 자막 전과 같다). 실행 스레드가 시작하기 전에 쓴다
+                write_json_atomic(d / "job.json", {**meta, **subtitles.meta(subs)})
             try:
                 manager.start(job_id, lambda job_dir, on_progress: doc_flow.approve_and_render(
                     job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=mock_settings()))  # fmt: skip
             except ApiError:
                 doc_flow.release_review(d)
+                if subs != subtitles.OFF:
+                    write_json_atomic(d / "job.json", meta)  # 시작하지 못했다(busy): 자막 기록도 되돌린다
                 raise
         log.info("doc job %s approved", job_id)
         return {"job_id": job_id, "state": "running"}
