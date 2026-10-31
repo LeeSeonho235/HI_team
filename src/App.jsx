@@ -131,11 +131,11 @@ export default function App() {
     }
   }
 
-  async function approve() {
+  async function approve(subtitles) {
     setApproving(true)
     setSubmitError('')
     try {
-      await approveJob(job.job_id)
+      await approveJob(job.job_id, subtitles)
       setJob({ ...job, state: 'running' }) // 폴링을 다시 시작한다 (다음 응답이 실제 단계를 채운다)
       refreshJobs()
     } catch (e) {
@@ -194,9 +194,9 @@ export default function App() {
         configError={configError}
         file={file}
         onFileChange={(f) => { setFile(f); setSubmitError('') }}
-        onSubmit={() => {
+        onSubmit={(subtitles) => {
           const target = file
-          submit(() => createJob(target))
+          submit(() => createJob(target, subtitles))
         }}
         submitting={submitting}
         submitError={submitError || jobError}
