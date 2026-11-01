@@ -25,12 +25,16 @@ async function request(path, options) {
   return body
 }
 
+// 사이트에서 만드는 영상에는 항상 자막을 넣는다 (교육 영상). 서버 기본값(off)은 그대로이고 여기서만 정한다
+const SUBTITLES = 'burn'
+
 export const getConfig = () => request('/api/config')
 export const listJobs = () => request('/api/jobs').then((b) => b.jobs)
 export const getJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}`)
 export const createJob = (file) => {
   const form = new FormData()
   form.append('file', file) // 서버는 file 필드 하나만 받는다
+  form.append('subtitles', SUBTITLES)
   return request('/api/jobs', { method: 'POST', body: form })
 }
 // 흐름 B: 문서 파일 1개 이상 + 주제·분량(선택) → 목차까지 만들고 확인을 기다린다 (audience 는 API 만 받고 화면은 보내지 않는다)
@@ -43,7 +47,9 @@ export const createDocJob = ({ topic, audience, minutes, files }) => {
   return request('/api/doc-jobs', { method: 'POST', body: form })
 }
 export const getOutline = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline`)
-export const approveJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/approve`, { method: 'POST' })
+export const approveJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/approve`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subtitles: SUBTITLES }),
+})
 // 목차 확인 화면의 표시(수정됨·직접 추가)와 편집용: GET /outline 내용 + 섹션·핵심 내용 id, mark, editable, base_sha256
 export const getOutlineEdit = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline/edit`)
 // 목차 확인 화면의 수정하기 저장: {base_sha256, title, objectives, sections}. 승인은 하지 않는다 (승인은 approveJob 그대로)

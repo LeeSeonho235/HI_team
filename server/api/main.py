@@ -26,6 +26,7 @@ from api import doc_flow
 from api import outline_edit
 from api import real_run
 from api import scene_edit
+from api import subtitles
 from api.jobs import (
     FLOW_DECK,
     FLOW_DOC,
@@ -60,7 +61,7 @@ log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
-ALLOWED_FORM_FIELDS = {"file"}
+ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
 DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes"}
 UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -224,6 +225,7 @@ def create_app(
             body["edit"] = edit
         if st.get("state") == "done":
             body["result"] = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
+            subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
         return body
 
     @app.get("/api/jobs/{job_id}/outline")
@@ -260,6 +262,12 @@ def create_app(
         return FileResponse(  # Range 요청(206)은 FileResponse 가 처리한다
             path, media_type="video/mp4", content_disposition_type="inline", filename=f"lecture_{int(n)}.mp4"
         )
+
+    @app.get("/api/jobs/{job_id}/lectures/{n}/subtitles.{ext}")
+    def get_subtitles(job_id: str, n: str, ext: str):
+        """강의 자막 파일: vtt(영상의 <track>, inline) 또는 srt(내려받기). 작업이 done 이고 그 강의에 자막이 있을 때만."""
+        d = store.job_dir(job_id)
+        return subtitles.file_response(subtitles.subtitle_file(store.status(d), d, store.flow(d) == FLOW_DOC, n, ext), n, ext)
 
     # ------------------------------------------------------------ 대본 수정 (씬 하나, 흐름 A만): 대본 본문은 GET .../scenes 에서만 나간다
     @app.get("/api/jobs/{job_id}/scenes")
@@ -324,11 +332,12 @@ def create_app(
                 if not isinstance(upload, UploadFile):
                     raise ApiError("missing_file")
                 check_extension(upload.filename)
-                return await run_in_threadpool(_accept, upload)
+                subs = subtitles.form_value(form)  # 없으면 off
+                return await run_in_threadpool(_accept, upload, subs)
         except (MultiPartException, HTTPException):
             raise ApiError("bad_form") from None
 
-    def _accept(upload: UploadFile) -> dict:
+    def _accept(upload: UploadFile, subs: str = subtitles.OFF) -> dict:
         job_id = uuid.uuid4().hex
         job_dir = store.root / job_id
         store.root.mkdir(parents=True, exist_ok=True)
@@ -338,6 +347,8 @@ def create_app(
             save_limited(upload.file, pptx, max_upload)
             validate_pptx(pptx, max_unzipped_bytes=settings.max_unzipped_mb * 1024 * 1024, max_slides=settings.max_slides)
             write_json_atomic(job_dir / "job.json", {"display_name": display_name(upload.filename), "created_at": now_iso()})
+            if subs != subtitles.OFF:  # 자막을 고른 경우만 기록 (off 면 job.json 이 자막 전과 같다). 실행 스레드가 시작하기 전에 쓴다
+                write_json_atomic(job_dir / "job.json", {**store.meta(job_dir), **subtitles.meta(subs)})
             write_json_atomic(job_dir / "status.json", initial_status(sha256_file(pptx)))
             manager.start(job_id)  # 슬롯이 없으면 busy
         except BaseException:
@@ -399,19 +410,25 @@ def create_app(
         return {"job_id": job_id, "state": "pending"}
 
     @app.post("/api/jobs/{job_id}/approve", status_code=202)
-    def approve(request: Request, job_id: str):
-        """확인 화면의 "이 목차로 만들기". 본문 없음. review 대기 중인 흐름 B 작업만."""
+    def approve(request: Request, job_id: str, raw: bytes = subtitles.APPROVE_BODY):
+        """확인 화면의 "이 목차로 만들기". 본문은 선택: 없거나 {} 이면 자막 off, {"subtitles": ...} 만 받는다. review 대기 중인 흐름 B 작업만."""
         precheck(request, forms=(), busy=False)  # busy 는 아래 start 가 확인한다 (상태 오류를 먼저 알려 준다)
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
+        subs = subtitles.approve_value(raw, request.headers.get("content-type"))
         with approve_lock:
             doc_flow.claim_review(d)
+            meta = store.meta(d)
+            if subs != subtitles.OFF:  # 자막을 고른 경우만 기록 (off 면 job.json 이 자막 전과 같다). 실행 스레드가 시작하기 전에 쓴다
+                write_json_atomic(d / "job.json", {**meta, **subtitles.meta(subs)})
             try:
                 manager.start(job_id, lambda job_dir, on_progress: doc_flow.approve_and_render(
                     job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=mock_settings()))  # fmt: skip
             except ApiError:
                 doc_flow.release_review(d)
+                if subs != subtitles.OFF:
+                    write_json_atomic(d / "job.json", meta)  # 시작하지 못했다(busy): 자막 기록도 되돌린다
                 raise
         log.info("doc job %s approved", job_id)
         return {"job_id": job_id, "state": "running"}

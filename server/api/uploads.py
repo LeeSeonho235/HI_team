@@ -67,6 +67,10 @@ ERROR_MESSAGES = {
     "real_not_configured": "서버에 진짜 실행 설정(키, 보이스)이 없습니다",
     "real_source_invalid": "이 작업으로는 진짜 실행을 시작할 수 없습니다 (끝난 mock PPT 작업에서 한 번만)",
     "estimate_timeout": "예상을 계산하는 데 시간이 너무 오래 걸려 중단했습니다 (호출 0회). 잠시 뒤 다시 시도하세요",
+    # 자막 선택 (api/subtitles.py)
+    "bad_subtitles": "자막 값은 off, file, burn 중 하나여야 합니다",
+    "subtitles_not_found": "자막 파일을 찾을 수 없습니다",
+    "approve_body_too_large": "요청 내용이 너무 커요.",
 }
 STATUS_CODES = {
     "bad_form": 400, "unsupported_param": 400, "missing_file": 400, "bad_extension": 400, "not_a_pptx": 400,
@@ -79,6 +83,9 @@ STATUS_CODES = {
     "not_done": 409, "real_edit_not_supported": 409, "flow_not_supported": 409,
     "real_disabled": 403, "admin_required": 401, "estimate_changed": 409, "estimate_exceeded": 400, "real_not_configured": 503,
     "real_source_invalid": 409, "estimate_timeout": 504,
+    "bad_subtitles": 400,
+    "subtitles_not_found": 404,
+    "approve_body_too_large": 413,
 }  # fmt: skip
 
 
