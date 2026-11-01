@@ -29,6 +29,10 @@ class ApiSettings(BaseSettings):
     # 둘 다 있어야 한다: WEB_ALLOW_REAL=1 과 WEB_ADMIN_TOKEN. API 키는 여기 두지 않는다 (real-approve 가 검사를 모두 통과한 뒤에만 읽는다)
     web_allow_real: bool = False
     web_admin_token: SecretStr | None = None
+    # 웹 공개 데모용 자동 진짜 실행 스위치 (기본 꺼짐). 켜면 사용자 확인 단계(숫자 확인, 관리자 코드) 없이 서버가 같은 예상·해시·하루 카운터를 내부에서 거쳐 진짜로 실행한다.
+    # 요청 본문·쿼리로는 켤 수 없고, WEB_ALLOW_REAL 과 WEB_ADMIN_TOKEN(내부 해시 키)도 있어야 켜진다
+    web_real_auto: bool = False
+    real_daily_jobs: int = 15  # 하루 진짜 실행 시작 횟수 상한 (자동 모드가 켜진 서버에서 센다. 실패해도 환불하지 않는다)
     real_max_scenes: int = 12  # 파이프라인 기본값(DEFAULT_MAX_SCENES)과 같다. 요청에서는 못 바꾼다
     real_max_chars: int = 2500  # 한 작업의 ElevenLabs 예상 글자 상한 (DEFAULT_MAX_CHARS)
     real_daily_chars: int = 6000  # 서버 하루(Asia/Seoul) 누적 글자 상한 (예상 글자의 110% 를 예약으로 센다)
@@ -46,6 +50,9 @@ class ApiSettings(BaseSettings):
     def real_enabled(self) -> bool:
         token = self.web_admin_token.get_secret_value() if self.web_admin_token else ""
         return bool(self.web_allow_real and token)
+
+    def real_auto_enabled(self) -> bool:
+        return bool(self.web_real_auto and self.real_enabled())
 
     def origins(self) -> list[str]:
         items = [o.strip() for o in self.cors_origins.split(",") if o.strip()]

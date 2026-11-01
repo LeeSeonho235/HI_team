@@ -115,11 +115,21 @@ const ERROR_TEXT = {
   scene_out_of_range: '씬을 찾을 수 없어요',
   not_editable: '이 작업은 고칠 수 없어요',
   script_too_large: '대본이 너무 길어요',
+  real_not_configured: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
+  estimate_timeout: '계산하는 데 시간이 너무 오래 걸렸어요. 잠시 뒤에 다시 시도해 주세요',
   ...REASON_TEXT, // not_done, real_edit_not_supported, flow_not_supported
 }
-export const errorText = (code) => ERROR_TEXT[code] || `오류: ${code}`
+// 소리 있는 영상 한도: 하루 한도(글자, 작업 횟수)를 다 쓴 경우와 자료가 너무 긴 경우(씬 수, 글자 수)를 나눠 안내한다
+const DAILY_LIMIT_TEXT = '오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
+const TOO_LONG_TEXT = '자료가 너무 길어요. 씬 12개, 2,500자 이내로 줄여 주세요'
+const limitText = (exceeded) => (Array.isArray(exceeded) && exceeded.some((c) => String(c).startsWith('daily_')) ? DAILY_LIMIT_TEXT : TOO_LONG_TEXT)
+export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `오류: ${code}`)
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
-export const knownErrorText = (code) => ERROR_TEXT[code] || null
+export const knownErrorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || null)
+// 자동으로 소리 있는 영상을 만드는 서버(config.real_auto)일 때만 업로드 화면에 보이는 안내 (없으면 null)
+export const realAutoNotice = (config) => (config && config.real_auto
+  ? `소리 있는 영상으로 만들어져요 (한 번에 최대 ${Number(config.real_auto.max_chars).toLocaleString('en-US')}자 사용)`
+  : null)
 
 // 작업 응답 → 단계 표시용 목록 (deck 4개, doc 6개). 서버가 단계를 주지 않아도 흐름의 단계를 모두 돌려준다.
 export function computeStages(job) {

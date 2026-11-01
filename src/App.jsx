@@ -125,7 +125,7 @@ export default function App() {
       select(created.job_id)
       refreshJobs()
     } catch (e) {
-      setSubmitError(errorText(e.code)) // 429 busy → "다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요"
+      setSubmitError(errorText(e.code, e.exceeded)) // 429 busy → "다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요"
     } finally {
       setSubmitting(false)
     }
@@ -139,7 +139,7 @@ export default function App() {
       setJob({ ...job, state: 'running' }) // 폴링을 다시 시작한다 (다음 응답이 실제 단계를 채운다)
       refreshJobs()
     } catch (e) {
-      setSubmitError(errorText(e.code))
+      setSubmitError(errorText(e.code, e.exceeded))
       if (e.code === 'not_in_review') getJob(job.job_id).then(setJob).catch(() => {})
     } finally {
       setApproving(false)

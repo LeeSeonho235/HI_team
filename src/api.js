@@ -1,10 +1,11 @@
 // 서버 호출은 모두 이 파일에서만 한다. 경로는 항상 /api/... (개발 서버의 Vite proxy가 FastAPI로 넘긴다).
 
 export class ApiError extends Error {
-  constructor(code, status) {
+  constructor(code, status, exceeded) {
     super(code)
     this.code = code // 서버의 짧은 오류 식별자(busy, bad_extension ...) 또는 network_error
     this.status = status
+    this.exceeded = exceeded // estimate_exceeded 일 때 넘은 상한의 코드 목록 (하루 한도 소진과 자료가 너무 긴 경우를 구분한다)
   }
 }
 
@@ -21,7 +22,7 @@ async function request(path, options) {
   } catch {
     // JSON이 아닌 응답은 아래에서 상태 코드로만 판단한다
   }
-  if (!res.ok) throw new ApiError((body && body.error) || 'bad_response', res.status)
+  if (!res.ok) throw new ApiError((body && body.error) || 'bad_response', res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
   return body
 }
 
