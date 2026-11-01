@@ -225,7 +225,7 @@ def test_deck_edit_updates_subtitles_and_locks_while_running(tmp_path, mode):
         job_id, body = deck_job(c, manager, mode)
         e = Env(c, manager, settings, job_id, None)
         before = {ext: c.get(sub_url(job_id, 1, ext)).text for ext in subtitles.EXTS}
-        assert all(OLD in t for t in before.values())  # 2번 씬은 1강에 있다
+        assert all(OLD in t for t in before.values())  # SCENE 은 1강에 있다
         r = e.post(SCENE, "edit", e.new_script())
         assert r.status_code == 202
         # 흐름 A 는 edit_scene 이 스레드에서 state 를 running 으로 바꾼다 (렌더는 gate 에서 멈춰 있다). 영상과 같은 규칙으로 함께 잠긴다

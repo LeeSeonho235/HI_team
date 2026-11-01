@@ -27,6 +27,7 @@ from pipeline.edit_scene import apply_scene_edit
 log = logging.getLogger("api.jobs")
 
 INPUT_NAME = "input.pptx"
+MOCK_STYLE = "explainer"  # 웹 mock 실행(흐름 A)의 화면 스타일. 서버 상수이고 요청에서는 받지 않는다 (진짜 실행은 deck_real.STYLE 로 classic)
 LECTURE_FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}\.mp4$")
 STATE_KEYS = ("pending", "running", "done", "failed")
 EDIT_PENDING_NAME = ".edit_pending.json"  # 씬 수정을 시작하기 전 3_script/scenes.json 복사본 (서버가 끊겼을 때 되돌리는 용도)
@@ -342,6 +343,7 @@ class JobManager:
         self.run_fn(
             job_dir / INPUT_NAME, job_dir, llm_mode="mock", tts_mode="mock", voice=None, yes=False, dry_run=False,
             on_progress=on_progress, say=lambda _m: None, settings=mock_settings(),
+            style=MOCK_STYLE,
             **subtitles.run_kwargs(self.store.meta(job_dir)),  # 업로드에서 고른 자막(file, burn)만. off 면 빈 dict 라 인자가 자막 전과 같다
         )  # fmt: skip
 

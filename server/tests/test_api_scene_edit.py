@@ -16,7 +16,8 @@ from pipeline.edit_scene import apply_scene_edit
 
 OLD = "잠깐 숨을 고르고 이어 갈게요."
 NEW = "잠시 쉬었다가 다음 내용으로 넘어갈게요."  # 길이가 달라야 mock 음성(글자 수로 길이)과 영상이 바뀐다
-SCENE = 2
+# 웹 mock 은 설명형(explainer)이다. 이 씬(image_focus)과 다음 씬(7)의 대본 끝에 OLD 문장이 있다. 스타일이 바뀌면 이 두 상수만 맞춘다
+SCENE = 6
 pytestmark = pytest.mark.skipif(not GOOD.exists(), reason="samples/ missing")
 
 
@@ -123,7 +124,8 @@ def test_scenes_view_has_the_documented_shape(env):
     assert all(s["script"] == s["original_script"] and s["edited"] is False for s in scenes)
     with_items = next(s for s in scenes if s["items"])
     assert "{{e1}}" in with_items["script"] and [c["marker"] for c in with_items["cues"]] == [f"e{i}" for i in range(1, len(with_items["items"]) + 1)]
-    assert with_items["cues"][0]["t"] == 0 and all(isinstance(c["t"], int | float) for c in with_items["cues"])
+    ts = [c["t"] for c in with_items["cues"]]  # 설명형은 첫 큐가 0초가 아닐 수 있다 (앞 문장을 먼저 말한다)
+    assert all(isinstance(t, int | float) for t in ts) and ts[0] >= 0 and ts == sorted(ts) and ts[-1] < with_items["duration_sec"]
     image = [s for s in scenes if s["template"] == "image_focus"]
     assert image and image[0]["items"][0] == "그림"  # 그림이 있는 화면은 첫 항목이 "그림"
 

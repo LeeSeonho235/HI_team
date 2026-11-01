@@ -627,3 +627,23 @@ def test_server_never_deletes_jobs_by_itself(tmp_path):
         upload(c)
         manager.wait_idle()
     assert old.exists()
+
+
+def test_web_mock_style_is_server_constant_explainer_and_request_style_is_rejected(tmp_path):
+    seen = []
+
+    def spy(pptx, out, **kw):
+        seen.append(kw)
+        return pipeline_run_fn(FakeRender())(pptx, out, **kw)
+
+    app, manager, _ = make(tmp_path, spy)
+    with TestClient(app) as c:
+        for style in ("explainer", "classic", "bogus"):  # 요청에서 style 은 값과 상관없이 받지 않는다
+            for r in (c.post("/api/jobs", files=[("file", ("deck.pptx", GOOD.read_bytes(), "application/octet-stream")), ("style", (None, style))]),
+                      upload(c, params={"style": style})):  # form 과 쿼리 둘 다
+                assert r.status_code == 400 and r.json()["error"] == "unsupported_param"
+        assert seen == [] and not list((tmp_path / "jobs").glob("*"))  # 거절된 요청은 작업도 실행도 만들지 않는다
+        job_id = upload(c).json()["job_id"]
+        wait_state(c, job_id, ("done",))
+        assert manager.wait_idle()
+    assert [kw["style"] for kw in seen] == ["explainer"] and seen[0]["llm_mode"] == "mock" and seen[0]["tts_mode"] == "mock"
