@@ -3,7 +3,9 @@
 결과 폴더는 deck_to_video 의 --out 이다. 고친 대본을 검사하고 3_script/scenes.json 에 넣은 뒤 run_lecture 를 같은
 4_lecture 로 다시 부른다. 렌더 지문 캐시 때문에 바뀐 씬만 다시 렌더되고 나머지는 render_cache=True, 강의는 다시 이어 붙인다.
 
-- mock 결과만 고친다. 진짜 음성 결과(models.tts == real)는 거절한다 (mock 음성이 섞이지 않게, 진짜 호출은 조장만).
+- mock 결과만 고친다. 진짜 음성 결과(models.tts == real)는 기본으로 거절한다 (mock 음성이 섞이지 않게, 진짜 호출은 조장만).
+  allow_real=True 와 tts(호출하는 쪽이 만든 provider)를 함께 받을 때만 고친다: 보이스는 결과의 models.voice_id 를 그대로 쓰고,
+  고친 씬만 새로 부르고 나머지는 음성 캐시를 쓴다. 한도·예약·환불은 이 함수 밖(api/scene_edit.py)에서 한다. mock 경로는 allow_real 이 없던 때와 같다.
 - 마커(형식·개수·순서·중복)와 목표 글자 수의 2배 초과는 거절. 분량 ±10%와 문장 50자는 경고만 하고 통과.
 - 기록은 <out>/edits/: original_scenes.json(첫 수정 전 대본, 한 번만), history.json(숫자·코드만, 본문 없음),
   scripts/NNNN.json(고치기 전후 대본 본문). status.json 과 deck_result.json 에는 본문을 쓰지 않는다.
@@ -28,7 +30,7 @@ from providers.tts.elevenlabs import TTSError
 
 from pipeline import outline_to_video as o2v
 from pipeline.deck_to_video import STAGE_DIRS, summarize_lecture
-from pipeline.lecture import ConcatError, LectureParamError, ffmpeg_concat, probe_media, run_lecture
+from pipeline.lecture import ConcatError, LectureParamError, ffmpeg_concat, probe_media, run_lecture, speech_plan
 from pipeline.scene import Renderer, RenderError, SceneInputError, remotion_render, validate_input
 from pipeline.script_gen import (
     WARNABLE_KINDS,
@@ -147,8 +149,8 @@ class ResultDir:
         self.lock = self.edits / ".lock"
 
 
-def load_result_dir(out_dir: Path, layout: Layout = LAYOUT_DECK) -> ResultDir:
-    """폴더·파일 모양과 상태 확인. 어긋나면 EditError (파일은 쓰지 않는다)."""
+def load_result_dir(out_dir: Path, layout: Layout = LAYOUT_DECK, allow_real: bool = False) -> ResultDir:
+    """폴더·파일 모양과 상태 확인. 어긋나면 EditError (파일은 쓰지 않는다). allow_real 이 아니면 진짜 음성 결과는 거절."""
     out_dir = Path(out_dir)
     if out_dir.is_symlink() or not out_dir.is_dir():
         raise EditError("result_missing", "결과 폴더가 없거나 심볼릭 링크입니다 (deck_to_video 의 --out 폴더를 주세요)")
@@ -164,7 +166,7 @@ def load_result_dir(out_dir: Path, layout: Layout = LAYOUT_DECK) -> ResultDir:
     if _read_json(rd.status).get("state") != "done":
         raise EditError("not_done", "결과가 완성된 상태(state: done)가 아닙니다. 영상이 다 만들어진 뒤에 고치세요")
     models = _read_json(rd.result).get("models") or {}
-    if models.get("tts") != "mock":
+    if models.get("tts") != "mock" and not (allow_real and models.get("tts") == "real"):
         raise EditError("real_edit_not_supported", "진짜 음성으로 만든 결과는 아직 고칠 수 없습니다 (mock 결과만)")
     return rd
 
@@ -219,6 +221,12 @@ def check_script(script: str, scene_in: dict, scene_out: dict) -> dict:
         except SceneInputError:
             hard.append(Violation("scene_input_invalid"))
     return {"hard": hard, "warnings": warnings, "soft": soft}
+
+
+def real_speech_plan(scenes: list[dict], scene: int, script: str, voice: str) -> dict:
+    """고친 대본을 넣은 씬 목록의 음성 글자 계획 (lecture.speech_plan, real). 호출하지 않는다. new_chars = 캐시에 없어 새로 부를 글자."""
+    new_scenes = [*scenes[: scene - 1], {**scenes[scene - 1], "script": script}, *scenes[scene:]]
+    return speech_plan(new_scenes, "real", voice)
 
 
 def describe(v: Violation) -> str:
@@ -276,11 +284,13 @@ def apply_scene_edit(
     concat: Callable = ffmpeg_concat,
     say: Callable[[str], None] = print,
     layout: Layout = LAYOUT_DECK,
+    allow_real: bool = False,
 ) -> dict:
     """씬 하나를 고치고 그 강의들을 다시 만든다. scene 은 1부터 (scenes/NN, deck_result 와 같은 번호).
 
     changes: {"script": 새 대본}. 반환: history.json 항목과 같은 dict (+ changed). 거절·실패는 EditError.
     dry_run: 검사만 하고 아무 파일도 쓰지 않는다. layout: 단계 폴더·결과 파일 이름 (흐름 B 는 LAYOUT_DOC, out 은 <작업>/video).
+    allow_real: 진짜 음성 결과도 고친다 (tts 필수: 호출하는 쪽이 만든 provider. 여기서는 키를 읽거나 provider 를 만들지 않는다).
     """
     unknown = sorted(set(changes) - set(CHANGE_KINDS))
     if unknown or "script" not in changes:
@@ -290,7 +300,14 @@ def apply_scene_edit(
         raise EditError("script_empty", "대본이 비어 있습니다")
     script = script.strip()
 
-    rd = load_result_dir(out_dir, layout)
+    rd = load_result_dir(out_dir, layout, allow_real)
+    models = _read_json(rd.result).get("models") or {}
+    real = models.get("tts") == "real"
+    voice = models.get("voice_id") if real else None
+    if real and tts is None:
+        raise EditError("tts_required", "진짜 음성 결과를 고치려면 호출하는 쪽이 만든 TTS provider 가 필요합니다")
+    if real and (not isinstance(voice, str) or voice.strip() in ("", "mock")):
+        raise EditError("result_invalid", "결과에 진짜 보이스 ID 가 없습니다")
     scenes_bytes = rd.scenes.read_bytes()
     scenes = json.loads(scenes_bytes.decode("utf-8")).get("scenes")
     scenes_in = _read_json(rd.scenes_input).get("scenes")
@@ -327,6 +344,8 @@ def apply_scene_edit(
     if script == cur["script"]:
         say(f"씬 {scene}: 대본이 그대로라 다시 만들지 않습니다")
         return {**entry, "changed": False}
+    if real:  # 숫자만 남긴다 (새로 부를 음성 글자 = 캐시에 없는 씬의 음성 글자 합계)
+        entry = {**entry, "tts_mode": "real", "speech_chars_new": real_speech_plan(scenes, scene, script, voice)["new_chars"]}
     if dry_run:
         say(f"[dry-run] 씬 {scene}: 검사 통과 (경고 {len(checked['warnings'])}개). 파일을 쓰지 않았습니다")
         return {**entry, "changed": True, "dry_run": True}
@@ -338,12 +357,12 @@ def apply_scene_edit(
         raise EditError("edit_busy", "다른 수정이 진행 중입니다 (edits/.lock). 끝난 뒤 다시 하세요") from None
     os.close(fd)
     try:
-        return _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say)
+        return _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice)
     finally:
         rd.lock.unlink(missing_ok=True)
 
 
-def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say) -> dict:  # noqa: ANN001
+def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice=None) -> dict:  # noqa: ANN001
     if not rd.original.exists():  # 첫 수정 전 대본 (덮어쓰지 않는다)
         _write_bytes_atomic(rd.original, scenes_bytes)
     if history is None:
@@ -369,8 +388,9 @@ def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, 
         rendered.append(int(Path(out_mp4).parent.name))  # scenes/NN/clip.mp4 (캐시 적중이면 불리지 않는다)
 
     counting_render.supports = getattr(render, "supports", None)
+    tts_kw = {"tts_mode": "mock"} if voice is None else {"tts_mode": "real", "voice_id": voice}  # mock 은 예전과 같은 인자
     try:
-        res = run_lecture(rd.scenes, rd.lecture_dir, tts_mode="mock", tts=tts, render=counting_render, probe=probe, concat=concat,
+        res = run_lecture(rd.scenes, rd.lecture_dir, **tts_kw, tts=tts, render=counting_render, probe=probe, concat=concat,
                           **({"subtitles": mode} if mode != "off" else {}))  # fmt: skip
     except BaseException as e:
         code = next((c for t, c in ERROR_IDS.items() if isinstance(e, t)), "unexpected_error")

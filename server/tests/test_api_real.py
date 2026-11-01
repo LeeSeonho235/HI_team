@@ -675,6 +675,7 @@ def test_missing_keys_or_voice_is_not_configured_with_zero_calls(tmp_path, monke
 
 @pytest.mark.parametrize("flow", FLOWS)
 def test_real_result_is_not_editable(tmp_path, flow):
+    """WEB_REAL_AUTO 가 꺼진 서버(이 파일의 기본 설정)는 진짜 음성 결과를 고칠 수 없다 (켜진 서버는 test_api_scene_edit_real.py)."""
     e = build(tmp_path)
     with TestClient(e.app) as c:
         source, _, _ = new_job(c, e, flow)

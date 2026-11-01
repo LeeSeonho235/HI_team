@@ -324,6 +324,7 @@ def test_doc_edit_is_not_allowed_before_approval_or_while_rendering(tmp_path):
 
 
 def test_doc_real_voice_result_is_not_editable(env):
+    """WEB_REAL_AUTO 가 꺼진 서버(기본 설정)는 흐름 B 의 진짜 음성 결과도 고칠 수 없다 (켜진 서버는 test_api_scene_edit_real.py)."""
     path = env.video / "video_result.json"
     res = env.read(path)
     path.write_text(json.dumps({**res, "models": {**res["models"], "tts": "real"}}), encoding="utf-8")

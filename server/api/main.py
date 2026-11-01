@@ -331,7 +331,7 @@ def create_app(
     # ------------------------------------------------------------ 대본 수정 (씬 하나, 흐름 A만): 대본 본문은 GET .../scenes 에서만 나간다
     @app.get("/api/jobs/{job_id}/scenes")
     def get_scenes(job_id: str):
-        return scene_edit.view(job_id, store)
+        return scene_edit.view(job_id, store, settings)
 
     async def read_script(request: Request) -> str:
         if request.url.query:  # llm, tts 등 어떤 쿼리도 받지 않는다
@@ -349,7 +349,7 @@ def create_app(
     async def check_scene(request: Request, job_id: str, n: str):
         """[검사]: 저장하지 않는다. 숫자와 코드만 돌려준다."""
         script = await read_script(request)
-        return await run_in_threadpool(scene_edit.check, job_id, n, script, store)
+        return await run_in_threadpool(scene_edit.check, job_id, n, script, store, settings, usage)
 
     @app.post("/api/jobs/{job_id}/scenes/{n}/edit", status_code=202)
     async def edit_scene(request: Request, job_id: str, n: str):
@@ -358,7 +358,7 @@ def create_app(
 
         def work() -> dict:
             with approve_lock:  # 같은 작업의 다른 수정, 목차 저장과 겹치지 않게
-                return scene_edit.start_edit(job_id, n, script, manager)
+                return scene_edit.start_edit(job_id, n, script, manager, usage)
 
         res = await run_in_threadpool(work)
         if res["state"] == "done":  # 바뀐 게 없어 다시 만들지 않았다 (202 대신 200)

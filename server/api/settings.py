@@ -36,6 +36,8 @@ class ApiSettings(BaseSettings):
     real_max_scenes: int = 12  # 파이프라인 기본값(DEFAULT_MAX_SCENES)과 같다. 요청에서는 못 바꾼다
     real_max_chars: int = 2500  # 한 작업의 ElevenLabs 예상 글자 상한 (DEFAULT_MAX_CHARS)
     real_daily_chars: int = 6000  # 서버 하루(Asia/Seoul) 누적 글자 상한 (예상 글자의 110% 를 예약으로 센다)
+    real_edit_max_chars: int = 600  # 진짜 음성 영상의 대본 수정 한 번에 새로 부를 음성 글자 상한 (자동 모드가 켜진 서버만 고칠 수 있다)
+    real_edit_max_count: int = 5  # 한 작업의 진짜 음성 수정 횟수 상한
     real_estimate_timeout_sec: float = 90.0  # 흐름 A 예상 계산(LibreOffice 포함)의 제한 시간. 넘으면 estimate_timeout (호출 0회)
     real_storage_dir: Path = REPO_ROOT / "storage" / "real"  # 하루 카운터 파일. 작업 폴더 밖이라 api.cleanup 의 영향을 받지 않는다
 

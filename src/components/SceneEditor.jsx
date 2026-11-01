@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { checkScene, editScene, getEditState, getScenes } from '../api'
-import { errorText } from '../lib/format'
+import { editLimitText, errorText, realEditNotice } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, formatClock, formatDuration, itemLabel, lengthDeltaSec, reasonText,
   markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
@@ -449,6 +449,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         if (failed.length > 1) setActionError(`씬 ${failed.map((p) => p.n).join(', ')}에 고칠 곳이 있어요`)
         return
       }
+      const blocked = results.map((r) => r.changed && r.tts && editLimitText(r.tts.exceeded)).find(Boolean) // 진짜 음성 영상: 한도 때문에 호출 전에 막힌 씬
+      if (blocked) {
+        setActionError(blocked)
+        return
+      }
       const queue = pending.filter((p, k) => results[k].changed)
       if (!queue.length) {
         onFinish()
@@ -462,7 +467,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       setNowMs(Date.now())
     } catch (e) {
       if (!alive.current) return
-      setActionError(errorText(e.code)) // edit_busy 면 "이 영상을 다시 만드는 중이에요": 고친 대본은 그대로 두고 다시 누르게 한다
+      setActionError(errorText(e.code, e.exceeded)) // edit_busy 면 "이 영상을 다시 만드는 중이에요": 고친 대본은 그대로 두고 다시 누르게 한다
     } finally {
       if (alive.current) setChecking(false)
     }
@@ -508,6 +513,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         <div>
           <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
           <p className="muted">씬 {scenes.length}개 · 총 {formatClock(total)}</p>
+          {realEditNotice(data) && <p className="muted">{realEditNotice(data)}</p>}
         </div>
         <button type="button" className="primary scene-edit-make" disabled={busy || checking} onClick={makeAsIs}>
           {checking ? '수정한 곳이 있는지 확인 중…' : busy ? '다시 만드는 중…' : '이대로 만들기'}

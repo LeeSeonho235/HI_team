@@ -15,11 +15,12 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms))
 const fail = (code, status) => Object.assign(new Error(code), { code, status })
 const sceneOf = (n) => data.scenes.find((s) => s.n === Number(n)) || null
 
-// 안내 화면 미리 보기: #scene-edit-error 는 불러오기 실패, #scene-edit-locked 는 고칠 수 없는 영상
+// 안내 화면 미리 보기: #scene-edit-error 는 불러오기 실패, #scene-edit-locked 는 고칠 수 없는 영상, #scene-edit-real 은 진짜 음성 영상
 export async function getScenes() {
   await delay(300)
   if (window.location.hash === '#scene-edit-error') throw fail('network_error', 0)
   if (window.location.hash === '#scene-edit-locked') return { ...structuredClone(data), editable: false, reason: 'real_edit_not_supported' }
+  if (window.location.hash === '#scene-edit-real') return { ...structuredClone(data), real: true, limits: { ...data.limits, real_edit_max_chars: 600, real_edit_max_count: 5 } }
   return structuredClone(data)
 }
 
@@ -32,7 +33,10 @@ export async function checkScene(_jobId, n, script) {
   await delay(300)
   const scene = sceneOf(n)
   if (!scene) throw fail('scene_out_of_range', 404)
-  return fakeCheck(script, scene, data.limits)
+  const res = fakeCheck(script, scene, data.limits)
+  if (window.location.hash !== '#scene-edit-real') return res
+  const newChars = script.trim() === scene.script ? 0 : countChars(script)
+  return { ...res, tts: { mode: 'real', new_chars: newChars, exceeded: newChars > 600 ? ['edit_chars_exceeded'] : [] } }
 }
 
 export async function editScene(jobId, n, script) {
