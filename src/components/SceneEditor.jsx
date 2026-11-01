@@ -10,7 +10,8 @@ import {
 // 대본 본문은 여기서만 불러온다 (GET /scenes). 작업 목록·상태(App)에는 넣지 않는다.
 // 대본은 씬마다 전체 대본 칸 하나로 고친다. 강조 마커는 ①②로 보이고 지우거나 옮길 수 없다 (칸 나누기 parts 는 안에서만 쓴다).
 // 다른 씬으로 옮겨 가도 고친 대본은 drafts 에 남는다 (화면에만 있고 서버에는 [이대로 만들기] 때 보낸다).
-// [이대로 만들기]: 고친 씬이 없으면 바로 결과로 돌아가고, 있으면 고친 씬을 모두 검사 → 하나라도 막히면 그 씬을 보여 주고 멈춘다.
+// [이대로 만들기]: 고친 씬이 없으면 바로 최종 영상 화면(onFinish)으로 가고, 있으면 고친 씬을 모두 검사 → 하나라도 막히면 그 씬을 보여 주고 멈춘다.
+// 다 다시 만들면 최종 영상 화면으로 간다. [돌아가기](onClose, 고칠 수 없는 영상 안내)는 만들지 않고 결과 화면으로 돌아가는 길.
 // 모두 통과하면 서버가 렌더를 한 번에 하나만 하므로 씬을 하나씩 차례로 다시 만들고(씬마다 30초쯤), 다 끝나면 결과로 돌아간다.
 // 다시 만드는 동안은 칸·씬 목록을 잠근다. 끝나면 onSaved (결과 화면이 작업 상태와 영상을 새로 읽는다).
 // 영상 아래 따라 읽기: 재생 위치의 문장을 가운데에 강조하며 올린다. 문장을 누르면 그 문장부터 들려주고 그 문장이 든 칸에 테두리를 표시한다.
@@ -174,14 +175,14 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
   )
 }
 
-export default function SceneEditor({ jobId, onClose, onSaved }) {
+export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish = onClose }) {
   const [data, setData] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [sel, setSel] = useState(1)
   const [parts, setParts] = useState([''])
   const [check, setCheck] = useState(null) // {text, result}: 마지막 검사와 그때의 대본
   const [checking, setChecking] = useState(false)
-  const [rebuilding, setRebuilding] = useState(null) // {scene, startedAt, queue, done, total, close}: 다시 만드는 중 (queue: 다음에 만들 씬들)
+  const [rebuilding, setRebuilding] = useState(null) // {scene, startedAt, queue, done, total, finish}: 다시 만드는 중 (queue: 다음에 만들 씬들)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('') // 안내 한 줄 (처음 대본 불러옴, 다시 만들기 끝남)
@@ -196,8 +197,8 @@ export default function SceneEditor({ jobId, onClose, onSaved }) {
   const alive = useRef(true)
   const savedRef = useRef(onSaved) // 폴링이 부모의 다시 그리기마다 새로 시작하지 않게
   savedRef.current = onSaved
-  const closeRef = useRef(onClose)
-  closeRef.current = onClose
+  const finishDoneRef = useRef(onFinish) // 다 다시 만든 뒤 최종 영상 화면으로
+  finishDoneRef.current = onFinish
   const draftsRef = useRef(drafts) // showScene 이 고쳐 둔 대본을 읽는다
   draftsRef.current = drafts
   const finishRef = useRef(() => true) // 따라 읽기에서 고치던 줄 완료
@@ -231,7 +232,7 @@ export default function SceneEditor({ jobId, onClose, onSaved }) {
       const s = d.scenes.find((x) => x.n === keepScene) || d.scenes[0]
       if (s) showScene(s)
       // 열었을 때 이미 다시 만드는 중이면 끝날 때까지 잠그고 기다린다 (끝나면 결과로 돌아가지 않고 새로 읽는다)
-      if (edit && edit.state === 'running') setRebuilding({ scene: edit.scene, startedAt: Date.now(), queue: [], done: 0, total: 1, close: false })
+      if (edit && edit.state === 'running') setRebuilding({ scene: edit.scene, startedAt: Date.now(), queue: [], done: 0, total: 1, finish: false })
     })
     .catch((e) => alive.current && setLoadError(errorText(e.code))), [jobId, showScene])
 
@@ -264,7 +265,7 @@ export default function SceneEditor({ jobId, onClose, onSaved }) {
           if (!next) {
             setRebuilding(null)
             savedRef.current()
-            if (rebuilding.close) closeRef.current()
+            if (rebuilding.finish) finishDoneRef.current()
             else load(rebuilding.scene)
             return
           }
@@ -303,29 +304,34 @@ export default function SceneEditor({ jobId, onClose, onSaved }) {
     playOnSeek.current = false
   }, [scene, seek])
 
+  // 불러오기 실패·고칠 수 없는 영상: 로딩 실패 화면과 같은 모양
+  // (흐린 영상 제목, 흰 상자에 ⚠ + 무슨 일인지, 아래 빨간 줄에 이유·할 일, 오른쪽 아래 버튼)
+  const stop = (what, why, buttons) => (
+    <section className="panel progress-panel" aria-labelledby="scene-edit-title">
+      <h2 id="scene-edit-title" className="panel-title progress-title-failed">{title || '대본 수정'}</h2>
+      <div className="progress-now is-failed">
+        <p className="progress-doing progress-failed" role="alert">
+          <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false"
+            fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 3.5L2.5 20h19L12 3.5zM12 10v4.5M12 17.2v.1" />
+          </svg>
+          {what}
+        </p>
+      </div>
+      <p className="error-text">{why}</p>
+      <p className="actions progress-retry">{buttons}</p>
+    </section>
+  )
   if (loadError) {
-    return (
-      <section className="panel scene-edit" aria-labelledby="scene-edit-title">
-        <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
-        <p className="error-text" role="alert">{loadError}</p>
-        <div className="actions">
-          <button type="button" onClick={onClose}>결과로 돌아가기</button>
-          <button type="button" className="primary" onClick={() => load(sel)}>다시 불러오기</button>
-        </div>
-      </section>
-    )
+    return stop(loadError, '잠시 뒤 다시 시도해 주세요.', ( // 흰 상자에 이유 그대로 (서버에 연결할 수 없어요 등)
+      <button type="button" className="primary" onClick={() => load(sel)}>다시 시도</button>
+    ))
   }
   if (!data) return <p className="muted" role="status">대본을 불러오는 중…</p>
   if (!data.editable || !scene) {
-    return (
-      <section className="panel scene-edit" aria-labelledby="scene-edit-title">
-        <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
-        <p className="notice">{data.editable ? '고칠 씬이 없어요' : reasonText(data.reason)}</p>
-        <div className="actions">
-          <button type="button" onClick={onClose}>결과로 돌아가기</button>
-        </div>
-      </section>
-    )
+    return stop('대본을 고칠 수 없어요', data.editable ? '고칠 씬이 없어요.' : `${reasonText(data.reason)}.`, (
+      <button type="button" className="primary" onClick={onClose}>돌아가기</button>
+    ))
   }
 
   const stats = draftStats(parts, scene, limits)
@@ -418,14 +424,14 @@ export default function SceneEditor({ jobId, onClose, onSaved }) {
     showScene(scenes.find((s) => s.n === target))
   }
 
-  // [이대로 만들기]: 고친 씬이 없으면 그대로 돌아가고, 있으면 모두 검사해서 다 통과할 때만 차례로 다시 만든다 (진행은 폴링이 이어 간다)
+  // [이대로 만들기]: 고친 씬이 없으면 바로 최종 영상 화면으로 가고, 있으면 모두 검사해서 다 통과할 때만 차례로 다시 만든다 (진행은 폴링이 이어 간다)
   async function makeAsIs() {
     if (busy || checking) return
     const all = saveDrafts()
     if (!all) return
     const pending = Object.entries(all).map(([n, script]) => ({ n: Number(n), script })).sort((a, b) => a.n - b.n)
     if (!pending.length) {
-      onClose()
+      onFinish()
       return
     }
     setChecking(true)
@@ -445,14 +451,14 @@ export default function SceneEditor({ jobId, onClose, onSaved }) {
       }
       const queue = pending.filter((p, k) => results[k].changed)
       if (!queue.length) {
-        onClose()
+        onFinish()
         return
       }
       const [head, ...rest] = queue
       await editScene(jobId, head.n, head.script)
       if (!alive.current) return
       setCheck(null)
-      setRebuilding({ scene: head.n, startedAt: Date.now(), queue: rest, done: 0, total: queue.length, close: true })
+      setRebuilding({ scene: head.n, startedAt: Date.now(), queue: rest, done: 0, total: queue.length, finish: true })
       setNowMs(Date.now())
     } catch (e) {
       if (!alive.current) return
@@ -503,7 +509,7 @@ export default function SceneEditor({ jobId, onClose, onSaved }) {
           <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
           <p className="muted">씬 {scenes.length}개 · 총 {formatClock(total)}</p>
         </div>
-        <button type="button" className="primary" disabled={busy || checking} onClick={makeAsIs}>
+        <button type="button" className="primary scene-edit-make" disabled={busy || checking} onClick={makeAsIs}>
           {checking ? '수정한 곳이 있는지 확인 중…' : busy ? '다시 만드는 중…' : '이대로 만들기'}
         </button>
       </div>

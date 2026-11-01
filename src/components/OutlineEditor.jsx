@@ -121,7 +121,9 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
     const sec = allOpen ? null : draft.sections.find((s) => openKeys.has(s.key))
     const id = sec ? fieldId(sec.key) : focus === 'objectives' && draft.objectives[0] ? fieldId(draft.objectives[0].key) : null
     if (sec) document.getElementById(cardId(sec.key))?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' })
-    document.getElementById(id)?.focus({ preventScroll: Boolean(sec) })
+    const el = document.getElementById(id)
+    el?.focus({ preventScroll: Boolean(sec) })
+    if (el && el.setSelectionRange) el.setSelectionRange(el.value.length, el.value.length) // 커서는 글 맨 끝에
   }, []) // eslint-disable-line react-hooks/exhaustive-deps -- 열 때 한 번만
 
   const update = (fn) => { setDraft((d) => fn(d)); setError(null) }
