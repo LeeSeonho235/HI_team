@@ -65,7 +65,7 @@ def test_deck_estimate_is_free_read_only_and_shaped(tmp_path, monkeypatch):
         assert list(scratch.iterdir()) == [] and not (tmp_path / "real").exists()  # 임시 폴더는 지워졌고 카운터에도 안 썼다
         dry = [k for k in e.deck.calls if k.get("dry_run")]
         assert dry and e.deck.real_runs == []
-        assert all(k["style"] == "classic" and k["subtitles"] == "off" and k["yes"] is False for k in dry)
+        assert all(k["style"] == "classic" and k["subtitles"] == "burn" and k["yes"] is False for k in dry)
         assert dry[-1]["llm_mode"] == "real" and dry[-1]["tts_mode"] == "real" and "llm" not in dry[-1] and "tts" not in dry[-1]
         assert estimate(c, src).json()["estimate_hash"] == body["estimate_hash"]  # 같은 입력이면 같은 해시
 
@@ -139,7 +139,7 @@ def test_real_approve_makes_a_new_real_job_with_the_confirm_path(tmp_path):
     assert kw["llm_mode"] == "real" and kw["tts_mode"] == "real" and kw["voice"] == VOICE
     assert kw["yes"] is False and callable(kw["confirm"]) and kw["dry_run"] is False
     assert kw["allow_length_warning"] is True  # 서버가 고정 (요청에서 받지 않는다)
-    assert kw["max_scenes"] == 12 and kw["max_chars"] == 2500 and kw["style"] == "classic" and kw["subtitles"] == "off"
+    assert kw["max_scenes"] == 12 and kw["max_chars"] == 2500 and kw["style"] == "classic" and kw["subtitles"] == "burn"
     assert "llm" not in kw and "tts" not in kw
     [confirmed] = e.deck.confirmed  # 파이프라인의 확인 단계가 불렸고 사람이 본 숫자와 같았다
     assert confirmed["scenes"] == q["estimate"]["scenes"] and confirmed["tts"]["estimated_chars"] == q["estimate"]["tts"]["chars"]

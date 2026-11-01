@@ -4,7 +4,7 @@
 쿼리는 지금처럼 모두 거절한다. 승인에 본문이 없거나 {} 이면 off.
 off 면 아무것도 저장하지 않고 파이프라인에도 넘기지 않는다: job.json, 실행 인자, 결과가 자막 전과 같다.
 고른 값은 job.json 의 subtitles 에 남기고(off 가 아닐 때만), mock 실행만 이 값을 읽는다.
-진짜 실행(api/deck_real.py, real-approve)은 이 값을 읽지 않는다 (자막 off 고정).
+진짜 실행(api/deck_real.py, real-approve)은 이 값을 읽지 않고 서버가 burn(REAL)으로 고정한다. 해시 입력에도 들어가 estimate 와 approve 가 같은 값을 본다.
 
 만든 자막 파일(강의마다 lecture_N.srt·vtt)은 GET /api/jobs/{id}/lectures/{n}/subtitles.vtt|srt 로 받는다.
 결과 응답에는 파일이 실제로 있을 때만 result.subtitles 와 lectures[i].subtitles{vtt_url, srt_url}을 더한다 (없으면 응답 키가 자막 전과 같다).
@@ -24,6 +24,7 @@ from pipeline import outline_to_video as o2v
 
 FIELD = "subtitles"
 OFF = "off"
+REAL = "burn"  # 진짜 실행(real-approve, 흐름 A·B)의 자막. 서버가 고정하고 요청에서 받지 않는다
 APPROVE_MAX_BYTES = 1024
 EXTS = ("vtt", "srt")
 FILE_RE = re.compile(r"^lecture_[0-9]{1,3}\.(srt|vtt)$")  # lecture.write_subtitle_files 가 짓는 이름
@@ -53,10 +54,12 @@ def meta(mode: str) -> dict:
 
 
 def run_kwargs(job_meta: dict, *, real: bool = False) -> dict:
-    """mock 실행에 더할 인자. job.json 에 file·burn 이 있을 때만 {"subtitles": 값}, 아니면 빈 dict (자막 전과 같은 인자).
-    real 이면 항상 빈 dict: 진짜 실행에는 자막을 넘기지 않는다."""
+    """실행에 더할 인자. mock 은 job.json 에 file·burn 이 있을 때만 {"subtitles": 값}, 아니면 빈 dict (자막 전과 같은 인자).
+    real 이면 job.json 을 읽지 않고 항상 {"subtitles": REAL}: 진짜 실행의 자막은 서버가 burn 으로 고정한다."""
+    if real:
+        return {FIELD: REAL}
     mode = job_meta.get(FIELD)
-    return {FIELD: mode} if not real and mode in SUBTITLE_MODES and mode != OFF else {}
+    return {FIELD: mode} if mode in SUBTITLE_MODES and mode != OFF else {}
 
 
 # ---------------------------------------------------------------- 흐름 B 승인의 선택 본문
