@@ -17,6 +17,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from api import subtitles
 from api.settings import ApiSettings
 from api.uploads import JOB_ID_RE, ApiError
 from pipeline import deck_to_video as d2v
@@ -341,6 +342,7 @@ class JobManager:
         self.run_fn(
             job_dir / INPUT_NAME, job_dir, llm_mode="mock", tts_mode="mock", voice=None, yes=False, dry_run=False,
             on_progress=on_progress, say=lambda _m: None, settings=mock_settings(),
+            **subtitles.run_kwargs(self.store.meta(job_dir)),  # 업로드에서 고른 자막(file, burn)만. off 면 빈 dict 라 인자가 자막 전과 같다
         )  # fmt: skip
 
     def _guard(self, job_id: str, work: WorkFn) -> None:
