@@ -4,7 +4,7 @@ real_run.py(토큰, 해시, 하루 카운터, 상한)를 그대로 쓰고 여기
   - 원본 mock 작업의 자격 (끝난 업로드 하나에서 real 은 한 번만: job.json 의 real_job. 첫 real 이 환불되면 다시 허용)
   - 예상 계산: 파이프라인 dry_run (외부 호출 0회). import·scenes 단계가 실제로 돌아 LibreOffice 가 뜨므로 임시 폴더에서만, 제한 시간 안에서만 한다
   - 지문: input.pptx 의 sha256 + SLIDE_IMAGES 설정값 (슬라이드 그림이 씬 수를 바꾸므로 예상과 실행이 같은 원본·같은 설정이어야 한다)
-  - 실행 인자: classic, 자막 off 고정. allow_length_warning 은 서버가 고정 (흐름 B 와 같다)
+  - 실행 인자: classic, 자막 burn 고정. allow_length_warning 은 서버가 고정 (흐름 B 와 같다)
 """
 
 import hashlib
@@ -15,12 +15,13 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from api import subtitles
 from api.jobs import INPUT_NAME, KIND_UPLOAD, JobStore, read_json, sha256_file, write_json_atomic
 from api.uploads import ApiError
 from core.config import get_settings
 from pipeline import deck_to_video as d2v
 
-STYLE, SUBTITLES = "classic", "off"  # v1 고정 (explainer 와 자막은 요청 본문이 필요해 별도 PR)
+STYLE, SUBTITLES = "classic", subtitles.REAL  # v1 고정 (explainer 는 요청 본문이 필요해 별도 PR). 자막은 burn 고정
 
 
 # ---------------------------------------------------------------- 원본 mock 작업의 자격

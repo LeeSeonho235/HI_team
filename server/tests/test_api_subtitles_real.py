@@ -1,4 +1,4 @@
-"""웹의 자막 선택: 흐름 B 승인의 선택 본문, 그리고 진짜 실행에는 자막이 넘어가지 않는 것 (흐름 A·B).
+"""웹의 자막 선택: 흐름 B 승인의 선택 본문, 그리고 진짜 실행의 자막은 서버가 burn 으로 고정하는 것 (흐름 A·B).
 test_api_real.py 의 가짜 실행기(진짜 dry-run + mock 으로 끝까지)와 가짜 렌더러만 쓴다. 네트워크 함수는 부르면 실패하게 막혀 있어 진짜 Claude·ElevenLabs 호출은 없다."""
 
 import json
@@ -220,11 +220,11 @@ def test_deck_job_approve_with_body_is_still_not_in_review(tmp_path):
             assert r.status_code == 409 and r.json()["error"] == "not_in_review"
 
 
-# ---------------------------------------------------------------- 진짜 실행에는 자막이 넘어가지 않는다
+# ---------------------------------------------------------------- 진짜 실행은 서버가 burn 으로 고정한다
 
 
 def test_doc_real_ignores_a_recorded_choice(tmp_path):
-    """real-approve 본문은 estimate_hash 하나만 받고, job.json 에 자막 기록이 있어도(정상 경로로는 생기지 않는다) 진짜 실행은 off."""
+    """real-approve 본문은 estimate_hash 하나만 받고, job.json 에 자막 기록이 있어도(정상 경로로는 생기지 않는다) 진짜 실행은 서버가 burn 으로 고정한다."""
     e = build(tmp_path)
     with TestClient(e.app) as c:
         job_id, _ = review_job(c)
@@ -239,9 +239,8 @@ def test_doc_real_ignores_a_recorded_choice(tmp_path):
         assert e.manager.wait_idle()
     assert done["state"] == "done" and done["mode"] == "real"
     [kw] = e.video.real_runs
-    assert "subtitles" not in kw
-    assert all("subtitles" not in k for k in e.video.calls)  # 예상(dry-run)에도 없다
-    assert subtitle_files(e.root / job_id / "video" / "3_lecture") == []
+    assert kw["subtitles"] == "burn"  # job.json 의 "file" 이 아니라 서버 고정값
+    assert all(k["subtitles"] == "burn" for k in e.video.calls)  # 예상(dry-run)도 같은 값
 
 
 def test_doc_mock_with_choice_cannot_continue_as_real(tmp_path):
@@ -260,7 +259,7 @@ def post_deck(c, form=None):
 
 
 @pytest.mark.parametrize("mode", ["file", "burn"])
-def test_deck_real_from_a_mock_job_with_subtitles_is_off(tmp_path, mode):
+def test_deck_real_from_a_mock_job_with_subtitles_is_burn(tmp_path, mode):
     e = build(tmp_path)
     with TestClient(e.app) as c:
         src = post_deck(c, {"subtitles": mode}).json()["job_id"]
@@ -276,19 +275,20 @@ def test_deck_real_from_a_mock_job_with_subtitles_is_off(tmp_path, mode):
         assert e.manager.wait_idle()
     assert done["state"] == "done" and done["mode"] == "real"
     [kw] = e.deck.real_runs
-    assert kw["subtitles"] == "off"
-    assert all(k.get("subtitles", "off") == "off" for k in e.deck.calls if k.get("dry_run"))  # 예상도 off
+    assert kw["subtitles"] == "burn"  # 원본 mock 작업이 고른 값(file|burn)과 상관없이 서버 고정값
+    dry = [k for k in e.deck.calls if k.get("dry_run")]
+    assert dry and all(k["subtitles"] == "burn" for k in dry)  # 예상도 같은 값
     assert "subtitles" not in read(e.root / new / "job.json")
     assert read(e.root / src / "job.json") == {**src_before, "real_job": new}  # 원본의 자막 기록은 그대로
-    assert subtitle_files(e.root / new / "4_lecture") == []
 
 
 # ---------------------------------------------------------------- 모듈
 
 
-def test_run_kwargs_is_empty_for_real():
-    assert subtitles.run_kwargs({"subtitles": "file"}, real=True) == {}
-    assert subtitles.run_kwargs({"subtitles": "burn"}, real=True) == {}
+def test_run_kwargs_is_burn_for_real():
+    assert subtitles.run_kwargs({"subtitles": "file"}, real=True) == {"subtitles": "burn"}
+    assert subtitles.run_kwargs({"subtitles": "off"}, real=True) == {"subtitles": "burn"}
+    assert subtitles.run_kwargs({}, real=True) == {"subtitles": "burn"}
     assert subtitles.run_kwargs({"subtitles": "file"}) == {"subtitles": "file"}
 
 

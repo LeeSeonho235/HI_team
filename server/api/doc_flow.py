@@ -209,7 +209,7 @@ def approve_and_render(job_dir: Path, *, on_progress: ProgressFn, run_video: Cal
     run_video(
         job_dir / OUTLINE_DIR / "outline.json", job_dir / VIDEO_DIR, sources_path=sources_arg, **modes, **limits,
         yes=False, dry_run=False, pptx=True, on_progress=emit, say=lambda _m: None, settings=settings,
-        **subtitles.run_kwargs(read_json(job_dir / "job.json") or {}, real=real is not None),  # 목차 확인에서 고른 자막. real 이면 항상 빈 dict (자막 off)
+        **subtitles.run_kwargs(read_json(job_dir / "job.json") or {}, real=real is not None),  # 목차 확인에서 고른 자막. real 이면 job.json 과 상관없이 burn 고정
     )  # fmt: skip
 
 
@@ -219,6 +219,7 @@ def approve_and_render(job_dir: Path, *, on_progress: ProgressFn, run_video: Cal
 def review_digest(job_dir: Path) -> str:
     """확인 대기 중인 입력의 지문: outline.md, outline.json, sources.json 의 바이트. 목차를 고치면 달라진다."""
     h = hashlib.sha256()
+    h.update(f"subtitles={subtitles.REAL}".encode())  # 진짜 실행이 쓰는 고정 자막 (estimate 와 approve 가 같은 값을 본다)
     for path in (job_dir / OUTLINE_DIR / "outline.md", job_dir / OUTLINE_DIR / "outline.json", job_dir / SOURCES_DIR / "sources.json"):
         h.update(path.name.encode())
         if path.is_file() and not path.is_symlink():
@@ -250,6 +251,7 @@ def estimate_for_review(job_dir: Path, *, run_video: Callable[..., dict], settin
         res = run_video(
             tmp / OUTLINE_DIR / "outline.json", tmp / VIDEO_DIR, sources_path=sources_arg, llm_mode="real", tts_mode="real", voice=voice,
             max_scenes=max_scenes, max_chars=max_chars, yes=False, dry_run=True, pptx=True, say=lambda _m: None, settings=settings,
+            **subtitles.run_kwargs({}, real=True),
         )  # fmt: skip
     return res["estimate"]
 
