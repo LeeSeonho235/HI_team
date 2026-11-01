@@ -49,3 +49,9 @@ def isolated_settings():
         # 그림을 만드는 테스트는 monkeypatch.setenv("SLIDE_IMAGES", "1") 이나 import_pptx(slide_images=True) 로 켠다.
         mp.setenv("SLIDE_IMAGES", "0")
         yield
+
+
+@pytest.fixture(autouse=True)
+def no_web_real_auto_from_shell(monkeypatch):
+    """셸이나 .env 에 WEB_REAL_AUTO 가 있어도 테스트는 꺼진 상태에서 시작한다 (켜는 테스트는 설정 인자로 직접 켠다)."""
+    monkeypatch.delenv("WEB_REAL_AUTO", raising=False)

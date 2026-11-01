@@ -145,6 +145,60 @@ def create_app(
     usage = real_run.Usage(settings.resolved_real_dir())  # 진짜 실행의 하루 누적 글자 (작업 폴더 밖)
     estimate_slot = threading.Semaphore(1)  # 흐름 A 예상 계산(LibreOffice)은 한 번에 하나
 
+    # ---- 자동 진짜 실행 (WEB_REAL_AUTO, 기본 꺼짐). 꺼져 있으면 아래 함수는 어디서도 불리지 않는다
+    def jobs_cap() -> int | None:
+        """하루 시작 횟수 상한. 자동 모드가 꺼져 있으면 None (카운터 파일에 시작 횟수를 쓰지 않는다)."""
+        return settings.real_daily_jobs if settings.real_auto_enabled() else None
+
+    def public_exceeded(e: ApiError) -> ApiError:
+        """공개 사용자용 estimate_exceeded: estimate.daily(하루 사용량과 상한)는 뺀다."""
+        extra = dict(e.extra)
+        if isinstance(extra.get("estimate"), dict):
+            extra["estimate"] = {k: v for k, v in extra["estimate"].items() if k != "daily"}
+        return ApiError("estimate_exceeded", extra)
+
+    def auto_gate() -> None:
+        """호출 0회 사전 확인: 키·보이스가 없으면 real_not_configured(503), 오늘 글자나 작업 횟수가 이미 찼으면 estimate_exceeded(400)."""
+        real_run.load_real_settings()
+        day, exceeded = usage.day(), []
+        if usage.used(day) >= settings.real_daily_chars:
+            exceeded.append("daily_chars_exceeded")
+        if usage.starts(day) >= settings.real_daily_jobs:
+            exceeded.append("daily_jobs_exceeded")
+        if exceeded:
+            raise ApiError("estimate_exceeded", {"exceeded": exceeded})
+
+    def note_exceeded(job_dir: Path, codes: list) -> None:
+        """작업 폴더에 넘은 상한의 코드만 적는다 (GET /api/jobs/{id} 의 exceeded. 화면이 하루 한도와 너무 긴 자료를 구분한다)."""
+        keep = [c for c in codes if isinstance(c, str) and re.fullmatch(r"[a-z_]{1,64}", c)]
+        write_json_atomic(job_dir / "job.json", {**store.meta(job_dir), "real_exceeded": keep})
+
+    def auto_deck_work(job_dir: Path, on_progress) -> None:  # noqa: ANN001
+        """업로드한 PPT 를 mock 없이 바로 진짜로 (작업 스레드 안): 예상(호출 0회) → 상한 확인과 예약 → 진짜 실행. 사용자 확인 단계만 자동 승인이다."""
+        job_id, pptx = job_dir.name, job_dir / INPUT_NAME
+        deck, voice = real_run.load_real_settings()
+        day = usage.day()
+        try:
+            est = deck_real.estimate_for_deck(pptx, run_fn=manager.run_fn, settings=deck, voice=voice, max_scenes=settings.real_max_scenes,
+                                              max_chars=settings.real_max_chars, timeout=settings.real_estimate_timeout_sec, slot=estimate_slot)  # fmt: skip
+            quote = real_run.make_quote(settings, deck, voice, flow=FLOW_DECK, job_id=job_id, digest=deck_real.deck_digest(pptx), est=est,
+                                        usage=usage, busy=False, notice=DECK_NOTICE)  # fmt: skip
+            usage.reserve(job_id, quote.reserve, settings.real_daily_chars, day, max_starts=jobs_cap())
+        except ApiError as e:
+            if e.code == "estimate_exceeded":
+                note_exceeded(job_dir, e.extra.get("exceeded", []))
+            raise
+        try:
+            write_json_atomic(job_dir / "job.json", {**store.meta(job_dir), "mode": "real",
+                                                     "real": {"reserved_chars": quote.reserve, "hash8": quote.hash[:8]}})  # fmt: skip
+            real = {"voice": voice, "max_scenes": settings.real_max_scenes, "max_chars": settings.real_max_chars,
+                    "confirm": real_run.confirm_matching(quote.approved)}  # fmt: skip
+            deck_real.run_real(manager.run_fn, job_dir, on_progress, settings=deck, real=real)
+        except BaseException:
+            if not deck_real.tts_started(job_dir):
+                usage.release(job_id, day)  # 음성 전에 실패하면 글자는 환불한다. 시작 횟수는 돌려주지 않는다
+            raise
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         store.root.mkdir(parents=True, exist_ok=True)
@@ -193,7 +247,7 @@ def create_app(
 
     @app.get("/api/config")
     def config():
-        return {  # 화면이 표시할 값만. 키·경로·토큰 없음
+        body = {  # 화면이 표시할 값만. 키·경로·토큰 없음
             "mode": "mock", "real_allowed": settings.real_enabled(),  # 켜졌는지만. 토큰·키는 없다
             "max_upload_mb": settings.max_upload_mb, "max_slides": settings.max_slides,
             "max_running_jobs": settings.max_running_jobs, "upload_rate_per_min": settings.upload_rate_per_min,
@@ -202,6 +256,9 @@ def create_app(
                     "topic_max_len": doc_flow.TOPIC_MAX_LEN, "audience_max_len": doc_flow.AUDIENCE_MAX_LEN,
                     "min_minutes": MIN_MINUTES, "max_minutes": MAX_MINUTES, "default_minutes": DEFAULT_MINUTES},
         }  # fmt: skip
+        if settings.real_auto_enabled():  # 켜졌을 때만 키가 생긴다 (꺼져 있으면 응답이 예전과 같다)
+            body["real_auto"] = {"max_chars": settings.real_max_chars, "max_scenes": settings.real_max_scenes}
+        return body
 
     @app.get("/api/jobs")
     def list_jobs():
@@ -220,6 +277,8 @@ def create_app(
         prog = manager.progress(job_id)
         if prog and st.get("state") == "running":
             body["progress"] = prog
+        if meta.get("real_exceeded"):  # 자동 진짜 실행이 상한 때문에 멈춘 작업만 (넘은 상한의 코드)
+            body["exceeded"] = meta["real_exceeded"]
         edit = scene_edit.edit_view(st)  # 씬 수정 진행 (state, scene, error 만. 대본은 없다)
         if edit:
             body["edit"] = edit
@@ -323,6 +382,8 @@ def create_app(
         precheck(request)
         if len(store.all_ids()) >= settings.max_stored_jobs:
             raise ApiError("storage_full")
+        if settings.real_auto_enabled():  # 파일을 저장하기 전에: 키가 없거나 오늘 한도가 이미 찼으면 바로 알린다
+            auto_gate()
         try:
             async with request.form(max_files=1, max_fields=4) as form:
                 keys = {k for k, _ in form.multi_items()}
@@ -350,7 +411,7 @@ def create_app(
             if subs != subtitles.OFF:  # 자막을 고른 경우만 기록 (off 면 job.json 이 자막 전과 같다). 실행 스레드가 시작하기 전에 쓴다
                 write_json_atomic(job_dir / "job.json", {**store.meta(job_dir), **subtitles.meta(subs)})
             write_json_atomic(job_dir / "status.json", initial_status(sha256_file(pptx)))
-            manager.start(job_id)  # 슬롯이 없으면 busy
+            manager.start(job_id, auto_deck_work if settings.real_auto_enabled() else None)  # 슬롯이 없으면 busy
         except BaseException:
             safe_rmtree(job_dir, store.root)
             raise
@@ -417,6 +478,14 @@ def create_app(
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
         subs = subtitles.approve_value(raw, request.headers.get("content-type"))
+        if settings.real_auto_enabled():  # 자동 진짜 실행: 확인 단계를 서버가 대신한다 (자막은 진짜 실행이 burn 으로 고정)
+            try:
+                auto_gate()
+                res = start_real_doc(job_id, None)
+            except ApiError as e:
+                raise public_exceeded(e) if e.code == "estimate_exceeded" else e from None
+            log.info("doc job %s approved (real, auto)", job_id)
+            return res
         with approve_lock:
             doc_flow.claim_review(d)
             meta = store.meta(d)
@@ -460,6 +529,41 @@ def create_app(
         quote = real_run.make_quote(settings, deck, voice, flow=FLOW_DECK, job_id=job_id, digest=deck_real.deck_digest(pptx), est=est,
                                     usage=usage, busy=manager.is_busy(), notice=DECK_NOTICE)  # fmt: skip
         return d, pptx, deck, voice, quote
+
+    def start_real_doc(job_id: str, given: str | None) -> dict:
+        """흐름 B 진짜 실행 시작. given 이 있으면(관리자 승인) 사람이 본 해시와 같을 때만, 없으면(자동 모드) 같은 잠금 안에서 방금 계산한 예상으로 시작한다."""
+        with approve_lock:  # 같은 작업의 승인, 목차 저장, 수정과 겹치지 않게. 해시도 이 안에서 다시 계산한다
+            d, deck, voice, quote = real_quote(job_id)
+            if given is not None and not real_run.hash_matches(quote, given):
+                raise ApiError("estimate_changed")
+            if manager.is_busy():
+                raise ApiError("busy")
+            day = usage.day()
+            usage.reserve(job_id, quote.reserve, settings.real_daily_chars, day, max_starts=jobs_cap())
+            meta = store.meta(d)
+            try:
+                doc_flow.claim_review(d)
+                write_json_atomic(d / "job.json", {**meta, "mode": "real",
+                                                   "real": {"reserved_chars": quote.reserve, "hash8": quote.hash[:8]}})  # fmt: skip
+                real = {"voice": voice, "max_scenes": settings.real_max_scenes, "max_chars": settings.real_max_chars,
+                        "confirm": real_run.confirm_matching(quote.approved)}  # fmt: skip
+
+                def run(job_dir: Path, on_progress) -> None:  # noqa: ANN001
+                    try:
+                        doc_flow.approve_and_render(job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=deck, real=real)
+                    except BaseException:
+                        if not doc_flow.tts_started(job_dir):
+                            usage.release(job_id, day)  # 음성 전에 실패하면 환불. 들어간 뒤면 이미 썼을 수 있어 그대로 둔다
+                        raise
+
+                manager.start(job_id, run)
+            except BaseException:
+                usage.release(job_id, day, uncount=True)  # 시작하지 못했다: 되돌린다 (review 대기, 예약, 시작 횟수, 표시)
+                if (store.status(d).get("stages") or {}).get("review", {}).get("state") == "running":
+                    doc_flow.release_review(d)
+                write_json_atomic(d / "job.json", meta)
+                raise
+        return {"job_id": job_id, "state": "running", "mode": "real"}
 
     @app.post("/api/jobs/{job_id}/real-estimate")
     async def real_estimate(request: Request, job_id: str):
@@ -507,7 +611,7 @@ def create_app(
                     raise ApiError("storage_full")
                 new_id, day, src_meta = uuid.uuid4().hex, usage.day(), store.meta(src)
                 new_dir = store.root / new_id
-                usage.reserve(new_id, quote.reserve, settings.real_daily_chars, day)  # 예약은 새 작업 id 로
+                usage.reserve(new_id, quote.reserve, settings.real_daily_chars, day, max_starts=jobs_cap())  # 예약은 새 작업 id 로
                 try:
                     new_dir.mkdir(mode=0o700)
                     shutil.copyfile(pptx, new_dir / INPUT_NAME)
@@ -531,45 +635,14 @@ def create_app(
 
                     manager.start(new_id, run)
                 except BaseException:
-                    usage.release(new_id, day)  # 시작하지 못했다: 되돌린다 (예약, 새 작업 폴더, 원본 표시)
+                    usage.release(new_id, day, uncount=True)  # 시작하지 못했다: 되돌린다 (예약, 새 작업 폴더, 원본 표시)
                     safe_rmtree(new_dir, store.root)
                     deck_real.mark_real_job(src, src_meta, None)
                     raise
             return {"job_id": new_id, "state": "running", "mode": "real", "source_job_id": job_id}
 
         def work() -> dict:
-            with approve_lock:  # 같은 작업의 승인, 목차 저장, 수정과 겹치지 않게. 해시도 이 안에서 다시 계산한다
-                d, deck, voice, quote = real_quote(job_id)
-                if not real_run.hash_matches(quote, given):
-                    raise ApiError("estimate_changed")
-                if manager.is_busy():
-                    raise ApiError("busy")
-                day = usage.day()
-                usage.reserve(job_id, quote.reserve, settings.real_daily_chars, day)
-                meta = store.meta(d)
-                try:
-                    doc_flow.claim_review(d)
-                    write_json_atomic(d / "job.json", {**meta, "mode": "real",
-                                                       "real": {"reserved_chars": quote.reserve, "hash8": quote.hash[:8]}})  # fmt: skip
-                    real = {"voice": voice, "max_scenes": settings.real_max_scenes, "max_chars": settings.real_max_chars,
-                            "confirm": real_run.confirm_matching(quote.approved)}  # fmt: skip
-
-                    def run(job_dir: Path, on_progress) -> None:  # noqa: ANN001
-                        try:
-                            doc_flow.approve_and_render(job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=deck, real=real)
-                        except BaseException:
-                            if not doc_flow.tts_started(job_dir):
-                                usage.release(job_id, day)  # 음성 전에 실패하면 환불. 들어간 뒤면 이미 썼을 수 있어 그대로 둔다
-                            raise
-
-                    manager.start(job_id, run)
-                except BaseException:
-                    usage.release(job_id, day)  # 시작하지 못했다: 되돌린다 (review 대기, 예약, 표시)
-                    if (store.status(d).get("stages") or {}).get("review", {}).get("state") == "running":
-                        doc_flow.release_review(d)
-                    write_json_atomic(d / "job.json", meta)
-                    raise
-            return {"job_id": job_id, "state": "running", "mode": "real"}
+            return start_real_doc(job_id, given)
 
         is_deck = store.flow(store.job_dir(job_id)) == FLOW_DECK
         res = await run_in_threadpool(work_deck if is_deck else work)

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  computeStages, errorText, failureCode, formatBytes, formatCounts, formatDuration, formatElapsed,
+  computeStages, errorText, failureCode, knownErrorText, realAutoNotice, formatBytes, formatCounts, formatDuration, formatElapsed,
   jobHash, lectureElapsedMs, parseJobHash, splitDocFiles, validateDocFiles, validateFile,
 } from './format.js'
 
@@ -98,4 +98,23 @@ test('splitDocFiles: PPT and unsupported formats are separated for the guide', (
   assert.deepEqual(pptx.map((f) => f.name), ['b.PPTX', 'c.ppt'])
   assert.deepEqual(other.map((f) => f.name), ['d.docx', 'f.hwp'])
   assert.deepEqual(splitDocFiles(null), { accepted: [], pptx: [], other: [] })
+})
+
+test('estimate_exceeded: 하루 한도 소진과 자료가 너무 긴 경우를 나눈다', () => {
+  const daily = '오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
+  const long = '자료가 너무 길어요. 씬 12개, 2,500자 이내로 줄여 주세요'
+  assert.equal(errorText('estimate_exceeded', ['daily_chars_exceeded']), daily)
+  assert.equal(errorText('estimate_exceeded', ['daily_jobs_exceeded']), daily)
+  assert.equal(errorText('estimate_exceeded', ['max_scenes_exceeded']), long)
+  assert.equal(errorText('estimate_exceeded', ['max_chars_exceeded', 'daily_chars_exceeded']), daily) // 하루 한도가 하나라도 있으면 내일 안내
+  assert.equal(errorText('estimate_exceeded'), long)
+  assert.equal(knownErrorText('estimate_exceeded', ['daily_jobs_exceeded']), daily)
+  assert.match(errorText('real_not_configured'), /소리 있는 영상을 만들 수 없어요/)
+  assert.match(errorText('estimate_timeout'), /시간이 너무 오래/)
+})
+
+test('realAutoNotice: 켜진 서버에서만 안내한다', () => {
+  assert.equal(realAutoNotice(null), null)
+  assert.equal(realAutoNotice({ mode: 'mock' }), null)
+  assert.equal(realAutoNotice({ real_auto: { max_chars: 2500, max_scenes: 12 } }), '소리 있는 영상으로 만들어져요 (한 번에 최대 2,500자 사용)')
 })

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { formatBytes, validateFile } from '../lib/format'
+import { formatBytes, realAutoNotice, validateFile } from '../lib/format'
 
 // 업로드 영역: .pptx 선택(드래그 앤 드롭 포함), 즉시 검사, "영상 만들기"
 export default function UploadPanel({ config, configError, file, onFileChange, onSubmit, submitting, submitError }) {
@@ -16,6 +16,7 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
       <h2 id="upload-title" className="panel-title">PPT 올리기</h2>
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
+      {realAutoNotice(config) && <p className="notice">{realAutoNotice(config)}</p>}
       {config && config.mode !== 'mock' && <p className="notice">서버 모드: {config.mode}</p>}
 
       <div

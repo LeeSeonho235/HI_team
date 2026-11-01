@@ -82,7 +82,7 @@ export default function ProgressPanel({ job, nowMs, onRetry, retryError }) {
       {failed && (
         <div role="alert">
           <p className="error-text">다시 시도하면 처음부터 새로 만들어요.</p>
-          {knownErrorText(code) && <p className="guide">{knownErrorText(code)}</p>}
+          {knownErrorText(code, job.exceeded) && <p className="guide">{knownErrorText(code, job.exceeded)}</p>}
           {retryError && <p className="error-text">{retryError}</p>}
           <p className="actions progress-retry">
             <button type="button" className="primary" onClick={onRetry}>다시 시도</button>

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { DOC_EXTENSIONS, formatBytes, splitDocFiles, validateDocFiles } from '../lib/format'
+import { DOC_EXTENSIONS, formatBytes, realAutoNotice, splitDocFiles, validateDocFiles } from '../lib/format'
 
 // 문서로 만들기 (흐름 B): 문서 파일(1개 이상) + 주제(선택, 비우면 문서에서 정한다) · 분량 → "목차 만들기"
 // PPT 나 지원하지 않는 형식이 들어오면 목록에 넣지 않고 안내를 띄운다 (PPT 는 "PPT로 만들기"로 옮길 수 있다).
@@ -30,6 +30,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       <h2 id="doc-title" className="panel-title">문서로 만들기</h2>
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
+      {realAutoNotice(config) && <p className="notice">{realAutoNotice(config)}</p>}
 
       <div className="field">
         <label htmlFor="doc-topic">주제 선택</label>

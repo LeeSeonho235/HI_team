@@ -91,12 +91,16 @@ class Usage:
         except (OSError, ValueError):
             data = {}
         jobs = {k: int(v) for k, v in (data.get("jobs") or {}).items() if isinstance(k, str) and isinstance(v, int)}
-        return {"date": day, "jobs": jobs, "reserved_chars": sum(jobs.values())}
+        starts = data.get("starts")
+        return {"date": day, "jobs": jobs, "reserved_chars": sum(jobs.values()), "starts": starts if isinstance(starts, int) and starts > 0 else 0}
 
     def _write(self, day: str, data: dict) -> None:
         path = self._file(day)
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps({"date": day, "reserved_chars": data["reserved_chars"], "jobs": data["jobs"]}, indent=2) + "\n", encoding="utf-8")
+        out = {"date": day, "reserved_chars": data["reserved_chars"], "jobs": data["jobs"]}
+        if data.get("starts"):  # 시작 횟수는 자동 모드가 센 날에만 적는다 (꺼진 서버의 카운터 파일은 예전과 같다)
+            out["starts"] = data["starts"]
+        tmp.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, path)
 
     def used(self, day: str | None = None) -> int:
@@ -106,21 +110,32 @@ class Usage:
         """잠그지도 폴더를 만들지도 않고 읽는다 (파일은 os.replace 로 통째로 바뀌므로 반쯤 쓴 것을 읽지 않는다). estimate 와 --show 용."""
         return self._read(day)
 
-    def reserve(self, job_id: str, chars: int, limit: int, day: str) -> None:
-        """예약. 하루 상한을 넘으면 estimate_exceeded (같은 시각 다른 요청과 겹쳐도 잠금 안에서 확인)."""
+    def starts(self, day: str | None = None) -> int:
+        return self._peek(day or self.day())["starts"]
+
+    def reserve(self, job_id: str, chars: int, limit: int, day: str, max_starts: int | None = None) -> None:
+        """예약. 하루 상한을 넘으면 estimate_exceeded (같은 시각 다른 요청과 겹쳐도 잠금 안에서 확인).
+        max_starts 가 있으면(자동 모드) 하루 시작 횟수도 함께 센다: 넘으면 daily_jobs_exceeded, 아니면 1회 더한다. 같은 작업의 재예약은 두 번 세지 않는다."""
         with self._locked():
             data = self._read(day)
             if data["reserved_chars"] - data["jobs"].get(job_id, 0) + chars > limit:
                 raise ApiError("estimate_exceeded", {"exceeded": ["daily_chars_exceeded"]})
+            if max_starts is not None and job_id not in data["jobs"]:
+                if data["starts"] >= max_starts:
+                    raise ApiError("estimate_exceeded", {"exceeded": ["daily_jobs_exceeded"]})
+                data["starts"] += 1
             data["jobs"][job_id] = chars
             data["reserved_chars"] = sum(data["jobs"].values())
             self._write(day, data)
 
-    def release(self, job_id: str, day: str) -> None:
+    def release(self, job_id: str, day: str, uncount: bool = False) -> None:
+        """예약 환불. 시작 횟수는 돌려주지 않는다 (실패해도 1회로 센다). 시작조차 못 했을 때만 uncount=True 로 돌려준다."""
         with self._locked():
             data = self._read(day)
             if data["jobs"].pop(job_id, None) is not None:
                 data["reserved_chars"] = sum(data["jobs"].values())
+                if uncount and data["starts"] > 0:
+                    data["starts"] -= 1
                 self._write(day, data)
 
     def show(self, limit: int) -> dict:
@@ -202,6 +217,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"날짜 {info['date']} (Asia/Seoul)")
     print(f"하루 상한 {info['limit']:,}자, 예약 {info['reserved_chars']:,}자, 남음 {info['remaining']:,}자, 작업 {info['jobs']}개")
     print(f"진짜 실행: {'켜짐' if s.real_enabled() else '꺼짐'}")
+    if s.real_auto_enabled():
+        print(f"자동 진짜 실행: 켜짐, 오늘 시작 {Usage(s.resolved_real_dir()).starts()}회 / 상한 {s.real_daily_jobs}회")
     return 0
 
 

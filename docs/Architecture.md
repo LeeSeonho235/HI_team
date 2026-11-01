@@ -1016,7 +1016,8 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 | `MAX_SLIDES` | `60` | 슬라이드 수 상한 |
 | `UPLOAD_RATE_PER_MIN` | `5` | IP당 분당 업로드 시도 (실패 포함, 0이면 끔) |
 | `CORS_ORIGINS` | `http://localhost:3007,http://localhost:3008` | 쉼표 구분. `*`가 들어 있으면 서버가 시작되지 않는다 |
-| `WEB_ALLOW_REAL`, `WEB_ADMIN_TOKEN` | 꺼짐, 없음 | **둘 다 있어야** 진짜 실행(`real-estimate`, `real-approve`: 흐름 B는 승인 전 목차, 흐름 A는 끝난 mock PPT 작업)이 열린다. 다른 모든 경로(PPT 업로드, 기존 `approve`)는 값과 무관하게 계속 mock (아래) |
+| `WEB_ALLOW_REAL`, `WEB_ADMIN_TOKEN` | 꺼짐, 없음 | **둘 다 있어야** 진짜 실행(`real-estimate`, `real-approve`: 흐름 B는 승인 전 목차, 흐름 A는 끝난 mock PPT 작업)이 열린다. `WEB_REAL_AUTO`가 꺼져 있으면 다른 모든 경로(PPT 업로드, 기존 `approve`)는 값과 무관하게 계속 mock (아래) |
+| `WEB_REAL_AUTO`, `REAL_DAILY_JOBS` | 꺼짐, `15` | **웹 공개 데모용 자동 진짜 실행** (아래 "웹의 자동 진짜 실행"). `WEB_ALLOW_REAL`과 `WEB_ADMIN_TOKEN`(내부 해시 키)도 있어야 켜진다. 요청 본문·쿼리로는 켤 수 없다. `REAL_DAILY_JOBS`는 하루 진짜 실행 시작 횟수 상한(자동 모드일 때만 센다) |
 | `REAL_MAX_SCENES`, `REAL_MAX_CHARS` | `12`, `2500` | 진짜 실행 한 번의 씬 수·ElevenLabs 예상 글자 상한 (파이프라인 기본값과 같다. 요청에서 못 바꾼다) |
 | `REAL_ESTIMATE_TIMEOUT_SEC` | `90` | 흐름 A 예상 계산(LibreOffice 포함)의 제한 시간(초). 넘으면 504 `estimate_timeout`(호출 0회) |
 | `REAL_DAILY_CHARS` | `6000` | 서버 하루(Asia/Seoul) 누적 글자 상한. 예상 글자의 110%를 예약으로 센다 |
@@ -1081,9 +1082,22 @@ PPT 업로드는 그대로 바로 mock으로 만든다. 진짜 실행은 **끝�
 - **예상**: 파이프라인 `dry_run`(외부 호출 0회). import·scenes 단계가 실제로 돌아 **슬라이드 그림용 LibreOffice가 뜨므로**(그림이 씬 수를 바꿔 생략할 수 없다) 임시 폴더에만 쓰고 원본 `input.pptx`는 읽기만 한다. 제한 시간 `REAL_ESTIMATE_TIMEOUT_SEC`(기본 90초)을 넘으면 504 `estimate_timeout`. 파이썬 스레드는 죽일 수 없어 계산 일꾼이 끝나는 순간(LibreOffice 자체 제한 안) 임시 폴더를 지우고, 그때까지 새 예상은 429 `busy`다. 응답 모양은 흐름 B와 같고 Claude 호출은 씬 수 n~2n(장면 구성 호출이 없다), 저작권 문구는 PPT용이다.
 - **해시**: 흐름 B의 입력 대신 `input.pptx`의 sha256, `SLIDE_IMAGES` 설정값, 고정한 style·자막을 넣는다 (예상과 실행이 같은 원본·같은 설정이어야 한다).
 - **승인**: 새 작업을 만들어(`input.pptx` 복사, `job.json`에 `mode: real`과 `real{reserved_chars, hash8, source}`) 시작하고 `202 {job_id(새 작업), state, mode: "real", source_job_id}`를 돌려준다. 하루 카운터 예약은 새 작업 id로 한다. 시작하지 못하면 예약, 새 작업 폴더, 원본 표시를 되돌린다.
-- **고정한 값**: `style=classic`, `subtitles=off`, `allow_length_warning=True`(서버 고정, 길이 위반만 남은 씬은 경고로 통과하고 마커 위반은 중단), 씬 12·글자 2500·하루 6000자. 설명형(explainer) real은 요청 본문이 필요해 별도 PR이다. 흐름 A에는 도입·마무리 장면이 없다.
+- **고정한 값**: `style=explainer`, `subtitles=burn`, `allow_length_warning=True`(서버 고정, 길이 위반만 남은 씬은 경고로 통과하고 마커 위반은 중단), 씬 12·글자 2500·하루 6000자. 설명형(explainer) real은 요청 본문이 필요해 별도 PR이다. 흐름 A에는 도입·마무리 장면이 없다.
 - 진짜 음성 영상은 대본 수정이 `real_edit_not_supported`(`deck_result.json`의 `models.tts`), 갤러리 `mode: real`(flow `deck`). 새 작업이 생기므로 갤러리에 원본 mock과 real이 둘 다 보인다.
 - 테스트: 안전 조건은 `test_api_real.py`가 flow(doc, deck)로 같이 고정하고, 흐름 A 전용은 `test_api_real_deck.py`.
+
+#### 웹의 자동 진짜 실행 (`WEB_REAL_AUTO`, `server/api/main.py`, 2026-11-02)
+
+공개 데모에서 업로드만 하면 소리 있는 영상이 만들어지게 하는 서버 스위치다. **기본 꺼짐이고 꺼져 있으면 응답, 작업 폴더, 카운터 파일, 파이프라인 인자가 바이트까지 예전과 같다**(테스트 `test_api_real_auto.py`가 고정). 켜려면 `WEB_REAL_AUTO=1`과 `WEB_ALLOW_REAL=1`, `WEB_ADMIN_TOKEN`(관리자 헤더로 쓰이지 않고 해시 키로만 쓰인다)이 모두 있어야 한다. 요청 본문, 쿼리, 헤더로는 켤 수 없다(새 필드가 없고 `unsupported_param` 거절 그대로).
+
+- **사용자 확인 단계만 자동 승인**이다. 씬 12·글자 2,500·하루 6,000자 예상, 하루 카운터 예약(예상의 110%), 실행 직전 `confirm_matching`, 음성 전 실패 환불은 관리자 경로와 같은 코드다. 해시는 같은 잠금 안에서 방금 계산한 값이라 사람이 본 값과 비교하지 않는다.
+- **흐름 B**: 기존 `POST /api/jobs/{id}/approve`가 진짜 실행으로 이어진다 (`202 {job_id, state: "running", mode: "real"}`, 자막은 burn 고정). 관리자 경로와 같은 `start_real_doc`을 쓴다.
+- **흐름 A**: `POST /api/jobs`가 mock 없이 바로 진짜 실행을 시작한다. 예상 계산(LibreOffice 포함, 제한 시간 `REAL_ESTIMATE_TIMEOUT_SEC`)은 **작업 스레드 안**에서 하고(`auto_deck_work`, `deck_real.estimate_for_deck/run_real` 재사용), 상한을 넘으면 `status.json`의 `import` 단계 오류가 `estimate_exceeded`이고 호출 0회, 예약 0이다. `GET /api/jobs/{id}`에 넘은 상한 코드 `exceeded`(`job.json`의 `real_exceeded`)가 더해진다(그 경우에만).
+- **사전 확인**: 키·보이스가 없으면 503 `real_not_configured`(mock으로 대체하지 않는다), 오늘 글자 상한이나 작업 횟수 상한이 이미 찼으면 파일을 저장하기 전에 400 `estimate_exceeded`(`exceeded`: `daily_chars_exceeded`, `daily_jobs_exceeded`).
+- **하루 작업 횟수**: `REAL_DAILY_JOBS`(기본 15). 진짜 실행 시작마다 1회로 세고 실패해도 돌려주지 않는다(시작조차 못 했을 때만 되돌린다). 하루 카운터 파일의 `starts` 키(자동 모드가 센 날에만 적힌다). 자동 모드 서버에서는 관리자 경로의 시작도 센다.
+- **공개 응답**: `estimate_exceeded`에서 `estimate.daily`(하루 사용량과 상한)는 뺀다. `GET /api/config`에는 켜졌을 때만 `real_auto{max_chars, max_scenes}`가 생긴다.
+- **화면**: 업로드·문서 화면에 "소리 있는 영상으로 만들어져요 (한 번에 최대 2,500자 사용)", `estimate_exceeded`는 하루 한도 소진과 자료가 너무 김으로 나눠 안내한다(`format.js`).
+- **최악의 비용**: 하루 TTS 글자는 예약 합계 6,000자(예상 5,454자 + 대본 ±10%)로 묶이고, Claude 호출은 하루 15회 × 작업당 최대 25회(씬 12) 이하다.
 
 #### 웹의 대본 수정 (씬 하나, `server/api/scene_edit.py`, 2026-10-31)
 
@@ -1185,7 +1199,7 @@ DB를 쓰지 않는 이유: 상태의 원천이 이미 `status.json`이고, 작�
 |------|------|
 | 항상 mock | 러너가 `llm_mode="mock"`, `tts_mode="mock"`, `voice=None`을 고정해 넘기고 provider를 직접 주입하지 않으며, 키가 없는 `DeckSettings`를 넘긴다 (환경변수에 키가 있어도 파이프라인에 가지 않는다). `ApiSettings`에는 키 필드가 없다 |
 | llm/tts/voice 거절 | 요청 본문의 `file` 외 모든 필드와 모든 쿼리 문자열은 **무시하지 않고** 400 `unsupported_param`. 작업 폴더도 만들지 않는다 |
-| real | **2단계로 연다** (`server/api/real_run.py`, 흐름에 중립. 흐름 B는 승인 전 목차, 흐름 A는 끝난 mock PPT 작업에서 `api/deck_real.py`). ① `real-estimate`: `WEB_ALLOW_REAL=1`과 `X-Admin-Token`(상수 시간 비교, 틀리거나 없으면 같은 401)이 맞아야 하고, 서버 환경의 키 둘과 `ELEVENLABS_DEFAULT_VOICE_ID`가 있어야 한다(없으면 503 `real_not_configured`, 호출 0회). 승인 전 목차를 임시 폴더에 복사해 거기서만 승인한 뒤 파이프라인 `dry_run`으로 예상을 계산한다. ② `real-approve`: 해시를 같은 잠금 안에서 다시 계산해 다르면 409 `estimate_changed`. 해시 = `HMAC-SHA256(관리자 토큰, {작업 id, 흐름, outline.md·outline.json·sources.json 지문, 오늘 날짜와 누적, 예상 숫자, 씬·글자·토큰 상한, 모델, 보이스 ID})`라 목차 수정, 날짜 변경, 다른 작업의 예약이 있으면 무효가 된다. 파이프라인에는 `yes=False`와 `confirm`(실행 직전 파이프라인의 예상이 사람이 본 숫자와 같을 때만 True)을 넘겨 확인 단계를 우회하지 않는다. 상한은 씬 12·글자 2500(파이프라인 기본값)과 하루 6000자이고 넘으면 estimate 단계에서 400 `estimate_exceeded`다. 작업 슬롯은 하나(`busy` 429), 같은 작업은 승인 잠금과 `not_in_review`로 두 번 시작되지 않는다. 정산: 성공하거나 음성 단계에 들어간 뒤 실패하거나 서버가 끊기면 예약을 유지하고, 음성 전에 실패하거나 시작하지 못하면 환불한다. `python -m api.real_run --show`는 오늘의 예약·남은 글자를 숫자로만 보여 준다. 키·토큰·보이스 ID는 응답, 로그, `status.json`, `job.json`에 쓰지 않는다. 진짜 음성 결과는 대본 수정이 계속 `real_edit_not_supported`다. 갤러리 목록 행의 `mode`가 `real`이다 (숨기지 않고 라벨만). 화면 입력칸은 아직 없다(curl). **PPT 업로드(`POST /api/jobs`)와 기존 `approve`는 여전히 항상 mock**이고, 흐름 A의 real은 업로드가 아니라 끝난 mock 작업에서만 시작한다 |
+| real | **2단계로 연다** (`server/api/real_run.py`, 흐름에 중립. 흐름 B는 승인 전 목차, 흐름 A는 끝난 mock PPT 작업에서 `api/deck_real.py`). ① `real-estimate`: `WEB_ALLOW_REAL=1`과 `X-Admin-Token`(상수 시간 비교, 틀리거나 없으면 같은 401)이 맞아야 하고, 서버 환경의 키 둘과 `ELEVENLABS_DEFAULT_VOICE_ID`가 있어야 한다(없으면 503 `real_not_configured`, 호출 0회). 승인 전 목차를 임시 폴더에 복사해 거기서만 승인한 뒤 파이프라인 `dry_run`으로 예상을 계산한다. ② `real-approve`: 해시를 같은 잠금 안에서 다시 계산해 다르면 409 `estimate_changed`. 해시 = `HMAC-SHA256(관리자 토큰, {작업 id, 흐름, outline.md·outline.json·sources.json 지문, 오늘 날짜와 누적, 예상 숫자, 씬·글자·토큰 상한, 모델, 보이스 ID})`라 목차 수정, 날짜 변경, 다른 작업의 예약이 있으면 무효가 된다. 파이프라인에는 `yes=False`와 `confirm`(실행 직전 파이프라인의 예상이 사람이 본 숫자와 같을 때만 True)을 넘겨 확인 단계를 우회하지 않는다. 상한은 씬 12·글자 2500(파이프라인 기본값)과 하루 6000자이고 넘으면 estimate 단계에서 400 `estimate_exceeded`다. 작업 슬롯은 하나(`busy` 429), 같은 작업은 승인 잠금과 `not_in_review`로 두 번 시작되지 않는다. 정산: 성공하거나 음성 단계에 들어간 뒤 실패하거나 서버가 끊기면 예약을 유지하고, 음성 전에 실패하거나 시작하지 못하면 환불한다. `python -m api.real_run --show`는 오늘의 예약·남은 글자를 숫자로만 보여 준다. 키·토큰·보이스 ID는 응답, 로그, `status.json`, `job.json`에 쓰지 않는다. 진짜 음성 결과는 대본 수정이 계속 `real_edit_not_supported`다. 갤러리 목록 행의 `mode`가 `real`이다 (숨기지 않고 라벨만). 화면 입력칸은 아직 없다(curl). **`WEB_REAL_AUTO`가 꺼져 있으면 PPT 업로드(`POST /api/jobs`)와 기존 `approve`는 항상 mock**이고, 흐름 A의 real은 업로드가 아니라 끝난 mock 작업에서만 시작한다 |
 | 업로드 검증 | 확장자 `.pptx`(대소문자 무시), 크기 상한(읽는 도중에 끊는다: Content-Length가 없거나 거짓이어도), `PK\x03\x04` 시그니처, zip 구조(`[Content_Types].xml`, `ppt/presentation.xml`), 항목 5000개 이하, 해제 총 크기 상한, 슬라이드 수 상한. 실패하면 폴더를 지우고 짧은 코드로 거절 |
 | 파일 이름 | 저장에 쓰지 않는다 (`input.pptx` 고정). 표시용은 경로 부분과 제어문자를 지우고 80자로 줄여 `job.json`에만 저장 |
 | 경로 | `job_id`는 `^[0-9a-f]{32}$`가 아니면 404. 폴더가 심볼릭 링크이거나 `JOBS_DIR`의 직접 하위가 아니면 404. 영상은 `lectures.json`의 n번째 항목의 파일 이름(`[A-Za-z0-9_.-]+\.mp4`)만, `n`은 `[0-9]{1,3}`이고 범위 안일 때만, 심볼릭 링크와 `4_lecture` 밖은 거절. 작업이 `done`일 때만 |
