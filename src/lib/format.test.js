@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  computeStages, errorText, failureCode, knownErrorText, realAutoNotice, formatBytes, formatCounts, formatDuration, formatElapsed,
+  computeStages, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, formatBytes, formatCounts, formatDuration, formatElapsed,
   jobHash, lectureElapsedMs, parseJobHash, splitDocFiles, validateDocFiles, validateFile,
 } from './format.js'
 
@@ -117,4 +117,16 @@ test('realAutoNotice: 켜진 서버에서만 안내한다', () => {
   assert.equal(realAutoNotice(null), null)
   assert.equal(realAutoNotice({ mode: 'mock' }), null)
   assert.equal(realAutoNotice({ real_auto: { max_chars: 2500, max_scenes: 12 } }), '소리 있는 영상으로 만들어져요 (한 번에 최대 2,500자 사용)')
+})
+
+test('진짜 음성 영상의 대본 수정 안내와 한도 문구', () => {
+  assert.equal(realEditNotice({ real: true }) !== null, true)
+  assert.equal(realEditNotice({ editable: true }), null)
+  assert.equal(realEditNotice(null), null)
+  assert.match(errorText('edit_chars_exceeded'), /음성 글자 수/)
+  assert.match(errorText('edit_count_exceeded'), /횟수/)
+  assert.equal(editLimitText([]), null)
+  assert.match(editLimitText(['edit_chars_exceeded']), /음성 글자 수/)
+  assert.match(editLimitText(['daily_chars_exceeded']), /오늘/)
+  assert.match(editLimitText(['edit_count_exceeded', 'daily_chars_exceeded']), /횟수/)
 })

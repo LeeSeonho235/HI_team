@@ -115,6 +115,8 @@ const ERROR_TEXT = {
   scene_out_of_range: '씬을 찾을 수 없어요',
   not_editable: '이 작업은 고칠 수 없어요',
   script_too_large: '대본이 너무 길어요',
+  edit_chars_exceeded: '한 번에 다시 만들 수 있는 음성 글자 수를 넘었어요. 대본을 줄이거나 나눠서 고쳐 주세요',
+  edit_count_exceeded: '이 영상은 진짜 음성으로 고칠 수 있는 횟수를 다 썼어요',
   real_not_configured: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
   estimate_timeout: '계산하는 데 시간이 너무 오래 걸렸어요. 잠시 뒤에 다시 시도해 주세요',
   ...REASON_TEXT, // not_done, real_edit_not_supported, flow_not_supported
@@ -126,6 +128,17 @@ const limitText = (exceeded) => (Array.isArray(exceeded) && exceeded.some((c) =>
 export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `오류: ${code}`)
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
 export const knownErrorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || null)
+// 진짜 음성 영상의 대본 수정 검사(check.tts.exceeded)에서 막힌 이유 → 문구 (없으면 null). 하루 한도는 영상 만들기와 같은 문구
+export const editLimitText = (exceeded) => {
+  const codes = Array.isArray(exceeded) ? exceeded : []
+  if (codes.includes('edit_count_exceeded')) return ERROR_TEXT.edit_count_exceeded
+  if (codes.includes('edit_chars_exceeded')) return ERROR_TEXT.edit_chars_exceeded
+  return codes.some((c) => String(c).startsWith('daily_')) ? DAILY_LIMIT_TEXT : null
+}
+// 진짜 음성 영상의 대본 수정 화면에 보이는 안내 한 줄 (data.real 일 때만, 아니면 null)
+export const realEditNotice = (data) => (data && data.real
+  ? '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들고, 그만큼 하루 사용량이 줄어요'
+  : null)
 // 자동으로 소리 있는 영상을 만드는 서버(config.real_auto)일 때만 업로드 화면에 보이는 안내 (없으면 null)
 export const realAutoNotice = (config) => (config && config.real_auto
   ? `소리 있는 영상으로 만들어져요 (한 번에 최대 ${Number(config.real_auto.max_chars).toLocaleString('en-US')}자 사용)`

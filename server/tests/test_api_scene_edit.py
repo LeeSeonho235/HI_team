@@ -372,6 +372,7 @@ def test_restart_still_marks_plain_running_jobs_interrupted(tmp_path):
 # ---------------------------------------------------------------- 고칠 수 없는 작업
 
 def test_real_voice_result_is_not_editable(env):
+    """WEB_REAL_AUTO 가 꺼진 서버(기본 설정)는 진짜 음성 결과를 고칠 수 없다 (켜진 서버는 test_api_scene_edit_real.py)."""
     res = env.dir / "deck_result.json"
     data = json.loads(res.read_text(encoding="utf-8"))
     data["models"]["tts"] = "real"
@@ -456,7 +457,7 @@ def test_new_error_codes_are_registered():
 
 
 def test_web_edit_is_always_mock(env):
-    """수정 요청에 llm/tts/voice 를 실을 방법이 없고, 결과 폴더는 mock 음성 그대로다."""
+    """수정 요청에 llm/tts/voice 를 실을 방법이 없고, mock 작업의 결과 폴더는 mock 음성 그대로다 (진짜 음성 수정은 서버 설정으로만 열린다)."""
     assert env.post(SCENE, "edit", env.new_script()).status_code == 202
     env.wait_edit()
     models = json.loads((env.dir / "deck_result.json").read_text(encoding="utf-8"))["models"]

@@ -59,6 +59,8 @@ ERROR_MESSAGES = {
     "not_done": "아직 영상을 만드는 중이라 고칠 수 없습니다",
     "real_edit_not_supported": "진짜 음성으로 만든 영상은 아직 고칠 수 없습니다",
     "flow_not_supported": "문서로 만든 영상은 아직 고칠 수 없습니다",
+    "edit_chars_exceeded": "한 번에 다시 만들 수 있는 음성 글자 수를 넘었습니다. 대본을 줄이거나 나눠서 고치세요",
+    "edit_count_exceeded": "이 영상은 진짜 음성으로 고칠 수 있는 횟수를 다 썼습니다",
     # 진짜 실행 (관리자만, 흐름 B와 끝난 mock PPT 작업)
     "real_disabled": "진짜 실행이 꺼져 있습니다",
     "admin_required": "관리자 확인이 필요합니다",
@@ -81,6 +83,7 @@ STATUS_CODES = {
     "bad_outline": 400, "outline_empty": 400, "outline_no_sections": 400, "outline_empty_section": 400, "outline_no_objectives": 400, "outline_too_long": 400, "outline_too_many": 400, "outline_changed": 409,
     "outline_too_large": 413, "scene_out_of_range": 404, "script_invalid": 422, "script_too_large": 413, "edit_busy": 409,
     "not_done": 409, "real_edit_not_supported": 409, "flow_not_supported": 409,
+    "edit_chars_exceeded": 400, "edit_count_exceeded": 400,
     "real_disabled": 403, "admin_required": 401, "estimate_changed": 409, "estimate_exceeded": 400, "real_not_configured": 503,
     "real_source_invalid": 409, "estimate_timeout": 504,
     "bad_subtitles": 400,

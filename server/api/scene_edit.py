@@ -2,7 +2,9 @@
 
 - 흐름 A(PPT로 만든 영상)와 흐름 B(문서로 만든 영상) 모두 고칠 수 있다. B 는 <작업>/video 가 결과 폴더이고 폴더·결과 파일 이름이 다르다 (edit_scene.LAYOUT_DOC).
   B 의 video/status.json·video_result.json 은 edit_scene 이, 작업 폴더의 status.json(edit 필드)은 이 모듈이 쓴다 (서로 덮어쓰지 않는다).
-- 진짜 음성 결과는 edit_scene.load_result_dir 가 거절하는 것(real_edit_not_supported)을 그대로 쓴다. 웹은 항상 mock 이다.
+- 진짜 음성 결과는 WEB_REAL_AUTO 가 켜진 서버에서만 고친다 (요청으로는 켤 수 없다). 꺼진 서버, 예시는 real_edit_not_supported.
+  켜진 서버: 고친 씬의 새 음성 글자를 서버가 계산해 하루 카운터에 그만큼 예약하고(한도를 넘으면 호출 0회), 음성 전에 실패하면 환불하고
+  음성 뒤 실패나 서버 재시작은 환불하지 않는다. 한 번에 새로 부를 글자(REAL_EDIT_MAX_CHARS)와 작업당 횟수(REAL_EDIT_MAX_COUNT)에도 상한이 있다.
 - 대본 본문은 view() 의 응답에서만 나간다. 검사 응답에는 숫자와 kind 만, 작업 상태(edit)에는 state·scene·error 만 있다.
 - 고치면 scenes.json 의 대본만 바뀐다. 화면 글(bullets)은 그대로다. 흐름 B 는 성공 직후 PPT 받기 파일(deck.pptx)을 같은 장면으로 다시 내보낸다
   (노트만 새 대본, 외부 호출 없음). 실패해도 수정은 성공이고 video_result.json 의 pptx 에 코드만 남는다 (pptx.stale, pptx.error).
@@ -12,11 +14,15 @@ import json
 import logging
 import os
 import re
+import uuid
 from pathlib import Path
 
+from api import real_run
 from api.doc_flow import VIDEO_DIR
 from api.jobs import EDIT_PENDING_NAME, FLOW_DOC, KIND_EXAMPLE, JobManager, JobStore, now_iso, read_json, write_json_atomic
+from api.settings import ApiSettings
 from api.uploads import ApiError
+from core.config import get_settings
 from pipeline import edit_scene as es
 from pipeline.outline_to_video import PPTX_NAME
 from pipeline.scenes_to_pptx import build_pptx
@@ -56,8 +62,8 @@ def editing(status: dict) -> bool:
     return (status.get("edit") or {}).get("state") == "running"
 
 
-def reason(store: JobStore, job_dir: Path) -> str | None:
-    """고칠 수 없는 이유 코드, 고칠 수 있으면 None. 우선순위: 예시 > 완료 여부 > 진짜 음성."""
+def reason(store: JobStore, job_dir: Path, real_ok: bool = False) -> str | None:
+    """고칠 수 없는 이유 코드, 고칠 수 있으면 None. 우선순위: 예시 > 완료 여부 > 진짜 음성 (real_ok: 자동 모드가 켜진 서버면 진짜 음성도 고친다)."""
     st = store.status(job_dir)
     if store.kind(job_dir) == KIND_EXAMPLE:
         return "real_edit_not_supported"  # 예시는 진짜 음성 결과만 등록하고 대본 폴더도 복사하지 않는다
@@ -68,13 +74,44 @@ def reason(store: JobStore, job_dir: Path) -> str | None:
     if result is None and store.flow(job_dir) == FLOW_DOC:
         return "not_done"  # 상태가 done 이 된 직후 video_result.json 이 쓰이기 전
     models = (result or {}).get("models") or {}
-    if models.get("tts") != "mock":
+    if models.get("tts") != "mock" and not (real_ok and models.get("tts") == "real"):
         return "real_edit_not_supported"
     return None
 
 
-def require_editable(store: JobStore, job_dir: Path) -> None:
-    code = reason(store, job_dir)
+def real_voice(store: JobStore, job_dir: Path) -> str | None:
+    """진짜 음성 결과의 보이스 ID (mock 이거나 읽을 수 없으면 None). 결과 파일에서만 읽는다."""
+    out, layout = target(store, job_dir)
+    models = (read_json(out / layout.result) or {}).get("models") or {}
+    voice = models.get("voice_id")
+    return voice if models.get("tts") == "real" and isinstance(voice, str) and voice.strip() not in ("", "mock") else None
+
+
+def real_edit_count(rd: es.ResultDir) -> int:
+    """이 작업에서 진짜 음성으로 고친 횟수 (history.json 의 기록. 서버가 끊겨 기록 없이 사라진 시도는 못 센다 — 하루 글자 상한이 막는다)."""
+    edits = (read_json(rd.history) or {}).get("edits", []) if rd.history.is_file() and not rd.history.is_symlink() else []
+    return sum(1 for e in edits if isinstance(e, dict) and e.get("tts_mode") == "real")
+
+
+def real_preview(rd: es.ResultDir, cur: list[dict], n: int, script: str, voice: str, settings: ApiSettings,
+                 usage: real_run.Usage | None) -> dict:  # fmt: skip
+    """진짜 음성 수정의 예상 (호출 0회, 키 불필요): 새로 부를 글자와 넘은 상한 코드. 하루 사용량 숫자는 담지 않는다."""
+    plan = es.real_speech_plan(cur, n, script, voice)
+    new = plan["new_chars"]
+    exceeded = []
+    if real_edit_count(rd) >= settings.real_edit_max_count:
+        exceeded.append("edit_count_exceeded")
+    scene_limit = get_settings().tts_max_chars  # 씬 하나의 음성 글자 상한 (provider 가 넘으면 보내지 않는다)
+    if new > settings.real_edit_max_chars or any(r["speech_chars"] > scene_limit for r in plan["scenes"] if not r["cached"]):
+        exceeded.append("edit_chars_exceeded")
+    if usage is not None and usage.used() + new > settings.real_daily_chars:
+        exceeded.append("daily_chars_exceeded")
+    return {"new_chars": new, "speech_chars": plan["speech_chars"], "cached_scenes": sum(1 for r in plan["scenes"] if r["cached"]),
+            "exceeded": exceeded}  # fmt: skip
+
+
+def require_editable(store: JobStore, job_dir: Path, real_ok: bool = False) -> None:
+    code = reason(store, job_dir, real_ok)
     if code:
         raise ApiError(code)
 
@@ -118,10 +155,11 @@ def _cues(rd: es.ResultDir, entry: dict) -> list[dict]:
     return out
 
 
-def view(job_id: str, store: JobStore) -> dict:
+def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> dict:
     """편집 화면을 여는 응답 (docs/scene_edit/sample_scenes.json 모양). 대본 본문이 나가는 유일한 곳이다."""
     job_dir = store.job_dir(job_id)
-    code = reason(store, job_dir)
+    real_ok = bool(settings and settings.real_auto_enabled())
+    code = reason(store, job_dir, real_ok)
     if code:
         return {"job_id": job_id, "editable": False, "reason": code, "lectures": [], "scenes": [],
                 "edits": {"count": 0, "history": []}, "limits": LIMITS}  # fmt: skip
@@ -148,25 +186,39 @@ def view(job_id: str, store: JobStore) -> dict:
         })  # fmt: skip
     history = [{k: e.get(k) for k in ("n", "scene", "before_chars", "after_chars", "rendered_scenes", "state", "finished_at")}
                for e in (read_json(rd.history) or {}).get("edits", []) if e.get("state") == "done"] if rd.history.is_file() else []
+    limits = LIMITS
+    extra = {}
+    if settings and real_voice(store, job_dir):  # 진짜 음성 결과만 (mock 응답은 예전과 같다)
+        limits = {**LIMITS, "real_edit_max_chars": settings.real_edit_max_chars, "real_edit_max_count": settings.real_edit_max_count}
+        extra = {"real": True}
     return {"job_id": job_id, "editable": True, "reason": None, "lectures": lectures, "scenes": scenes,
-            "edits": {"count": len(history), "history": history}, "limits": LIMITS}  # fmt: skip
+            "edits": {"count": len(history), "history": history}, "limits": limits, **extra}  # fmt: skip
 
 
-def check(job_id: str, n: str, script: str, store: JobStore) -> dict:
-    """[검사]: 저장하지 않는다. 숫자와 kind 만 돌려준다 (대본 문장은 없다)."""
+def check(job_id: str, n: str, script: str, store: JobStore, settings: ApiSettings | None = None,
+          usage: real_run.Usage | None = None) -> dict:  # fmt: skip
+    """[검사]: 저장하지 않는다. 숫자와 kind 만 돌려준다 (대본 문장은 없다). 진짜 음성 결과는 tts(새로 부를 글자 수)와 넘은 상한 코드가 더해진다."""
     job_dir = store.job_dir(job_id)
-    require_editable(store, job_dir)
-    _, cur, cur_in = _scene_files(store, job_dir)
+    require_editable(store, job_dir, bool(settings and settings.real_auto_enabled()))
+    rd, cur, cur_in = _scene_files(store, job_dir)
     scene, scene_in = pick(n, cur, cur_in)
     if not script:
         return {"ok": False, "changed": script != scene["script"], "chars": 0, "target_chars": scene_in["target_chars"],
                 "errors": [{"kind": "empty_script"}], "warnings": []}  # fmt: skip
     checked = es.check_script(script, scene_in, scene)
-    return {
+    body = {
         "ok": not checked["hard"], "changed": script != scene["script"], "chars": es._clean_chars(script) or 0,
         "target_chars": scene_in["target_chars"], "errors": [v.as_dict() for v in checked["hard"]],
         "warnings": [v.as_dict() for v in checked["warnings"]],
     }  # fmt: skip
+    voice = real_voice(store, job_dir)
+    if voice and settings:
+        if checked["hard"]:
+            body["tts"] = {"mode": "real", "new_chars": None, "exceeded": []}  # 규칙에 맞지 않는 대본은 글자를 세지 않는다
+        else:
+            p = real_preview(rd, cur, int(n), script, voice, settings, usage)
+            body["tts"] = {"mode": "real", "new_chars": p["new_chars"], "exceeded": p["exceeded"]}
+    return body
 
 
 def pick(n: str, cur: list[dict], cur_in: list[dict]) -> tuple[dict, dict]:
@@ -175,11 +227,13 @@ def pick(n: str, cur: list[dict], cur_in: list[dict]) -> tuple[dict, dict]:
     return cur[int(n) - 1], cur_in[int(n) - 1]
 
 
-def start_edit(job_id: str, n: str, script: str, manager: JobManager) -> dict:
-    """검사에 통과하면 202 를 위한 응답. 호출하는 쪽이 같은 작업의 목차 저장·다른 수정과 겹치지 않게 잠금을 잡는다."""
+def start_edit(job_id: str, n: str, script: str, manager: JobManager, usage: real_run.Usage | None = None) -> dict:
+    """검사에 통과하면 202 를 위한 응답. 호출하는 쪽이 같은 작업의 목차 저장·다른 수정과 겹치지 않게 잠금을 잡는다.
+    usage: 하루 카운터. 진짜 음성 결과는 자동 모드가 켜진 서버에서만 고치고(그때 usage 가 필요하다), 새 음성 글자를 여기서 예약한다."""
     store = manager.store
     job_dir = store.job_dir(job_id)
-    require_editable(store, job_dir)
+    settings = manager.settings
+    require_editable(store, job_dir, settings.real_auto_enabled())
     if editing(store.status(job_dir)) or manager.is_active(job_id):
         raise ApiError("edit_busy")
     _, cur, cur_in = _scene_files(store, job_dir)
@@ -189,14 +243,30 @@ def start_edit(job_id: str, n: str, script: str, manager: JobManager) -> dict:
         raise ApiError("script_invalid")
     if script == scene["script"]:  # 바뀐 게 없으면 다시 만들지 않는다
         return {"job_id": job_id, "state": "done", "changed": False}
-    saved = store.start_edit_record(job_dir, int(n))
+    voice = real_voice(store, job_dir)
+    hold = None  # 진짜 음성: (예약 키, 날짜, 예산 껍데기). 새 글자가 0이면 예약하지 않는다
+    tts_extra: dict = {}
+    if voice:
+        if usage is None:
+            raise ApiError("real_edit_not_supported")
+        hold, tts_extra = reserve_real(manager, usage, job_id, job_dir, int(n), script, cur, voice)
+    saved = None
+    try:
+        saved = store.start_edit_record(job_dir, int(n))
+    except BaseException:
+        if hold:
+            usage.release(hold[0], hold[1])  # 시작하지 못했다: 음성 전이므로 환불
+        raise
 
     def work(d: Path, _on_progress) -> None:  # noqa: ANN001
         out, layout = target(store, d)
         extra = {"layout": layout} if layout is not es.LAYOUT_DECK else {}  # 흐름 A 는 지금과 같은 호출
         try:
-            manager.edit_fn(out, int(n), {"script": script}, say=lambda _m: None, **extra)
-        except Exception as e:  # noqa: BLE001  (실패해도 영상은 고치기 전 그대로다. 메시지는 남기지 않는다)
+            manager.edit_fn(out, int(n), {"script": script}, say=lambda _m: None, **extra, **tts_extra)
+        except BaseException as e:  # noqa: BLE001  (실패해도 영상은 고치기 전 그대로다. 메시지는 남기지 않는다)
+            settle_real(usage, hold, tts_extra)  # 음성 전이면 환불, 음성 단계에 들어간 뒤면 그대로 둔다
+            if not isinstance(e, Exception):
+                raise
             code = getattr(e, "code", None)
             store.finish_edit_failed(d, saved, code if isinstance(code, str) else "unexpected_error")
             log.warning("job %s scene edit failed: %s", job_id, type(e).__name__)
@@ -210,9 +280,38 @@ def start_edit(job_id: str, n: str, script: str, manager: JobManager) -> dict:
     except ApiError:  # 슬롯이 없으면 아무 일도 없었던 것으로 (기록과 백업을 되돌린다)
         write_json_atomic(job_dir / "status.json", saved)
         (job_dir / EDIT_PENDING_NAME).unlink(missing_ok=True)
+        if hold:
+            usage.release(hold[0], hold[1])
         raise
     log.info("job %s scene %s edit started at %s", job_id, n, now_iso())
     return {"job_id": job_id, "state": "running"}
+
+
+def reserve_real(manager: JobManager, usage: real_run.Usage, job_id: str, job_dir: Path, n: int, script: str, cur: list[dict],
+                 voice: str) -> tuple[tuple[str, str] | None, dict]:  # fmt: skip
+    """진짜 음성 수정 시작 전 (파일을 쓰기 전): 상한 확인 → 키 확인 → 하루 카운터 예약. 넘으면 호출 0회로 거절한다.
+    돌려주는 것: (예약 키, 날짜) 또는 None(새 글자 0), edit_fn 에 더 넘길 인자(allow_real, 예산을 둘러싼 tts)."""
+    store, settings = manager.store, manager.settings
+    out, layout = target(store, job_dir)
+    rd = es.ResultDir(out, layout)
+    p = real_preview(rd, cur, n, script, voice, settings, None)  # 하루 한도는 아래 reserve 가 잠금 안에서 확인한다
+    if "edit_count_exceeded" in p["exceeded"]:
+        raise ApiError("edit_count_exceeded")
+    if "edit_chars_exceeded" in p["exceeded"]:
+        raise ApiError("edit_chars_exceeded")
+    deck, _ = real_run.load_real_settings()  # 키·보이스가 없으면 real_not_configured (호출 0회)
+    chars, day = p["new_chars"], usage.day()
+    key = f"{job_id}:edit:{uuid.uuid4().hex[:8]}"  # 원래 작업의 예약을 덮어쓰지 않게 따로 센다. 시작 횟수(하루 작업 수)에는 세지 않는다
+    if chars > 0:
+        usage.reserve(key, chars, settings.real_daily_chars, day)
+    tts = real_run.BudgetedTTS((manager.tts_fn or real_run.make_real_tts)(deck), chars)
+    return ((key, day) if chars > 0 else None), {"allow_real": True, "tts": tts}
+
+
+def settle_real(usage: real_run.Usage | None, hold: tuple[str, str] | None, tts_extra: dict) -> None:
+    """실패한 진짜 음성 수정의 정산: 요청을 보내기 전에 실패했으면 환불, 보낸 뒤면 그대로 둔다."""
+    if hold and usage is not None and not tts_extra["tts"].started:
+        usage.release(hold[0], hold[1])
 
 
 def refresh_pptx(video_dir: Path) -> None:

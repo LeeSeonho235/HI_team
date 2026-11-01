@@ -48,7 +48,7 @@
 
 | 필드 | 뜻 |
 |------|------|
-| `editable`, `reason` | 고칠 수 있는지. `false`면 `reason`: `not_done`(아직 만드는 중), `real_edit_not_supported`(진짜 음성 결과, 등록한 예시). 문서로 만든 영상(흐름 B)도 이제 고칠 수 있다(`flow_not_supported`는 더 오지 않는다. 목차 확인 대기·승인 뒤 만드는 중은 `not_done`). 이때 `scenes`, `lectures`는 빈 목록이고 대본은 나가지 않는다 |
+| `editable`, `reason` | 고칠 수 있는지. `false`면 `reason`: `not_done`(아직 만드는 중), `real_edit_not_supported`(등록한 예시, 그리고 자동 진짜 실행 `WEB_REAL_AUTO`가 꺼진 서버의 진짜 음성 결과. 켜진 서버는 진짜 음성 결과도 `editable: true`다). 문서로 만든 영상(흐름 B)도 이제 고칠 수 있다(`flow_not_supported`는 더 오지 않는다. 목차 확인 대기·승인 뒤 만드는 중은 `not_done`). 이때 `scenes`, `lectures`는 빈 목록이고 대본은 나가지 않는다 |
 | `lectures[]` | `n`, `video_url`, `duration_sec` |
 | `scenes[].items` | 강조 항목 이름. 순서대로 `e1, e2, …`. 그림이 있는 화면은 첫 항목이 `"그림"` |
 | `scenes[].script` | 지금 대본(`{{e1}}` 마커 포함) |
@@ -57,7 +57,8 @@
 | `scenes[].lecture`, `start_sec`, `duration_sec` | 몇 강의 몇 초부터인지 |
 | `scenes[].cues[]` | `{marker: "e2", t: 2.34}`: 씬 시작 후 몇 초에 그 항목이 강조되는지 |
 | `edits.history[]` | 수정 기록(숫자만) |
-| `limits` | `length_tolerance` 0.1, `max_length_ratio` 2.0, `sentence_max_chars` 50 |
+| `limits` | `length_tolerance` 0.1, `max_length_ratio` 2.0, `sentence_max_chars` 50. 진짜 음성 영상이면 `real_edit_max_chars`(한 번에 새로 부를 음성 글자, 기본 600), `real_edit_max_count`(작업당 수정 횟수, 기본 5)가 더해진다 |
+| `real` | 진짜 음성으로 만든 영상이면 `true` (없으면 mock 영상). 있으면 화면이 "고친 씬만 음성을 다시 만들고 그만큼 하루 사용량이 줄어요"를 알린다 |
 
 ### 2. `POST /api/jobs/{id}/scenes/{n}/check` — [검사]
 
@@ -70,6 +71,7 @@
 ```
 
 - `ok: false`면 `errors`에 이유가 있다. `changed: false`면 바뀐 게 없다(저장할 필요 없음)
+- 진짜 음성 영상이면 `tts: {"mode": "real", "new_chars": 87, "exceeded": []}`가 더해진다. `new_chars`는 이 대본으로 ElevenLabs에 새로 보낼 글자(캐시에 있는 씬은 안 센다. 규칙에 맞지 않는 대본은 `null`), `exceeded`는 넘은 상한 코드 `edit_chars_exceeded`, `edit_count_exceeded`, `daily_chars_exceeded`(비면 고칠 수 있다). 호출은 하지 않는다. 하루 사용량 숫자는 싣지 않는다. mock 영상의 응답에는 `tts` 키가 없다
 - 응답에 대본 문장은 없고 **숫자만** 온다. 문구는 화면이 만든다(아래 표)
 
 ### 3. `POST /api/jobs/{id}/scenes/{n}/edit` — [저장하고 이 씬 다시 만들기]
@@ -90,9 +92,13 @@
 | `scene_out_of_range` | 없는 씬 번호 | 씬을 찾을 수 없어요 |
 | `real_edit_not_supported`, `flow_not_supported`, `not_done` | `editable: false`인데 check/edit 요청 (`not_editable` 대신 `reason` 코드를 그대로 쓴다) | 진짜 음성으로 만든 영상은 아직 고칠 수 없어요 / 문서로 만든 영상은 아직 고칠 수 없어요 / 아직 영상을 만드는 중이에요 |
 | `script_too_large` | 대본이 8192바이트를 넘음 | 대본이 너무 길어요 |
+| `edit_chars_exceeded` | 진짜 음성 영상: 한 번에 새로 부를 글자 상한(600자) 초과, 호출 0회 (400) | 한 번에 다시 만들 수 있는 음성 글자 수를 넘었어요. 대본을 줄이거나 나눠서 고쳐 주세요 |
+| `edit_count_exceeded` | 진짜 음성 영상: 작업당 수정 횟수(5회) 소진, 호출 0회 (400) | 이 영상은 진짜 음성으로 고칠 수 있는 횟수를 다 썼어요 |
+| `estimate_exceeded` | 진짜 음성 영상: 서버 하루 글자 한도 초과, `exceeded: ["daily_chars_exceeded"]`, 호출 0회 (400) | 오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요 |
+| `real_not_configured` | 진짜 음성 영상: 서버에 키·보이스가 없음 (503) | 지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요 |
 | `rate_limited`, `network_error` | 지금과 같음 | 지금 화면의 문구를 그대로 쓴다 |
 
-HTTP 상태: `script_invalid` 422, `edit_busy`와 `editable: false` 이유 3개 409, `busy` 429, `scene_out_of_range` 404, `script_too_large` 413, 모양이 틀린 요청 `bad_request` 400, 알 수 없는 쿼리 `unsupported_param` 400.
+HTTP 상태: `script_invalid` 422, `edit_busy`와 `editable: false` 이유 3개 409, `busy` 429, `scene_out_of_range` 404, `script_too_large` 413, `edit_chars_exceeded`와 `edit_count_exceeded`와 `estimate_exceeded` 400, `real_not_configured` 503, 모양이 틀린 요청 `bad_request` 400, 알 수 없는 쿼리 `unsupported_param` 400.
 
 ### 검사 결과 `kind`
 

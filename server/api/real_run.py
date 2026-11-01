@@ -27,6 +27,9 @@ from zoneinfo import ZoneInfo
 from api.settings import ApiSettings
 from api.uploads import ApiError
 from pipeline.deck_to_video import DeckSettings
+from providers.base import TTSProvider
+from providers.factory import get_tts
+from providers.tts.elevenlabs import DEFAULT_MODEL, DEFAULT_OUTPUT_FORMAT, TTSLimitError, is_cached
 
 TZ = ZoneInfo("Asia/Seoul")
 RESERVE_FACTOR = 1.1  # 예상 글자는 씬 목표 글자의 근사(실제 대본 ±10%)라 예약은 10% 더 센다
@@ -60,6 +63,40 @@ def load_real_settings() -> tuple[DeckSettings, str]:
     if not has_keys or voice in ("", "mock"):
         raise ApiError("real_not_configured")
     return s, voice
+
+
+def make_real_tts(deck: DeckSettings) -> TTSProvider:
+    """진짜 ElevenLabs provider (모든 검사를 통과한 뒤에만 부른다. 호출은 synthesize 때 일어난다)."""
+    return get_tts(deck.model_copy(update={"provider_mode": "real"}))
+
+
+class BudgetedTTS:
+    """진짜 음성 수정에 쓰는 provider 껍데기. 예약한 새 글자(budget)를 넘는 요청은 보내지 않고, 요청을 실제로 보내기 직전에 started 를 세운다.
+
+    캐시에 있는 요청은 글자를 쓰지 않으므로 세지 않는다. 예약은 호출 전에 계산한 것이라, 그 뒤 캐시가 사라져 더 부르게 되는 경우를 여기서 막는다.
+    started 가 서 있으면 음성 단계에 들어간 것이다 (실패해도 환불하지 않는다).
+    """
+
+    def __init__(self, inner: TTSProvider, budget: int) -> None:
+        self._inner, self.budget, self.spent, self.started = inner, budget, 0, False
+
+    def __getattr__(self, name: str):  # noqa: ANN204  (last_cached, model_id 등은 안쪽 provider 의 값)
+        return getattr(self._inner, name)
+
+    def synthesize(self, text: str, voice_id: str, settings: dict):  # noqa: ANN201
+        inner = self._inner
+        cached = is_cached(text, voice_id, model_id=getattr(inner, "model_id", DEFAULT_MODEL),
+                           output_format=getattr(inner, "output_format", DEFAULT_OUTPUT_FORMAT), settings=settings,
+                           cache_dir=getattr(inner, "cache_dir", None))  # fmt: skip
+        if not cached:
+            chars = len(text)
+            if chars > getattr(inner, "max_chars", chars):
+                raise TTSLimitError(f"글자 수 {chars}자가 씬 상한을 넘어 호출하지 않았습니다")
+            if self.spent + chars > self.budget:
+                raise TTSLimitError("예약한 글자 수를 넘는 호출이라 보내지 않았습니다")
+            self.spent += chars
+            self.started = True
+        return inner.synthesize(text, voice_id, settings)
 
 
 # ---------------------------------------------------------------- 하루 누적 카운터

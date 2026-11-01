@@ -242,6 +242,7 @@ def test_not_done_is_refused(result):
 
 
 def test_real_result_is_refused(result):
+    """allow_real 기본값(False)에서는 진짜 음성 결과를 거절한다 (켜진 경우는 test_edit_scene_real.py)."""
     dr = json.loads((result / "deck_result.json").read_text(encoding="utf-8"))
     dr["models"]["tts"] = "real"
     (result / "deck_result.json").write_text(json.dumps(dr), encoding="utf-8")
