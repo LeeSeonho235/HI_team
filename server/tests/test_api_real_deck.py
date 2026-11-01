@@ -57,15 +57,15 @@ def test_deck_estimate_is_free_read_only_and_shaped(tmp_path, monkeypatch):
         assert body["copyright_notice"] == PPT_NOTICE and body["copyright_notice"] != DOC_NOTICE and "PPT 내용" in PPT_NOTICE
         est = body["estimate"]
         assert set(est) == {"scenes", "claude", "tts", "limits", "daily"}
-        assert est["claude"]["min_calls"] == est["scenes"]  # 흐름 A 는 장면 구성 호출이 없다 (흐름 B 는 +1)
-        assert est["claude"]["max_calls"] == 2 * est["scenes"]
+        assert est["claude"]["min_calls"] == est["scenes"] + 1  # 흐름 A 는 장면 구성 호출이 없고, 설명형 아이콘 고르기 +1 (흐름 B 는 장면 구성 +1)
+        assert est["claude"]["max_calls"] == 2 * est["scenes"] + 1
         assert est["limits"] == {"max_scenes": 12, "max_chars": 2500} and est["tts"]["chars"] > 0
         assert est["tts"]["chars_reserved"] >= est["tts"]["chars"] and est["daily"]["remaining_after"] == 6000 - est["tts"]["chars_reserved"]
         assert tree(e.root / src) == before and sorted(e.manager.store.all_ids()) == ids  # 작업 폴더도 새 작업도 없다
         assert list(scratch.iterdir()) == [] and not (tmp_path / "real").exists()  # 임시 폴더는 지워졌고 카운터에도 안 썼다
         dry = [k for k in e.deck.calls if k.get("dry_run")]
         assert dry and e.deck.real_runs == []
-        assert all(k["style"] == "classic" and k["subtitles"] == "burn" and k["yes"] is False for k in dry)
+        assert all(k["style"] == "explainer" and k["subtitles"] == "burn" and k["yes"] is False for k in dry)
         assert dry[-1]["llm_mode"] == "real" and dry[-1]["tts_mode"] == "real" and "llm" not in dry[-1] and "tts" not in dry[-1]
         assert estimate(c, src).json()["estimate_hash"] == body["estimate_hash"]  # 같은 입력이면 같은 해시
 
@@ -139,7 +139,7 @@ def test_real_approve_makes_a_new_real_job_with_the_confirm_path(tmp_path):
     assert kw["llm_mode"] == "real" and kw["tts_mode"] == "real" and kw["voice"] == VOICE
     assert kw["yes"] is False and callable(kw["confirm"]) and kw["dry_run"] is False
     assert kw["allow_length_warning"] is True  # 서버가 고정 (요청에서 받지 않는다)
-    assert kw["max_scenes"] == 12 and kw["max_chars"] == 2500 and kw["style"] == "classic" and kw["subtitles"] == "burn"
+    assert kw["max_scenes"] == 12 and kw["max_chars"] == 2500 and kw["style"] == "explainer" and kw["subtitles"] == "burn"
     assert "llm" not in kw and "tts" not in kw
     [confirmed] = e.deck.confirmed  # 파이프라인의 확인 단계가 불렸고 사람이 본 숫자와 같았다
     assert confirmed["scenes"] == q["estimate"]["scenes"] and confirmed["tts"]["estimated_chars"] == q["estimate"]["tts"]["chars"]
@@ -313,3 +313,29 @@ def test_estimate_timeout_ends_with_zero_calls_cleans_the_temp_folder_and_frees_
         monkeypatch.setattr(e.settings, "real_estimate_timeout_sec", 30.0)
         assert estimate(c, src).status_code == 200  # 슬롯이 돌아왔다
         assert tree(e.root / src) == before and e.deck.real_runs == []
+
+
+# ---------------------------------------------------------------- 진짜 실행의 style 은 서버 상수 explainer
+
+def test_real_style_is_server_constant_explainer_in_hash_and_never_from_request(tmp_path, monkeypatch):
+    from api import deck_real, jobs
+
+    assert deck_real.STYLE == "explainer" and deck_real.STYLE == jobs.MOCK_STYLE  # 웹 mock 과 같은 서버 상수
+    e = build(tmp_path)
+    with TestClient(e.app) as c:
+        src = done_deck(c, e)
+        pptx = e.root / src / "input.pptx"
+        h = estimate(c, src).json()["estimate_hash"]
+        digest = deck_real.deck_digest(pptx)
+        with monkeypatch.context() as m:  # 해시 입력에 style 이 들어 있다: 바뀌면 지문도, 예상 해시(승인 해시)도 달라진다
+            m.setattr(deck_real, "STYLE", "classic")
+            assert deck_real.deck_digest(pptx) != digest
+            assert estimate(c, src).json()["estimate_hash"] != h
+        for body in ({"style": "classic"}, {"style": "explainer"}):  # 요청에서는 style 을 받지 않는다
+            r = real_approve(c, src, h, **body)
+            assert r.status_code == 400, r.text
+        assert e.deck.real_runs == []
+        assert real_approve(c, src, h).status_code == 202
+        assert e.manager.wait_idle()
+    [kw] = e.deck.real_runs
+    assert kw["style"] == "explainer"
