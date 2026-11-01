@@ -53,16 +53,29 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
     <section className={final ? 'panel result-panel is-final' : 'panel result-panel'} aria-labelledby="result-title">
       {(!final || (isDoc && result && result.pptx)) && <div className="result-head">
         {!final && <h2 id="result-title" className="panel-title">{job.name || '결과'}</h2>}
-        {result && isDoc && result.pptx && (
-          <a className="button-link pptx-download" href={result.pptx.url} download
-            title={`PPT 받기 (슬라이드 ${result.pptx.slides}장)`} aria-label={`PPT 받기 (슬라이드 ${result.pptx.slides}장)`}>
-            PPT
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
-              fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
-            </svg>
-          </a>
-        )}
+        {/* 고르지 않고도 받을 수 있게: 선택한 강의의 영상 받기 (파일 이름은 최종 영상과 같은 규칙) */}
+        <div className="row">
+          {!final && !isExample && lecture && (
+            <a className="button-link pptx-download" href={videoUrl} download={`${title.trim() || '강의'}_${lecture.n}강.mp4`}
+              title={`영상 받기 (${lecture.n}강)`} aria-label={`영상 받기 (${lecture.n}강)`}>
+              영상
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
+              </svg>
+            </a>
+          )}
+          {result && isDoc && result.pptx && (
+            <a className="button-link pptx-download" href={result.pptx.url} download
+              title={`PPT 받기 (슬라이드 ${result.pptx.slides}장)`} aria-label={`PPT 받기 (슬라이드 ${result.pptx.slides}장)`}>
+              PPT
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
+              </svg>
+            </a>
+          )}
+        </div>
       </div>}
       {isExample && (
         <p>
