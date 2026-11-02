@@ -81,6 +81,10 @@ IMAGE_KINDS = ("image_items", "image_only")
 # 원문 순서가 화면 순서와 달라도 화면 순서대로 말하기(script.md 끝 markers:screen_order). 마커가 2개 이상일 때만 붙인다.
 # checklist·설명형은 자기 섹션에 "목록 순서대로"가 있고, definition 은 용어→정의 순서 규칙이 있어 붙이지 않는다.
 ORDER_RULE_KINDS = ("items", "image_items")
+# 마커 순서가 화면 순서와 달라도 통과시키는 템플릿 (LLM 생성 검사에서만). 항목이 처음에 번호 순서로 다 나타나고 강조만 큐 시각을
+# 따라가서, 원문 순서(예: 1계층부터)대로 말해도 화면이 어색하지 않다. steps(화살표 방향), checklist(체크 순서), 설명형(항목이 큐 시각에
+# 나타남), definition(용어 → 정의)은 순서를 지킨다. 프롬프트는 그대로 화면 순서를 권한다.
+ANY_ORDER_TEMPLATES = ("title_bullets", "cards")
 # 설명형 5종도 섹션 이름이 템플릿 이름이다. markers: 뒤에 공통 규칙 markers:explain_common 을 붙이고,
 # 마커 없는 추가 글(hub, columns, badge)은 items:explain_* 줄로 키워드 목록 앞에 넣는다.
 TABLE_CELL_MARKS = {"check": "✓", "x": "✗", "none": "-"}  # 프롬프트 items:explain_table 의 범례와 같은 기호
@@ -331,8 +335,11 @@ def split_sentences(text: str) -> list[str]:
     return [s for s in _SENTENCE_SPLIT.split(text.strip()) if s]
 
 
-def validate_script(script: str, target_chars: int, n_markers: int = DEFAULT_ITEMS) -> list[Violation]:
-    """위반 목록 (빈 목록이면 통과). 상세에는 숫자만 담는다. n_markers: 대본에 한 번씩 있어야 할 마커 수(0 허용)."""
+def validate_script(script: str, target_chars: int, n_markers: int = DEFAULT_ITEMS, any_order: bool = False) -> list[Violation]:
+    """위반 목록 (빈 목록이면 통과). 상세에는 숫자만 담는다. n_markers: 대본에 한 번씩 있어야 할 마커 수(0 허용).
+
+    any_order: 마커 집합만 보고 순서는 보지 않는다 (ANY_ORDER_TEMPLATES 의 LLM 생성에서만 켠다. 기본은 e1..eN 순서).
+    """
     if not script.strip():
         return [Violation("empty_script")]
     try:
@@ -347,7 +354,7 @@ def validate_script(script: str, target_chars: int, n_markers: int = DEFAULT_ITE
     expected = expected_markers(n_markers)
     if sorted(ids) != expected:
         out.append(Violation("marker_set", {"found": len(ids), "expected": len(expected)}))
-    elif ids != expected:
+    elif ids != expected and not any_order:
         out.append(Violation("marker_order"))
 
     for n, sentence in enumerate(split_sentences(parsed.clean_text), start=1):
@@ -665,13 +672,16 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
         body, ask = user.rsplit("\n\n", 1)
         user = "\n\n".join([body, _neighbors(sec, scene, context), ask])
     if violations:
+        names = [t or "그림" for t in cue_targets(scene)]
         user += "\n\n" + _fill(
             sec["retry"],
             {
                 "VIOLATIONS": "\n".join(
                     f"- {line}"
-                    for line in [length_guidance(scene, violations, previous)]
-                    + [_describe(v, n, [t or "그림" for t in cue_targets(scene)]) for v in violations if v.kind not in LENGTH_KINDS]
+                    # 마커 순서 안내는 분량 안내보다 앞에 (분량만 고치고 순서는 그대로 둔 재요청이 있었다)
+                    for line in [_describe(v, n, names) for v in violations if v.kind == "marker_order"]
+                    + [length_guidance(scene, violations, previous)]
+                    + [_describe(v, n, names) for v in violations if v.kind not in LENGTH_KINDS and v.kind != "marker_order"]
                     if line
                 ),
                 "PREVIOUS": previous,
@@ -932,7 +942,7 @@ def _generate_with_llm(
             if first_words_only:  # 재요청이 JSON 오류면 마커 경고만 있던 1차 대본으로 돌아간다
                 return first_words_only[0], 2, first_words_only[1]
             continue
-        hard = validate_script(script, scene["target_chars"], len(scene_markers(scene)))
+        hard = validate_script(script, scene["target_chars"], len(scene_markers(scene)), scene.get("template") in ANY_ORDER_TEMPLATES)
         words = marker_word_violations(script, bool(scene.get("image")))
         # 고칠 것이 있을 때만 참고(soft) 항목을 함께 보고하고 재요청 안내에 쓴다 (문장 수가 앞).
         soft = soft_violations(script, scene["role"], scene["target_chars"], len(scene_markers(scene)), bool(scene.get("image")))
@@ -1080,7 +1090,12 @@ def run_script_gen(
                 f"씬 {i} 대본 생성 실패, 중단합니다 ({error or ', '.join(v.kind for v in violations)}). "
                 f"{out_dir / 'errors.json'} 참고"
             ) from cause
-        script, cue_moves = align_markers(script, cue_targets(scene))  # 강조 마커를 그 항목을 말하는 어절 앞으로 (음성 글자는 그대로)
+        # 강조 마커를 그 항목을 말하는 어절 앞으로 (음성 글자는 그대로). align_markers 는 찾을 말을 대본에 나온 k번째 마커에 짝지으므로
+        # 마커 번호로 찾아 대본 순서대로 넘긴다 (ANY_ORDER_TEMPLATES 는 e3, e2, e1 순서도 통과한다. 순서가 맞으면 예전과 같은 목록)
+        by_id = dict(zip(scene_markers(scene), cue_targets(scene), strict=True))
+        order = [m.id for m in parse_markers(script).markers] if script and _markers_ok(script) else []
+        targets = [by_id[mid] for mid in order] if set(order) == set(by_id) else cue_targets(scene)  # 집합이 다르면 align 이 손대지 않는다
+        script, cue_moves = align_markers(script, targets)
         moved_total += len(cue_moves)
         if cue_moves and marker_warn:  # 마커를 낱말 앞으로 옮겨 고쳐진 곳은 경고에서 뺀다 (옮긴 뒤 대본으로 다시 검사)
             marker_warn = marker_word_violations(script, bool(scene.get("image")))

@@ -910,8 +910,8 @@ def test_flag_both_length_and_sentence_pass(tmp_path):
 )
 def test_flag_marker_and_empty_violations_still_abort(tmp_path, bad):
     llm = FakeLLM(bad, bad)
-    with pytest.raises(sg.ScriptGenError):
-        run_flag(tmp_path, [scene()], llm, allow_length_warning=True)
+    with pytest.raises(sg.ScriptGenError):  # steps: 기본 title_bullets 는 마커 순서가 달라도 통과한다 (ANY_ORDER_TEMPLATES)
+        run_flag(tmp_path, [scene(template="steps")], llm, allow_length_warning=True)
     assert len(llm.calls) == 2
     assert not (tmp_path / "out" / "scenes.json").exists()
     err = json.loads((tmp_path / "out" / "errors.json").read_text())["errors"][0]

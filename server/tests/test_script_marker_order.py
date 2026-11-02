@@ -1,5 +1,6 @@
-"""마커 순서 (marker_order): 원문 순서와 화면 순서가 엇갈릴 때. 재요청 안내에 마커별 키워드, 화면 순서 규칙(markers:screen_order)이
-붙는 템플릿, 평가 입력 quality/inputs/order_mismatch.json. 실제 호출 없음."""
+"""마커 순서 (marker_order): 원문 순서와 화면 순서가 엇갈릴 때. 재요청 안내에 마커별 키워드(분량 안내보다 앞), 화면 순서 규칙
+(markers:screen_order)이 붙는 템플릿, 순서를 허용하는 템플릿(ANY_ORDER_TEMPLATES)과 강조 위치 맞춤, 평가 입력
+quality/inputs/order_mismatch.json. 실제 호출 없음."""
 
 import json
 from pathlib import Path
@@ -7,8 +8,13 @@ from pathlib import Path
 import pytest
 
 from core.config import REPO_ROOT
+from media.cue_align import align_markers
+from media.cues import compute_cues, parse_markers
+from media.speech import to_speech
 from media.templates import EXPLAINER_TEMPLATES
 from pipeline import script_gen as sg
+from pipeline.edit_scene import check_script
+from providers.tts.mock import MockTTS
 
 ORDER_INPUT = Path(__file__).resolve().parents[1] / "quality" / "inputs" / "order_mismatch.json"
 EXPLAINER_EXAMPLE = REPO_ROOT / "samples" / "explainer_example.json"
@@ -110,14 +116,116 @@ def test_order_rule_not_added_where_order_is_already_said():
 # ---- 재요청 흐름 --------------------------------------------------------------------
 
 
-def test_reversed_first_draft_is_retried_with_keywords(tmp_path):
+def run(tmp_path, sc, llm):
     p = tmp_path / "in.json"
-    p.write_text(json.dumps({"scenes": [{**OSI, "target_chars": len(sg.parse_markers(ORDERED).clean_text)}]}, ensure_ascii=False), encoding="utf-8")
-    llm = FakeLLM(REVERSED, ORDERED)
+    p.write_text(json.dumps({"scenes": [sc]}, ensure_ascii=False), encoding="utf-8")
     result = sg.run_script_gen(p, tmp_path / "out", llm=llm, model_label="fake", say=lambda _m: None)
-    assert result["scenes"][0]["llm_calls"] == 2
+    return result, json.loads((tmp_path / "out" / "scenes.json").read_text(encoding="utf-8"))["scenes"][0]["script"]
+
+
+def fit(sc, script):  # 분량이 딱 맞는 씬 (마커 검사만 보이게)
+    return {**sc, "target_chars": len(sg.parse_markers(script).clean_text)}
+
+
+def test_reversed_first_draft_is_retried_with_keywords(tmp_path):
+    sc = fit({**OSI, "template": "steps"}, ORDERED)  # steps 는 순서를 지킨다
+    llm = FakeLLM(REVERSED, ORDERED)
+    result, script = run(tmp_path, sc, llm)
+    assert result["scenes"][0]["llm_calls"] == 2 and script == ORDERED
     assert "e1은 네트워크, e2는 데이터 링크, e3은 물리입니다." in llm.calls[1][1]
-    assert json.loads((tmp_path / "out" / "scenes.json").read_text(encoding="utf-8"))["scenes"][0]["script"] == ORDERED
+
+
+def test_marker_order_line_comes_before_length_line():
+    sc = checked(OSI)
+    vs = [*sg.soft_violations(REVERSED, "body", 200, 3), *sg.validate_script(REVERSED, 200, 3)]
+    assert {"marker_order", "length_out_of_range"} <= {v.kind for v in vs}
+    items = [ln for ln in sg.build_prompts(sc, vs, REVERSED)[1].splitlines() if ln.startswith("- ")]
+    assert items[0].startswith("- 마커 순서가 틀렸습니다.") and items[1].startswith("- 분량을 다시 맞추세요.")
+
+
+# ---- 순서 허용 (ANY_ORDER_TEMPLATES) -------------------------------------------------
+
+
+def test_any_order_only_for_title_bullets_and_cards():
+    assert sg.ANY_ORDER_TEMPLATES == ("title_bullets", "cards")
+    assert [v.kind for v in sg.validate_script(REVERSED, 200, 3)] == ["marker_order", "length_out_of_range"]  # 기본은 그대로
+    assert [v.kind for v in sg.validate_script(REVERSED, 200, 3, any_order=True)] == ["length_out_of_range"]
+    swapped = REVERSED.replace("{{e2}}", "{{e9}}").replace("{{e3}}", "{{e2}}").replace("{{e9}}", "{{e3}}")  # e2, e3, e1
+    assert [v.kind for v in sg.validate_script(swapped, 200, 3, any_order=True)] == ["length_out_of_range"]
+    missing = REVERSED.replace("{{e2}}", "")
+    assert "marker_set" in [v.kind for v in sg.validate_script(missing, 200, 3, any_order=True)]  # 집합은 계속 본다
+
+
+@pytest.mark.parametrize("template", ["title_bullets", "cards"])
+def test_reversed_script_passes_for_any_order_templates(tmp_path, template):
+    llm = FakeLLM(REVERSED)
+    result, script = run(tmp_path, fit({**OSI, "template": template}, REVERSED), llm)
+    assert len(llm.calls) == 1 and result["scenes"][0]["markers"] == ["e3", "e2", "e1"]
+    assert sg.parse_markers(script).clean_text == sg.parse_markers(REVERSED).clean_text
+
+
+def explainer_scene(template):
+    sc = next(s for s in json.loads(EXPLAINER_EXAMPLE.read_text(encoding="utf-8"))["scenes"] if s["template"] == template)
+    return {**sc, "bullets": sc["bullets"][:3], **{k: sc[k][:3] for k in ("icons", "marks", "tones", "cells") if isinstance(sc.get(k), list)}}
+
+
+@pytest.mark.parametrize("template", ["steps", "checklist", *EXPLAINER_TEMPLATES])
+def test_reversed_script_still_rejected_elsewhere(tmp_path, template):
+    sc = {**OSI, "template": template} if template in ("steps", "checklist") else explainer_scene(template)
+    n = len(sc["bullets"])
+    script = " ".join(f"{{{{e{i}}}}}{w} 항목을 풀어서 말해요." for i, w in zip(range(n, 0, -1), ["하나", "둘", "셋", "넷"], strict=False))
+    llm = FakeLLM(script, script)
+    with pytest.raises(sg.ScriptGenError):
+        run(tmp_path, fit(sc, script), llm)
+    assert "마커 순서가 틀렸습니다." in llm.calls[1][1]
+
+
+# 마커가 문장 첫머리(순서 말 앞)에 붙은 대본: 강조 위치 맞춤이 각 마커를 자기 낱말 앞으로 옮긴다
+EARLY_REVERSED = "{{e3}}먼저 물리 계층은 신호를 보내요. {{e2}}이어서 데이터 링크 계층은 옆 장비로 넘겨요. {{e1}}마지막으로 네트워크 계층은 길을 찾아요."
+EARLY_ORDERED = "{{e1}}먼저 네트워크 계층은 길을 찾아요. {{e2}}이어서 데이터 링크 계층은 옆 장비로 넘겨요. {{e3}}마지막으로 물리 계층은 신호를 보내요."
+
+
+def test_reversed_markers_move_before_their_own_words(tmp_path):
+    _, script = run(tmp_path, fit(OSI, EARLY_REVERSED), FakeLLM(EARLY_REVERSED))
+    assert script == "먼저 {{e3}}물리 계층은 신호를 보내요. 이어서 {{e2}}데이터 링크 계층은 옆 장비로 넘겨요. 마지막으로 {{e1}}네트워크 계층은 길을 찾아요."
+    # 예전 호출(번호 순서 목록을 그대로 넘김)이었다면 e3 이 "네트워크"를 찾다 못 찾아 제자리에 남는다
+    assert align_markers(EARLY_REVERSED, sg.cue_targets(checked(OSI)))[0] != script
+
+
+def test_ordered_script_aligns_exactly_as_before(tmp_path):
+    _, script = run(tmp_path, fit(OSI, EARLY_ORDERED), FakeLLM(EARLY_ORDERED))
+    assert script == align_markers(EARLY_ORDERED, sg.cue_targets(checked(OSI)))[0]
+    assert script == "먼저 {{e1}}네트워크 계층은 길을 찾아요. 이어서 {{e2}}데이터 링크 계층은 옆 장비로 넘겨요. 마지막으로 {{e3}}물리 계층은 신호를 보내요."
+
+
+@pytest.mark.parametrize("template", ["title_bullets", "cards"])
+def test_any_order_still_rejects_duplicate_markers(tmp_path, template):
+    dup = REVERSED.replace("{{e1}}네트워크", "{{e3}}네트워크") + " 다시 {{e1}}네트워크를 정리해요."  # e3, e2, e3, e1
+    assert "marker_duplicate" in [v.kind for v in sg.validate_script(dup, 200, 3, any_order=True)]
+    llm = FakeLLM(dup, dup)
+    with pytest.raises(sg.ScriptGenError):
+        run(tmp_path, fit({**OSI, "template": template}, dup), llm)
+    assert len(llm.calls) == 2 and "같은 마커가 중복됐습니다" in llm.calls[1][1]
+
+
+def test_reversed_markers_give_cues_in_spoken_order(tmp_path):
+    # 생성(마커 위치 맞춤) → 음성 글자 위치(발음 사전) → mock 음성 타임스탬프 → 큐: pipeline.scene 과 같은 순서로 잇는다
+    _, script = run(tmp_path, fit(OSI, EARLY_REVERSED), FakeLLM(EARLY_REVERSED))
+    speech = to_speech(parse_markers(script))
+    stamps = MockTTS().synthesize(speech.text, "mock", {}).char_timestamps
+    cues = compute_cues(speech.parsed, stamps).cues
+    assert [c["target"] for c in cues] == ["e3", "e2", "e1"]  # 시각 순 = 말한 순서 (번호 오름차순이 아니다)
+    t = {c["target"]: c["t"] for c in cues}
+    assert t["e3"] < t["e2"] < t["e1"]
+    text = speech.text  # 각 큐는 자기 낱말을 말하기 시작하는 글자의 시각
+    for target, word in (("e3", "물리"), ("e2", "데이터 링크"), ("e1", "네트워크")):
+        assert t[target] == round(stamps[text.index(word)].start, 3), target
+
+
+def test_scene_edit_still_rejects_reversed_order():
+    sc = checked(fit(OSI, REVERSED))
+    hard = check_script(REVERSED, {"target_chars": sc["target_chars"], "role": "body"}, sc)["hard"]
+    assert [v.kind for v in hard] == ["marker_order"]
 
 
 # ---- 평가 입력 ----------------------------------------------------------------------
