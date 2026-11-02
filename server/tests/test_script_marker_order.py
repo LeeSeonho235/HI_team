@@ -9,9 +9,12 @@ import pytest
 
 from core.config import REPO_ROOT
 from media.cue_align import align_markers
+from media.cues import compute_cues, parse_markers
+from media.speech import to_speech
 from media.templates import EXPLAINER_TEMPLATES
 from pipeline import script_gen as sg
 from pipeline.edit_scene import check_script
+from providers.tts.mock import MockTTS
 
 ORDER_INPUT = Path(__file__).resolve().parents[1] / "quality" / "inputs" / "order_mismatch.json"
 EXPLAINER_EXAMPLE = REPO_ROOT / "samples" / "explainer_example.json"
@@ -193,6 +196,30 @@ def test_ordered_script_aligns_exactly_as_before(tmp_path):
     _, script = run(tmp_path, fit(OSI, EARLY_ORDERED), FakeLLM(EARLY_ORDERED))
     assert script == align_markers(EARLY_ORDERED, sg.cue_targets(checked(OSI)))[0]
     assert script == "먼저 {{e1}}네트워크 계층은 길을 찾아요. 이어서 {{e2}}데이터 링크 계층은 옆 장비로 넘겨요. 마지막으로 {{e3}}물리 계층은 신호를 보내요."
+
+
+@pytest.mark.parametrize("template", ["title_bullets", "cards"])
+def test_any_order_still_rejects_duplicate_markers(tmp_path, template):
+    dup = REVERSED.replace("{{e1}}네트워크", "{{e3}}네트워크") + " 다시 {{e1}}네트워크를 정리해요."  # e3, e2, e3, e1
+    assert "marker_duplicate" in [v.kind for v in sg.validate_script(dup, 200, 3, any_order=True)]
+    llm = FakeLLM(dup, dup)
+    with pytest.raises(sg.ScriptGenError):
+        run(tmp_path, fit({**OSI, "template": template}, dup), llm)
+    assert len(llm.calls) == 2 and "같은 마커가 중복됐습니다" in llm.calls[1][1]
+
+
+def test_reversed_markers_give_cues_in_spoken_order(tmp_path):
+    # 생성(마커 위치 맞춤) → 음성 글자 위치(발음 사전) → mock 음성 타임스탬프 → 큐: pipeline.scene 과 같은 순서로 잇는다
+    _, script = run(tmp_path, fit(OSI, EARLY_REVERSED), FakeLLM(EARLY_REVERSED))
+    speech = to_speech(parse_markers(script))
+    stamps = MockTTS().synthesize(speech.text, "mock", {}).char_timestamps
+    cues = compute_cues(speech.parsed, stamps).cues
+    assert [c["target"] for c in cues] == ["e3", "e2", "e1"]  # 시각 순 = 말한 순서 (번호 오름차순이 아니다)
+    t = {c["target"]: c["t"] for c in cues}
+    assert t["e3"] < t["e2"] < t["e1"]
+    text = speech.text  # 각 큐는 자기 낱말을 말하기 시작하는 글자의 시각
+    for target, word in (("e3", "물리"), ("e2", "데이터 링크"), ("e1", "네트워크")):
+        assert t[target] == round(stamps[text.index(word)].start, 3), target
 
 
 def test_scene_edit_still_rejects_reversed_order():
