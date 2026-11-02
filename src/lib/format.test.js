@@ -65,6 +65,10 @@ test('errorText, formatCounts, job hash', () => {
   assert.equal(errorText('flow_not_supported'), '문서로 만든 영상의 대본 수정은 곧 지원돼요')
   assert.match(errorText('real_edit_not_supported'), /진짜 음성/)
   assert.match(errorText('not_done'), /만드는 중/)
+  const tooWide = '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.'
+  assert.equal(errorText('scenes_gen_failed'), tooWide)
+  assert.equal(errorText('scenes_failed'), tooWide)
+  assert.equal(knownErrorText('scenes_failed'), tooWide)
   assert.equal(formatCounts({ steps: 2, cards: 1 }), 'steps 2, cards 1')
   assert.equal(formatCounts({}), '-')
   assert.equal(parseJobHash(`#job=${ID}`), ID)

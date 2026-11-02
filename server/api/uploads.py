@@ -68,6 +68,7 @@ ERROR_MESSAGES = {
     "estimate_exceeded": "예상이 상한을 넘어 실행하지 않았습니다",
     "real_not_configured": "서버에 진짜 실행 설정(키, 보이스)이 없습니다",
     "real_source_invalid": "이 작업으로는 진짜 실행을 시작할 수 없습니다 (끝난 mock PPT 작업에서 한 번만)",
+    "scenes_gen_failed": "목차 글 일부가 화면에 들어가지 않습니다. 해당 항목을 줄이거나 나눠 다시 올려 주세요",
     "estimate_timeout": "예상을 계산하는 데 시간이 너무 오래 걸려 중단했습니다 (호출 0회). 잠시 뒤 다시 시도하세요",
     # 자막 선택 (api/subtitles.py)
     "bad_subtitles": "자막 값은 off, file, burn 중 하나여야 합니다",
@@ -85,7 +86,7 @@ STATUS_CODES = {
     "not_done": 409, "real_edit_not_supported": 409, "flow_not_supported": 409,
     "edit_chars_exceeded": 400, "edit_count_exceeded": 400,
     "real_disabled": 403, "admin_required": 401, "estimate_changed": 409, "estimate_exceeded": 400, "real_not_configured": 503,
-    "real_source_invalid": 409, "estimate_timeout": 504,
+    "real_source_invalid": 409, "estimate_timeout": 504, "scenes_gen_failed": 422,
     "bad_subtitles": 400,
     "subtitles_not_found": 404,
     "approve_body_too_large": 413,

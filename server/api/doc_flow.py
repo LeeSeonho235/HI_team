@@ -22,6 +22,7 @@ from pipeline import deck_to_video as d2v
 from pipeline import outline_to_video as o2v
 from pipeline.outline import load_sources, loc_label, run_outline
 from pipeline.outline_md import ApplyError, apply_md
+from pipeline.outline_to_scenes import ScenesGenError, ScenesInputError, load_context, make_scenes
 from pipeline.sources import KINDS, MAX_FILES, write_sources
 
 log = logging.getLogger("api.doc_flow")
@@ -248,12 +249,40 @@ def estimate_for_review(job_dir: Path, *, run_video: Callable[..., dict], settin
             apply_md(tmp / OUTLINE_DIR / "outline.md", sources_path=sources_arg, approve=True, by=APPROVED_BY)
         except (ApplyError, OSError):
             raise ApiError("bad_outline") from None
-        res = run_video(
-            tmp / OUTLINE_DIR / "outline.json", tmp / VIDEO_DIR, sources_path=sources_arg, llm_mode="real", tts_mode="real", voice=voice,
-            max_scenes=max_scenes, max_chars=max_chars, yes=False, dry_run=True, pptx=True, say=lambda _m: None, settings=settings,
-            **subtitles.run_kwargs({}, real=True),
-        )  # fmt: skip
+        try:
+            res = run_video(
+                tmp / OUTLINE_DIR / "outline.json", tmp / VIDEO_DIR, sources_path=sources_arg, llm_mode="real", tts_mode="real", voice=voice,
+                max_scenes=max_scenes, max_chars=max_chars, yes=False, dry_run=True, pptx=True, say=lambda _m: None, settings=settings,
+                **subtitles.run_kwargs({}, real=True),
+            )  # fmt: skip
+        except (ScenesGenError, ScenesInputError):
+            raise ApiError("scenes_gen_failed") from None  # 원인 메시지(목차 글이 들어갈 수 있다)는 응답에 싣지 않는다
     return res["estimate"]
+
+
+def precheck_scenes(job_dir: Path) -> None:
+    """일반 승인 전에 목차가 장면 구성을 통과하는지 호출 0회로 본다 (임시 폴더에서만 승인). 못 만들면 scenes_gen_failed.
+    목차 형식 문제 등 그 밖의 오류는 여기서 판단하지 않는다 (승인 흐름이 예전처럼 처리)."""
+    src = job_dir / OUTLINE_DIR
+    sources = job_dir / SOURCES_DIR / "sources.json"
+    with tempfile.TemporaryDirectory(prefix="scenes-check-") as tmp_name:
+        tmp = Path(tmp_name)
+        (tmp / OUTLINE_DIR).mkdir()
+        for name in ("outline.md", "outline.json"):
+            if (src / name).is_file() and not (src / name).is_symlink():
+                shutil.copyfile(src / name, tmp / OUTLINE_DIR / name)
+        sources_arg = None
+        if sources.is_file() and not sources.is_symlink():
+            (tmp / SOURCES_DIR).mkdir()
+            sources_arg = tmp / SOURCES_DIR / "sources.json"
+            shutil.copyfile(sources, sources_arg)
+        try:
+            apply_md(tmp / OUTLINE_DIR / "outline.md", sources_path=sources_arg, approve=True, by=APPROVED_BY)
+            make_scenes(load_context(tmp / OUTLINE_DIR / "outline.json", sources_arg), None)
+        except (ScenesGenError, ScenesInputError):
+            raise ApiError("scenes_gen_failed") from None
+        except (ApplyError, OSError, ValueError, KeyError):
+            return
 
 
 def tts_started(job_dir: Path) -> bool:

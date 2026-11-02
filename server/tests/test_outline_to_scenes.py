@@ -479,3 +479,32 @@ def test_simplify_scene(outline_path, sources_path):
     assert outro["bullets"] == ["모래시계소프트 보안 기본"]
     assert ots.simplify_scene(ctx, scenes[1]) is None  # 본문은 바꾸지 않는다
     script_gen.validate_slides({"scenes": [intro, outro]})
+
+
+# ---------------------------------------------------------------- 한 문장이 한 장면에 안 들어갈 때 (가짜 낱말. 담당자 자료와 비슷한 모양)
+
+LONG_WORD_POINT = "다차하파 파나마나 아파아 아카사파 라나아가하사사차파파가타아마타파 라차나바가가 가카자가사카라사타가자라파"  # 낱말 7개, 가장 긴 낱말 16자
+NO_FIT_WORD = "W" * 58  # 띄어쓰기가 없는 긴 낱말 한 개: 둘로 나눌 곳이 없고 한 장면에도 안 들어간다
+
+
+def fake_ctx(tmp_path, sections):
+    return load_context(write_outline(tmp_path, make_outline(None, sections=sections)), None)
+
+
+def test_rule_scene_that_does_not_fit_is_replaced_by_split_fallback(tmp_path):
+    ctx = fake_ctx(tmp_path, [("가짜 섹션", [("짧은 항목이에요", []), (LONG_WORD_POINT, [])]), ("다른 섹션", [("두 번째 섹션 항목이에요", [])])])
+    only = ctx.points[1]
+    assert check_scene(ots.mock_body(only), "").scene is None  # 규칙 장면 그대로는 한 장면에 안 들어간다 (이 시험의 전제)
+    scenes, plan = make_scenes(ctx, None)
+    rows = [r for r in plan["scenes"] if r["points"] == [only.id]]
+    assert len(rows) == 1 and rows[0]["origin"] == "fallback" and "fallback_contract" in rows[0]["warnings"]
+    assert len(scenes[rows[0]["scene"] - 1]["bullets"]) == 2  # 글자는 바꾸지 않고 둘로 나눈다
+    assert " ".join(scenes[rows[0]["scene"] - 1]["bullets"]).split() == LONG_WORD_POINT.split()
+    assert all(r["origin"] == "rule" for r in plan["scenes"] if r["points"] != [only.id])  # 맞는 장면은 그대로
+    assert [sc["role"] for sc in scenes][0] == "intro" and scenes[-1]["role"] == "outro"
+
+
+def test_extreme_input_that_split_cannot_fix_still_raises_scenes_gen_error(tmp_path):
+    ctx = fake_ctx(tmp_path, [("가짜 섹션", [(NO_FIT_WORD, [])])])
+    with pytest.raises(ScenesGenError):
+        make_scenes(ctx, None)
