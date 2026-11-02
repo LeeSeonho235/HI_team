@@ -487,6 +487,8 @@ def create_app(
             log.info("doc job %s approved (real, auto)", job_id)
             return res
         with approve_lock:
+            if store.status(d).get("state") == "review":
+                doc_flow.precheck_scenes(d)  # 장면을 못 만드는 목차는 시작 전에 422 (아무것도 쓰지 않는다)
             doc_flow.claim_review(d)
             meta = store.meta(d)
             if subs != subtitles.OFF:  # 자막을 고른 경우만 기록 (off 면 job.json 이 자막 전과 같다). 실행 스레드가 시작하기 전에 쓴다

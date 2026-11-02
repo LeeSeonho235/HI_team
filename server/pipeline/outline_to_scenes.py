@@ -416,6 +416,11 @@ def finalize(ctx: Context, slots: list[Slot]) -> tuple[list[dict], list[dict], l
         pieces: list[tuple[list[Point], dict, str]] = []
         if slot.scene is not None:
             pieces = [(slot.points, slot.scene, slot.origin)]
+            if slot.role == "body":
+                first = check_scene(slot.scene, hay_for(ctx, slot.role, slot.points))
+                if first.scene is None:  # 규칙 장면이 한도에 안 맞으면 대신 쓰는 장면 (분할 포함) 으로 한 번 바꾼다. 사유는 slot.violations
+                    slot.violations = [*slot.violations, first.violations[0]]
+                    pieces = [(pts, sc, "fallback") for pts, sc in fallback_body(slot.points)]
         elif slot.role == "body":
             pieces = [(pts, sc, "fallback") for pts, sc in fallback_body(slot.points)]
         else:

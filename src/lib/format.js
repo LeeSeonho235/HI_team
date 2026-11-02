@@ -118,6 +118,8 @@ const ERROR_TEXT = {
   edit_chars_exceeded: '한 번에 다시 만들 수 있는 음성 글자 수를 넘었어요. 대본을 줄이거나 나눠서 고쳐 주세요',
   edit_count_exceeded: '이 영상은 진짜 음성으로 고칠 수 있는 횟수를 다 썼어요',
   real_not_configured: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
+  scenes_gen_failed: '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.',
+  scenes_failed: '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.', // 일반 승인의 백그라운드 장면 구성 실패 (상태 폴링 코드)
   estimate_timeout: '계산하는 데 시간이 너무 오래 걸렸어요. 잠시 뒤에 다시 시도해 주세요',
   ...REASON_TEXT, // not_done, real_edit_not_supported, flow_not_supported
 }
