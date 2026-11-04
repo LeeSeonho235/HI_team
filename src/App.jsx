@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { approveJob, createDocJob, createJob, getConfig, getJob, listJobs } from './api'
+import { getSession, initAuth, sessionEmail, signOut, subscribe } from './auth'
 import DocPanel from './components/DocPanel'
 import Gallery from './components/Gallery'
+import LoginPanel from './components/LoginPanel'
+import MyPage from './components/MyPage'
 import OutlinePanel from './components/OutlinePanel'
 import ProgressPanel from './components/ProgressPanel'
 import TopNav from './components/TopNav'
@@ -10,6 +13,7 @@ import UploadPanel from './components/UploadPanel'
 import { WAIT_STATES, errorText, jobHash, parseJobHash } from './lib/format'
 
 const POLL_MS = 2000
+const SIGNED_URL_REFRESH_MS = 45 * 60 * 1000 // 로그인이 켜진 서버의 영상·자막·PPT 주소는 1시간 뒤 만료되므로 결과 화면이 열려 있으면 그전에 다시 받는다
 // 첫 화면 안내의 만드는 순서: 문서는 목차를 사람이 확인하고 넘어가고(review), PPT는 슬라이드가 곧 목차라 목차 확인이 없다.
 // 대본을 다듬고 [이대로 만들기]를 누르면 최종 영상이 나온다
 const STEPS = {
@@ -40,10 +44,13 @@ export default function App() {
   const [approving, setApproving] = useState(false)
   const [jobs, setJobs] = useState([])
   const [nowMs, setNowMs] = useState(() => Date.now())
+  const [auth, setAuth] = useState({ ready: false, required: false, session: null }) // 로그인이 꺼진 서버는 required: false 그대로 예전 동작
+  const [forbidden, setForbidden] = useState(false) // 로그인은 됐지만 허용 목록에 없는 계정
+  const [view, setView] = useState('home') // home | mine (마이페이지, 로그인이 켜진 서버만)
   const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
 
   const refreshJobs = useCallback(() => {
-    listJobs().then(setJobs).catch(() => {})
+    listJobs().then((j) => { setJobs(j); setForbidden(false) }).catch((e) => { if (e.code === 'forbidden') setForbidden(true) })
   }, [])
 
   const select = useCallback((id) => {
@@ -56,13 +63,31 @@ export default function App() {
 
   useEffect(() => {
     getConfig()
-      .then((c) => {
+      .then(async (c) => {
         setConfig(c)
         if (c.doc) setDocForm((f) => (f.topic || f.files.length ? f : emptyDocForm(c.doc.default_minutes)))
+        const required = Boolean(c.auth && c.auth.required)
+        if (required) await initAuth(c.auth)
+        setAuth({ ready: true, required, session: required ? getSession() : null })
       })
-      .catch((e) => setConfigError(errorText(e.code)))
-    refreshJobs()
-  }, [refreshJobs])
+      .catch((e) => {
+        setConfigError(errorText(e.code))
+        setAuth({ ready: true, required: false, session: null })
+      })
+  }, [])
+
+  // 로그인 상태가 바뀌면 (로그인, 로그아웃, 만료) 화면도 따라간다
+  useEffect(() => subscribe((session) => {
+    setAuth((a) => ({ ...a, session }))
+    if (!session) { setJobs([]); setForbidden(false); setView('home') }
+  }), [])
+
+  // 작업 목록: 설정을 받은 뒤, 로그인이 필요한 서버면 로그인한 뒤에
+  const needLogin = auth.ready && auth.required && !auth.session
+  const loggedIn = auth.required && Boolean(auth.session)
+  useEffect(() => {
+    if (auth.ready && !needLogin) refreshJobs()
+  }, [auth.ready, needLogin, refreshJobs])
 
   // 주소창의 해시를 직접 바꾼 경우
   useEffect(() => {
@@ -79,7 +104,7 @@ export default function App() {
   // 작업 상태 폴링: 끝나거나(done/failed) 목차 확인을 기다리면(review) 멈춘다. 일시적인 네트워크 오류는 다음 주기에 다시 시도한다.
   const finished = job && WAIT_STATES.includes(job.state)
   useEffect(() => {
-    if (!jobId || finished) return undefined
+    if (!jobId || finished || !auth.ready || needLogin) return undefined
     let cancelled = false
     const tick = () => {
       getJob(jobId)
@@ -106,7 +131,15 @@ export default function App() {
       cancelled = true
       clearInterval(timer)
     }
-  }, [jobId, finished, refreshJobs, select])
+  }, [jobId, finished, auth.ready, needLogin, refreshJobs, select])
+
+  // 끝난 작업을 오래 열어 두면 서명 주소가 만료된다: 로그인이 켜진 서버에서만 주기적으로 다시 받는다
+  const doneJobId = job && job.state === 'done' ? job.job_id : null
+  useEffect(() => {
+    if (!doneJobId || !loggedIn) return undefined
+    const timer = setInterval(() => getJob(doneJobId).then(setJob).catch(() => {}), SIGNED_URL_REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [doneJobId, loggedIn])
 
   // 경과 시간이 폴링 사이에도 흐르도록 1초마다 갱신 (진행 중일 때만)
   const running = job && !finished
@@ -147,6 +180,7 @@ export default function App() {
   }
 
   function startNew() {
+    setView('home')
     setFile(null)
     setDocForm(emptyDocForm(config && config.doc ? config.doc.default_minutes : 4))
     lastSubmit.current = null
@@ -154,9 +188,18 @@ export default function App() {
   }
 
   const isExample = job && job.kind === 'example'
+  const galleryJobs = auth.required ? jobs.filter((j) => j.scope !== 'other') : jobs // 둘러보기: 내 작업과 공개 작업 (다른 사용자의 비공개 작업은 마이페이지, 관리자만)
+  const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
+  const mypage = loggedIn && view === 'mine' && !jobId
 
   let main
-  if (jobId && !job) {
+  if (needLogin) {
+    main = <LoginPanel forbidden={false} />
+  } else if (loggedIn && forbidden) {
+    main = <LoginPanel forbidden />
+  } else if (mypage) {
+    main = <MyPage jobs={myJobs} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id) }} />
+  } else if (jobId && !job) {
     main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
   } else if (job && job.state === 'review') {
     main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onRestart={startNew} />
@@ -206,9 +249,9 @@ export default function App() {
 
   return (
     <>
-      <TopNav onNew={startNew} />
+      <TopNav onNew={startNew} user={loggedIn ? sessionEmail(auth.session) : null} onMine={() => { select(null); setView('mine') }} onSignOut={() => signOut()} />
       <main className="app">
-        {!jobId && (
+        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
           <div className="hero">
             <h1 className="hero-title">
               <span className="rise">문서나 PPT를 올리면,</span>
@@ -225,7 +268,7 @@ export default function App() {
             </ol>
           </div>
         )}
-        {!jobId && (
+        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
           <div className="mode-switch rise rise-3" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}>
             <span className="mode-indicator" aria-hidden="true" />
             {MODES.map((m) => (
@@ -241,7 +284,7 @@ export default function App() {
         {isExample && <p className="muted focus-width">예시 결과를 보는 중입니다 (웹이 만든 영상이 아닙니다)</p>}
         {main}
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
-        {!jobId && <Gallery jobs={jobs} selectedId={jobId} onSelect={select} />}
+        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} />}
       </main>
     </>
   )

@@ -21,6 +21,7 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartException
 
+from api import auth
 from api import deck_real
 from api import doc_flow
 from api import outline_edit
@@ -132,8 +133,27 @@ class RateLimiter:
         return True
 
 
+class AuthMiddleware:
+    """로그인이 켜진 서버에서만 붙는다 (AUTH_REQUIRED). 헤더 X-Auth-Token 을 확인하고 작업 접근 규칙을 적용한다. 본문을 읽기 전에 거절한다."""
+
+    def __init__(self, app, gate: auth.AuthGate) -> None:  # noqa: ANN001
+        self.app, self.gate = app, gate
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        token = dict(scope["headers"]).get(auth.TOKEN_HEADER, b"").decode("latin-1").strip() or None
+        try:
+            principal = await run_in_threadpool(self.gate.check, scope["method"], scope["path"], scope["query_string"].decode("latin-1"), token)
+        except ApiError as e:
+            return await error_response(e.code, extra=e.extra)(scope, receive, send)
+        scope["auth_principal"] = principal  # 서명 주소로 들어온 요청은 None
+        await self.app(scope, receive, send)
+
+
 def create_app(
-    settings: ApiSettings | None = None, *, manager: JobManager | None = None, clock: Callable[[], float] = time.monotonic
+    settings: ApiSettings | None = None, *, manager: JobManager | None = None, clock: Callable[[], float] = time.monotonic,
+    gate: auth.AuthGate | None = None,
 ) -> FastAPI:
     settings = settings or ApiSettings()
     origins = settings.origins()  # 와일드카드면 여기서 예외 (시작 거절)
@@ -144,6 +164,16 @@ def create_app(
     approve_lock = threading.Lock()  # 같은 작업의 승인을 두 번 시작하지 않게
     usage = real_run.Usage(settings.resolved_real_dir())  # 진짜 실행의 하루 누적 글자 (작업 폴더 밖)
     estimate_slot = threading.Semaphore(1)  # 흐름 A 예상 계산(LibreOffice)은 한 번에 하나
+    meta_reader = auth.job_meta_reader(store.root)
+    if settings.auth_enabled():  # 로그인 (기본 꺼짐). 꺼져 있으면 gate 는 None 이고 아래 모든 분기가 예전 동작 그대로다
+        gate = gate or auth.make_gate(settings, meta_reader)  # 설정이 빠졌으면 여기서 시작을 거절한다
+        usage.user_chars, usage.user_jobs = settings.user_daily_chars, settings.user_daily_jobs
+        usage.owner_of = lambda job_id: auth.owner_of(meta_reader(job_id) or {})
+    else:
+        gate = None
+
+    def who(request: Request) -> auth.Principal | None:
+        return request.scope.get("auth_principal") if gate else None
 
     # ---- 자동 진짜 실행 (WEB_REAL_AUTO, 기본 꺼짐). 꺼져 있으면 아래 함수는 어디서도 불리지 않는다
     def jobs_cap() -> int | None:
@@ -157,14 +187,20 @@ def create_app(
             extra["estimate"] = {k: v for k, v in extra["estimate"].items() if k != "daily"}
         return ApiError("estimate_exceeded", extra)
 
-    def auto_gate() -> None:
-        """호출 0회 사전 확인: 키·보이스가 없으면 real_not_configured(503), 오늘 글자나 작업 횟수가 이미 찼으면 estimate_exceeded(400)."""
+    def auto_gate(owner: str | None = None) -> None:
+        """호출 0회 사전 확인: 키·보이스가 없으면 real_not_configured(503), 오늘 글자나 작업 횟수가 이미 찼으면 estimate_exceeded(400).
+        owner(로그인한 사용자)가 있으면 그 사용자의 하루 글자와 시작 횟수도 본다."""
         real_run.load_real_settings()
         day, exceeded = usage.day(), []
         if usage.used(day) >= settings.real_daily_chars:
             exceeded.append("daily_chars_exceeded")
         if usage.starts(day) >= settings.real_daily_jobs:
             exceeded.append("daily_jobs_exceeded")
+        if owner:
+            if usage.user_used(owner, day) >= settings.user_daily_chars:
+                exceeded.append("user_chars_exceeded")
+            if usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
+                exceeded.append("user_jobs_exceeded")
         if exceeded:
             raise ApiError("estimate_exceeded", {"exceeded": exceeded})
 
@@ -211,8 +247,11 @@ def create_app(
     app.state.manager, app.state.settings, app.state.usage = manager, settings, usage
 
     app.add_middleware(BodyLimit, limit=max_upload + BODY_OVERHEAD)
+    if gate:  # CORS 안쪽, 본문 제한 바깥: 본문을 읽기 전에 거절하고, 거절 응답에도 CORS 헤더가 붙는다
+        app.add_middleware(AuthMiddleware, gate=gate)
     app.add_middleware(
-        CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["Content-Type"],
+        CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "X-Auth-Token"] if gate else ["Content-Type"],
         allow_credentials=False, max_age=600,
     )  # fmt: skip
 
@@ -258,14 +297,19 @@ def create_app(
         }  # fmt: skip
         if settings.real_auto_enabled():  # 켜졌을 때만 키가 생긴다 (꺼져 있으면 응답이 예전과 같다)
             body["real_auto"] = {"max_chars": settings.real_max_chars, "max_scenes": settings.real_max_scenes}
+        if gate:  # 로그인이 켜졌을 때만. 화면이 Supabase 에 로그인할 때 쓰는 공개 값 (service role 키는 서버에 없다)
+            body["auth"] = {"required": True, "supabase_url": settings.supabase_url.strip().rstrip("/"), "supabase_anon_key": settings.supabase_anon_key.strip()}
         return body
 
     @app.get("/api/jobs")
-    def list_jobs():
+    def list_jobs(request: Request):
+        p = who(request)
+        if p:  # 이 사용자에게 보이는 작업만 (mine, public, 관리자는 other 도). 줄마다 scope
+            return {"jobs": store.recent(LIST_LIMIT, scope=lambda meta: auth.scope_of(meta, p))}
         return {"jobs": store.recent(LIST_LIMIT)}
 
     @app.get("/api/jobs/{job_id}")
-    def get_job(job_id: str):
+    def get_job(request: Request, job_id: str):
         d = store.job_dir(job_id)
         st, meta, flow = store.status(d), store.meta(d), store.flow(d)
         body = {
@@ -285,6 +329,8 @@ def create_app(
         if st.get("state") == "done":
             body["result"] = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
             subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
+        if gate:  # 영상·자막·PPT 주소에 서명(만료 1시간)을 붙인다. <video> 는 헤더를 못 보낸다
+            return gate.sign_urls(body, who(request), meta)
         return body
 
     @app.get("/api/jobs/{job_id}/outline")
@@ -330,8 +376,11 @@ def create_app(
 
     # ------------------------------------------------------------ 대본 수정 (씬 하나, 흐름 A만): 대본 본문은 GET .../scenes 에서만 나간다
     @app.get("/api/jobs/{job_id}/scenes")
-    def get_scenes(job_id: str):
-        return scene_edit.view(job_id, store, settings)
+    def get_scenes(request: Request, job_id: str):
+        body = scene_edit.view(job_id, store, settings)
+        if gate:
+            return gate.sign_urls(body, who(request), store.meta(store.job_dir(job_id)))
+        return body
 
     async def read_script(request: Request) -> str:
         if request.url.query:  # llm, tts 등 어떤 쿼리도 받지 않는다
@@ -382,8 +431,9 @@ def create_app(
         precheck(request)
         if len(store.all_ids()) >= settings.max_stored_jobs:
             raise ApiError("storage_full")
+        owner = who(request).email if who(request) else None
         if settings.real_auto_enabled():  # 파일을 저장하기 전에: 키가 없거나 오늘 한도가 이미 찼으면 바로 알린다
-            auto_gate()
+            auto_gate(owner)
         try:
             async with request.form(max_files=1, max_fields=4) as form:
                 keys = {k for k, _ in form.multi_items()}
@@ -394,11 +444,11 @@ def create_app(
                     raise ApiError("missing_file")
                 check_extension(upload.filename)
                 subs = subtitles.form_value(form)  # 없으면 off
-                return await run_in_threadpool(_accept, upload, subs)
+                return await run_in_threadpool(_accept, upload, subs, owner)
         except (MultiPartException, HTTPException):
             raise ApiError("bad_form") from None
 
-    def _accept(upload: UploadFile, subs: str = subtitles.OFF) -> dict:
+    def _accept(upload: UploadFile, subs: str = subtitles.OFF, owner: str | None = None) -> dict:
         job_id = uuid.uuid4().hex
         job_dir = store.root / job_id
         store.root.mkdir(parents=True, exist_ok=True)
@@ -407,7 +457,8 @@ def create_app(
             pptx = job_dir / INPUT_NAME
             save_limited(upload.file, pptx, max_upload)
             validate_pptx(pptx, max_unzipped_bytes=settings.max_unzipped_mb * 1024 * 1024, max_slides=settings.max_slides)
-            write_json_atomic(job_dir / "job.json", {"display_name": display_name(upload.filename), "created_at": now_iso()})
+            write_json_atomic(job_dir / "job.json", {"display_name": display_name(upload.filename), "created_at": now_iso(),
+                                                     **({"owner": owner} if owner else {})})  # fmt: skip
             if subs != subtitles.OFF:  # 자막을 고른 경우만 기록 (off 면 job.json 이 자막 전과 같다). 실행 스레드가 시작하기 전에 쓴다
                 write_json_atomic(job_dir / "job.json", {**store.meta(job_dir), **subtitles.meta(subs)})
             write_json_atomic(job_dir / "status.json", initial_status(sha256_file(pptx)))
@@ -439,11 +490,11 @@ def create_app(
                     raise ApiError("bad_form")
                 exts = [check_doc_extension(f.filename, doc_flow.EXTENSIONS) for f in files]
                 meta = _doc_meta(fields)
-                return await run_in_threadpool(_accept_doc, files, exts, meta)
+                return await run_in_threadpool(_accept_doc, files, exts, meta, who(request).email if who(request) else None)
         except (MultiPartException, HTTPException):
             raise ApiError("bad_form") from None
 
-    def _accept_doc(files: list[UploadFile], exts: list[str], meta: dict) -> dict:
+    def _accept_doc(files: list[UploadFile], exts: list[str], meta: dict, owner: str | None = None) -> dict:
         job_id = uuid.uuid4().hex
         job_dir = store.root / job_id
         store.root.mkdir(parents=True, exist_ok=True)
@@ -461,7 +512,7 @@ def create_app(
                 names.append(display_name(f.filename))
             shown = meta["topic"] or Path(names[0]).stem  # 주제가 비었으면 목차가 나올 때까지 첫 파일 이름으로 보인다
             write_json_atomic(job_dir / "job.json", {"display_name": shown, "created_at": now_iso(), "flow": FLOW_DOC,
-                                                     **meta, "files": names})  # fmt: skip
+                                                     **meta, "files": names, **({"owner": owner} if owner else {})})  # fmt: skip
             write_json_atomic(job_dir / "status.json", doc_flow.initial_status())
             manager.start(job_id, doc_flow.run_until_review)
         except BaseException:
@@ -480,7 +531,7 @@ def create_app(
         subs = subtitles.approve_value(raw, request.headers.get("content-type"))
         if settings.real_auto_enabled():  # 자동 진짜 실행: 확인 단계를 서버가 대신한다 (자막은 진짜 실행이 burn 으로 고정)
             try:
-                auto_gate()
+                auto_gate(auth.owner_of(store.meta(d)) if gate else None)
                 res = start_real_doc(job_id, None)
             except ApiError as e:
                 raise public_exceeded(e) if e.code == "estimate_exceeded" else e from None
@@ -507,6 +558,10 @@ def create_app(
     # ------------------------------------------------------------ 진짜 실행 (관리자만): 예상 → 승인. 흐름 B 는 승인 전 목차, 흐름 A 는 끝난 mock 작업(새 real 작업을 만든다). 기존 approve 와 업로드는 항상 mock
     def real_guard(request: Request) -> None:
         precheck(request, forms=(), busy=False)  # 속도 제한(토큰 추측도 센다)과 쿼리 거절(llm, tts, voice 등)
+        if gate:  # 로그인이 켜졌으면 관리자 로그인(미들웨어가 이미 확인)이 관리자 확인이다. X-Admin-Token 은 보지 않는다
+            if not settings.real_enabled():
+                raise ApiError("real_disabled")
+            return
         real_run.check_admin(settings, request.headers.get(real_run.ADMIN_HEADER))
 
     def real_quote(job_id: str) -> tuple[Path, DeckSettings, str, real_run.Quote]:
@@ -613,12 +668,14 @@ def create_app(
                     raise ApiError("storage_full")
                 new_id, day, src_meta = uuid.uuid4().hex, usage.day(), store.meta(src)
                 new_dir = store.root / new_id
-                usage.reserve(new_id, quote.reserve, settings.real_daily_chars, day, max_starts=jobs_cap())  # 예약은 새 작업 id 로
+                usage.reserve(new_id, quote.reserve, settings.real_daily_chars, day, max_starts=jobs_cap(),
+                              owner=auth.owner_of(src_meta))  # 예약은 새 작업 id 로. 소유자는 원본의 소유자  # fmt: skip
                 try:
                     new_dir.mkdir(mode=0o700)
                     shutil.copyfile(pptx, new_dir / INPUT_NAME)
                     write_json_atomic(new_dir / "job.json", {"display_name": src_meta.get("display_name", ""), "created_at": now_iso(), "mode": "real",
-                                                             "real": {"reserved_chars": quote.reserve, "hash8": quote.hash[:8], "source": job_id}})  # fmt: skip
+                                                             "real": {"reserved_chars": quote.reserve, "hash8": quote.hash[:8], "source": job_id},
+                                                             **({"owner": src_meta["owner"]} if src_meta.get("owner") else {})})  # fmt: skip
                     write_json_atomic(new_dir / "status.json", initial_status(sha256_file(new_dir / INPUT_NAME)))
                     deck_real.mark_real_job(src, src_meta, new_id)
                     real = {"voice": voice, "max_scenes": settings.real_max_scenes, "max_chars": settings.real_max_chars,

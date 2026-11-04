@@ -11,6 +11,7 @@
     "test": "node --test src/lib/format.test.js src/lib/sceneScript.test.js"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.119.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },

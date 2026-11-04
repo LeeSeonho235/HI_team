@@ -28,7 +28,7 @@ const monthLabel = (key) => {
 // 날짜별을 누르면 그 버튼 자리가 달 고르기로 바뀌고 바로 목록이 열린다.
 // 정렬을 바꾸면 목록 전체가 새 순서로 살짝 떠오르며 다시 나타난다 (카드마다 따로 움직이면 정신없어서 한 덩어리로).
 // 카드는 왼쪽→오른쪽, 줄 단위로 놓는다 (눈이 읽는 순서 = 정렬 순서). 썸네일 색은 최신순 순서로 카드마다 정해 두어 자리를 옮겨도 같은 카드로 보인다.
-export default function Gallery({ jobs, selectedId, onSelect }) {
+export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보기', emptyText = '아직 만든 영상이 없어요' }) {
   const [order, setOrder] = useState('new')
   const [leftMonth, setLeftMonth] = useState(false) // 날짜별에서 다른 정렬로 막 바꿨다: 날짜별 칩이 다른 칩처럼 천천히 꺼진다
   const [month, setMonth] = useState('')
@@ -94,7 +94,7 @@ export default function Gallery({ jobs, selectedId, onSelect }) {
   return (
     <section className="gallery" aria-labelledby="gallery-title">
       <div className="gallery-head">
-        <h2 id="gallery-title" className="section-title">둘러보기</h2>
+        <h2 id="gallery-title" className="section-title">{title}</h2>
         {/* 날짜별로 바꿀 때는 앞서 눌린 칩이 천천히 꺼지는 잔상 없이 바로 바뀐다 */}
         <div className={order === 'month' ? 'row is-month' : 'row'} role="group" aria-label="정렬">
           {ORDERS.map((o) => (o.key === 'month' && order === 'month' && months.length > 0 ? (
@@ -111,7 +111,7 @@ export default function Gallery({ jobs, selectedId, onSelect }) {
 
       {items.length === 0 ? (
         <>
-          <p className="muted">아직 만든 영상이 없어요</p>
+          <p className="muted">{emptyText}</p>
           <div className="gallery-grid" aria-hidden="true">
             {Array.from({ length: PLACEHOLDERS }, (_, i) => (
               <div key={i} className="pin-card is-placeholder">

@@ -105,6 +105,10 @@ class BudgetedTTS:
 class Usage:
     def __init__(self, root: Path, clock: Clock = now_kst) -> None:
         self.root, self.clock = Path(root), clock
+        # 로그인이 켜졌을 때만 create_app 이 채운다 (사용자별 하루 상한과 소유자 조회). 비어 있으면 아래 사용자별 로직은 전혀 돌지 않는다
+        self.user_chars: int | None = None
+        self.user_jobs: int | None = None
+        self.owner_of: Callable[[str], str | None] | None = None
 
     def day(self) -> str:
         return self.clock().date().isoformat()
@@ -129,7 +133,10 @@ class Usage:
             data = {}
         jobs = {k: int(v) for k, v in (data.get("jobs") or {}).items() if isinstance(k, str) and isinstance(v, int)}
         starts = data.get("starts")
-        return {"date": day, "jobs": jobs, "reserved_chars": sum(jobs.values()), "starts": starts if isinstance(starts, int) and starts > 0 else 0}
+        owners = {k: v for k, v in (data.get("owners") or {}).items() if isinstance(k, str) and isinstance(v, str)}
+        user_starts = {k: int(v) for k, v in (data.get("user_starts") or {}).items() if isinstance(k, str) and isinstance(v, int) and v > 0}
+        return {"date": day, "jobs": jobs, "reserved_chars": sum(jobs.values()), "starts": starts if isinstance(starts, int) and starts > 0 else 0,
+                "owners": owners, "user_starts": user_starts}
 
     def _write(self, day: str, data: dict) -> None:
         path = self._file(day)
@@ -137,6 +144,10 @@ class Usage:
         out = {"date": day, "reserved_chars": data["reserved_chars"], "jobs": data["jobs"]}
         if data.get("starts"):  # 시작 횟수는 자동 모드가 센 날에만 적는다 (꺼진 서버의 카운터 파일은 예전과 같다)
             out["starts"] = data["starts"]
+        if data.get("owners"):  # 사용자별 기록은 로그인이 켜진 날에만 적는다
+            out["owners"] = data["owners"]
+        if data.get("user_starts"):
+            out["user_starts"] = data["user_starts"]
         tmp.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, path)
 
@@ -150,17 +161,43 @@ class Usage:
     def starts(self, day: str | None = None) -> int:
         return self._peek(day or self.day())["starts"]
 
-    def reserve(self, job_id: str, chars: int, limit: int, day: str, max_starts: int | None = None) -> None:
+    def user_used(self, owner: str, day: str | None = None) -> int:
+        d = self._peek(day or self.day())
+        return sum(c for k, c in d["jobs"].items() if d["owners"].get(k) == owner)
+
+    def user_starts_count(self, owner: str, day: str | None = None) -> int:
+        return self._peek(day or self.day())["user_starts"].get(owner, 0)
+
+    def _owner(self, job_id: str, owner: str | None) -> str | None:
+        """사용자별 상한을 걸 소유자. 로그인이 꺼져 있으면(상한이 없으면) 항상 None."""
+        if self.user_chars is None and self.user_jobs is None:
+            return None
+        return owner or (self.owner_of(job_id.split(":")[0]) if self.owner_of else None)
+
+    def reserve(self, job_id: str, chars: int, limit: int, day: str, max_starts: int | None = None, owner: str | None = None) -> None:
         """예약. 하루 상한을 넘으면 estimate_exceeded (같은 시각 다른 요청과 겹쳐도 잠금 안에서 확인).
-        max_starts 가 있으면(자동 모드) 하루 시작 횟수도 함께 센다: 넘으면 daily_jobs_exceeded, 아니면 1회 더한다. 같은 작업의 재예약은 두 번 세지 않는다."""
+        max_starts 가 있으면(자동 모드) 하루 시작 횟수도 함께 센다: 넘으면 daily_jobs_exceeded, 아니면 1회 더한다. 같은 작업의 재예약은 두 번 세지 않는다.
+        로그인이 켜졌으면 소유자별 하루 글자(user_chars)와 시작 횟수(user_jobs)도 센다: user_chars_exceeded, user_jobs_exceeded (씬 수정의 예약 `<작업>:edit:...` 은 시작으로 세지 않는다)."""
+        who = self._owner(job_id, owner)
         with self._locked():
             data = self._read(day)
             if data["reserved_chars"] - data["jobs"].get(job_id, 0) + chars > limit:
                 raise ApiError("estimate_exceeded", {"exceeded": ["daily_chars_exceeded"]})
+            counts_start = job_id not in data["jobs"] and ":" not in job_id
+            if who:
+                mine = sum(c for k, c in data["jobs"].items() if k != job_id and data["owners"].get(k) == who)
+                if self.user_chars is not None and mine + chars > self.user_chars:
+                    raise ApiError("estimate_exceeded", {"exceeded": ["user_chars_exceeded"]})
+                if counts_start and self.user_jobs is not None and data["user_starts"].get(who, 0) >= self.user_jobs:
+                    raise ApiError("estimate_exceeded", {"exceeded": ["user_jobs_exceeded"]})
             if max_starts is not None and job_id not in data["jobs"]:
                 if data["starts"] >= max_starts:
                     raise ApiError("estimate_exceeded", {"exceeded": ["daily_jobs_exceeded"]})
                 data["starts"] += 1
+            if who:
+                data["owners"][job_id] = who
+                if counts_start:
+                    data["user_starts"][who] = data["user_starts"].get(who, 0) + 1
             data["jobs"][job_id] = chars
             data["reserved_chars"] = sum(data["jobs"].values())
             self._write(day, data)
@@ -173,6 +210,9 @@ class Usage:
                 data["reserved_chars"] = sum(data["jobs"].values())
                 if uncount and data["starts"] > 0:
                     data["starts"] -= 1
+                who = data["owners"].pop(job_id, None)
+                if uncount and who and ":" not in job_id and data["user_starts"].get(who, 0) > 0:
+                    data["user_starts"][who] -= 1
                 self._write(day, data)
 
     def show(self, limit: int) -> dict:

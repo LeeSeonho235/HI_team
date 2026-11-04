@@ -74,6 +74,10 @@ ERROR_MESSAGES = {
     "bad_subtitles": "자막 값은 off, file, burn 중 하나여야 합니다",
     "subtitles_not_found": "자막 파일을 찾을 수 없습니다",
     "approve_body_too_large": "요청 내용이 너무 커요.",
+    # 로그인 (api/auth.py, AUTH_REQUIRED 가 켜졌을 때만)
+    "login_required": "로그인이 필요합니다",
+    "invalid_token": "로그인 정보가 올바르지 않거나 만료됐습니다. 다시 로그인하세요",
+    "forbidden": "이 계정은 사용할 수 없거나 권한이 없습니다",
 }
 STATUS_CODES = {
     "bad_form": 400, "unsupported_param": 400, "missing_file": 400, "bad_extension": 400, "not_a_pptx": 400,
@@ -90,6 +94,7 @@ STATUS_CODES = {
     "bad_subtitles": 400,
     "subtitles_not_found": 404,
     "approve_body_too_large": 413,
+    "login_required": 401, "invalid_token": 401, "forbidden": 403,
 }  # fmt: skip
 
 

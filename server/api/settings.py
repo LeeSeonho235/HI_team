@@ -41,6 +41,18 @@ class ApiSettings(BaseSettings):
     real_estimate_timeout_sec: float = 90.0  # 흐름 A 예상 계산(LibreOffice 포함)의 제한 시간. 넘으면 estimate_timeout (호출 0회)
     real_storage_dir: Path = REPO_ROOT / "storage" / "real"  # 하루 카운터 파일. 작업 폴더 밖이라 api.cleanup 의 영향을 받지 않는다
 
+    # 로그인(Supabase). 기본 꺼짐: 꺼져 있으면 응답, 작업 폴더, 카운터 파일이 바이트까지 예전과 같다 (api/auth.py, 문서 11-6 "로그인").
+    # 허용 이메일과 관리자 이메일은 환경변수로만 읽는다 (코드, 테스트, 문서에 실제 이메일을 쓰지 않는다). service role 키는 어디에도 두지 않는다
+    auth_required: bool = False
+    supabase_url: str = ""  # 예: https://<프로젝트>.supabase.co (JWKS 공개키 주소와 토큰 발급자 확인에 쓴다)
+    supabase_anon_key: str = ""  # 공개 키(브라우저가 로그인할 때 쓴다). 비밀이 아니지만 service role 키와 다르다. /api/config 로 화면에 전달
+    allowed_emails: str = ""  # 쉼표 구분. 여기에 없는 계정은 로그인해도 403
+    admin_emails: str = ""  # 쉼표 구분. 관리자(진짜 실행 승인, 모든 작업 보기)
+    auth_url_secret: SecretStr | None = None  # 영상·자막·PPT 서명 주소의 HMAC 키. 없으면 서버를 켤 때마다 새로 만든다 (주소는 그때 모두 무효)
+    auth_url_ttl_sec: int = 3600  # 서명 주소 만료 (1시간)
+    user_daily_chars: int = 2000  # 사용자 한 명의 하루 진짜 음성 예약 글자 (전체 REAL_DAILY_CHARS 위에 추가. 로그인이 켜졌을 때만)
+    user_daily_jobs: int = 3  # 사용자 한 명의 하루 진짜 실행 시작 횟수
+
     def resolved_jobs_dir(self) -> Path:
         p = Path(self.jobs_dir)
         return (p if p.is_absolute() else REPO_ROOT / p).resolve()
@@ -55,6 +67,9 @@ class ApiSettings(BaseSettings):
 
     def real_auto_enabled(self) -> bool:
         return bool(self.web_real_auto and self.real_enabled())
+
+    def auth_enabled(self) -> bool:
+        return bool(self.auth_required)
 
     def origins(self) -> list[str]:
         items = [o.strip() for o in self.cors_origins.split(",") if o.strip()]

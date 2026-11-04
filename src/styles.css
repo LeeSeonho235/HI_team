@@ -1989,3 +1989,43 @@ a.pptx-download:hover {
   color: var(--color-warn-bg);
   font-size: var(--font-size-caption);
 }
+
+/* ---- 로그인, 마이페이지 (서버의 AUTH_REQUIRED 가 켜졌을 때만 보인다) ---- */
+.top-nav-user {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.top-nav-email {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.login-panel {
+  max-width: 420px;
+  margin: var(--space-6) auto 0;
+}
+
+.mypage-head {
+  margin-bottom: var(--space-5);
+}
+
+.mypage-unfinished {
+  margin-top: var(--space-6);
+}
+
+.mypage-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+@media (max-width: 640px) {
+  .top-nav-email { display: none; }
+}
