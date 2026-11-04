@@ -12,6 +12,7 @@ dependencies = [
     "pillow>=10.0",
     "python-multipart>=0.0.9",
     "pdfplumber>=0.11.10",
+    "cryptography>=42",  # 로그인 JWT(ES256) 검증 (api/auth.py). 이미 pdfplumber 를 통해 설치된다
 ]
 
 [project.optional-dependencies]

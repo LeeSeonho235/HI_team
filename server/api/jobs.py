@@ -274,8 +274,9 @@ class JobStore:
             "lectures": lectures,
         }  # fmt: skip
 
-    def recent(self, limit: int = 20) -> list[dict]:
-        """최근 limit 개 + 예시 결과(항상 포함: 최근 업로드가 많아도 밀려나지 않게. 예시는 관리자가 등록한 소수)."""
+    def recent(self, limit: int = 20, scope: Callable[[dict], str | None] | None = None) -> list[dict]:
+        """최근 limit 개 + 예시 결과(항상 포함: 최근 업로드가 많아도 밀려나지 않게. 예시는 관리자가 등록한 소수).
+        scope 가 있으면(로그인이 켜진 서버) job.json 으로 이 사용자에게 보이는 작업만 남기고 줄마다 scope(mine|public|other)를 붙인다. 없으면 예전과 같다."""
         dirs = []
         for job_id in self.all_ids():
             try:
@@ -286,7 +287,10 @@ class JobStore:
         for _, job_id in sorted(dirs, reverse=True):
             d = self.root / job_id
             st, meta = self.status(d), self.meta(d)
-            rows.append({"job_id": job_id, "name": meta.get("display_name", ""), "state": st.get("state"),
+            seen = scope(meta) if scope else None
+            if scope and seen is None:
+                continue
+            rows.append({**({"scope": seen} if scope else {}), "job_id": job_id, "name": meta.get("display_name", ""), "state": st.get("state"),
                          "kind": self.kind(d), "mode": self.mode(d), "flow": self.flow(d), "created_at": meta.get("created_at"), "updated_at": st.get("updated_at")})  # fmt: skip
         examples = [r for r in rows if r["kind"] == KIND_EXAMPLE][:limit]
         uploads = [r for r in rows if r["kind"] != KIND_EXAMPLE][:limit]

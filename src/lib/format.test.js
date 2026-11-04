@@ -134,3 +134,11 @@ test('진짜 음성 영상의 대본 수정 안내와 한도 문구', () => {
   assert.match(editLimitText(['daily_chars_exceeded']), /오늘/)
   assert.match(editLimitText(['edit_count_exceeded', 'daily_chars_exceeded']), /횟수/)
 })
+
+test('사용자별 하루 한도(user_*)는 전체 하루 한도와 다른 문구', () => {
+  assert.match(errorText('estimate_exceeded', ['user_chars_exceeded']), /내 계정/)
+  assert.match(errorText('estimate_exceeded', ['user_jobs_exceeded']), /내 계정/)
+  assert.doesNotMatch(errorText('estimate_exceeded', ['daily_chars_exceeded']), /내 계정/)
+  assert.match(errorText('login_required'), /로그인/)
+  assert.match(errorText('forbidden'), /권한|사용할 수 없/)
+})

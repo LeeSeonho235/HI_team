@@ -78,6 +78,9 @@ export function validateDocFiles(files, docConfig) {
 // 서버 오류 코드 → 사용자 문구 (모르는 코드는 식별자를 그대로 보여 준다)
 const ERROR_TEXT = {
   busy: '다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요',
+  login_required: '로그인이 필요해요',
+  invalid_token: '로그인이 만료됐어요. 다시 로그인해 주세요',
+  forbidden: '이 계정은 사용할 수 없거나 권한이 없어요',
   rate_limited: '요청이 너무 잦아요. 잠시 뒤에 다시 시도해 주세요',
   bad_extension: '.pptx 파일만 올릴 수 있어요',
   file_too_large: '파일이 업로드 상한을 넘어요',
@@ -126,7 +129,12 @@ const ERROR_TEXT = {
 // 소리 있는 영상 한도: 하루 한도(글자, 작업 횟수)를 다 쓴 경우와 자료가 너무 긴 경우(씬 수, 글자 수)를 나눠 안내한다
 const DAILY_LIMIT_TEXT = '오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
 const TOO_LONG_TEXT = '자료가 너무 길어요. 씬 12개, 2,500자 이내로 줄여 주세요'
-const limitText = (exceeded) => (Array.isArray(exceeded) && exceeded.some((c) => String(c).startsWith('daily_')) ? DAILY_LIMIT_TEXT : TOO_LONG_TEXT)
+const USER_LIMIT_TEXT = '내 계정으로 오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
+const limitText = (exceeded) => {
+  const codes = Array.isArray(exceeded) ? exceeded.map(String) : []
+  if (codes.some((c) => c.startsWith('user_'))) return USER_LIMIT_TEXT // 로그인이 켜진 서버의 사용자별 하루 한도
+  return codes.some((c) => c.startsWith('daily_')) ? DAILY_LIMIT_TEXT : TOO_LONG_TEXT
+}
 export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `오류: ${code}`)
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
 export const knownErrorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || null)
@@ -135,6 +143,7 @@ export const editLimitText = (exceeded) => {
   const codes = Array.isArray(exceeded) ? exceeded : []
   if (codes.includes('edit_count_exceeded')) return ERROR_TEXT.edit_count_exceeded
   if (codes.includes('edit_chars_exceeded')) return ERROR_TEXT.edit_chars_exceeded
+  if (codes.some((c) => String(c).startsWith('user_'))) return USER_LIMIT_TEXT
   return codes.some((c) => String(c).startsWith('daily_')) ? DAILY_LIMIT_TEXT : null
 }
 // 진짜 음성 영상의 대본 수정 화면에 보이는 안내 한 줄 (data.real 일 때만, 아니면 null)

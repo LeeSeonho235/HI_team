@@ -1,4 +1,7 @@
 // 서버 호출은 모두 이 파일에서만 한다. 경로는 항상 /api/... (개발 서버의 Vite proxy가 FastAPI로 넘긴다).
+// 로그인이 켜진 서버(auth.js)에서는 요청마다 X-Auth-Token 헤더에 access token 을 싣는다 (Authorization 은 사이트 비밀번호가 쓴다). 꺼져 있으면 예전과 같다.
+
+import { getAccessToken, notifyUnauthorized } from './auth'
 
 export class ApiError extends Error {
   constructor(code, status, exceeded) {
@@ -12,7 +15,8 @@ export class ApiError extends Error {
 async function request(path, options) {
   let res
   try {
-    res = await fetch(path, options)
+    const token = await getAccessToken()
+    res = await fetch(path, token ? { ...options, headers: { ...(options && options.headers), 'X-Auth-Token': token } } : options)
   } catch {
     throw new ApiError('network_error', 0)
   }
@@ -22,6 +26,7 @@ async function request(path, options) {
   } catch {
     // JSON이 아닌 응답은 아래에서 상태 코드로만 판단한다
   }
+  if (res.status === 401 && body && (body.error === 'login_required' || body.error === 'invalid_token')) notifyUnauthorized()
   if (!res.ok) throw new ApiError((body && body.error) || 'bad_response', res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
   return body
 }
