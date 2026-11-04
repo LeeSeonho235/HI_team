@@ -299,6 +299,8 @@ def create_app(
             body["real_auto"] = {"max_chars": settings.real_max_chars, "max_scenes": settings.real_max_scenes}
         if gate:  # 로그인이 켜졌을 때만. 화면이 Supabase 에 로그인할 때 쓰는 공개 값 (service role 키는 서버에 없다)
             body["auth"] = {"required": True, "supabase_url": settings.supabase_url.strip().rstrip("/"), "supabase_anon_key": settings.supabase_anon_key.strip()}
+            if settings.auth_open_signup:  # 켜졌을 때만 키가 생긴다 (꺼져 있으면 응답이 예전과 같다)
+                body["auth"]["signup"] = True
         return body
 
     @app.get("/api/jobs")

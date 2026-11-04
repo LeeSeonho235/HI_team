@@ -146,6 +146,13 @@ def verify_jwt(token: str, jwks: JwksCache, *, issuer: str, now: float) -> dict:
     return payload
 
 
+def email_verified(payload: dict) -> bool:
+    """JWT 의 user_metadata.email_verified 가 True 인가 (Supabase 가 인증 메일 확인 때 적는다). 이 값은 세션을 가진 사용자가 직접 바꿀 수 있으므로
+    AUTH_OPEN_SIGNUP=1 은 Supabase 의 Confirm email 이 켜져 있어야 안전하다 (켜져 있으면 인증 전에는 세션 자체가 없다)."""
+    meta = payload.get("user_metadata")
+    return isinstance(meta, dict) and meta.get("email_verified") is True
+
+
 # ---------------------------------------------------------------- 서명 주소 (영상, 자막, PPT)
 
 
@@ -200,14 +207,15 @@ def scope_of(meta: dict, p: Principal) -> str | None:
 
 class AuthGate:
     def __init__(self, *, supabase_url: str, allowed: frozenset[str], admins: frozenset[str], signer: UrlSigner,
-                 jwks: JwksCache, job_meta: Callable[[str], dict | None], clock: Callable[[], float] = time.time) -> None:  # fmt: skip
+                 jwks: JwksCache, job_meta: Callable[[str], dict | None], clock: Callable[[], float] = time.time, open_signup: bool = False) -> None:  # fmt: skip
         self.issuer = f"{supabase_url.rstrip('/')}/auth/v1"
         self.allowed, self.admins, self.signer, self.jwks, self.job_meta, self.clock = allowed | admins, admins, signer, jwks, job_meta, clock
+        self.open_signup = open_signup
 
     def principal(self, token: str) -> Principal:
         payload = verify_jwt(token, self.jwks, issuer=self.issuer, now=self.clock())
         email = payload["email"].strip().lower()
-        if email not in self.allowed:
+        if email not in self.allowed and not (self.open_signup and email_verified(payload)):
             raise ApiError("forbidden")
         return Principal(email=email, sub=payload["sub"], is_admin=email in self.admins)
 
@@ -259,7 +267,8 @@ def make_gate(settings, job_meta: Callable[[str], dict | None]) -> AuthGate:  # 
         raise ValueError("AUTH_REQUIRED 에는 ADMIN_EMAILS 가 필요합니다")
     secret = settings.auth_url_secret.get_secret_value().encode() if settings.auth_url_secret else secrets.token_bytes(32)  # 없으면 이 프로세스에서만 유효
     return AuthGate(supabase_url=url, allowed=allowed, admins=admins, signer=UrlSigner(secret, settings.auth_url_ttl_sec),
-                    jwks=JwksCache(lambda: fetch_jwks_from(f"{url}/auth/v1/.well-known/jwks.json")), job_meta=job_meta)  # fmt: skip
+                    jwks=JwksCache(lambda: fetch_jwks_from(f"{url}/auth/v1/.well-known/jwks.json")), job_meta=job_meta,
+                    open_signup=bool(settings.auth_open_signup))  # fmt: skip
 
 
 def job_meta_reader(root: Path) -> Callable[[str], dict | None]:

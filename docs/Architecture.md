@@ -1102,7 +1102,7 @@ PPT 업로드는 그대로 바로 mock으로 만든다. 진짜 실행은 **끝�
 
 #### 로그인 (`AUTH_REQUIRED`, `server/api/auth.py`, 1단계: 이메일 + 비밀번호, 2026-11-05)
 
-공개 사이트에서 사용자를 구분한다. **기본 꺼짐이고 꺼져 있으면 응답, 작업 폴더(`job.json`에 `owner` 없음), 카운터 파일, CORS 허용 헤더가 바이트까지 예전과 같다**(테스트 `test_auth.py::test_off_changes_nothing`). 구글 로그인, 가입 화면, 고정 도메인은 하지 않았다(2단계). 계정은 관리자가 Supabase 대시보드에서 만든다(가입 UI와 호출 없음).
+공개 사이트에서 사용자를 구분한다. **기본 꺼짐이고 꺼져 있으면 응답, 작업 폴더(`job.json`에 `owner` 없음), 카운터 파일, CORS 허용 헤더가 바이트까지 예전과 같다**(테스트 `test_auth.py::test_off_changes_nothing`). 구글 로그인과 고정 도메인은 하지 않았다(2단계). 계정은 기본적으로 관리자가 Supabase 대시보드에서 만든다. 가입 화면은 `AUTH_OPEN_SIGNUP=1`일 때만 보인다(아래).
 
 | 변수 | 기본 | 설명 |
 |------|------|------|
@@ -1110,6 +1110,7 @@ PPT 업로드는 그대로 바로 mock으로 만든다. 진짜 실행은 **끝�
 | `SUPABASE_URL` | 없음 | `https://<프로젝트>.supabase.co`. JWKS(`/auth/v1/.well-known/jwks.json`)와 발급자(`/auth/v1`) 확인에 쓴다 |
 | `SUPABASE_ANON_KEY` | 없음 | 공개 키(브라우저 로그인용). `/api/config`의 `auth`로 화면에 전달한다. **service role 키는 서버·화면 어디에도 두지 않는다** |
 | `ALLOWED_EMAILS`, `ADMIN_EMAILS` | 없음 | 쉼표 구분(대소문자 무시). 환경변수로만 읽고 코드·테스트·문서에 실제 이메일을 쓰지 않는다. 관리자는 허용 목록에 없어도 된다. 목록에 없는 계정은 403 `forbidden` |
+| `AUTH_OPEN_SIGNUP` | `0` | `0`이면 위 동작이 바이트까지 그대로다(`ALLOWED_EMAILS`·`ADMIN_EMAILS` 목록만 통과, `/api/config`의 `auth`에 `signup` 키 없음). `1`이면 JWT가 유효하고 **이메일 인증이 끝난 사용자**(JWT `user_metadata.email_verified`가 `true`)는 허용 목록에 없어도 일반 사용자로 통과하고, `/api/config`의 `auth.signup`이 `true`가 되어 화면이 "가입하기"를 보인다. 관리자는 여전히 `ADMIN_EMAILS`만이다. 사용자별·전체 하루 상한은 그대로 적용된다. **전제: Supabase의 Confirm email이 켜져 있어야 안전하다.** `email_verified`는 세션을 가진 사용자가 `updateUser`로 직접 바꿀 수 있는 값이라, Confirm email이 꺼져 있으면 가입 즉시 세션이 생겨 누구나 이 값을 `true`로 만들어 통과할 수 있다(켜져 있으면 인증 메일을 누르기 전에는 세션 자체가 없다). Confirm email을 켜기 전에는 `1`로 두지 않는다 |
 | `AUTH_URL_SECRET`, `AUTH_URL_TTL_SEC` | 없음(서버를 켤 때마다 새로 만듦), `3600` | 서명 주소의 HMAC 키와 만료. 키가 없으면 재시작 때 이미 받은 주소가 모두 무효가 된다(화면이 다시 받는다) |
 | `USER_DAILY_CHARS`, `USER_DAILY_JOBS` | `2000`, `3` | 사용자 한 명의 하루 진짜 음성 예약 글자와 시작 횟수. **전체 `REAL_DAILY_CHARS`·`REAL_DAILY_JOBS` 위에 추가**로 센다. 관리자도 같다(올리려면 이 값을 올린다) |
 
@@ -1127,8 +1128,8 @@ PPT 업로드는 그대로 바로 mock으로 만든다. 진짜 실행은 **끝�
 - **소유자**: 업로드(`POST /api/jobs`, `/api/doc-jobs`)가 로그인한 이메일을 `job.json`에 적는다. 흐름 A의 진짜 실행으로 새로 만든 작업은 원본의 소유자를 이어받는다. 지정과 변경은 서버에서 `python -m api.assign_owner <작업 id> <이메일 | public>`(`--clear`로 지움, `job.json`의 `owner`만 바꾼다).
 - **서명 주소**: `<video>`, `<track>`, 내려받기는 헤더를 못 보내므로 `GET /api/jobs/{id}`와 `GET .../scenes` 응답 안의 영상·자막(vtt, srt)·PPT 주소에 `?exp=<만료>&sig=<HMAC-SHA256(경로|만료)>`가 붙는다(만료 1시간). 쿼리가 정확히 이 둘일 때, 그 경로에 대한 서명일 때만 헤더 없이 통과하고 다른 작업이나 다른 경로(목차, 대본 등)는 열리지 않는다. PPT 주소는 편집 권한이 있는 사람의 응답에만 서명이 붙는다(대본이 노트에 들어 있다). 화면은 결과를 열어 둔 채 45분마다 작업을 다시 받아 주소를 새로 받는다.
 - **사용자별 하루 상한**: `Usage`가 같은 잠금 안에서 소유자별 글자와 시작 횟수를 센다(카운터 파일의 `owners`, `user_starts`는 로그인이 켜진 날에만 적힌다). 넘으면 400 `estimate_exceeded`의 `exceeded`가 `user_chars_exceeded` 또는 `user_jobs_exceeded`(전체 상한은 기존 `daily_*`). 씬 수정의 예약(`<작업>:edit:...`)은 글자만 세고 시작으로 세지 않는다. 환불 규칙은 기존과 같다(시작조차 못 했을 때만 시작 횟수를 돌려준다). 소유자 없는 작업은 전체 상한만 걸린다. 자동 진짜 실행 서버는 업로드 전에 사용자 상한도 먼저 본다.
-- **화면**: `src/auth.js`(Supabase 클라이언트는 `config.auth`가 켜졌을 때만 동적으로 불러온다), `components/LoginPanel.jsx`(이메일+비밀번호, 가입 없음, 허용되지 않은 계정은 안내와 다른 계정으로 로그인), `components/MyPage.jsx`, `TopNav`의 계정·마이페이지·로그아웃. `api.js`가 요청마다 `X-Auth-Token`을 싣고 401이면 로그아웃한다. 영상 다운로드 저장은 그대로다.
-- **알려진 한계**: 속도 제한은 여전히 IP 기준이다. 목록은 사용자별 최근 20개(+예시)까지다. 마이페이지에는 지우기가 없다. 로그아웃 후에도 이미 받은 서명 주소는 만료(1시간)까지 쓸 수 있다. 테스트: `server/tests/test_auth.py`(진짜 Supabase 호출 없음, 가짜 JWKS와 example.com 이메일).
+- **화면**: `src/auth.js`(Supabase 클라이언트는 `config.auth`가 켜졌을 때만 동적으로 불러온다), `components/LoginPanel.jsx`(이메일+비밀번호. `auth.signup`이 켜졌을 때만 가입 전환: 비밀번호 확인, 8자 이상, 가입 뒤 "메일의 인증 링크를 눌러 주세요" 안내. 인증 링크로 돌아와도 로그인 상태는 아니라서 한 번 로그인해야 한다. 허용되지 않은 계정은 안내와 다른 계정으로 로그인), `components/MyPage.jsx`, `TopNav`의 계정·마이페이지·로그아웃. `api.js`가 요청마다 `X-Auth-Token`을 싣고 401이면 로그아웃한다. 영상 다운로드 저장은 그대로다.
+- **알려진 한계**: 속도 제한은 여전히 IP 기준이다. 목록은 사용자별 최근 20개(+예시)까지다. 마이페이지에는 지우기가 없다. 로그아웃 후에도 이미 받은 서명 주소는 만료(1시간)까지 쓸 수 있다. 테스트: `server/tests/test_auth.py`, `test_auth_signup.py`(열린 가입)(진짜 Supabase 호출 없음, 가짜 JWKS와 example.com 이메일).
 
 #### 웹의 대본 수정 (씬 하나, `server/api/scene_edit.py`, 2026-10-31)
 

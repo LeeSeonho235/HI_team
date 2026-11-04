@@ -1,5 +1,5 @@
 // 로그인 (Supabase 이메일 + 비밀번호). 서버가 AUTH_REQUIRED 로 켠 경우에만 쓴다: /api/config 에 auth 가 없으면 이 파일은 아무것도 하지 않는다.
-// 가입(signUp)은 만들지 않는다 (계정은 관리자가 Supabase 에서 만든다). 구글 로그인은 다음 단계.
+// 가입(signUp)은 config.auth.signup 이 켜졌을 때만 화면이 보여 준다 (서버의 AUTH_OPEN_SIGNUP). 구글 로그인은 다음 단계.
 // 브라우저에는 공개 키(anon)만 온다 (service role 키는 서버에도 없다). 서버에는 access token 만 X-Auth-Token 헤더로 보낸다.
 
 let client = null
@@ -8,7 +8,7 @@ const listeners = new Set()
 
 const emit = () => listeners.forEach((fn) => fn(session))
 
-// config.auth = { required, supabase_url, supabase_anon_key }. 켜졌으면 클라이언트를 만들고 저장된 로그인을 불러온다 (꺼졌으면 라이브러리도 불러오지 않는다)
+// config.auth = { required, supabase_url, supabase_anon_key, signup? }. 켜졌으면 클라이언트를 만들고 저장된 로그인을 불러온다 (꺼졌으면 라이브러리도 불러오지 않는다)
 export async function initAuth(authConfig) {
   if (!authConfig || !authConfig.required || client) return
   if (!authConfig.supabase_url || !authConfig.supabase_anon_key) throw new Error('auth_not_configured')
@@ -43,6 +43,19 @@ export async function signIn(email, password) {
   if (!client) throw new Error('auth_not_configured')
   const { error } = await client.auth.signInWithPassword({ email: email.trim(), password })
   if (error) throw new Error(error.status === 0 || /fetch|network/i.test(error.message || '') ? 'network_error' : 'bad_credentials')
+}
+
+export const MIN_PASSWORD = 8
+
+// 가입: 인증 메일이 나간다. 이미 가입된 이메일도 같은 결과로 보인다 (Supabase 가 계정 존재를 숨긴다). 실패하면 문구를 던진다
+export async function signUp(email, password) {
+  if (!client) throw new Error('auth_not_configured')
+  if (password.length < MIN_PASSWORD) throw new Error('weak_password')
+  const { error } = await client.auth.signUp({ email: email.trim(), password, options: { emailRedirectTo: window.location.origin } })
+  if (error) {
+    if (error.status === 0 || /fetch|network/i.test(error.message || '')) throw new Error('network_error')
+    throw new Error(/password/i.test(error.message || '') ? 'weak_password' : 'signup_failed')
+  }
 }
 
 export async function signOut() {
