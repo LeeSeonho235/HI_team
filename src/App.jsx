@@ -194,7 +194,7 @@ export default function App() {
 
   let main
   if (needLogin) {
-    main = <LoginPanel forbidden={false} />
+    main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} />
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
   } else if (mypage) {
