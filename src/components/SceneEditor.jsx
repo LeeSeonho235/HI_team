@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, savePronunciation } from '../api'
-import { editLimitText, errorText, realEditNotice } from '../lib/format'
+import { editLimitText, errorText, realEditNotice, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, formatClock, formatDuration, itemLabel, lengthDeltaSec, reasonText,
   markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
@@ -590,7 +590,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           {lecture && (
             <video
               key={`${lecture.video_url}#${version}`} ref={videoRef} className="video" controls preload="metadata"
-              src={`${lecture.video_url}?v=${version}`}
+              src={versionedUrl(lecture.video_url, version)}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget
                 const end = scene.start_sec + scene.duration_sec - SCENE_END_EARLY

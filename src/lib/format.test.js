@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   computeStages, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, formatBytes, formatCounts, formatDuration, formatElapsed,
-  jobHash, lectureElapsedMs, parseJobHash, splitDocFiles, validateDocFiles, validateFile,
+  jobHash, lectureElapsedMs, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
 } from './format.js'
 
 const ID = 'a'.repeat(32)
@@ -146,4 +146,14 @@ test('사용자별 하루 한도(user_*)는 전체 하루 한도와 다른 문�
 test('읽는 법(발음) 수정 오류 문구', () => {
   assert.match(errorText('glossary_invalid'), /읽는 법/)
   assert.match(errorText('glossary_too_large'), /낱말/)
+})
+
+test('다시 만든 영상 주소: 서명 주소에는 ?v= 를 붙이지 않는다 (로그인 켜짐, 붙이면 401)', () => {
+  const plain = '/api/jobs/abc/lectures/1/video'
+  const signed = `${plain}?exp=1793870000&sig=${'a'.repeat(64)}`
+  assert.equal(versionedUrl(plain, 0), plain)
+  assert.equal(versionedUrl(plain, 2), `${plain}?v=2`)
+  assert.equal(versionedUrl(signed, 0), signed)
+  assert.equal(versionedUrl(signed, 3), signed)
+  assert.equal(versionedUrl(undefined, 1), undefined)
 })
