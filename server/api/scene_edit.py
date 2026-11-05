@@ -96,7 +96,7 @@ def real_edit_count(rd: es.ResultDir) -> int:
 def real_preview(rd: es.ResultDir, cur: list[dict], n: int, script: str, voice: str, settings: ApiSettings,
                  usage: real_run.Usage | None) -> dict:  # fmt: skip
     """진짜 음성 수정의 예상 (호출 0회, 키 불필요): 새로 부를 글자와 넘은 상한 코드. 하루 사용량 숫자는 담지 않는다."""
-    plan = es.real_speech_plan(cur, n, script, voice)
+    plan = es.real_speech_plan(cur, n, script, voice, rd.out)
     new = plan["new_chars"]
     exceeded = []
     if real_edit_count(rd) >= settings.real_edit_max_count:

@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from media.cues import CueMarkerError, parse_markers
+from media.speech import job_lexicon
 from media.explainer import is_explainer
 from providers.base import TTSProvider
 from providers.tts.elevenlabs import TTSError
@@ -223,10 +224,12 @@ def check_script(script: str, scene_in: dict, scene_out: dict) -> dict:
     return {"hard": hard, "warnings": warnings, "soft": soft}
 
 
-def real_speech_plan(scenes: list[dict], scene: int, script: str, voice: str) -> dict:
-    """고친 대본을 넣은 씬 목록의 음성 글자 계획 (lecture.speech_plan, real). 호출하지 않는다. new_chars = 캐시에 없어 새로 부를 글자."""
+def real_speech_plan(scenes: list[dict], scene: int, script: str, voice: str, folder: Path | None = None) -> dict:
+    """고친 대본을 넣은 씬 목록의 음성 글자 계획 (lecture.speech_plan, real). 호출하지 않는다. new_chars = 캐시에 없어 새로 부를 글자.
+
+    folder: 결과 폴더. glossary.json(이 영상 용어집)이 있으면 영상을 만들 때와 같은 읽는 법으로 센다."""
     new_scenes = [*scenes[: scene - 1], {**scenes[scene - 1], "script": script}, *scenes[scene:]]
-    return speech_plan(new_scenes, "real", voice)
+    return speech_plan(new_scenes, "real", voice, job_lexicon(folder) if folder is not None else None)
 
 
 def describe(v: Violation) -> str:
@@ -345,7 +348,7 @@ def apply_scene_edit(
         say(f"씬 {scene}: 대본이 그대로라 다시 만들지 않습니다")
         return {**entry, "changed": False}
     if real:  # 숫자만 남긴다 (새로 부를 음성 글자 = 캐시에 없는 씬의 음성 글자 합계)
-        entry = {**entry, "tts_mode": "real", "speech_chars_new": real_speech_plan(scenes, scene, script, voice)["new_chars"]}
+        entry = {**entry, "tts_mode": "real", "speech_chars_new": real_speech_plan(scenes, scene, script, voice, rd.out)["new_chars"]}
     if dry_run:
         say(f"[dry-run] 씬 {scene}: 검사 통과 (경고 {len(checked['warnings'])}개). 파일을 쓰지 않았습니다")
         return {**entry, "changed": True, "dry_run": True}
@@ -389,9 +392,11 @@ def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, 
 
     counting_render.supports = getattr(render, "supports", None)
     tts_kw = {"tts_mode": "mock"} if voice is None else {"tts_mode": "real", "voice_id": voice}  # mock 은 예전과 같은 인자
+    lexicon = job_lexicon(rd.out)  # 이 영상 용어집 (영상을 만들 때와 같은 읽는 법). 없으면 None
     try:
         res = run_lecture(rd.scenes, rd.lecture_dir, **tts_kw, tts=tts, render=counting_render, probe=probe, concat=concat,
-                          **({"subtitles": mode} if mode != "off" else {}))  # fmt: skip
+                          **({"subtitles": mode} if mode != "off" else {}),
+                          **({"lexicon": lexicon} if lexicon is not None else {}))  # fmt: skip
     except BaseException as e:
         code = next((c for t, c in ERROR_IDS.items() if isinstance(e, t)), "unexpected_error")
         _write_bytes_atomic(rd.scenes, scenes_bytes)  # 대본은 고치기 전으로 (4_lecture 는 일부 바뀌었을 수 있다)

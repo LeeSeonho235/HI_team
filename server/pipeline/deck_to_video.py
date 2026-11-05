@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from core.config import Settings, get_settings, resolve_voice
+from media.speech import GLOSSARY_FILE, PronunciationError, job_lexicon, load_glossary
 from media.subtitles import SUBTITLE_MODES
 from pipeline.import_ import import_pptx
 from pipeline.lecture import (
@@ -395,6 +396,7 @@ def run_deck_to_video(
     settings: DeckSettings | None = None,
     style: str = "classic",
     subtitles: str = "off",  # off | file(강의 SRT·VTT) | burn(파일 + 화면). off 면 결과와 단계 재사용 키가 예전과 같다
+    glossary: Path | None = None,  # 이 영상 용어집 JSON. 결과 폴더의 glossary.json 으로 복사해 다음 실행·장면 수정도 같은 읽는 법을 쓴다
 ) -> dict:
     """PPTX 하나를 강의 영상으로 만든다. 성공하면 deck_result.json 과 같은 dict (dry_run 이면 예상만 담은 dict).
 
@@ -425,6 +427,10 @@ def run_deck_to_video(
         raise DeckParamError("bad_subtitles", f"--subtitles 는 {'|'.join(SUBTITLE_MODES)} 중 하나여야 합니다")
     if not pptx_path.is_file():
         raise DeckParamError("input_missing", "입력 PPTX 파일을 찾을 수 없습니다")
+    try:
+        new_glossary = load_glossary(glossary) if glossary is not None else None
+    except PronunciationError as e:
+        raise DeckParamError("bad_glossary", f"{e}. 아무 단계도 시작하지 않았습니다") from None
 
     # --- 2) 입력 해시와 출력 폴더: 다른 PPTX 가 만든 폴더는 거절
     input_sha = _sha256_file(pptx_path)
@@ -470,6 +476,14 @@ def run_deck_to_video(
     else:
         status = _Status.new(status_path, input_sha, pptx_path.name)
     dirs = {s: out_dir / d for s, d in STAGE_DIRS.items()}
+    if new_glossary is not None:  # 이 영상 용어집을 결과 폴더에 둔다 (--glossary 없이 다시 돌려도, 장면을 고쳐도 같은 읽는 법)
+        (out_dir / GLOSSARY_FILE).write_text(
+            json.dumps({"words": new_glossary.words, "phrases": new_glossary.phrases}, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8")  # fmt: skip
+    try:
+        lexicon = job_lexicon(out_dir)  # 용어집이 없으면 None (공통 사전만, 예전과 같다)
+    except PronunciationError as e:
+        raise DeckParamError("bad_glossary", f"결과 폴더의 {GLOSSARY_FILE}: {e}") from None
 
     keys = {"import": _key(input_sha)}
     keys["scenes"] = _key(keys["import"], "rules", "explainer") if explainer else _key(keys["import"], "rules")
@@ -478,6 +492,8 @@ def run_deck_to_video(
                            *([fp] if (fp := tts_fingerprint(get_settings(), tts_mode)) else []))  # 목소리 설정이 기본이면 키가 예전과 같다
     if subtitles != "off":  # 자막을 켜면 강의 단계만 다시 (음성·클립은 캐시). 끄면 키가 예전과 같다
         keys["lecture"] = _key(keys["lecture"], "subtitles", subtitles)
+    if lexicon is not None:  # 용어집이 바뀌면 강의 단계를 다시 (그 단어가 든 씬만 음성 글자가 바뀌어 새로 만든다). 없으면 키가 예전과 같다
+        keys["lecture"] = _key(keys["lecture"], "lexicon", lexicon.digest())
     outputs = {
         "import": lambda: (dirs["import"] / "slides.json").is_file(),
         "scenes": lambda: (dirs["scenes"] / "scenes_input.json").is_file() and (dirs["scenes"] / "plan.json").is_file(),
@@ -630,6 +646,7 @@ def run_deck_to_video(
             dirs["script"] / "scenes.json", dirs["lecture"], tts_mode=tts_mode, voice_id=voice if tts_mode == "real" else None,
             tts=tts_proxy, render=progress_render, probe=probe, concat=concat,
             **({"subtitles": subtitles} if subtitles != "off" else {}),
+            **({"lexicon": lexicon} if lexicon is not None else {}),
         )  # fmt: skip
         summary, lectures = summarize_lecture(res, script_scenes)
         return {**summary, "scene_count": len(script_scenes), "lectures": lectures}
@@ -740,6 +757,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--style", choices=STYLES, default="classic", help="explainer 는 설명형 템플릿으로 (기본 classic)")
     ap.add_argument("--subtitles", choices=SUBTITLE_MODES, default="off",
                     help="file: 강의마다 SRT·VTT 자막 파일, burn: 파일 + 화면 자막 (기본 off)")  # fmt: skip
+    ap.add_argument("--glossary", type=Path,
+                    help='이 영상 용어집 JSON ({"words": {"ElevenLabs": "일레븐랩스"}}). 공통 발음 사전보다 우선, 결과 폴더에 보관')  # fmt: skip
     args = ap.parse_args(argv)
     args.voice = resolve_voice(args.voice)
     settings = DeckSettings()
@@ -748,7 +767,7 @@ def main(argv: list[str] | None = None) -> int:
             args.pptx, args.out, llm_mode=args.llm, tts_mode=args.tts, voice=args.voice, max_scenes=args.max_scenes,
             max_lectures=args.max_lectures, max_chars=args.max_chars, allow_length_warning=args.allow_length_warning,
             yes=args.yes, dry_run=args.dry_run, settings=settings, style=args.style,
-            subtitles=args.subtitles,
+            subtitles=args.subtitles, glossary=args.glossary,
         )  # fmt: skip
     except DeckAborted as e:
         print(f"중단: {_scrub(str(e), settings)}", file=sys.stderr)

@@ -5,6 +5,7 @@
 사전에 걸리는 단어가 없으면 입력 ParsedScript 를 그대로 돌려준다 (큐·음성 요청이 바이트까지 같음).
 """
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -76,6 +77,62 @@ def load_phrases(path: Path = DICTIONARY_PATH) -> dict[str, str]:
     return check_phrases(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
+# ---------------------------------------------------------------- 용어집 (사람이 등록한 읽는 법)
+# 공통 사전 위에 용어집을 겹쳐 쓴다. 뒤에 겹친 것이 우선한다: 공통 사전 < 계정 용어집 < 이 영상 용어집.
+# 형식은 공통 사전과 같다: {"words": {"ElevenLabs": "일레븐랩스"}, "phrases": {"넣으면": "너으면"}} (둘 다 선택).
+GLOSSARY_FILE = "glossary.json"  # 결과 폴더에 두는 이 영상 용어집 (장면 수정 때도 같은 읽는 법을 쓴다)
+_GLOSSARY_KEYS = frozenset({"words", "phrases"})
+
+
+@dataclass(frozen=True)
+class Lexicon:
+    """음성 글자로 바꿀 때 쓰는 단어·구절 표 (공통 사전에 용어집을 겹친 결과)."""
+
+    words: dict[str, str]
+    phrases: dict[str, str]
+
+    def digest(self) -> str:
+        """내용 지문 (단계 재사용 키). 같은 표면 같은 값."""
+        blob = json.dumps({"words": self.words, "phrases": self.phrases}, ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def check_glossary(data: object) -> Lexicon:
+    """용어집 형식 검사. words, phrases 외의 키는 받지 않는다 (오타로 등록이 조용히 빠지지 않게)."""
+    if not isinstance(data, dict):
+        raise PronunciationError('용어집은 {"words": {...}, "phrases": {...}} 형식이어야 합니다')
+    extra = sorted(set(data) - _GLOSSARY_KEYS)
+    if extra:
+        raise PronunciationError(f"용어집에 모르는 키가 있습니다: {', '.join(extra)} (words, phrases 만 됩니다)")
+    return Lexicon(check_dictionary({"words": data.get("words", {})}), check_phrases({"phrases": data.get("phrases", {})}))
+
+
+def load_glossary(path: Path) -> Lexicon:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise PronunciationError(f"용어집 {Path(path).name} 을 읽을 수 없습니다 ({type(e).__name__})") from None
+    return check_glossary(data)
+
+
+def build_lexicon(*glossaries: Lexicon | None) -> Lexicon | None:
+    """공통 사전 위에 용어집을 순서대로 겹친다 (뒤가 우선). 용어집이 하나도 없으면 None (= 예전과 같이 공통 사전만)."""
+    layers = [g for g in glossaries if g is not None]
+    if not layers:
+        return None
+    words, phrases = dict(load_dictionary()), dict(load_phrases())
+    for g in layers:
+        words.update(g.words)
+        phrases.update(g.phrases)
+    return Lexicon(words, phrases)
+
+
+def job_lexicon(folder: Path) -> Lexicon | None:
+    """결과 폴더의 glossary.json 이 있으면 공통 사전에 겹친 표, 없으면 None."""
+    path = Path(folder) / GLOSSARY_FILE
+    return build_lexicon(load_glossary(path)) if path.is_file() else None
+
+
 def _alt(w: str) -> str:
     """영어 단어는 앞뒤가 영어·숫자가 아닐 때만. 한국어 구절은 어절 첫머리에서만 (뒤에 조사·어미가 붙어도 됨),
     구절이 영어·숫자로 끝나면 뒤에 영어·숫자가 이어지지 않을 때만 (파쇄함 B -> 파쇄함 BC 는 그대로).
@@ -115,7 +172,10 @@ def to_speech_index(k: int, replacements: tuple[Replacement, ...]) -> int:
 
 
 def to_speech(parsed: ParsedScript, words: dict[str, str] | None = None,
-              phrases: dict[str, str] | None = None) -> Speech:  # fmt: skip
+              phrases: dict[str, str] | None = None, lexicon: Lexicon | None = None) -> Speech:  # fmt: skip
+    """lexicon 을 주면 그 표(공통 사전 + 용어집)를 쓴다. 없으면 words/phrases, 그것도 없으면 공통 사전."""
+    if lexicon is not None:
+        words, phrases = lexicon.words, lexicon.phrases
     words = load_dictionary() if words is None else words
     phrases = load_phrases() if phrases is None else phrases
     table = {**words, **phrases}  # 구절에는 한글이 있어 영어 단어와 겹치지 않는다

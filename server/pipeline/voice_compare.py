@@ -16,7 +16,7 @@ from pathlib import Path
 
 from core.config import get_settings
 from media.cues import parse_markers
-from media.speech import to_speech
+from media.speech import Lexicon, build_lexicon, load_glossary, to_speech
 from providers.base import TTSProvider
 from providers.factory import get_tts
 from providers.tts.elevenlabs import TTSError, is_cached
@@ -29,8 +29,8 @@ from pipeline.scene import SceneInputError, audio_ext
 _VOICE_ID = re.compile(r"[A-Za-z0-9_-]{4,64}")
 
 
-def plan_compare(scenes: list[dict], scene_no: int, voices: list[str], tts_mode: str) -> dict:
-    """호출 없이 보이스별 (음성 글자 수, 캐시 적중)을 계산한다."""
+def plan_compare(scenes: list[dict], scene_no: int, voices: list[str], tts_mode: str, lexicon: Lexicon | None = None) -> dict:
+    """호출 없이 보이스별 (음성 글자 수, 캐시 적중)을 계산한다. lexicon: 공통 사전 + 용어집 (없으면 공통 사전만)."""
     if not 1 <= scene_no <= len(scenes):
         raise SceneInputError(f"--scene 은 1~{len(scenes)} 사이여야 합니다 (현재: {scene_no})")
     if not voices or len(set(voices)) != len(voices):
@@ -39,8 +39,8 @@ def plan_compare(scenes: list[dict], scene_no: int, voices: list[str], tts_mode:
         if not _VOICE_ID.fullmatch(v):
             raise SceneInputError(f"보이스 ID 형식이 이상합니다: {v!r}")
     settings = get_settings()
-    speech = to_speech(parse_markers(scenes[scene_no - 1]["script"]))
-    prev, nxt = neighbor_speech(scenes)[scene_no - 1] if settings.elevenlabs_context_chars > 0 else (None, None)
+    speech = to_speech(parse_markers(scenes[scene_no - 1]["script"]), lexicon=lexicon)
+    prev, nxt = neighbor_speech(scenes, lexicon)[scene_no - 1] if settings.elevenlabs_context_chars > 0 else (None, None)
     opts = tts_settings(settings, prev, nxt) if tts_mode == "real" else {}
     rows = []
     for v in voices:
@@ -99,10 +99,12 @@ def main(argv: list[str] | None = None, tts: TTSProvider | None = None,
     ap.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS, help=f"real 일 때 새로 부를 글자 수 상한 (기본 {DEFAULT_MAX_CHARS})")
     ap.add_argument("--yes", action="store_true", help="real 확인을 건너뜀 (비대화형 실행에 필요)")
     ap.add_argument("--dry-run", action="store_true", help="표만 보여 줌 (호출 0회, 파일 안 씀)")
+    ap.add_argument("--glossary", type=Path, help="용어집 JSON (등록한 읽는 법이 맞게 들리는지 비교할 때)")
     args = ap.parse_args(argv)
     try:
         scenes = validate_lecture_input(json.loads(args.input.read_text(encoding="utf-8")))
-        plan = plan_compare(scenes, args.scene, args.voices, args.tts)
+        lexicon = build_lexicon(load_glossary(args.glossary)) if args.glossary else None
+        plan = plan_compare(scenes, args.scene, args.voices, args.tts, lexicon)
         if args.dry_run or args.tts == "real":
             print(("[dry-run] " if args.dry_run else "") + ("외부 호출 0회" if args.dry_run else "실행 전 확인"))
             print("\n".join(format_plan(plan, args.max_chars)))

@@ -300,6 +300,7 @@ action 종류: `appear`, `highlight`, `zoom`, `dim_others`, `chart_grow`
   | `reason` | `chars`가 `null`인 이유, 아니면 `null` |
   | `replacements` | `[{"word": "GET", "say": "겟", "clean": [a, b], "speech": [c, d]}]` (`clean_text[a:b]`, `speech_text[c:d]`, 끝 미포함). 없으면 `[]` |
 
+  **용어집 (2026-11-05, `media/speech.py`의 `Lexicon`, `build_lexicon`, `job_lexicon`)**: 사람이 등록한 읽는 법을 공통 사전 위에 겹친다(뒤가 우선: 공통 사전 < 계정 용어집(다음 단계) < 이 영상 용어집). 형식은 공통 사전과 같은 `{"words": {...}, "phrases": {...}}`(둘 다 선택, 다른 키는 거절). `deck_to_video`·`outline_to_video`·`lecture`의 `--glossary 파일.json`으로 넣으면 결과 폴더에 `glossary.json`으로 보관하고, `--glossary` 없이 다시 돌리거나 장면을 고칠 때(`edit_scene`, 진짜 음성 예상 `real_speech_plan` 포함)도 그 파일을 쓴다. `voice_compare --glossary`로 등록 전후를 들어 볼 수 있다. 용어집 내용 지문(`Lexicon.digest`)이 강의 단계 재사용 키에 들어가 용어집이 바뀌면 강의 단계만 다시 돌고, 음성 글자가 바뀐 씬만 음성 캐시를 새로 만든다. **용어집이 없으면 `glossary.json`이 생기지 않고 키·음성 글자·결과가 예전과 같다.**
   발음 사전 `server/media/pronunciation_ko.json`은 `words`(영어 단어, 앞뒤가 영어·숫자가 아닐 때)와 선택 키 `phrases`(한글이 든 낱말·구절, 띄어쓰기 한 칸 포함, 2026-10-25)를 같이 적용하고 긴 항목을 먼저 바꾼다. 구절은 **어절 첫머리에서만** 바꾸고 뒤에 조사·어미가 붙어도 된다(`넣으면서` → `너으면서`, `집어넣으면`은 그대로). 영어·숫자로 끝나는 구절은 뒤에 영어·숫자가 이어지면 그대로(`파쇄함 BC`). 구절도 `replacements[].word`에 원래 글자로 남는다. `phrases`가 비어 있으면 결과는 이전과 바이트까지 같다.
 
   자막은 `clean_text`를 문장(또는 줄)으로 나눈 뒤 첫 글자의 `chars[i][0]`부터 마지막 글자의 `chars[j][1]`까지 보여 주면 된다. 공백 글자도 시각을 가진다. 시각은 씬 클립 기준(0초 = 씬 시작)이고, 강의 안의 시각은 `lectures.json`의 `scene_boundaries[].start`를 더한다. 렌더 캐시 지문에는 들어가지 않는다.
