@@ -14,6 +14,9 @@ from test_edit_scene_real import FakeHttp, make_real_result, make_tts
 
 from media.subtitles import (
     MAX_LINE_CHARS,
+    check_subtitle,
+    subtitle_lift_max,
+    subtitle_scene_value,
     SubtitleStyleError,
     check_subtitle_style,
     scene_subtitle_scale,
@@ -56,10 +59,10 @@ def test_scale_out_of_range_is_refused(style):
 
 
 @pytest.mark.parametrize("style", [None, {}, [], "120", {"scale": "120"}, {"scale": 1.2}, {"scale": 120.0}, {"scale": True},
-                                   {"scale": None}, {"scale": 120, "lift": 20}, {"position": "top"}])  # fmt: skip
+                                   {"scale": None}, {"scale": 120, "lift": "20"}, {"scale": 120, "lift": 2.5}, {"position": "top"}])  # fmt: skip
 def test_bad_shape_is_refused(style):
     with pytest.raises(SubtitleStyleError) as e:
-        check_subtitle_style(style, "title_bullets")
+        check_subtitle(style, "title_bullets")  # 크기·위치 모두 검사
     assert e.value.code == "subtitle_invalid"
 
 
@@ -263,7 +266,10 @@ def test_dry_run_writes_nothing(burn):
     (SCENE, {"scale": 75}, "subtitle_out_of_range"),
     (SCENE, {"scale": 112}, "subtitle_out_of_range"),
     (SCENE, {"scale": "120"}, "subtitle_invalid"),
-    (SCENE, {"scale": 120, "lift": 20}, "subtitle_invalid"),
+    (SCENE, {"scale": 120, "lift": "20"}, "subtitle_invalid"),
+    (SCENE, {"scale": 120, "lift": 40}, "subtitle_out_of_range"),
+    (SCENE, {"scale": 100, "lift": 7}, "subtitle_out_of_range"),
+    ("image_focus", {"scale": 100, "lift": 5}, "subtitle_out_of_range"),
     ("image_focus", {"scale": 105}, "subtitle_out_of_range"),
 ])  # fmt: skip
 def test_bad_subtitle_is_refused_without_writing(burn, scene, style, code):
@@ -317,3 +323,80 @@ def test_real_result_subtitle_only_sends_no_tts_request(tmp_path, monkeypatch):
     assert r.scenes == [SCENE] and entry["kind"] == "subtitle" and "tts_mode" not in entry and "speech_chars_new" not in entry
     assert audio_bytes(out) == before_audio
     assert props_of(out, SCENE)["subtitleStyle"] == {"scale": 1.2}
+
+
+# ---------------------------------------------------------------- 자막 위치 (lift)
+
+LIFT_MAX = {80: 70, 85: 65, 90: 60, 95: 55, 100: 50, 105: 45, 110: 45, 115: 40, 120: 35, 125: 30, 130: 25, 135: 20, 140: 20}
+
+
+@pytest.mark.parametrize(("scale", "top"), LIFT_MAX.items())
+def test_lift_max_keeps_the_band_top_at_914_or_below(scale, top):
+    assert subtitle_lift_max(scale) == top
+    assert 1052 - top - 84 * scale / 100 >= 914 and top % 5 == 0  # 안전 윗변 아래
+    assert 1052 - (top + 5) - 84 * scale / 100 < 914  # 5 더 올리면 넘는다
+    assert subtitle_lift_max(scale, "image_focus") == 0
+
+
+def test_lift_rules():
+    assert check_subtitle({"scale": 100}, "cards") == (100, 0)
+    assert check_subtitle({"scale": 100, "lift": 50}, "cards") == (100, 50)
+    assert check_subtitle({"lift": 30}, "cards") == (100, 30)  # 보낸 값이 새 모양 전체: 빠진 크기는 100
+    assert check_subtitle({"scale": 140, "lift": 20}, "slide_image") == (140, 20)
+    for style, template, code in [({"scale": 100, "lift": 55}, "cards", "subtitle_out_of_range"),
+                                  ({"scale": 140, "lift": 25}, "cards", "subtitle_out_of_range"),
+                                  ({"scale": 100, "lift": 3}, "cards", "subtitle_out_of_range"),
+                                  ({"scale": 100, "lift": -5}, "cards", "subtitle_out_of_range"),
+                                  ({"scale": 100, "lift": 5}, "image_focus", "subtitle_out_of_range"),
+                                  ({"scale": 100, "lift": True}, "cards", "subtitle_invalid"),
+                                  ({"scale": 100, "lift": None}, "cards", "subtitle_invalid")]:  # fmt: skip
+        with pytest.raises(SubtitleStyleError) as e:
+            check_subtitle(style, template)
+        assert e.value.code == code, style
+    assert check_subtitle({"scale": 100, "lift": 0}, "image_focus") == (100, 0)
+
+
+def test_lift_values_for_props_and_scenes():
+    assert subtitle_render_style(100, 0) is None
+    assert subtitle_render_style(100, 50) == {"scale": 1.0, "lift": 50}
+    assert subtitle_render_style(120, 0) == {"scale": 1.2}  # 위치 0 이면 lift 키 없음 (크기만 바꾼 것과 같다)
+    assert subtitle_scene_value(100, 0) is None
+    assert subtitle_scene_value(100, 50) == {"scale": 100, "lift": 50}
+    assert subtitle_scene_value(120, 0) == {"scale": 120}
+
+
+def test_lift_only_renders_that_scene_and_keeps_audio(burn):
+    before_scenes, before_audio, before_files = scenes_of(burn), audio_bytes(burn), subtitle_files(burn)
+    r = CountingRender()
+    entry = run_edit(burn, SCENE, {"subtitle": {"scale": 100, "lift": 50}}, r)
+    assert r.scenes == [SCENE] and entry["rendered_scenes"] == [SCENE] and entry["kind"] == "subtitle" and "tts_mode" not in entry
+    assert entry["subtitle"] == {"before": 100, "after": 100, "lift": {"before": 0, "after": 50}}
+    assert scenes_of(burn)[SCENE - 1] == {**before_scenes[SCENE - 1], "subtitle": {"scale": 100, "lift": 50}}
+    assert audio_bytes(burn) == before_audio and subtitle_files(burn) == before_files
+    props = props_of(burn, SCENE)
+    assert props["subtitleStyle"] == {"scale": 1.0, "lift": 50}
+    assert all(len(line) <= 34 for c in props["subtitles"] for line in c["lines"])  # 위치는 한 줄 글자 수를 바꾸지 않는다
+
+
+def test_size_and_lift_then_back_to_default_restores_bytes(burn):
+    scenes_before = (burn / "3_script/scenes.json").read_bytes()
+    props_before = (burn / f"4_lecture/scenes/{SCENE:02d}/props.json").read_bytes()
+    run_edit(burn, SCENE, {"subtitle": {"scale": 140, "lift": 20}})
+    assert props_of(burn, SCENE)["subtitleStyle"] == {"scale": 1.4, "lift": 20}
+    run_edit(burn, SCENE, {"subtitle": {"scale": 120}})  # 위치 0 으로: lift 키가 빠진다
+    assert scenes_of(burn)[SCENE - 1]["subtitle"] == {"scale": 120} and props_of(burn, SCENE)["subtitleStyle"] == {"scale": 1.2}
+    entry = run_edit(burn, SCENE, {"subtitle": {"scale": 100, "lift": 0}})
+    assert entry["subtitle"] == {"before": 120, "after": 100}
+    assert (burn / "3_script/scenes.json").read_bytes() == scenes_before
+    assert (burn / f"4_lecture/scenes/{SCENE:02d}/props.json").read_bytes() == props_before
+
+
+def test_real_result_lift_only_sends_no_tts_request(tmp_path, monkeypatch):
+    out, cache, _ = make_real_result(tmp_path / "base", subtitles="burn")
+    monkeypatch.setattr("providers.tts.elevenlabs.DEFAULT_CACHE_DIR", cache)
+    before_audio = audio_bytes(out)
+    http = FakeHttp()
+    r = CountingRender()
+    entry = run_edit(out, SCENE, {"subtitle": {"scale": 100, "lift": 50}}, r, tts=make_tts(tmp_path, http), allow_real=True)
+    assert http.texts == [] and r.scenes == [SCENE] and "tts_mode" not in entry
+    assert audio_bytes(out) == before_audio

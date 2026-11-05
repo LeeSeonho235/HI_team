@@ -27,7 +27,7 @@ from pathlib import Path
 from media.cues import CueMarkerError, parse_markers
 from media.speech import GLOSSARY_FILE, Lexicon, PronunciationError, build_lexicon, check_glossary, job_lexicon, load_glossary, to_speech
 from media.explainer import is_explainer
-from media.subtitles import SUBTITLE_SCALE_DEFAULT, SubtitleStyleError, check_subtitle_style, scene_subtitle_scale
+from media.subtitles import SubtitleStyleError, check_subtitle, scene_subtitle, subtitle_scene_value
 from providers.base import TTSProvider
 from providers.tts.elevenlabs import TTSError
 
@@ -229,13 +229,13 @@ def check_script(script: str, scene_in: dict, scene_out: dict) -> dict:
 _KEEP = None  # 자막 크기를 보내지 않은 수정: 장면의 "subtitle" 키를 그대로 둔다
 
 
-def subtitle_change(rd: ResultDir, changes: dict, cur: dict) -> tuple[int, int] | None:
-    """보낸 자막 크기 (고치기 전, 고친 뒤) 퍼센트. 보내지 않았으면 None. 값이 틀리거나 화면 자막(burn)이 아닌 결과면 EditError."""
+def subtitle_change(rd: ResultDir, changes: dict, cur: dict) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """보낸 자막 ((고치기 전 크기, 위치), (고친 뒤 크기, 위치)). 보내지 않았으면 None. 값이 틀리거나 화면 자막(burn)이 아닌 결과면 EditError."""
     if "subtitle" not in changes:
         return None
     try:
-        after = check_subtitle_style(changes["subtitle"], cur.get("template"))
-        before = scene_subtitle_scale(cur)
+        after = check_subtitle(changes["subtitle"], cur.get("template"))
+        before = scene_subtitle(cur)
     except SubtitleStyleError as e:
         raise EditError(e.code, str(e)) from None
     if subtitle_mode(rd) != "burn":
@@ -243,13 +243,20 @@ def subtitle_change(rd: ResultDir, changes: dict, cur: dict) -> tuple[int, int] 
     return before, after
 
 
-def _new_scene(scene: dict, script: str, subtitle: int | None) -> dict:
-    """고친 장면. subtitle 이 _KEEP(None)이면 대본만 바꾼다 (지금과 같은 바이트). 기본 크기(100)면 "subtitle" 키를 지운다."""
+def _new_scene(scene: dict, script: str, subtitle: tuple[int, int] | None) -> dict:
+    """고친 장면. subtitle 이 _KEEP(None)이면 대본만 바꾼다 (지금과 같은 바이트). (크기, 위치)가 (100, 0)이면 "subtitle" 키를 지운다."""
     out = {**scene, "script": script}
     if subtitle is _KEEP:
         return out
     out.pop("subtitle", None)
-    return out if subtitle == SUBTITLE_SCALE_DEFAULT else {**out, "subtitle": {"scale": subtitle}}
+    value = subtitle_scene_value(*subtitle)
+    return out if value is None else {**out, "subtitle": value}
+
+
+def _subtitle_record(style: tuple[tuple[int, int], tuple[int, int]]) -> dict:
+    """기록 항목의 subtitle: 크기 {"before", "after"} (위치를 쓰지 않으면 지금과 같은 모양), 위치가 하나라도 0 이 아니면 "lift": {"before", "after"}."""
+    (s0, l0), (s1, l1) = style
+    return {"before": s0, "after": s1, **({"lift": {"before": l0, "after": l1}} if l0 or l1 else {})}
 
 
 def real_speech_plan(scenes: list[dict], scene: int, script: str, voice: str, folder: Path | None = None) -> dict:
@@ -319,7 +326,7 @@ def apply_scene_edit(
 ) -> dict:
     """씬 하나를 고치고 그 강의들을 다시 만든다. scene 은 1부터 (scenes/NN, deck_result 와 같은 번호).
 
-    changes: {"script": 새 대본, "subtitle": {"scale": 퍼센트}} 중 하나 이상 (자막 크기만이면 대본은 그대로). 반환: history.json 항목과 같은 dict (+ changed). 거절·실패는 EditError.
+    changes: {"script": 새 대본, "subtitle": {"scale": 퍼센트, "lift": px}} 중 하나 이상 (자막만이면 대본은 그대로). 반환: history.json 항목과 같은 dict (+ changed). 거절·실패는 EditError.
     dry_run: 검사만 하고 아무 파일도 쓰지 않는다. layout: 단계 폴더·결과 파일 이름 (흐름 B 는 LAYOUT_DOC, out 은 <작업>/video).
     allow_real: 진짜 음성 결과도 고친다 (tts 필수: 호출하는 쪽이 만든 provider. 여기서는 키를 읽거나 provider 를 만들지 않는다).
     """
@@ -349,7 +356,7 @@ def apply_scene_edit(
     cur, cur_in = scenes[scene - 1], scenes_in[scene - 1]
     if cur.get("template") != cur_in.get("template"):
         raise EditError("result_invalid", f"씬 {scene}의 템플릿이 2_scenes 와 3_script 에서 다릅니다")
-    style = subtitle_change(rd, changes, cur)  # 자막 크기 (고치기 전, 고친 뒤) 퍼센트. 보내지 않았으면 None (지금과 같은 대본 수정)
+    style = subtitle_change(rd, changes, cur)  # 자막 ((크기, 위치) 고치기 전, 고친 뒤). 보내지 않았으면 None (지금과 같은 대본 수정)
     if script is None:
         script = cur["script"]  # 자막 크기만: 대본은 그대로 (음성 글자가 같아 음성은 캐시에서 나온다)
 
@@ -376,7 +383,7 @@ def apply_scene_edit(
         "soft": [v.as_dict() for v in checked["soft"]],
     }
     if style is not None:  # 자막 크기를 보냈을 때만 기록에 더한다 (대본만 고치면 기록 항목이 지금과 같다)
-        entry = {**entry, **({"kind": "subtitle"} if script == cur["script"] else {}), "subtitle": {"before": style[0], "after": style[1]}}
+        entry = {**entry, **({"kind": "subtitle"} if script == cur["script"] else {}), "subtitle": _subtitle_record(style)}
     if script == cur["script"] and (style is None or style[0] == style[1]):
         say(f"씬 {scene}: 대본이 그대로라 다시 만들지 않습니다")
         return {**entry, "changed": False}
