@@ -10,6 +10,7 @@ status.json(진행)과 video_result.json(결과)에는 대본·자료 본문·�
 """
 
 import argparse
+import json
 import shutil
 import sys
 import time
@@ -18,6 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from core.config import get_settings, resolve_voice
+from media.speech import GLOSSARY_FILE, PronunciationError, job_lexicon, load_glossary
 from media.subtitles import SUBTITLE_MODES
 
 from pipeline.deck_to_video import (
@@ -181,6 +183,7 @@ def run_outline_to_video(
     concat: Callable = ffmpeg_concat,
     settings: DeckSettings | None = None,
     subtitles: str = "off",  # off | file(강의 SRT·VTT) | burn(파일 + 화면). off 면 결과와 단계 재사용 키가 예전과 같다
+    glossary: Path | None = None,  # 이 영상 용어집 JSON. 결과 폴더의 glossary.json 으로 복사 (deck_to_video 와 같음)
 ) -> dict:
     """승인된 목차 하나를 강의 영상으로. 성공하면 video_result.json 과 같은 dict (dry_run 이면 예상만 담은 dict).
 
@@ -204,6 +207,10 @@ def run_outline_to_video(
         raise DeckParamError("bad_limit", "--max-scenes, --max-chars 는 0보다 커야 합니다")
     if subtitles not in SUBTITLE_MODES:
         raise DeckParamError("bad_subtitles", f"--subtitles 는 {'|'.join(SUBTITLE_MODES)} 중 하나여야 합니다")
+    try:
+        new_glossary = load_glossary(glossary) if glossary is not None else None
+    except PronunciationError as e:
+        raise DeckParamError("bad_glossary", f"{e}. 아무 단계도 시작하지 않았습니다") from None
     if not outline_path.is_file():
         raise DeckParamError("input_missing", "outline.json 을 찾을 수 없습니다")
     ctx = load_context(outline_path, sources_path)  # 승인 안 됨·해시 다름·다른 sources.json 이면 OutlineNotApproved
@@ -283,12 +290,22 @@ def run_outline_to_video(
     else:
         status = _Status.new(status_path, input_key, outline_path.name)
     dirs = {s: out_dir / d for s, d in STAGE_DIRS.items()}
+    if new_glossary is not None:  # 이 영상 용어집을 결과 폴더에 둔다
+        (out_dir / GLOSSARY_FILE).write_text(
+            json.dumps({"words": new_glossary.words, "phrases": new_glossary.phrases}, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8")  # fmt: skip
+    try:
+        lexicon = job_lexicon(out_dir)  # 용어집이 없으면 None (공통 사전만, 예전과 같다)
+    except PronunciationError as e:
+        raise DeckParamError("bad_glossary", f"결과 폴더의 {GLOSSARY_FILE}: {e}") from None
     keys = {"scenes": _key(input_key, llm_mode, model if llm_mode == "real" else "")}
     keys["script"] = _key(keys["scenes"], llm_mode, model if llm_mode == "real" else "", allow_length_warning)
     keys["lecture"] = _key(keys["script"], tts_mode, voice if tts_mode == "real" else "",
                            *([fp] if (fp := tts_fingerprint(get_settings(), tts_mode)) else []))  # 목소리 설정이 기본이면 키가 예전과 같다
     if subtitles != "off":  # 자막을 켜면 강의 단계만 다시 (음성·클립은 캐시). 끄면 키가 예전과 같다
         keys["lecture"] = _key(keys["lecture"], "subtitles", subtitles)
+    if lexicon is not None:  # 용어집이 바뀌면 강의 단계를 다시. 없으면 키가 예전과 같다
+        keys["lecture"] = _key(keys["lecture"], "lexicon", lexicon.digest())
     outputs = {
         "scenes": lambda: (dirs["scenes"] / "scenes_input.json").is_file() and (dirs["scenes"] / "plan.json").is_file(),
         "script": lambda: (dirs["script"] / "scenes.json").is_file() and (dirs["script"] / "result.json").is_file(),
@@ -419,6 +436,7 @@ def run_outline_to_video(
             dirs["script"] / "scenes.json", dirs["lecture"], tts_mode=tts_mode, voice_id=voice if tts_mode == "real" else None,
             tts=tts_proxy, render=progress_render, probe=probe, concat=concat,
             **({"subtitles": subtitles} if subtitles != "off" else {}),
+            **({"lexicon": lexicon} if lexicon is not None else {}),
         ))  # fmt: skip
 
     summaries["lecture"] = run_stage("lecture", do_lecture, lambda: lecture_info(_read_json(dirs["lecture"] / "lectures.json")))
@@ -488,6 +506,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--pptx", action="store_true", help=f"대본 단계 뒤 고칠 수 있는 PPTX(<out>/{PPTX_NAME})도 만든다 (외부 호출 없음)")
     ap.add_argument("--subtitles", choices=SUBTITLE_MODES, default="off",
                     help="file: 강의마다 SRT·VTT 자막 파일, burn: 파일 + 화면 자막 (기본 off)")  # fmt: skip
+    ap.add_argument("--glossary", type=Path,
+                    help='이 영상 용어집 JSON ({"words": {"ElevenLabs": "일레븐랩스"}}). 공통 발음 사전보다 우선, 결과 폴더에 보관')  # fmt: skip
     args = ap.parse_args(argv)
     args.voice = resolve_voice(args.voice)
     settings = DeckSettings()
@@ -496,7 +516,7 @@ def main(argv: list[str] | None = None) -> int:
             args.outline, args.out, sources_path=args.sources, llm_mode=args.llm, tts_mode=args.tts, voice=args.voice,
             max_scenes=args.max_scenes, max_chars=args.max_chars, allow_length_warning=args.allow_length_warning,
             yes=args.yes, dry_run=args.dry_run, pptx=args.pptx, settings=settings,
-            subtitles=args.subtitles,
+            subtitles=args.subtitles, glossary=args.glossary,
         )  # fmt: skip
     except DeckAborted as e:
         print(f"중단: {_scrub(str(e), settings)}", file=sys.stderr)

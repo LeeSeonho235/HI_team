@@ -18,6 +18,7 @@ from pathlib import Path
 from api import subtitles
 from api.jobs import clean_sections, now_iso, read_json, write_json_atomic
 from api.uploads import ApiError
+from media.speech import GLOSSARY_FILE
 from pipeline import deck_to_video as d2v
 from pipeline import outline_to_video as o2v
 from pipeline.outline import load_sources, loc_label, run_outline
@@ -211,6 +212,7 @@ def approve_and_render(job_dir: Path, *, on_progress: ProgressFn, run_video: Cal
         job_dir / OUTLINE_DIR / "outline.json", job_dir / VIDEO_DIR, sources_path=sources_arg, **modes, **limits,
         yes=False, dry_run=False, pptx=True, on_progress=emit, say=lambda _m: None, settings=settings,
         **subtitles.run_kwargs(read_json(job_dir / "job.json") or {}, real=real is not None),  # 목차 확인에서 고른 자막. real 이면 job.json 과 상관없이 burn 고정
+        **({"glossary": job_dir / GLOSSARY_FILE} if (job_dir / GLOSSARY_FILE).is_file() else {}),  # 업로드 때 복사한 계정 용어집 (없으면 인자가 예전과 같다)
     )  # fmt: skip
 
 

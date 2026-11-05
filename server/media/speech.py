@@ -5,6 +5,7 @@
 사전에 걸리는 단어가 없으면 입력 ParsedScript 를 그대로 돌려준다 (큐·음성 요청이 바이트까지 같음).
 """
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -18,6 +19,8 @@ DICTIONARY_PATH = Path(__file__).with_name("pronunciation_ko.json")
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 _HANGUL = re.compile(r"[가-힣ㄱ-ㅎㅏ-ㅣ]")
 _DIGITS = re.compile(r"[0-9]+")
+# 숫자가 든 기호 표기: 버전(v2.0), 배수(3.5x), 비율·슬래시·범위(1:1, 24/7, 10~20)만 (media.pron_check 가 찾는 표기와 같다. 7.7, 77a 는 안 된다)
+_NUMTOKEN = re.compile(r"[vV][0-9]+(?:\.[0-9]+)+|[0-9]+(?:\.[0-9]+)?[xX×]|[0-9]+(?:[:/~][0-9]+)+")
 _PHRASE = re.compile(r"\S+(?: \S+)*")  # 앞뒤 공백 없고 사이는 띄어쓰기 한 칸
 TIMING_VERSION = 1
 
@@ -59,8 +62,8 @@ def check_phrases(data: object) -> dict[str, str]:
     if not isinstance(phrases, dict):
         raise PronunciationError('"phrases" 는 {"구절": "발음", ...} 형식이어야 합니다')
     for k, v in phrases.items():
-        if not (_HANGUL.search(k) or _DIGITS.fullmatch(k)) or not _PHRASE.fullmatch(k) or "{" in k or "}" in k:
-            raise PronunciationError(f"구절 {k!r}: 한글이 들어가거나 숫자만으로 되어야 하고, 앞뒤 공백 없이 띄어쓰기는 한 칸만 됩니다")
+        if not (_HANGUL.search(k) or _DIGITS.fullmatch(k) or _NUMTOKEN.fullmatch(k)) or not _PHRASE.fullmatch(k) or "{" in k or "}" in k:
+            raise PronunciationError(f"구절 {k!r}: 한글이 들어가거나, 숫자만이거나, 숫자가 든 기호 표기(v2.0, 1:1)여야 하고, 앞뒤 공백 없이 띄어쓰기는 한 칸만 됩니다")
         if not isinstance(v, str) or not v.strip() or "{" in v or "}" in v:
             raise PronunciationError(f"구절 {k!r}: 발음은 비어 있지 않은 문자열이고 {{ }} 를 넣을 수 없습니다")
     return dict(phrases)
@@ -76,12 +79,80 @@ def load_phrases(path: Path = DICTIONARY_PATH) -> dict[str, str]:
     return check_phrases(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
+# ---------------------------------------------------------------- 용어집 (사람이 등록한 읽는 법)
+# 공통 사전 위에 용어집을 겹쳐 쓴다. 뒤에 겹친 것이 우선한다: 공통 사전 < 계정 용어집 < 이 영상 용어집.
+# 형식은 공통 사전과 같다: {"words": {"ElevenLabs": "일레븐랩스"}, "phrases": {"넣으면": "너으면"}} (둘 다 선택).
+GLOSSARY_FILE = "glossary.json"  # 결과 폴더에 두는 이 영상 용어집 (장면 수정 때도 같은 읽는 법을 쓴다)
+_GLOSSARY_KEYS = frozenset({"words", "phrases"})
+
+
+@dataclass(frozen=True)
+class Lexicon:
+    """음성 글자로 바꿀 때 쓰는 단어·구절 표 (공통 사전에 용어집을 겹친 결과)."""
+
+    words: dict[str, str]
+    phrases: dict[str, str]
+
+    def digest(self) -> str:
+        """내용 지문 (단계 재사용 키). 같은 표면 같은 값."""
+        blob = json.dumps({"words": self.words, "phrases": self.phrases}, ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def check_glossary(data: object) -> Lexicon:
+    """용어집 형식 검사. words, phrases 외의 키는 받지 않는다 (오타로 등록이 조용히 빠지지 않게)."""
+    if not isinstance(data, dict):
+        raise PronunciationError('용어집은 {"words": {...}, "phrases": {...}} 형식이어야 합니다')
+    extra = sorted(set(data) - _GLOSSARY_KEYS)
+    if extra:
+        raise PronunciationError(f"용어집에 모르는 키가 있습니다: {', '.join(extra)} (words, phrases 만 됩니다)")
+    return Lexicon(check_dictionary({"words": data.get("words", {})}), check_phrases({"phrases": data.get("phrases", {})}))
+
+
+def load_glossary(path: Path) -> Lexicon:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise PronunciationError(f"용어집 {Path(path).name} 을 읽을 수 없습니다 ({type(e).__name__})") from None
+    return check_glossary(data)
+
+
+def build_lexicon(*glossaries: Lexicon | None) -> Lexicon | None:
+    """공통 사전 위에 용어집을 순서대로 겹친다 (뒤가 우선). 용어집이 하나도 없으면 None (= 예전과 같이 공통 사전만)."""
+    layers = [g for g in glossaries if g is not None]
+    if not layers:
+        return None
+    common = load_dictionary()
+    words, phrases = dict(common), dict(load_phrases())
+    explicit: set[str] = set()
+    for g in layers:
+        words.update(g.words)
+        phrases.update(g.phrases)
+        explicit.update(g.words)
+    # 대소문자 묶기: 사람이 등록한 낱말은 ELEVENLABS·elevenlabs·Elevenlabs 에도 적용한다 (공통 사전은 지금처럼 구분: GET 겟, get 그대로).
+    # 직접 등록한 표기와 공통 사전의 표기는 덮어쓰지 않는다. 뒤 용어집이 우선.
+    for g in layers:
+        for k, v in g.words.items():
+            for var in (k.upper(), k.lower(), k.capitalize()):
+                if var != k and var not in explicit and var not in common:
+                    words[var] = v
+    return Lexicon(words, phrases)
+
+
+def job_lexicon(folder: Path) -> Lexicon | None:
+    """결과 폴더의 glossary.json 이 있으면 공통 사전에 겹친 표, 없으면 None."""
+    path = Path(folder) / GLOSSARY_FILE
+    return build_lexicon(load_glossary(path)) if path.is_file() else None
+
+
 def _alt(w: str) -> str:
     """영어 단어는 앞뒤가 영어·숫자가 아닐 때만. 한국어 구절은 어절 첫머리에서만 (뒤에 조사·어미가 붙어도 됨),
     구절이 영어·숫자로 끝나면 뒤에 영어·숫자가 이어지지 않을 때만 (파쇄함 B -> 파쇄함 BC 는 그대로).
     숫자만으로 된 낱말(7700)은 다른 숫자의 일부가 아닐 때만: 앞에 숫자(또는 `숫자.`)가 없고 뒤에 숫자(또는 `.숫자`)가 없어야 한다 (17700, 77001, 7700.5 는 그대로)."""
     if _DIGITS.fullmatch(w):
         return rf"(?<![0-9])(?<![0-9]\.){re.escape(w)}(?![0-9])(?!\.[0-9])"
+    if _NUMTOKEN.fullmatch(w) and not _WORD.fullmatch(w):  # 기호 표기(1:1)는 더 긴 표기의 일부가 아닐 때만 (1:10, 11:1, 1:1:2 는 그대로)
+        return rf"(?<![A-Za-z0-9])(?<![0-9][.:/~-]){re.escape(w)}(?![A-Za-z0-9])(?![.:/~-][0-9])"
     if not _HANGUL.search(w):
         return re.escape(w)
     tail = "(?![A-Za-z0-9])" if re.match(r"[A-Za-z0-9]", w[-1]) else ""
@@ -115,7 +186,10 @@ def to_speech_index(k: int, replacements: tuple[Replacement, ...]) -> int:
 
 
 def to_speech(parsed: ParsedScript, words: dict[str, str] | None = None,
-              phrases: dict[str, str] | None = None) -> Speech:  # fmt: skip
+              phrases: dict[str, str] | None = None, lexicon: Lexicon | None = None) -> Speech:  # fmt: skip
+    """lexicon 을 주면 그 표(공통 사전 + 용어집)를 쓴다. 없으면 words/phrases, 그것도 없으면 공통 사전."""
+    if lexicon is not None:
+        words, phrases = lexicon.words, lexicon.phrases
     words = load_dictionary() if words is None else words
     phrases = load_phrases() if phrases is None else phrases
     table = {**words, **phrases}  # 구절에는 한글이 있어 영어 단어와 겹치지 않는다

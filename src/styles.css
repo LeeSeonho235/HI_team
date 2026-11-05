@@ -1668,6 +1668,225 @@ a.pptx-download:hover {
   color: var(--color-primary-pressed);
 }
 
+/* 씬 목록의 "발음 확인": 읽는 법 확인이 필요한 낱말이 있는 씬 */
+.mark-tag.is-warn {
+  background: var(--color-warn-bg);
+  color: var(--color-warn-text);
+}
+
+/* 발음 교정 (PronunciationPanel): 목소리가 읽는 글과 낱말별 읽는 법 */
+.pron {
+  --pron-replaced: #1d4ed8;
+  --pron-replaced-bg: #e8effd;
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius);
+}
+
+.pron-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-small);
+}
+
+/* 접힌 발음 교정: 버튼 한 줄과 이 씬 요약 */
+.pron-collapsed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+}
+
+.pron-summary {
+  font-size: var(--font-size-small);
+}
+
+.pron-summary.is-warn {
+  color: var(--color-warn-text);
+}
+
+.pron-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.pron-speech {
+  margin: 0;
+  line-height: 1.9;
+  word-break: keep-all;
+}
+
+/* 낱말 버튼: 알약 모양 기본 버튼이 아니라 글 안의 표시처럼 보이게 */
+.pron-word,
+button.pron-word {
+  display: inline;
+  min-height: 0;
+  padding: 1px 3px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.pron-word.is-replaced {
+  background: var(--pron-replaced-bg);
+  color: var(--pron-replaced);
+  font-weight: 600;
+}
+
+.pron-word.is-unsure {
+  background: var(--color-warn-bg);
+  color: var(--color-warn-text);
+  text-decoration: underline wavy;
+  text-underline-offset: 4px;
+}
+
+button.pron-word[aria-pressed='true'] {
+  outline: 2px solid var(--color-ink);
+}
+
+button.pron-word:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.pron-legend {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-caption);
+}
+
+.pron-legend .pron-word {
+  cursor: default;
+}
+
+.pron-editor {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--color-surface-card);
+}
+
+.pron-editor label {
+  display: block;
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-small);
+}
+
+.pron-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.pron-row input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.pron-typed {
+  margin-top: var(--space-3);
+  font-size: var(--font-size-small);
+}
+
+.pron-typed label {
+  flex-basis: 100%;
+}
+
+.pron-note {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-small);
+}
+
+.pron-actions {
+  margin-top: var(--space-3);
+  justify-content: flex-end;
+}
+
+.pron-all {
+  margin-top: var(--space-3);
+  font-size: var(--font-size-small);
+}
+
+.pron-all summary {
+  cursor: pointer;
+  color: var(--color-mute);
+}
+
+/* 낱말·읽는 법 칸: 이름과 입력칸을 한 줄에, 사이를 띄운다 (.pron-editor label 의 block 보다 우선) */
+.pron-editor .pron-field {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--font-size-small);
+}
+
+.pron-editor .pron-field span {
+  flex: 0 0 auto;
+  font-weight: 600;
+}
+
+.pron-editor .pron-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pron-hints {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-small);
+}
+
+.pron-registered {
+  margin-top: var(--space-3);
+  font-size: var(--font-size-small);
+}
+
+.pron-registered li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pron-check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: var(--space-3);
+  font-size: var(--font-size-small);
+}
+
+.pron-account-body textarea {
+  width: 100%;
+  margin-top: var(--space-2);
+  font: inherit;
+}
+
+.pron-bulk-label {
+  display: block;
+  margin-top: var(--space-3);
+}
+
+button.ghost.pron-remove {
+  min-height: 0;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-caption);
+}
+
+.pron-list {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
 .scene-edit-main {
   min-width: 0;
 }

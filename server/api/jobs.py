@@ -22,7 +22,7 @@ from api.settings import ApiSettings
 from api.uploads import JOB_ID_RE, ApiError
 from pipeline import deck_to_video as d2v
 from pipeline import outline_to_video as o2v
-from pipeline.edit_scene import apply_scene_edit
+from pipeline.edit_scene import apply_glossary_edit, apply_scene_edit
 
 log = logging.getLogger("api.jobs")
 
@@ -299,10 +299,12 @@ class JobStore:
 
 class JobManager:
     def __init__(self, settings: ApiSettings, run_fn: RunFn = d2v.run_deck_to_video,
-                 video_fn: RunFn = o2v.run_outline_to_video, edit_fn: RunFn = apply_scene_edit, tts_fn: Callable | None = None) -> None:  # fmt: skip
+                 video_fn: RunFn = o2v.run_outline_to_video, edit_fn: RunFn = apply_scene_edit, tts_fn: Callable | None = None,
+                 glossary_fn: RunFn = apply_glossary_edit) -> None:  # fmt: skip
         self.settings = settings
         self.tts_fn = tts_fn  # 진짜 음성 수정의 provider 를 만드는 함수(DeckSettings -> TTSProvider). 없으면 api.real_run.make_real_tts. 테스트는 가짜를 넣는다
         self.edit_fn = edit_fn  # 씬 수정 (api/scene_edit.py). 테스트는 가짜 렌더러를 넣은 것을 준다
+        self.glossary_fn = glossary_fn  # 읽는 법 수정 (api/pronunciation.py). 테스트는 가짜 렌더러를 넣은 것을 준다
         self.store = JobStore(settings.resolved_jobs_dir())
         self.run_fn = run_fn  # deck 흐름
         self.video_fn = video_fn  # 흐름 B 의 승인 뒤 단계

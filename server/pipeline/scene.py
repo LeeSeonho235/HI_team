@@ -18,7 +18,7 @@ from core.config import get_settings, resolve_voice
 from media.cues import compute_cues, parse_markers
 from media.explainer import check_explainer, describe_warning, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
-from media.speech import timing_record, to_speech
+from media.speech import Lexicon, timing_record, to_speech
 from media.speech import clean_char_times
 from media.subtitles import scene_subtitles
 from media.templates import (
@@ -223,6 +223,7 @@ def run_scene(
     voice_id: str | None = None,
     context: tuple[str | None, str | None] = (None, None),
     subtitles: bool = False,  # 자막을 화면에 그림. pipeline.lecture 는 in.json 의 burnSubtitles 로 켠다
+    lexicon: Lexicon | None = None,  # 공통 사전 + 용어집. None 이면 공통 사전만 (예전과 같다)
 ) -> dict:
     """context: (앞 씬 음성 글자, 뒤 씬 음성 글자). 설정 ELEVENLABS_CONTEXT_CHARS>0 이고 real 일 때만 요청에 들어간다."""
     data = json.loads(Path(input_path).read_text(encoding="utf-8"))
@@ -254,7 +255,7 @@ def run_scene(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     parsed = parse_markers(data["script"])
-    speech = to_speech(parsed)  # 발음 사전으로 바꾼 음성 글자 (걸리는 단어가 없으면 clean_text 그대로)
+    speech = to_speech(parsed, lexicon=lexicon)  # 발음 사전(+용어집)으로 바꾼 음성 글자 (걸리는 단어가 없으면 clean_text 그대로)
     # 목소리 설정·앞뒤 글: real 에서 설정을 바꿨을 때만 값이 있다 (기본은 {} 라 요청이 예전과 같다)
     tts_opts = tts_settings(get_settings(), *context) if tts_mode == "real" else {}
     tts_result = tts.synthesize(speech.text, voice, tts_opts)  # 마커 제거본만

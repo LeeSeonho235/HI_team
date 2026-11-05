@@ -29,7 +29,7 @@ from core.config import get_settings, resolve_voice
 from media.cues import CueMarkerError, parse_markers
 from media.explainer import is_explainer
 from media.images import ImageRefError, copy_into, resolve_in
-from media.speech import to_speech
+from media.speech import Lexicon, PronunciationError, build_lexicon, load_glossary, to_speech
 from media.subtitles import SUBTITLE_MODES, lecture_cues, scene_subtitles, to_srt, to_vtt
 from media.templates import DEFAULT_TEMPLATE
 from providers.base import TTSProvider
@@ -377,9 +377,9 @@ def validate_lecture_input(data: dict) -> list[dict]:
     return scenes
 
 
-def neighbor_speech(scenes: list[dict]) -> list[tuple[str | None, str | None]]:
+def neighbor_speech(scenes: list[dict], lexicon: Lexicon | None = None) -> list[tuple[str | None, str | None]]:
     """씬마다 (앞 씬 음성 글자, 뒤 씬 음성 글자). 앞뒤 글 전달(ELEVENLABS_CONTEXT_CHARS>0)에만 쓴다."""
-    texts = [to_speech(parse_markers(s["script"])).text for s in scenes]
+    texts = [to_speech(parse_markers(s["script"]), lexicon=lexicon).text for s in scenes]
     return [(texts[i - 1] if i > 0 else None, texts[i + 1] if i + 1 < len(texts) else None) for i in range(len(texts))]
 
 
@@ -395,6 +395,7 @@ def run_lecture(
     probe: Callable[[Path], dict] = probe_media,
     concat: Concat = ffmpeg_concat,
     subtitles: str = "off",  # off | file(강의 SRT·VTT) | burn(파일 + 화면). off 면 결과가 예전과 같다
+    lexicon: Lexicon | None = None,  # 공통 사전 + 용어집 (media.speech.build_lexicon). None 이면 공통 사전만
 ) -> dict:
     check_params(max_seconds, min_seconds)  # 렌더 전에
     if subtitles not in SUBTITLE_MODES:
@@ -420,7 +421,7 @@ def run_lecture(
 
     # 1) 씬별 렌더 (캐시: TTS 는 provider 캐시, 클립은 지문)
     flags = slide_flags([s.get("template", DEFAULT_TEMPLATE) for s in scenes])
-    neighbors = neighbor_speech(scenes) if tts_mode == "real" and get_settings().elevenlabs_context_chars > 0 else None
+    neighbors = neighbor_speech(scenes, lexicon) if tts_mode == "real" and get_settings().elevenlabs_context_chars > 0 else None
     scene_infos: list[dict] = []
     for n, s in enumerate(scenes, 1):
         if flags[n - 1]:  # 설명형: 입력에 있던 값은 덱 순서로 정한 값으로 덮어쓴다
@@ -434,7 +435,8 @@ def run_lecture(
             s = {**s, "burnSubtitles": True}
         in_path.write_text(json.dumps(s, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         res = run_scene(in_path, sdir, tts=tts, render=cached_render, tts_mode=tts_mode, voice_id=voice_id,
-                        **({"context": neighbors[n - 1]} if neighbors else {}))
+                        **({"context": neighbors[n - 1]} if neighbors else {}),
+                        **({"lexicon": lexicon} if lexicon is not None else {}))
         clip = sdir / "clip.mp4"
         info = probe(clip)
         vdur = round((info.get("video") or {}).get("duration") or res["duration_sec"], 3)
@@ -516,17 +518,17 @@ def run_lecture(
 # ---------------------------------------------------------------- 실행 전 음성 글자 수 (dry-run, real 확인)
 
 
-def speech_plan(scenes: list[dict], tts_mode: str, voice_id: str | None) -> dict:
+def speech_plan(scenes: list[dict], tts_mode: str, voice_id: str | None, lexicon: Lexicon | None = None) -> dict:
     """씬별 음성 글자 수(ElevenLabs 가 세는 글자)와 캐시 적중. 호출하지 않는다 (키도 필요 없다)."""
     settings = get_settings()
     rows = []
-    neighbors = neighbor_speech(scenes) if tts_mode == "real" and settings.elevenlabs_context_chars > 0 else None
+    neighbors = neighbor_speech(scenes, lexicon) if tts_mode == "real" and settings.elevenlabs_context_chars > 0 else None
     for n, s in enumerate(scenes, 1):
         try:
             parsed = parse_markers(s["script"])
         except CueMarkerError as e:
             raise SceneInputError(f"씬 {n}: {e}") from None
-        speech = to_speech(parsed)
+        speech = to_speech(parsed, lexicon=lexicon)
         voice = voice_id or s.get("voice_id", "mock")  # run_scene 과 같은 우선순위
         cached = None
         if tts_mode == "real":
@@ -567,12 +569,13 @@ def _cli_confirm() -> bool:
 
 
 def preflight(input_path: Path, tts_mode: str, voice_id: str | None, max_chars: int, dry_run: bool, yes: bool,
-              confirm: Callable[[], bool] = _cli_confirm, say: Callable[[str], None] = print) -> dict:  # fmt: skip
+              confirm: Callable[[], bool] = _cli_confirm, say: Callable[[str], None] = print,
+              lexicon: Lexicon | None = None) -> dict:  # fmt: skip
     """dry-run 과 real 실행 전 확인. 멈춰야 하면 LectureAborted. 파일을 쓰지 않는다."""
     if max_chars <= 0:
         raise LectureParamError("--max-chars 는 0보다 커야 합니다")
     scenes = validate_lecture_input(json.loads(Path(input_path).read_text(encoding="utf-8")))
-    plan = speech_plan(scenes, tts_mode, voice_id)
+    plan = speech_plan(scenes, tts_mode, voice_id, lexicon)
     if dry_run or tts_mode == "real":
         say(("[dry-run] " if dry_run else "") + f"씬 {len(scenes)}개, 음성 {tts_mode}" + (", 외부 호출 0회" if dry_run else ""))
         for line in format_speech_plan(plan, max_chars):
@@ -601,18 +604,20 @@ def main(argv: list[str] | None = None) -> int:
                     help=f"real 일 때 새로 부를 ElevenLabs 글자 수 상한 (캐시 적중 제외, 기본 {DEFAULT_MAX_CHARS})")  # fmt: skip
     ap.add_argument("--yes", action="store_true", help="real 확인 프롬프트를 건너뜀 (비대화형 실행에 필요)")
     ap.add_argument("--dry-run", action="store_true", help="씬별 음성 글자 수와 캐시 적중만 보여 줌 (외부 호출 0회, 파일 안 씀)")
+    ap.add_argument("--glossary", type=Path, help='용어집 JSON ({"words": {"ElevenLabs": "일레븐랩스"}}). 공통 발음 사전보다 우선')
     args = ap.parse_args(argv)
     try:
         check_params(args.max_seconds, args.min_seconds)
         voice = resolve_voice(args.voice)
-        preflight(args.input, args.tts, voice, args.max_chars, args.dry_run, args.yes)
+        lexicon = build_lexicon(load_glossary(args.glossary)) if args.glossary else None
+        preflight(args.input, args.tts, voice, args.max_chars, args.dry_run, args.yes, lexicon=lexicon)
         if args.dry_run:
             return 0
-        result = run_lecture(args.input, args.out, args.max_seconds, args.min_seconds, args.tts, voice)
+        result = run_lecture(args.input, args.out, args.max_seconds, args.min_seconds, args.tts, voice, lexicon=lexicon)
     except LectureAborted as e:
         print(f"중단: {e}", file=sys.stderr)
         return 2
-    except (LectureParamError, SceneInputError, RenderError, ConcatError, TTSError) as e:
+    except (LectureParamError, SceneInputError, RenderError, ConcatError, TTSError, PronunciationError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     for lec in result["lectures"]:

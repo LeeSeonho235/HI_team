@@ -40,6 +40,8 @@ class ApiSettings(BaseSettings):
     real_edit_max_count: int = 5  # 한 작업의 진짜 음성 수정 횟수 상한
     real_estimate_timeout_sec: float = 90.0  # 흐름 A 예상 계산(LibreOffice 포함)의 제한 시간. 넘으면 estimate_timeout (호출 0회)
     real_storage_dir: Path = REPO_ROOT / "storage" / "real"  # 하루 카운터 파일. 작업 폴더 밖이라 api.cleanup 의 영향을 받지 않는다
+    glossary_storage_dir: Path | None = None  # 계정(회사) 용어집. 없으면 기본 작업 폴더일 때 storage/glossary, 다른 작업 폴더면 그 옆 glossary (테스트가 저장소를 건드리지 않게)
+    glossary_max_entries: int = 500  # 계정 용어집 하나의 낱말 수 상한
 
     # 로그인(Supabase). 기본 꺼짐: 꺼져 있으면 응답, 작업 폴더, 카운터 파일이 바이트까지 예전과 같다 (api/auth.py, 문서 11-6 "로그인").
     # 허용 이메일과 관리자 이메일은 환경변수로만 읽는다 (코드, 테스트, 문서에 실제 이메일을 쓰지 않는다). service role 키는 어디에도 두지 않는다
@@ -61,6 +63,14 @@ class ApiSettings(BaseSettings):
     def resolved_real_dir(self) -> Path:
         p = Path(self.real_storage_dir)
         return (p if p.is_absolute() else REPO_ROOT / p).resolve()
+
+    def resolved_glossary_dir(self) -> Path:
+        if self.glossary_storage_dir is not None:
+            p = Path(self.glossary_storage_dir)
+            return (p if p.is_absolute() else REPO_ROOT / p).resolve()
+        jobs = self.resolved_jobs_dir()
+        default_jobs = (REPO_ROOT / "tmp" / "jobs").resolve()
+        return (REPO_ROOT / "storage" / "glossary").resolve() if jobs == default_jobs else jobs.parent / "glossary"
 
     def real_enabled(self) -> bool:
         token = self.web_admin_token.get_secret_value() if self.web_admin_token else ""
