@@ -13,8 +13,9 @@
 
 .subtitle-size-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-5);
   min-height: 44px;
   padding: var(--space-2) var(--space-4);
   border: 1px solid var(--color-hairline);
@@ -23,6 +24,21 @@
   background: var(--color-canvas);
   color: var(--color-body);
   font-size: var(--font-size-small);
+}
+
+/* 크기·위치 한 묶음 (이름, 슬라이더, 값) */
+.subtitle-size-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.subtitle-size-arrow {
+  color: var(--color-ash);
+  font-size: var(--font-size-caption);
+  line-height: 1;
+  user-select: none;
 }
 
 .subtitle-size-label {
@@ -106,6 +122,12 @@
   transform: scale(1.25);
 }
 
+/* 위치 슬라이더는 짧게 */
+.subtitle-size-range.is-short {
+  flex: 0 1 120px;
+  min-width: 72px;
+}
+
 .subtitle-size-range:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
@@ -118,15 +140,20 @@
 }
 
 .subtitle-size-value {
-  min-width: 4.5em;
+  min-width: 3.5em;
   color: var(--color-ink);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
+.subtitle-size-value.is-lift {
+  min-width: 5.5em;
+}
+
 .subtitle-size-pending {
   color: var(--color-mute);
   font-size: var(--font-size-caption);
+  white-space: nowrap;
 }
 
 .subtitle-size-all {
@@ -165,7 +192,6 @@
 
 @media (max-width: 560px) {
   .subtitle-size-bar {
-    flex-wrap: wrap;
     gap: var(--space-2) var(--space-3);
   }
 
@@ -174,7 +200,7 @@
   }
 }
 
-/* ---------------- 미리보기: 영상 위에 겹친 층. 모두 pointer-events: none 이라 기본 재생바를 그대로 누른다 */
+/* ---------------- 미리보기: 조절하는 동안 영상 요소 전체를 덮는 canvas (SubtitlePreview.jsx). 모서리는 영상과 같게(컴포넌트가 넣는다), pointer-events: none */
 .subtitle-preview {
   position: relative;
   max-width: var(--video-max-width);
@@ -184,39 +210,20 @@
   position: absolute;
   overflow: hidden;
   pointer-events: none;
-  border-radius: var(--radius) var(--radius) 0 0;
   opacity: 1;
-  transition: opacity 0.2s ease;
+  transition: opacity 0.15s ease-out;
 }
 
-/* 마우스가 영상 위에 있거나 일시정지(슬라이더를 움직인 직후 제외)면 숨겨 재생바가 보이게 */
+/* 끝나면 부드럽게 사라진다 (손을 떼고 약 1초 뒤, 영상에 마우스를 올리거나 누르면 바로) */
 .subtitle-preview-layer.is-hidden {
   opacity: 0;
 }
 
-/* 구워진 띠의 사각형만 그 바깥 배경색으로 덮는다 (색은 컴포넌트가 프레임에서 읽어 넣는다) */
-.subtitle-preview-cover {
-  position: absolute;
-  pointer-events: none;
-}
-
-.subtitle-preview-band-row {
+.subtitle-preview-canvas {
   position: absolute;
   left: 0;
-  right: 0;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
-}
-
-/* renderer/src/subtitle/Subtitle.tsx 와 같은 모양 (크기는 배율로, 색은 프레임에서 읽은 띠 색으로 컴포넌트가 넣는다) */
-.subtitle-preview-band {
-  background: rgba(0, 0, 0, 0.6);
-  color: #ffffff;
-  font-family: var(--font-family);
-  font-weight: 700;
-  text-align: center;
-  white-space: nowrap;
+  top: 0;
+  display: block;
   pointer-events: none;
 }
 

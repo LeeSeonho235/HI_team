@@ -1,4 +1,4 @@
-// 대본 수정 화면의 자막 크기 (순수 함수, React 없음). 서버 규칙: server/media/subtitles.py, 화면 띠: renderer/src/subtitle/Subtitle.tsx
+// 대본 수정 화면의 자막 크기·위치 (순수 함수, React 없음). 서버 규칙: server/media/subtitles.py, 화면 띠: renderer/src/subtitle/Subtitle.tsx
 // 크기는 퍼센트 정수. 범위는 GET /scenes 의 장면별 subtitle {scale, min, max, step, default} 를 그대로 쓴다 (image_focus 는 max 100).
 // 장면에 subtitle 필드가 없으면(자막을 화면에 넣지 않은 영상) 크기 컨트롤을 그리지 않는다.
 
@@ -8,11 +8,13 @@ const CANVAS_H = 1080
 // 1920x1080 에서 기본 크기(100%)의 띠: 글자 48, 줄 높이 60, 위아래 안쪽 12, 양옆 32, 모서리 8, 아래 여백 28 (아래 여백만 배율과 상관없다)
 const BAND = { font: 48, line: 60, padY: 12, padX: 32, radius: 8, bottom: 28 }
 
-// 장면의 크기 범위. 서버가 보내지 않았으면 null (컨트롤 없음)
+// 장면의 크기·위치 범위. 서버가 보내지 않았으면 null (컨트롤 없음).
+// liftMax: 크기(문자열 키)별 위치 최대 px (GET /scenes 의 lift_max). 예전 서버라 없으면 null 이고 위치는 0 으로 둔다
 export function sizeRange(scene) {
   const s = scene && scene.subtitle
   if (!s || ![s.scale, s.min, s.max, s.step, s.default].every(Number.isFinite) || s.step <= 0 || s.min > s.max) return null
-  return { min: s.min, max: s.max, step: s.step, default: s.default }
+  const liftMax = s.lift_max && typeof s.lift_max === 'object' ? s.lift_max : null
+  return { min: s.min, max: s.max, step: s.step, default: s.default, liftMax, liftStep: Number.isFinite(s.lift_step) && s.lift_step > 0 ? s.lift_step : 5 }
 }
 
 // 범위 안의 가장 가까운 단계 값 (숫자가 아니면 기본값)
@@ -24,7 +26,32 @@ export function clampSize(value, range) {
   return Math.min(range.max, Math.max(range.min, snapped))
 }
 
+// 그 크기에서 올릴 수 있는 최대 px (서버 표). 표가 없거나 그 크기가 없으면 0
+export function liftMaxFor(range, scale) {
+  const v = range && range.liftMax ? Number(range.liftMax[String(scale)]) : 0
+  return Number.isFinite(v) && v > 0 ? v : 0
+}
+
+// 위치를 0 ~ 그 크기의 최대 사이 단계로 (내림: 최대를 넘지 않게)
+export function clampLift(value, range, scale) {
+  const v = Number(value)
+  const top = liftMaxFor(range, scale)
+  if (!Number.isFinite(v) || v <= 0 || top <= 0) return 0
+  return Math.min(top, Math.floor(v / range.liftStep) * range.liftStep)
+}
+
+// 고른 모양 {scale, lift} 를 범위에 맞춘다. 크기를 키워 위치가 새 최대를 넘으면 최대로 맞춘다. 숫자 하나면 크기로 본다 (위치 0)
+export function clampStyle(value, range) {
+  if (!range) return null
+  const v = value !== null && typeof value === 'object' ? value : { scale: value, lift: 0 }
+  const scale = clampSize(v.scale, range)
+  return { scale, lift: clampLift(v.lift, range, scale) }
+}
+
+export const sameStyle = (a, b) => (a === b) || Boolean(a && b && a.scale === b.scale && a.lift === b.lift)
+
 export const sizeLabel = (scale) => `${scale}%`
+export const liftLabel = (lift) => (lift > 0 ? `위로 ${lift}px` : '맨 아래')
 
 // 크기에 맞는 한 줄 글자 수: 100 이하는 34, 넘으면 floor(34 / 배율) (서버 subtitle_max_line 과 같은 정수 계산)
 export const maxLineChars = (scale) => (scale <= 100 ? BASE_LINE_CHARS : Math.floor((BASE_LINE_CHARS * 100) / scale))
@@ -36,8 +63,8 @@ export function videoBox(width, height) {
   return { r, left: (width - CANVAS_W * r) / 2, top: (height - CANVAS_H * r) / 2, width: CANVAS_W * r, height: CANVAS_H * r }
 }
 
-// 크기 scale(%)의 1줄 띠를 표시 상자 안 px 로: 글자·줄 높이·안쪽 여백·모서리에 배율을 곱하고, 아래 여백은 그대로
-export function bandStyle(scale, box) {
+// 크기 scale(%)·위치 lift(px)의 1줄 띠를 표시 상자 안 px 로: 글자·줄 높이·안쪽 여백·모서리에 배율을 곱하고, 아래 여백 28 에 lift 를 더한다
+export function bandStyle(scale, box, lift = 0) {
   const s = scale / 100
   const r = box.r
   return {
@@ -46,8 +73,8 @@ export function bandStyle(scale, box) {
     padY: BAND.padY * s * r,
     padX: BAND.padX * s * r,
     radius: BAND.radius * s * r,
-    bottom: BAND.bottom * r,
-    top: (CANVAS_H - BAND.bottom - (BAND.line + BAND.padY * 2) * s) * r, // 1줄 띠 윗변 (상자 기준)
+    bottom: (BAND.bottom + lift) * r,
+    top: (CANVAS_H - BAND.bottom - lift - (BAND.line + BAND.padY * 2) * s) * r, // 1줄 띠 윗변 (상자 기준)
   }
 }
 
@@ -60,92 +87,98 @@ export function previewText(sentence, scale) {
   return (cut > 0 ? text.slice(0, cut) : text.slice(0, n)).trim()
 }
 
-// 장면의 저장된 크기 (서버 값), 고르는 중인 크기 (drafts 에 없으면 저장된 값)
-export const savedSize = (scene) => (sizeRange(scene) ? scene.subtitle.scale : null)
+// 장면의 저장된 모양 {scale, lift} (서버 값), 고르는 중인 모양 (drafts 에 없으면 저장된 값). drafts 값은 {scale, lift} 또는 크기 숫자
+export const savedSize = (scene) => {
+  const range = sizeRange(scene)
+  return range ? { scale: scene.subtitle.scale, lift: Number.isFinite(scene.subtitle.lift) ? scene.subtitle.lift : 0 } : null
+}
 export const draftSize = (scene, drafts) => {
   const range = sizeRange(scene)
   if (!range) return null
-  return drafts && drafts[scene.n] !== undefined ? clampSize(drafts[scene.n], range) : scene.subtitle.scale
+  return drafts && drafts[scene.n] !== undefined ? clampStyle(drafts[scene.n], range) : savedSize(scene)
 }
 
-// 고르는 중인 크기가 저장된 값과 다른 장면들: {씬 번호: 크기}
+// 고르는 중인 모양이 저장된 값과 다른 장면들: {씬 번호: {scale, lift}}
 export function changedSizes(scenes, drafts) {
   const out = {}
   for (const s of scenes || []) {
     const v = draftSize(s, drafts)
-    if (v !== null && v !== savedSize(s)) out[s.n] = v
+    if (v !== null && !sameStyle(v, savedSize(s))) out[s.n] = v
   }
   return out
 }
 
-// "수정됨" 표시: 대본을 고쳐 두었거나, 저장된 크기가 기본과 다르거나, 고르는 중인 크기가 저장된 값과 다르면
+// "수정됨" 표시: 저장된 모양이 기본(크기 기본·위치 0)과 다르거나, 고르는 중인 모양이 저장된 값과 다르면
 export function sizeEdited(scene, drafts) {
   const range = sizeRange(scene)
   if (!range) return false
-  return scene.subtitle.scale !== range.default || draftSize(scene, drafts) !== scene.subtitle.scale
+  const saved = savedSize(scene)
+  return saved.scale !== range.default || saved.lift !== 0 || !sameStyle(draftSize(scene, drafts), saved)
 }
 
-// [모든 장면에 적용]: 크기를 고를 수 있는 모든 장면에 같은 값 (장면마다 범위로 자른다: 그림 화면은 100 까지)
+// [모든 장면에 적용]: 고를 수 있는 모든 장면에 같은 크기·위치 (장면마다 범위로 자른다: 그림 화면은 100% 까지, 위치 0)
 export function applyToAll(scenes, drafts, value) {
   const out = { ...drafts }
   for (const s of scenes || []) {
     const range = sizeRange(s)
-    if (range) out[s.n] = clampSize(value, range)
+    if (range) out[s.n] = clampStyle(value, range)
   }
   return out
 }
 
-// 다시 만들 목록: 대본이 바뀐 장면 [{n, script}] 와 크기가 바뀐 장면 {n: 크기} 를 씬 번호 순으로 합친다.
-// 대본만이면 {n, script} (지금과 같다), 크기만이면 {n, subtitle}, 둘 다면 {n, script, subtitle}. subtitle 은 {scale}
+// 다시 만들 목록: 대본이 바뀐 장면 [{n, script}] 와 모양이 바뀐 장면 {n: {scale, lift}} 를 씬 번호 순으로 합친다.
+// 대본만이면 {n, script} (지금과 같다), 모양만이면 {n, subtitle}, 둘 다면 {n, script, subtitle}. subtitle 은 {scale, lift} (서버 본문 그대로)
 export function mergeEdits(scriptEdits, sizes) {
   const byN = new Map()
   for (const p of scriptEdits || []) byN.set(p.n, { ...p })
-  for (const [k, scale] of Object.entries(sizes || {})) {
+  for (const [k, v] of Object.entries(sizes || {})) {
     const n = Number(k)
-    byN.set(n, { ...(byN.get(n) || { n }), subtitle: { scale } })
+    const subtitle = v !== null && typeof v === 'object' ? { scale: v.scale, lift: v.lift || 0 } : { scale: v, lift: 0 }
+    byN.set(n, { ...(byN.get(n) || { n }), subtitle })
   }
   return [...byN.values()].sort((a, b) => a.n - b.n)
 }
 
-// ---------------------------------------------------------------- 영상에 구워진 띠 찾기 (미리보기에서 그 사각형만 덮으려고)
-// 1920x1080 기준으로 읽을 두 줄: 띠 아래 안쪽 여백 줄(띠 아래 끝 1052 바로 위, 글자가 없는 곳)과 띠 아래 바깥 여백 줄(배경)
-export const BAND_INNER_Y = 1080 - BAND.bottom - 4
-export const BAND_BELOW_Y = 1080 - 8
+// ---------------------------------------------------------------- canvas 미리보기 (원래 띠를 지우고 새 띠 하나만)
+// 원래 띠는 영상 프레임의 "띠 바로 위 줄"을 세로로 늘려 덮는다 (배경색을 추정하지 않는다). 덮는 곳은 원래 띠와 새 띠를 모두 품는 아래쪽:
+// 둘 중 더 높은 윗변 - FILL_MARGIN 부터 화면 아래 끝까지, 화면 폭 전체. 띠 윗변은 늘 SAFE_TOP(914) 아래라 내용(아래 끝 898)과 겹치지 않는다.
+export const SAFE_TOP = 914
+export const FILL_MARGIN = 4
+export const SOURCE_STRIP = 8 // 덮을 때 늘려 쓰는 원본 줄 높이 (덮는 곳 바로 위)
 
-const lum = (d, x) => 0.299 * d[x * 4] + 0.587 * d[x * 4 + 1] + 0.114 * d[x * 4 + 2]
-export const rgbAt = (d, x) => [d[x * 4], d[x * 4 + 1], d[x * 4 + 2]]
-export const cssRgb = (c) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`
-
-// 한 줄 RGBA(row)와 그 아래 배경 줄(below)에서 가운데를 지나는 어두운 띠 [left, right] (픽셀). 띠는 배경을 40% 밝기로 덮는다 (rgba(0,0,0,0.6)).
-// 가운데가 어둡지 않으면(지금 자막이 없으면) null
-export function findBand(row, below, width) {
-  const dark = (x) => lum(row, x) < 0.75 * lum(below, x)
-  const mid = Math.floor(width / 2)
-  if (!(width > 2) || !dark(mid)) return null
-  let left = mid
-  while (left > 0 && dark(left - 1)) left--
-  let right = mid
-  while (right < width - 1 && dark(right + 1)) right++
-  return { left, right }
+// 1줄 띠의 위·아래 y (1920x1080 기준, 렌더러 subtitleTop 과 같은 식)
+export function bandEdges(scale, lift = 0) {
+  const bottom = CANVAS_H - BAND.bottom - lift
+  return { top: bottom - (BAND.line + BAND.padY * 2) * (scale / 100), bottom }
 }
 
-// 두 줄을 읽은 결과 -> 1920 기준 띠 가로 범위와 색 (띠 색, 띠 바깥 배경색). 띠가 없으면 null
-export function burnedBand(row, below, width) {
-  const band = findBand(row, below, width)
-  if (!band) return null
-  const k = width / CANVAS_W
-  const inside = Math.min(band.right, band.left + Math.max(2, Math.round(4 * k))) // 띠 안 왼쪽 여백 (글자 없음)
-  return {
-    left: band.left / k,
-    right: (band.right + 1) / k,
-    band: rgbAt(row, inside),
-    bg: rgbAt(below, Math.floor((band.left + band.right) / 2)),
-  }
+// 덮는 곳과 원본 줄 (1920x1080 기준): {y: 덮기 시작, srcY: 원본 줄 시작, srcH}. 원래 모양 saved, 지금 그리는 모양 now ({scale, lift})
+export function fillArea(saved, now) {
+  const top = Math.min(bandEdges(saved.scale, saved.lift || 0).top, bandEdges(now.scale, now.lift || 0).top)
+  const y = Math.max(SAFE_TOP - FILL_MARGIN, Math.floor(top - FILL_MARGIN))
+  return { y, srcY: y - SOURCE_STRIP, srcH: SOURCE_STRIP }
 }
 
-// 덮을 사각형 (1920 기준): 저장된 크기의 1줄 띠 윗변부터 아래 끝까지, 가장자리 번짐만큼 2px 여유
-export function coverRect(burned, savedScale) {
-  const s = savedScale / 100
-  const top = CANVAS_H - BAND.bottom - (BAND.line + BAND.padY * 2) * s
-  return { left: burned.left - 2, top: top - 2, width: burned.right - burned.left + 4, height: CANVAS_H - BAND.bottom - top + 4 }
+// 새 띠 사각형 (표시 px): 글 폭 textWidth(표시 px, 그 글자 크기로 잰 값)에 양옆 안쪽 여백을 더하고 가운데 정렬, 아래 끝은 28 + lift
+export function bandRect(scale, lift, textWidth, box) {
+  const b = bandStyle(scale, box, lift || 0)
+  const w = textWidth + b.padX * 2
+  const h = b.lineHeight + b.padY * 2
+  return { x: (box.width - w) / 2, y: box.height - b.bottom - h, w, h, radius: b.radius, fontSize: b.fontSize }
+}
+
+// canvas 실제 픽셀 크기 (표시 크기 x devicePixelRatio, 반올림)
+export const canvasSize = (box, dpr = 1) => ({ width: Math.max(1, Math.round(box.width * dpr)), height: Math.max(1, Math.round(box.height * dpr)) })
+
+// 크기·위치 바뀜 보간: ease-out (t 0~1)
+export const easeOut = (t) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3
+export const lerpStyle = (a, b, t) => ({ scale: a.scale + (b.scale - a.scale) * t, lift: (a.lift || 0) + ((b.lift || 0) - (a.lift || 0)) * t })
+export const TWEEN_MS = 150
+
+// 다음 그리기를 무엇으로 예약할지: 띠가 옮겨 가는 중이면 rAF (부드럽게), 재생 중이면 영상 프레임마다 (requestVideoFrameCallback, 없으면 rAF),
+// 멈춤이면 예약하지 않는다 (지금 프레임 한 장이면 된다)
+export function frameSchedule({ tweening, paused, hasVideoFrameCallback }) {
+  if (tweening) return 'raf'
+  if (!paused) return hasVideoFrameCallback ? 'vfc' : 'raf'
+  return null
 }
