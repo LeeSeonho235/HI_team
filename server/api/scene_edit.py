@@ -23,6 +23,7 @@ from api.jobs import EDIT_PENDING_NAME, FLOW_DOC, KIND_EXAMPLE, JobManager, JobS
 from api.settings import ApiSettings
 from api.uploads import ApiError
 from core.config import get_settings
+from media.subtitles import SubtitleStyleError, check_subtitle_style, scene_subtitle_scale
 from pipeline import edit_scene as es
 from pipeline.outline_to_video import PPTX_NAME
 from pipeline.scenes_to_pptx import build_pptx
@@ -232,9 +233,11 @@ def pick(n: str, cur: list[dict], cur_in: list[dict]) -> tuple[dict, dict]:
     return cur[int(n) - 1], cur_in[int(n) - 1]
 
 
-def start_edit(job_id: str, n: str, script: str, manager: JobManager, usage: real_run.Usage | None = None) -> dict:
+def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usage: real_run.Usage | None = None,
+               subtitle: dict | None = None) -> dict:  # fmt: skip
     """검사에 통과하면 202 를 위한 응답. 호출하는 쪽이 같은 작업의 목차 저장·다른 수정과 겹치지 않게 잠금을 잡는다.
-    usage: 하루 카운터. 진짜 음성 결과는 자동 모드가 켜진 서버에서만 고치고(그때 usage 가 필요하다), 새 음성 글자를 여기서 예약한다."""
+    usage: 하루 카운터. 진짜 음성 결과는 자동 모드가 켜진 서버에서만 고치고(그때 usage 가 필요하다), 새 음성 글자를 여기서 예약한다.
+    subtitle: 자막 크기 {"scale": N} (api/subtitle_size.py). script 가 None 이면 크기만 바꾼다: 대본 검사·음성 예약 없이 그 씬만 다시 렌더."""
     store = manager.store
     job_dir = store.job_dir(job_id)
     settings = manager.settings
@@ -243,18 +246,28 @@ def start_edit(job_id: str, n: str, script: str, manager: JobManager, usage: rea
         raise ApiError("edit_busy")
     _, cur, cur_in = _scene_files(store, job_dir)
     scene, scene_in = pick(n, cur, cur_in)
+    size = subtitle_size_change(store, job_dir, scene, subtitle)  # (고치기 전, 고친 뒤) 퍼센트. 보내지 않았으면 None (지금과 같은 수정)
+    if script is None:
+        script = scene["script"]  # 자막 크기만: 대본은 그대로
+    script_changed = script != scene["script"]
     checked = es.check_script(script, scene_in, scene) if script else {"hard": [True]}
+    if size is not None and not script_changed:
+        checked = {"hard": []}  # 자막 크기만: 대본이 그대로라 막지 않는다 (예전 대본의 경고 때문에 크기를 못 바꾸지 않게)
     if checked["hard"]:
         raise ApiError("script_invalid")
-    if script == scene["script"]:  # 바뀐 게 없으면 다시 만들지 않는다
+    if not script_changed and (size is None or size[0] == size[1]):  # 바뀐 게 없으면 다시 만들지 않는다
         return {"job_id": job_id, "state": "done", "changed": False}
     voice = real_voice(store, job_dir)
     hold = None  # 진짜 음성: (예약 키, 날짜, 예산 껍데기). 새 글자가 0이면 예약하지 않는다
     tts_extra: dict = {}
-    if voice:
+    if voice and script_changed:
         if usage is None:
             raise ApiError("real_edit_not_supported")
         hold, tts_extra = reserve_real(manager, usage, job_id, job_dir, int(n), script, cur, voice)
+    elif voice:  # 진짜 음성 결과의 자막 크기만: 예약 없음(하루 카운터 그대로). 음성은 모두 캐시여야 하고, 아니면 보내지 않고 실패한다
+        tts_extra = size_only_tts(manager)
+    size_changed = size is not None and size[0] != size[1]  # 크기가 그대로면 보내지 않는다 (대본만 고친 것과 같은 기록)
+    changes = {**({"script": script} if script_changed or not size_changed else {}), **({"subtitle": {"scale": size[1]}} if size_changed else {})}
     saved = None
     try:
         saved = store.start_edit_record(job_dir, int(n))
@@ -267,7 +280,7 @@ def start_edit(job_id: str, n: str, script: str, manager: JobManager, usage: rea
         out, layout = target(store, d)
         extra = {"layout": layout} if layout is not es.LAYOUT_DECK else {}  # 흐름 A 는 지금과 같은 호출
         try:
-            manager.edit_fn(out, int(n), {"script": script}, say=lambda _m: None, **extra, **tts_extra)
+            manager.edit_fn(out, int(n), changes, say=lambda _m: None, **extra, **tts_extra)
         except BaseException as e:  # noqa: BLE001  (실패해도 영상은 고치기 전 그대로다. 메시지는 남기지 않는다)
             settle_real(usage, hold, tts_extra)  # 음성 전이면 환불, 음성 단계에 들어간 뒤면 그대로 둔다
             if not isinstance(e, Exception):
@@ -290,6 +303,31 @@ def start_edit(job_id: str, n: str, script: str, manager: JobManager, usage: rea
         raise
     log.info("job %s scene %s edit started at %s", job_id, n, now_iso())
     return {"job_id": job_id, "state": "running"}
+
+
+def subtitle_size_change(store: JobStore, job_dir: Path, scene: dict, subtitle: dict | None) -> tuple[int, int] | None:
+    """보낸 자막 크기 (고치기 전, 고친 뒤) 퍼센트. 보내지 않았으면 None. 템플릿 상한을 넘거나 화면 자막(burn)이 아닌 영상이면 bad_subtitle."""
+    if subtitle is None:
+        return None
+    try:
+        after = check_subtitle_style(subtitle, scene.get("template"))
+        before = scene_subtitle_scale(scene)
+    except SubtitleStyleError:
+        raise ApiError("bad_subtitle") from None
+    out, layout = target(store, job_dir)
+    try:
+        burned = es.subtitle_mode(es.ResultDir(out, layout)) == "burn"
+    except es.EditError:
+        raise ApiError("not_done") from None
+    if not burned:
+        raise ApiError("bad_subtitle")
+    return before, after
+
+
+def size_only_tts(manager: JobManager) -> dict:
+    """자막 크기만 바꾸는 진짜 음성 수정의 edit_fn 인자: 예산 0 인 TTS 껍데기 (캐시에 없는 요청은 보내지 않고 TTSLimitError)."""
+    deck, _ = real_run.load_real_settings()  # 키·보이스가 없으면 real_not_configured (호출 0회)
+    return {"allow_real": True, "tts": real_run.BudgetedTTS((manager.tts_fn or real_run.make_real_tts)(deck), 0)}
 
 
 def reserve_real(manager: JobManager, usage: real_run.Usage, job_id: str, job_dir: Path, n: int, script: str, cur: list[dict],
