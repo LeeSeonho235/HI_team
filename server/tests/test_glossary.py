@@ -175,3 +175,114 @@ def test_scene_edit_uses_the_glossary_kept_in_result_folder(tmp_path):
     t1 = json.loads((out / "4_lecture" / "scenes" / "01" / "timing.json").read_text(encoding="utf-8"))
     assert "천천히" in t1["clean_text"] and "OSI" in t1["clean_text"]
     assert "오에스아이" in t1["speech_text"] and "OSI" not in t1["speech_text"]
+
+
+# ---------------------------------------------------------------- 읽는 법만 고치기 (apply_glossary_edit)
+
+
+def built(tmp_path) -> Path:
+    run(tmp_path)
+    return tmp_path / "out"
+
+
+def glossary_edit(out, entries, render=None, **kw):
+    from pipeline.edit_scene import apply_glossary_edit
+    from tests.test_edit_scene import CountingRender
+
+    r = render or CountingRender()
+    res = apply_glossary_edit(out, entries, render=r, probe=r.probe, concat=r.concat, say=lambda m: None, **kw)
+    return res, r
+
+
+def timing(out, n):
+    return json.loads((out / "4_lecture" / "scenes" / f"{n:02d}" / "timing.json").read_text(encoding="utf-8"))
+
+
+def test_reading_only_change_rerenders_only_scenes_with_the_word(tmp_path):
+    out = built(tmp_path)
+    before = timing(out, 1)["clean_text"]
+    res, r = glossary_edit(out, {"OSI": "오에스아이"})
+    assert res["changed"] and res["kind"] == "glossary" and res["scenes"] == [1]
+    assert r.scenes == [1] and res["rendered_scenes"] == [1]  # 나머지 씬은 캐시
+    assert timing(out, 1)["clean_text"] == before  # 대본·자막 글자는 그대로
+    assert "오에스아이" in timing(out, 1)["speech_text"]
+    assert json.loads((out / GLOSSARY_FILE).read_text(encoding="utf-8")) == {"words": {"OSI": "오에스아이"}, "phrases": {}}
+    hist = (out / "edits" / "history.json").read_text(encoding="utf-8")
+    assert "OSI" not in hist and "오에스아이" not in hist  # 기록에는 숫자와 씬 번호만
+    assert json.loads((out / "edits" / "glossary" / "0001.json").read_text(encoding="utf-8"))["entries"] == {"OSI": "오에스아이"}
+    result = json.loads((out / "deck_result.json").read_text(encoding="utf-8"))
+    assert result["edits"]["edited_scenes"] == [1]
+
+
+def test_removing_a_reading_goes_back_and_word_not_in_script_is_only_saved(tmp_path):
+    out = built(tmp_path)
+    res, r = glossary_edit(out, {"ElevenLabs": "일레븐랩스"})  # 지금 대본에는 없는 낱말: 저장만
+    assert res["changed"] is False and r.scenes == [] and res["scenes"] == []
+    assert not (out / "edits" / "history.json").exists()
+    assert job_lexicon(out).words["ElevenLabs"] == "일레븐랩스"
+    glossary_edit(out, {"OSI": "오에스아이"})
+    res, r = glossary_edit(out, {"OSI": None})
+    assert res["scenes"] == [1] and r.scenes == [1] and "OSI" in timing(out, 1)["speech_text"]
+    assert json.loads((out / GLOSSARY_FILE).read_text(encoding="utf-8"))["words"] == {"ElevenLabs": "일레븐랩스"}
+
+
+def test_dry_run_writes_nothing(tmp_path):
+    from tests.test_edit_scene import snapshot
+
+    out = built(tmp_path)
+    snap = snapshot(out)
+    res, r = glossary_edit(out, {"OSI": "오에스아이"}, dry_run=True)
+    assert res["dry_run"] and res["scenes"] == [1] and r.scenes == [] and snapshot(out) == snap
+
+
+def test_bad_reading_is_rejected_before_any_change(tmp_path):
+    from pipeline.edit_scene import EditError
+
+    out = built(tmp_path)
+    with pytest.raises(EditError) as e:
+        glossary_edit(out, {"OSI": "{{e1}}"})
+    assert e.value.code == "glossary_invalid" and not (out / GLOSSARY_FILE).exists()
+    with pytest.raises(EditError) as e:
+        glossary_edit(out, {})
+    assert e.value.code == "glossary_empty"
+
+
+def test_failed_rerender_restores_the_glossary(tmp_path):
+    from pipeline.edit_scene import EditError
+    from tests.test_edit_scene import CountingRender
+
+    out = built(tmp_path)
+    with pytest.raises(EditError) as e:
+        glossary_edit(out, {"OSI": "오에스아이"}, render=CountingRender(fail_on=1))
+    assert e.value.code == "render_failed" and not (out / GLOSSARY_FILE).exists()
+    hist = json.loads((out / "edits" / "history.json").read_text(encoding="utf-8"))
+    assert hist["edits"][-1]["state"] == "failed" and hist["edits"][-1]["kind"] == "glossary"
+
+
+def test_script_edit_still_works_after_a_glossary_edit(tmp_path):
+    from pipeline.edit_scene import apply_scene_edit
+    from tests.test_edit_scene import CountingRender
+
+    out = built(tmp_path)
+    glossary_edit(out, {"OSI": "오에스아이"})
+    first = json.loads((out / "3_script" / "scenes.json").read_text(encoding="utf-8"))["scenes"][0]["script"]
+    r = CountingRender()
+    res = apply_scene_edit(out, 1, {"script": first + " 천천히 볼게요."}, render=r, probe=r.probe, concat=r.concat, say=lambda m: None)
+    assert res["changed"] and "오에스아이" in timing(out, 1)["speech_text"]
+    result = json.loads((out / "deck_result.json").read_text(encoding="utf-8"))
+    assert result["edits"]["count"] == 2 and result["edits"]["edited_scenes"] == [1]
+
+
+def test_cli_word_option(tmp_path, monkeypatch, capsys):
+    from pipeline import edit_scene as es
+    from tests.test_edit_scene import CountingRender
+
+    out = built(tmp_path)
+    r = CountingRender()
+    real = es.apply_glossary_edit
+    monkeypatch.setattr(es, "apply_glossary_edit", lambda o, e, **kw: real(o, e, render=r, probe=r.probe, concat=r.concat, say=lambda m: None, **kw))
+    assert es.main([str(out), "--word", "OSI=오에스아이"]) == 0
+    assert "읽는 법 1개 등록" in capsys.readouterr().out and r.scenes == [1]
+    assert es.main([str(out), "--word", "OSI"]) == 1  # = 없음
+    with pytest.raises(SystemExit):
+        es.main([str(out), "--word", "OSI=오", "--scene", "1"])  # 대본 수정과 섞을 수 없다
