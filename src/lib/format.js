@@ -13,6 +13,11 @@ export const STAGE_LABELS = {
 }
 export const STATE_LABELS = { pending: '대기', running: '진행 중', done: '완료', failed: '실패', review: '목차 확인 대기' }
 export const TERMINAL_STATES = ['done', 'failed']
+
+// 다시 만든 영상을 새로 받게 하는 주소: 서명 없는 주소(로그인 꺼짐)만 ?v= 를 붙인다.
+// 로그인이 켜진 서버의 서명 주소(…?exp=…&sig=…)는 쿼리가 정확히 exp·sig 두 개여야 통과하므로 붙이면 401 이 된다.
+// 서명 주소는 다시 받을 때마다 exp 가 바뀌어 주소 자체가 새것이라 따로 붙일 필요가 없다
+export const versionedUrl = (url, version) => (url && version && !url.includes('?') ? `${url}?v=${version}` : url)
 export const WAIT_STATES = [...TERMINAL_STATES, 'review'] // 폴링을 멈추는 상태 (review 는 사람이 승인해야 넘어간다)
 export const DOC_EXTENSIONS = ['.txt', '.md', '.markdown', '.pdf'] // PPT 는 문서로 받지 않는다 (PPT로 만들기)
 

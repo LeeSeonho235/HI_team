@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, savePronunciation } from '../api'
-import { editLimitText, errorText, realEditNotice } from '../lib/format'
+import { checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, saveGlossary, savePronunciation } from '../api'
+import { editLimitText, errorText, realEditNotice, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, formatClock, formatDuration, itemLabel, lengthDeltaSec, reasonText,
   markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
@@ -509,12 +509,20 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
   // 발음 교정의 [저장]: 바뀌는 씬이 있으면 서버가 뒤에서 그 씬들을 다시 만들고 폴링이 끝을 본다. 오류 문구를 돌려준다 (없으면 null)
   const pendingDrafts = Object.keys(allDrafts).length > 0
-  async function savePron(entries, account = false) {
+  // accountEntries: 그중 회사(계정) 용어집에도 저장할 낱말들 (줄마다 "모든 영상" 체크). 이 영상 저장이 받아들여진 뒤에 저장한다
+  async function savePron(entries, accountEntries = null) {
     if (pendingDrafts) return '고친 대본이 있어요. [이대로 만들기]로 먼저 만든 뒤 읽는 법을 바꿔 주세요'
     setActionError('')
     setNotice('')
     try {
-      const res = await savePronunciation(jobId, entries, account)
+      const res = await savePronunciation(jobId, entries, false)
+      if (accountEntries && Object.keys(accountEntries).length) {
+        try {
+          await saveGlossary(accountEntries)
+        } catch (e) {
+          setActionError(`이 영상에는 적용했지만 모든 영상 저장은 못 했어요 (${errorText(e.code)})`)
+        }
+      }
       if (!alive.current) return null
       if (res.state === 'running') {
         setRebuilding({ kind: 'glossary', scenes: res.scenes, scene: null, keep: scene.n, startedAt: Date.now(), queue: [], done: 0, total: 1, finish: false })
@@ -590,7 +598,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           {lecture && (
             <video
               key={`${lecture.video_url}#${version}`} ref={videoRef} className="video" controls preload="metadata"
-              src={`${lecture.video_url}?v=${version}`}
+              src={versionedUrl(lecture.video_url, version)}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget
                 const end = scene.start_sec + scene.duration_sec - SCENE_END_EARLY
