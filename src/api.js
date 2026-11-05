@@ -92,3 +92,22 @@ export const getEditState = (jobId) => (SCENE_EDIT_FAKE
 function rethrow(e) {
   throw e instanceof ApiError ? e : new ApiError(e.code || 'bad_response', e.status || 0)
 }
+
+// 읽는 법(발음) 수정 (SceneEditor 의 발음 교정): 대본·음성 글자는 이 주소에서만 받는다. 계약: docs/Architecture.md "읽는 법(발음) 수정 웹 API"
+// entries: {"낱말": "읽는 법" | null(지우기)}. 가짜 모드는 대본 수정과 같은 VITE_SCENE_EDIT_FAKE
+const pronUrl = (jobId, action = '') => `/api/jobs/${encodeURIComponent(jobId)}/pronunciation${action}`
+const postEntries = (url, entries) => request(url, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entries }),
+})
+// {editable, reason, glossary: {낱말: 읽는 법}, scenes: [{n, text, speech_text, replacements}], unsure: [{word, kind, hint, count, scenes}]}
+export const getPronunciation = (jobId) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.getPronunciation(jobId))
+  : request(pronUrl(jobId)))
+// [검사]: 저장하지 않는다. {ok, scenes(바뀌는 씬), errors, tts?}
+export const checkPronunciation = (jobId, entries) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.checkPronunciation(jobId, entries)).catch(rethrow)
+  : postEntries(pronUrl(jobId, '/check'), entries))
+// [저장]: 바뀌는 씬이 있으면 {state: running, scenes} (진행은 getEditState), 없으면 {state: done, changed: false}
+export const savePronunciation = (jobId, entries) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.savePronunciation(jobId, entries)).catch(rethrow)
+  : postEntries(pronUrl(jobId), entries))

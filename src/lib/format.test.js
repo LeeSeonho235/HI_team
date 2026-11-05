@@ -142,3 +142,8 @@ test('사용자별 하루 한도(user_*)는 전체 하루 한도와 다른 문�
   assert.match(errorText('login_required'), /로그인/)
   assert.match(errorText('forbidden'), /권한|사용할 수 없/)
 })
+
+test('읽는 법(발음) 수정 오류 문구', () => {
+  assert.match(errorText('glossary_invalid'), /읽는 법/)
+  assert.match(errorText('glossary_too_large'), /낱말/)
+})

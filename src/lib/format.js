@@ -120,6 +120,8 @@ const ERROR_TEXT = {
   script_too_large: '대본이 너무 길어요',
   edit_chars_exceeded: '한 번에 다시 만들 수 있는 음성 글자 수를 넘었어요. 대본을 줄이거나 나눠서 고쳐 주세요',
   edit_count_exceeded: '이 영상은 진짜 음성으로 고칠 수 있는 횟수를 다 썼어요',
+  glossary_invalid: '읽는 법을 확인해 주세요. 영어 낱말은 영어로 시작하고, 읽는 법은 비워 둘 수 없어요',
+  glossary_too_large: '한 번에 보낸 낱말이 너무 많아요',
   real_not_configured: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
   scenes_gen_failed: '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.',
   scenes_failed: '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.', // 일반 승인의 백그라운드 장면 구성 실패 (상태 폴링 코드)

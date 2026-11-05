@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { checkScene, editScene, getEditState, getScenes } from '../api'
+import { checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, savePronunciation } from '../api'
 import { editLimitText, errorText, realEditNotice } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, formatClock, formatDuration, itemLabel, lengthDeltaSec, reasonText,
   markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from '../lib/sceneScript'
+import { unsureByScene } from '../lib/pronunciation'
+import PronunciationPanel from './PronunciationPanel'
 
 // 대본 수정 화면 (결과 화면의 [대본 수정하기]): 여러 씬의 대본을 고쳐 두었다가 [이대로 만들기]로 한꺼번에 다시 만든다. 명세: docs/scene_edit/README.md
 // 대본 본문은 여기서만 불러온다 (GET /scenes). 작업 목록·상태(App)에는 넣지 않는다.
@@ -191,6 +193,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const [wholeError, setWholeError] = useState('') // 전체 대본 칸에서 강조 표시를 건드렸을 때
   const [playT, setPlayT] = useState(-1) // 영상 재생 위치 (강의 기준 초)
   const [picked, setPicked] = useState(null) // {i, t}: 누르거나 고치기 시작한 줄. 영상이 그 자리에 있는 동안은 시간 계산 대신 이 줄을 강조한다
+  const [pron, setPron] = useState(null) // 발음 교정 (GET /pronunciation). 불러오지 못하면 null 이고 발음 교정 칸만 안 보인다
   const videoRef = useRef(null)
   const playOnSeek = useRef(false) // 씬 버튼으로 옮겨 갔을 때: 그 씬 처음으로 옮긴 뒤 재생한다
   const lastT = useRef(-1) // 씬 끝을 지나가는 순간을 알아보려고 직전 재생 위치를 기억한다
@@ -224,10 +227,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   }, [])
 
   // 처음 열 때와 다시 만들기가 끝났을 때: 대본·영상·기록을 새로 읽는다 (keepScene: 보던 씬을 유지)
-  const load = useCallback((keepScene) => Promise.all([getScenes(jobId), getEditState(jobId)])
-    .then(([d, edit]) => {
+  const load = useCallback((keepScene) => Promise.all([getScenes(jobId), getEditState(jobId), getPronunciation(jobId).catch(() => null)])
+    .then(([d, edit, p]) => {
       if (!alive.current) return
       setData(d)
+      setPron(p)
       setLoadError('')
       const s = d.scenes.find((x) => x.n === keepScene) || d.scenes[0]
       if (s) showScene(s)
@@ -237,6 +241,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     .catch((e) => alive.current && setLoadError(errorText(e.code))), [jobId, showScene])
 
   useEffect(() => { load(null) }, [load])
+  const checkPron = useCallback((entries) => checkPronunciation(jobId, entries), [jobId]) // 발음 교정의 [검사] (입력마다 새로 만들지 않게)
 
   // 다시 만드는 진행: 작업 상태의 edit 필드를 폴링한다 (작업 전체 state 도 running 이 되므로 App 은 끝난 뒤에 새로 읽는다)
   useEffect(() => {
@@ -249,6 +254,14 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           if (stopped || !alive.current) return
           if (edit && edit.state === 'running') return
           stopped = true
+          if (rebuilding.kind === 'glossary') { // 읽는 법 바꾸기: 그 낱말이 든 씬들을 서버가 한 번에 다시 만들었다
+            setRebuilding(null)
+            if (edit && edit.state === 'failed') setActionError(`읽는 법을 바꾼 씬을 다시 만들지 못했어요. 영상과 읽는 법은 그대로예요 (${errorText(edit.error)})`)
+            else setNotice('읽는 법을 바꿨어요. 다시 만든 영상으로 들어 보세요')
+            savedRef.current()
+            load(rebuilding.keep)
+            return
+          }
           if (edit && edit.state === 'failed') {
             setRebuilding(null)
             setActionError(`씬 ${rebuilding.scene}을 다시 만들지 못했어요. 남은 씬도 멈췄어요. 고친 대본은 그대로 있어요 (${errorText(edit.error)})`)
@@ -494,6 +507,29 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   })
   const removeLine = (i, raw) => lineAction(i, raw, (now, lines, k) => removeSentence(now, lines[k]))
 
+  // 발음 교정의 [저장]: 바뀌는 씬이 있으면 서버가 뒤에서 그 씬들을 다시 만들고 폴링이 끝을 본다. 오류 문구를 돌려준다 (없으면 null)
+  const pendingDrafts = Object.keys(allDrafts).length > 0
+  async function savePron(entries) {
+    setActionError('')
+    setNotice('')
+    try {
+      const res = await savePronunciation(jobId, entries)
+      if (!alive.current) return null
+      if (res.state === 'running') {
+        setRebuilding({ kind: 'glossary', scenes: res.scenes, scene: null, keep: scene.n, startedAt: Date.now(), queue: [], done: 0, total: 1, finish: false })
+        setNowMs(Date.now())
+      } else {
+        setNotice('읽는 법을 저장했어요. 지금 대본에는 그 낱말이 없어 다시 만들 씬은 없어요')
+        getPronunciation(jobId).then((p) => alive.current && setPron(p)).catch(() => {})
+      }
+      return null
+    } catch (e) {
+      return errorText(e.code, e.exceeded)
+    }
+  }
+  const unsureCount = pron ? unsureByScene(pron.unsure) : {}
+  const rebuildingScene = (n) => Boolean(rebuilding && (rebuilding.scene === n || (rebuilding.scenes || []).includes(n)))
+
   const result = checkFresh ? check.result : null
   const notes = result ? slotNotes(parts, items) : []
   // 권장 범위를 벗어났을 때만 보이는 안내 (평소에는 숫자를 보여 주지 않는다)
@@ -531,7 +567,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                 <span className="scene-edit-name">{s.title}</span>
                 <span className="scene-edit-tags">
                   <span className="muted">{formatDuration(s.duration_sec)}</span>
-                  {rebuilding && rebuilding.scene === s.n && <span className="mark-tag is-busy">다시 만드는 중</span>}
+                  {rebuildingScene(s.n) && <span className="mark-tag is-busy">다시 만드는 중</span>}
+                  {unsureCount[s.n] > 0 && <span className="mark-tag is-warn" title="읽는 법 확인이 필요한 낱말이 있어요">발음 확인</span>}
                   {(draft !== undefined || s.edited) && <span className="mark-tag">수정됨</span>}
                 </span>
               </button>
@@ -588,6 +625,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             </div>
           </div>
 
+          <PronunciationPanel
+            pron={pron} sceneN={scene.n} disabled={busy || checking} onCheck={checkPron} onSave={savePron} onGoScene={go}
+            blocked={pendingDrafts ? '고친 대본이 있어요. [이대로 만들기]로 먼저 만든 뒤 읽는 법을 바꿔 주세요' : null}
+          />
+
           <ul className="scene-edit-meters" aria-label="지금 대본">
             {stats.lengthLevel !== 'ok' && <Meter sub={lengthSub}>{lengthText}</Meter>}
             {stats.emptySlots > 0 && <Meter>말 없는 강조 {stats.emptySlots}곳</Meter>}
@@ -604,7 +646,10 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
           {rebuilding && (
             <p className="scene-edit-progress" role="status">
-              씬 {rebuilding.scene} 다시 만드는 중… ({rebuilding.done + 1}/{rebuilding.total}) {Math.max(0, Math.round((nowMs - rebuilding.startedAt) / 1000))}초 (씬마다 30초쯤 걸려요)
+              {rebuilding.kind === 'glossary'
+                ? `읽는 법을 바꾼 씬 ${rebuilding.scenes.join(', ')} 다시 만드는 중… `
+                : rebuilding.scene ? `씬 ${rebuilding.scene} 다시 만드는 중… (${rebuilding.done + 1}/${rebuilding.total}) ` : '다시 만드는 중… '}
+              {Math.max(0, Math.round((nowMs - rebuilding.startedAt) / 1000))}초 (씬마다 30초쯤 걸려요)
             </p>
           )}
           {notice && <p className="scene-edit-notice" role="status">{notice}</p>}

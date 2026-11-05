@@ -65,3 +65,81 @@ function finish(scene, script) {
   data.edits.count = n
   edit = { state: 'done', scene: scene.n, error: null }
 }
+
+// ---- 읽는 법(발음) 수정의 가짜 응답: 공통 사전은 흉내 내지 않고 이 영상 용어집(glossary)만 영어 낱말에 적용한다
+const glossary = {}
+const TOKEN = /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*(?![A-Za-z0-9])/g
+const LETTERS = { A: '에이', B: '비', C: '씨', D: '디', E: '이', F: '에프', G: '지', H: '에이치', I: '아이', J: '제이', K: '케이', L: '엘', M: '엠', N: '엔', O: '오', P: '피', Q: '큐', R: '알', S: '에스', T: '티', U: '유', V: '브이', W: '더블유', X: '엑스', Y: '와이', Z: '지' }
+const DIGITS = { 0: '제로', 1: '원', 2: '투', 3: '쓰리', 4: '포', 5: '파이브', 6: '식스', 7: '세븐', 8: '에잇', 9: '나인' }
+const kindOf = (w) => (/\d/.test(w) ? 'alnum' : w === w.toUpperCase() ? 'acronym' : w === w.toLowerCase() ? 'word' : 'mixed')
+const hintOf = (w) => (['acronym', 'alnum'].includes(kindOf(w)) ? [...w].map((c) => LETTERS[c.toUpperCase()] || DIGITS[c]).join('') : null)
+
+function speechOf(script, table) {
+  const text = script.replace(/\{\{e\d+\}\}/g, '')
+  const replacements = []
+  let speech = ''
+  let pos = 0
+  for (const m of text.matchAll(TOKEN)) {
+    const say = table[m[0]]
+    if (!say) continue
+    speech += text.slice(pos, m.index)
+    replacements.push({ word: m[0], say, text: [m.index, m.index + m[0].length], speech: [speech.length, speech.length + say.length] })
+    speech += say
+    pos = m.index + m[0].length
+  }
+  return { text, speech_text: speech + text.slice(pos), replacements }
+}
+
+function pronView(table = glossary) {
+  const scenes = data.scenes.map((s) => ({ n: s.n, ...speechOf(s.script, table) }))
+  const found = new Map()
+  scenes.forEach((s) => {
+    for (const m of s.speech_text.matchAll(TOKEN)) {
+      const u = found.get(m[0]) || { word: m[0], kind: kindOf(m[0]), hint: hintOf(m[0]), count: 0, scenes: [] }
+      u.count += 1
+      if (!u.scenes.includes(s.n)) u.scenes.push(s.n)
+      found.set(m[0], u)
+    }
+  })
+  const unsure = [...found.values()].sort((a, b) => b.count - a.count)
+  return { job_id: 'demo', editable: true, reason: null, glossary: { ...table }, scenes, unsure }
+}
+
+function applyEntries(entries) {
+  const next = { ...glossary }
+  for (const [k, v] of Object.entries(entries)) {
+    if (v === null) delete next[k]
+    else if (typeof v !== 'string' || !v.trim() || /[{}]/.test(v)) throw fail('glossary_invalid', 422)
+    else next[k] = v.trim()
+  }
+  const before = pronView().scenes
+  const changed = pronView(next).scenes.filter((s, i) => s.speech_text !== before[i].speech_text).map((s) => s.n)
+  return { next, changed }
+}
+
+export async function getPronunciation() {
+  await delay(200)
+  return pronView()
+}
+
+export async function checkPronunciation(_jobId, entries) {
+  await delay(200)
+  try {
+    const { changed } = applyEntries(entries)
+    return { ok: true, scenes: changed, errors: [] }
+  } catch {
+    return { ok: false, scenes: [], errors: [{ kind: 'glossary_invalid' }] }
+  }
+}
+
+export async function savePronunciation(jobId, entries) {
+  await delay(300)
+  if (edit && edit.state === 'running') throw fail('edit_busy', 409)
+  const { next, changed } = applyEntries(entries)
+  Object.keys(glossary).forEach((k) => delete glossary[k])
+  Object.assign(glossary, next)
+  if (!changed.length) return { job_id: jobId, state: 'done', changed: false, scenes: [] }
+  edit = { state: 'running', scene: null, error: null }
+  setTimeout(() => { edit = { state: 'done', scene: null, error: null } }, EDIT_MS)
+  return { job_id: jobId, state: 'running', changed: true, scenes: changed }
+}
