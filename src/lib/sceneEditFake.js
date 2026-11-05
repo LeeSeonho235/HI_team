@@ -95,7 +95,7 @@ function pronView(table = glossary) {
   const found = new Map()
   scenes.forEach((s) => {
     for (const m of s.speech_text.matchAll(TOKEN)) {
-      const u = found.get(m[0]) || { word: m[0], kind: kindOf(m[0]), hint: hintOf(m[0]), count: 0, scenes: [] }
+      const u = found.get(m[0]) || { word: m[0], kind: kindOf(m[0]), hint: hintOf(m[0]), hints: hintOf(m[0]) ? [hintOf(m[0])] : [], count: 0, scenes: [] }
       u.count += 1
       if (!u.scenes.includes(s.n)) u.scenes.push(s.n)
       found.set(m[0], u)

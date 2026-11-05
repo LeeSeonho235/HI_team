@@ -53,7 +53,7 @@ def test_view_shows_speech_preview_and_unsure_words(env):
     assert body["editable"] is True and body["glossary"] == {}
     s = body["scenes"][0]
     assert set(s) == {"n", "text", "speech_text", "replacements"} and s["n"] == 1
-    assert all(set(u) == {"word", "kind", "hint", "count", "scenes"} for u in body["unsure"])
+    assert all(set(u) == {"word", "kind", "hint", "hints", "count", "scenes"} for u in body["unsure"])
     for sc in body["scenes"]:  # 바꾼 낱말의 위치는 대본 글자와 음성 글자 양쪽에서 그 낱말·읽는 법을 가리킨다
         for rp in sc["replacements"]:
             assert sc["text"][rp["text"][0]:rp["text"][1]] == rp["word"] and sc["speech_text"][rp["speech"][0]:rp["speech"][1]] == rp["say"]

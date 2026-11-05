@@ -286,3 +286,46 @@ def test_cli_word_option(tmp_path, monkeypatch, capsys):
     assert es.main([str(out), "--word", "OSI"]) == 1  # = 없음
     with pytest.raises(SystemExit):
         es.main([str(out), "--word", "OSI=오", "--scene", "1"])  # 대본 수정과 섞을 수 없다
+
+
+# ---------------------------------------------------------------- 대소문자 묶기
+
+
+def test_glossary_word_applies_to_other_cases_but_common_dictionary_stays_case_sensitive():
+    lex = build_lexicon(check_glossary(ELEVEN))
+    for w in ("ElevenLabs", "ELEVENLABS", "elevenlabs", "Elevenlabs"):
+        assert to_speech(parse_markers(f"{w}로 만들어요."), lexicon=lex).text == "일레븐랩스로 만들어요."
+    assert to_speech(parse_markers("eLeVeNlAbS"), lexicon=lex).text == "eLeVeNlAbS"  # 섞인 표기는 직접 등록
+    common = next(iter(load_dictionary()))  # 예: GET
+    assert common.lower() not in lex.words or load_dictionary().get(common.lower()) == lex.words[common.lower()]  # 공통 사전은 묶지 않는다
+
+
+def test_explicit_case_entry_and_common_word_win_over_variants():
+    common = next(iter(load_dictionary()))  # 예: GET (겟)
+    g = check_glossary({"words": {"Api": "아피", "API": "에이피아이", common.capitalize(): "직접"}})
+    lex = build_lexicon(g)
+    assert lex.words["API"] == "에이피아이" and lex.words["Api"] == "아피" and lex.words["api"] in ("아피", "에이피아이")
+    assert lex.words[common] == load_dictionary()[common]  # Get 을 등록해도 공통 사전의 GET 은 그대로
+
+
+# ---------------------------------------------------------------- 숫자·기호 표기 등록
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("1:1 미팅", "일대일 미팅"), ("1:10 비율", "1:10 비율"), ("11:1", "11:1"), ("1:1:2", "1:1:2"),
+        ("v2.0 출시", "버전 이 점 영 출시"), ("v2.0.1", "v2.0.1"), ("3.5x 빨라요", "삼 점 오 배 빨라요"), ("13.5x", "13.5x"),
+    ],
+)
+def test_number_token_entries_replace_only_whole_tokens(text, want):
+    lex = build_lexicon(check_glossary({"phrases": {"1:1": "일대일", "v2.0": "버전 이 점 영", "3.5x": "삼 점 오 배"}}))
+    assert to_speech(parse_markers(text), lexicon=lex).text == want
+
+
+def test_split_entries_sends_number_tokens_to_phrases():
+    from pipeline.edit_scene import split_entries
+
+    assert split_entries({"ElevenLabs": "일레븐랩스", "v2.0": "버전 이", "1:1": "일대일", "넣으면": "너으면"}) == {
+        "words": {"ElevenLabs": "일레븐랩스"}, "phrases": {"v2.0": "버전 이", "1:1": "일대일", "넣으면": "너으면"},
+    }  # fmt: skip

@@ -50,7 +50,7 @@ def format_table(words: list[UnsureWord]) -> list[str]:
         "|---|---|---|---|---|",
     ]
     for u in words:
-        lines.append(f"| {u.word} | {KIND_TEXT[u.kind]} | {u.hint or '-'} | {u.count} | {', '.join(map(str, u.scenes))} |")
+        lines.append(f"| {u.word} | {KIND_TEXT[u.kind]} | {' / '.join(u.hints) or '-'} | {u.count} | {', '.join(map(str, u.scenes))} |")
     return lines
 
 

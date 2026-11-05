@@ -8,7 +8,7 @@ import { readingError, scenesText, speechSegments } from '../lib/pronunciation'
 const CHECK_DELAY_MS = 400
 
 export default function PronunciationPanel({ pron, sceneN, disabled, blocked, onCheck, onSave, onGoScene }) {
-  const [open, setOpen] = useState(null) // {word, hint}: 고치는 낱말
+  const [open, setOpen] = useState(null) // {word, hints}: 고치는 낱말과 추천 읽기들 (용어 추천 목록, 한 글자씩)
   const [value, setValue] = useState('')
   const [check, setCheck] = useState(null) // {value, result}
   const [saving, setSaving] = useState(false)
@@ -42,7 +42,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, blocked, on
   function pick(word, current) {
     if (disabled) return
     const u = unsure.find((x) => x.word === word)
-    setOpen({ word, hint: u ? u.hint : null })
+    setOpen({ word, hints: u ? (u.hints || (u.hint ? [u.hint] : [])) : [] })
     setValue(glossary[word] || current || '')
     setCheck(null)
     setError('')
@@ -91,13 +91,16 @@ export default function PronunciationPanel({ pron, sceneN, disabled, blocked, on
             <input id="pron-reading" ref={inputRef} value={value} maxLength={60} disabled={saving || disabled}
               onChange={(e) => { setValue(e.target.value); setError('') }}
               onKeyDown={(e) => { if (e.key === 'Enter' && canSave) save({ [open.word]: value.trim() }) }} />
-            {open.hint && value.trim() !== open.hint && (
-              <button type="button" className="chip" disabled={saving || disabled} onClick={() => setValue(open.hint)}>
-                추천: {open.hint} 쓰기
+            {open.hints.map((h) => (
+              <button key={h} type="button" className="chip" aria-pressed={value.trim() === h} disabled={saving || disabled} onClick={() => setValue(h)}>
+                {h}
               </button>
-            )}
+            ))}
           </div>
-          <p className="muted pron-note">대본과 자막은 그대로 <b>{open.word}</b>로 나오고, 목소리만 이렇게 읽어요.</p>
+          <p className="muted pron-note">
+            {open.hints.length > 0 && '추천 읽기는 참고용이에요. 맞는 걸 누르거나 직접 적어 주세요. '}
+            대본과 자막은 그대로 <b>{open.word}</b>로 나오고, 목소리만 이렇게 읽어요.
+          </p>
           {inputError && value && <p className="error-text">{inputError}</p>}
           {fresh && fresh.ok && <p className="pron-note">{scenesText(fresh.scenes)}{fresh.tts && fresh.tts.new_chars ? ` (새 음성 ${fresh.tts.new_chars}자)` : ''}</p>}
           {fresh && !fresh.ok && <p className="error-text">읽는 법을 확인해 주세요 (영어 낱말은 영어로 시작, 읽는 법은 비워 둘 수 없어요)</p>}
@@ -145,7 +148,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, blocked, on
                   onClick={() => (u.scenes.includes(sceneN) ? pick(u.word) : onGoScene(u.scenes[0]))}>
                   {u.word}
                 </button>
-                <span className="muted"> 씬 {u.scenes.join(', ')}{u.hint ? ` · 추천 ${u.hint}` : ''}</span>
+                <span className="muted"> 씬 {u.scenes.join(', ')}{(u.hints || []).length ? ` · 추천 ${u.hints.join(' / ')}` : ''}</span>
               </li>
             ))}
           </ul>

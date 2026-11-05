@@ -1,20 +1,26 @@
 // 발음 교정 화면의 계산 (화면 그리기와 떨어진 순수 함수): 음성 글자를 바뀐 낱말·확인 필요 낱말·일반 글로 나눈다.
 // 서버 계약: GET /api/jobs/{id}/pronunciation 의 scenes[].speech_text, replacements[].speech([시작, 끝]), unsure[].word
 
-// 서버(media/pron_check.py)와 같은 낱말 경계: 앞뒤가 영어·숫자가 아닌 영어로 시작하는 낱말
-const TOKEN = /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*(?![A-Za-z0-9])/g
+const escape = (w) => w.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
+// 확인 필요 낱말(영어 낱말, v2.0·1:1 같은 숫자·기호 표기)을 서버(media/pron_check.py)와 같은 경계로 찾는 패턴: 긴 낱말 먼저,
+// 앞뒤가 영어·숫자가 아니고 뒤에 ".숫자"·":숫자" 같은 이어지는 표기가 없을 때만
+function unsurePattern(words) {
+  const list = [...new Set(words)].filter(Boolean).sort((a, b) => b.length - a.length)
+  if (!list.length) return null
+  return new RegExp(`(?<![A-Za-z0-9])(?<![0-9][.:/~-])(?:${list.map(escape).join('|')})(?![A-Za-z0-9])(?![.:/~-][0-9])`, 'g')
+}
 
 // [{text, kind: 'plain' | 'replaced' | 'unsure', word?, say?}]. replaced 는 사전·용어집으로 바꾼 낱말(say 가 화면에 보이는 글), unsure 는 확인 필요 낱말
 export function speechSegments(scene, unsureWords = []) {
   if (!scene || typeof scene.speech_text !== 'string') return []
   const text = scene.speech_text
-  const unsure = new Set(unsureWords)
   const marks = (scene.replacements || [])
     .map((r) => ({ start: r.speech[0], end: r.speech[1], kind: 'replaced', word: r.word, say: r.say }))
-  for (const m of text.matchAll(TOKEN)) {
+  const pattern = unsurePattern(unsureWords)
+  for (const m of pattern ? text.matchAll(pattern) : []) {
     const start = m.index
     const end = start + m[0].length
-    if (unsure.has(m[0]) && !marks.some((r) => start < r.end && r.start < end)) marks.push({ start, end, kind: 'unsure', word: m[0] })
+    if (!marks.some((r) => start < r.end && r.start < end)) marks.push({ start, end, kind: 'unsure', word: m[0] })
   }
   marks.sort((a, b) => a.start - b.start)
   const out = []

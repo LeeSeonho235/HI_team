@@ -33,3 +33,8 @@ test('읽는 법 입력 확인과 안내 문구', () => {
   assert.match(scenesText([3, 7]), /씬 3, 7/)
   assert.match(scenesText([]), /다음부터/)
 })
+
+test('숫자·기호 표기도 표시하고, 더 긴 표기의 일부는 표시하지 않는다', () => {
+  const segs = speechSegments({ speech_text: 'v2.0 출시, 1:1 미팅, 1:10 비율', replacements: [] }, ['v2.0', '1:1'])
+  assert.deepEqual(segs.filter((s) => s.kind === 'unsure').map((s) => s.text), ['v2.0', '1:1'])
+})

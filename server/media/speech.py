@@ -19,6 +19,8 @@ DICTIONARY_PATH = Path(__file__).with_name("pronunciation_ko.json")
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 _HANGUL = re.compile(r"[가-힣ㄱ-ㅎㅏ-ㅣ]")
 _DIGITS = re.compile(r"[0-9]+")
+# 숫자가 든 기호 표기: 버전(v2.0), 배수(3.5x), 비율·슬래시·범위(1:1, 24/7, 10~20)만 (media.pron_check 가 찾는 표기와 같다. 7.7, 77a 는 안 된다)
+_NUMTOKEN = re.compile(r"[vV][0-9]+(?:\.[0-9]+)+|[0-9]+(?:\.[0-9]+)?[xX×]|[0-9]+(?:[:/~][0-9]+)+")
 _PHRASE = re.compile(r"\S+(?: \S+)*")  # 앞뒤 공백 없고 사이는 띄어쓰기 한 칸
 TIMING_VERSION = 1
 
@@ -60,8 +62,8 @@ def check_phrases(data: object) -> dict[str, str]:
     if not isinstance(phrases, dict):
         raise PronunciationError('"phrases" 는 {"구절": "발음", ...} 형식이어야 합니다')
     for k, v in phrases.items():
-        if not (_HANGUL.search(k) or _DIGITS.fullmatch(k)) or not _PHRASE.fullmatch(k) or "{" in k or "}" in k:
-            raise PronunciationError(f"구절 {k!r}: 한글이 들어가거나 숫자만으로 되어야 하고, 앞뒤 공백 없이 띄어쓰기는 한 칸만 됩니다")
+        if not (_HANGUL.search(k) or _DIGITS.fullmatch(k) or _NUMTOKEN.fullmatch(k)) or not _PHRASE.fullmatch(k) or "{" in k or "}" in k:
+            raise PronunciationError(f"구절 {k!r}: 한글이 들어가거나, 숫자만이거나, 숫자가 든 기호 표기(v2.0, 1:1)여야 하고, 앞뒤 공백 없이 띄어쓰기는 한 칸만 됩니다")
         if not isinstance(v, str) or not v.strip() or "{" in v or "}" in v:
             raise PronunciationError(f"구절 {k!r}: 발음은 비어 있지 않은 문자열이고 {{ }} 를 넣을 수 없습니다")
     return dict(phrases)
@@ -120,10 +122,20 @@ def build_lexicon(*glossaries: Lexicon | None) -> Lexicon | None:
     layers = [g for g in glossaries if g is not None]
     if not layers:
         return None
-    words, phrases = dict(load_dictionary()), dict(load_phrases())
+    common = load_dictionary()
+    words, phrases = dict(common), dict(load_phrases())
+    explicit: set[str] = set()
     for g in layers:
         words.update(g.words)
         phrases.update(g.phrases)
+        explicit.update(g.words)
+    # 대소문자 묶기: 사람이 등록한 낱말은 ELEVENLABS·elevenlabs·Elevenlabs 에도 적용한다 (공통 사전은 지금처럼 구분: GET 겟, get 그대로).
+    # 직접 등록한 표기와 공통 사전의 표기는 덮어쓰지 않는다. 뒤 용어집이 우선.
+    for g in layers:
+        for k, v in g.words.items():
+            for var in (k.upper(), k.lower(), k.capitalize()):
+                if var != k and var not in explicit and var not in common:
+                    words[var] = v
     return Lexicon(words, phrases)
 
 
@@ -139,6 +151,8 @@ def _alt(w: str) -> str:
     숫자만으로 된 낱말(7700)은 다른 숫자의 일부가 아닐 때만: 앞에 숫자(또는 `숫자.`)가 없고 뒤에 숫자(또는 `.숫자`)가 없어야 한다 (17700, 77001, 7700.5 는 그대로)."""
     if _DIGITS.fullmatch(w):
         return rf"(?<![0-9])(?<![0-9]\.){re.escape(w)}(?![0-9])(?!\.[0-9])"
+    if _NUMTOKEN.fullmatch(w) and not _WORD.fullmatch(w):  # 기호 표기(1:1)는 더 긴 표기의 일부가 아닐 때만 (1:10, 11:1, 1:1:2 는 그대로)
+        return rf"(?<![A-Za-z0-9])(?<![0-9][.:/~-]){re.escape(w)}(?![A-Za-z0-9])(?![.:/~-][0-9])"
     if not _HANGUL.search(w):
         return re.escape(w)
     tail = "(?![A-Za-z0-9])" if re.match(r"[A-Za-z0-9]", w[-1]) else ""

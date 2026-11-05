@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from media.pron_check import find_unsure_words, kind_of, spell_hint
+from media.pron_check import find_unsure_words, hints_for, kind_of, load_suggestions, spell_hint
 from media.speech import GLOSSARY_FILE, build_lexicon, check_glossary, load_dictionary
 from pipeline.pron_check import check_target, format_table, main
 
@@ -80,9 +80,47 @@ def test_cli_writes_table(tmp_path, capsys):
     out = make_result(tmp_path)
     assert main([str(out), "--out", str(tmp_path / "t.md")]) == 0
     table = (tmp_path / "t.md").read_text(encoding="utf-8")
-    assert "| KPI | 대문자 약어 | 케이피아이 | 1 | 1 |" in table and "| ElevenLabs | 대소문자 섞인 이름 | - |" in table
+    assert "| KPI | 대문자 약어 | 케이피아이 | 1 | 1 |" in table and "| ElevenLabs | 대소문자 섞인 이름 | 일레븐랩스 |" in table
 
 
 def test_cli_missing_script_is_an_error(tmp_path, capsys):
     assert main([str(tmp_path)]) == 1
     assert "scenes.json" in capsys.readouterr().err
+
+
+def test_hints_list_suggestions_first_then_spelling():
+    assert hints_for("SaaS") == ["사스", "에스에이에이에스"]  # 용어 추천 목록에 두 읽기 (많이 쓰는 것부터)
+    assert hints_for("saas") == ["사스", "에스에이에이에스"]  # 대소문자 무시
+    assert hints_for("KPI") == ["케이피아이"]  # 목록 읽기와 한 글자씩 읽기가 같으면 한 번만
+    assert hints_for("XYZ") == ["엑스와이지"] and hints_for("cloud") == []
+    found = {u.word: u for u in find_unsure_words(["SQL과 ElevenLabs"])}
+    assert found["SQL"].hints == ["에스큐엘", "시퀄"] and found["SQL"].hint == "에스큐엘"
+    assert found["ElevenLabs"].hints == ["일레븐랩스"]
+
+
+def test_suggestion_file_is_well_formed():
+    terms = load_suggestions()
+    assert len(terms) >= 50
+    assert all(isinstance(v, list) and v and all(isinstance(x, str) and x.strip() and "{" not in x for x in v) for v in terms.values())
+
+
+# ---------------------------------------------------------------- 숫자·기호 표기
+
+
+def test_number_tokens_are_listed_with_korean_readings():
+    found = words(["v2.0에서 3.5x 빨라졌고 1:1 미팅은 24/7, 10~20명이에요."])
+    assert found["v2.0"].kind == "number" and found["v2.0"].hints == ["버전 이 점 영"]
+    assert found["3.5x"].hints == ["삼 점 오 배"]
+    assert found["1:1"].hints == ["일 대 일", "일대일"]
+    assert found["10~20"].hints == ["십에서 이십"]
+    assert "24/7" in found and "v2" not in found  # v2.0 의 v2 는 따로 세지 않는다
+
+
+def test_plain_numbers_and_percent_are_not_listed():
+    assert words(["2026년에 10% 늘었고 7개예요."]) == {}
+
+
+def test_registered_number_token_is_not_listed():
+    lex = build_lexicon(check_glossary({"phrases": {"1:1": "일대일"}}))
+    found = words(["1:1 미팅과 1:10 비율"], lex)
+    assert "1:1" not in found and "1:10" in found  # 더 긴 표기의 일부는 바뀌지 않아 그대로 확인 대상

@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -448,10 +449,10 @@ def _relecture(rd, entry, history, scenes, restore, edit_info, label, tts, rende
 
 
 def split_entries(entries: dict) -> dict[str, dict]:
-    """{"낱말": "읽는 법" | None} -> {"words": {...}, "phrases": {...}}. 영어로 시작하면 words, 아니면 phrases (공통 사전과 같은 구분)."""
+    """{"낱말": "읽는 법" | None} -> {"words": {...}, "phrases": {...}}. 영어·숫자만이고 영어로 시작하면 words, 아니면 phrases (공통 사전과 같은 구분)."""
     out: dict[str, dict] = {"words": {}, "phrases": {}}
     for k, v in entries.items():
-        out["words" if isinstance(k, str) and k[:1].isascii() and k[:1].isalpha() else "phrases"][k] = v
+        out["words" if isinstance(k, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", k) else "phrases"][k] = v  # v2.0 같은 기호 표기는 phrases
     return out
 
 
