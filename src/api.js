@@ -108,6 +108,16 @@ export const checkPronunciation = (jobId, entries) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.checkPronunciation(jobId, entries)).catch(rethrow)
   : postEntries(pronUrl(jobId, '/check'), entries))
 // [저장]: 바뀌는 씬이 있으면 {state: running, scenes} (진행은 getEditState), 없으면 {state: done, changed: false}
-export const savePronunciation = (jobId, entries) => (SCENE_EDIT_FAKE
-  ? fake().then((f) => f.savePronunciation(jobId, entries)).catch(rethrow)
-  : postEntries(pronUrl(jobId), entries))
+// account: true 면 계정(회사) 용어집에도 저장 (다음에 올리는 영상부터 자동)
+export const savePronunciation = (jobId, entries, account = false) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.savePronunciation(jobId, entries, account)).catch(rethrow)
+  : request(pronUrl(jobId), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entries, account }),
+  }))
+// 계정(회사) 용어집: {glossary: {낱말: 읽는 법}, max_entries}. 로그인이 꺼진 서버는 공용 하나
+export const getGlossary = () => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.getGlossary())
+  : request('/api/glossary'))
+export const saveGlossary = (entries) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.saveGlossary(entries)).catch(rethrow)
+  : postEntries('/api/glossary', entries))

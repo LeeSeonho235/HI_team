@@ -509,11 +509,12 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
   // 발음 교정의 [저장]: 바뀌는 씬이 있으면 서버가 뒤에서 그 씬들을 다시 만들고 폴링이 끝을 본다. 오류 문구를 돌려준다 (없으면 null)
   const pendingDrafts = Object.keys(allDrafts).length > 0
-  async function savePron(entries) {
+  async function savePron(entries, account = false) {
+    if (pendingDrafts) return '고친 대본이 있어요. [이대로 만들기]로 먼저 만든 뒤 읽는 법을 바꿔 주세요'
     setActionError('')
     setNotice('')
     try {
-      const res = await savePronunciation(jobId, entries)
+      const res = await savePronunciation(jobId, entries, account)
       if (!alive.current) return null
       if (res.state === 'running') {
         setRebuilding({ kind: 'glossary', scenes: res.scenes, scene: null, keep: scene.n, startedAt: Date.now(), queue: [], done: 0, total: 1, finish: false })
@@ -626,7 +627,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           </div>
 
           <PronunciationPanel
-            pron={pron} sceneN={scene.n} disabled={busy || checking} onCheck={checkPron} onSave={savePron} onGoScene={go}
+            pron={pron} sceneN={scene.n} disabled={busy || checking} onCheck={checkPron} onSave={savePron}
             blocked={pendingDrafts ? '고친 대본이 있어요. [이대로 만들기]로 먼저 만든 뒤 읽는 법을 바꿔 주세요' : null}
           />
 

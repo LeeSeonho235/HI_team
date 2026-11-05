@@ -68,6 +68,7 @@ function finish(scene, script) {
 
 // ---- 읽는 법(발음) 수정의 가짜 응답: 공통 사전은 흉내 내지 않고 이 영상 용어집(glossary)만 영어 낱말에 적용한다
 const glossary = {}
+const accountGlossary = {} // 계정(회사) 용어집 흉내
 const TOKEN = /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*(?![A-Za-z0-9])/g
 const LETTERS = { A: '에이', B: '비', C: '씨', D: '디', E: '이', F: '에프', G: '지', H: '에이치', I: '아이', J: '제이', K: '케이', L: '엘', M: '엠', N: '엔', O: '오', P: '피', Q: '큐', R: '알', S: '에스', T: '티', U: '유', V: '브이', W: '더블유', X: '엑스', Y: '와이', Z: '지' }
 const DIGITS = { 0: '제로', 1: '원', 2: '투', 3: '쓰리', 4: '포', 5: '파이브', 6: '식스', 7: '세븐', 8: '에잇', 9: '나인' }
@@ -132,14 +133,30 @@ export async function checkPronunciation(_jobId, entries) {
   }
 }
 
-export async function savePronunciation(jobId, entries) {
+export async function savePronunciation(jobId, entries, account = false) {
   await delay(300)
   if (edit && edit.state === 'running') throw fail('edit_busy', 409)
   const { next, changed } = applyEntries(entries)
   Object.keys(glossary).forEach((k) => delete glossary[k])
   Object.assign(glossary, next)
+  if (account) Object.entries(entries).forEach(([k, v]) => { if (v === null) delete accountGlossary[k]; else accountGlossary[k] = v })
   if (!changed.length) return { job_id: jobId, state: 'done', changed: false, scenes: [] }
   edit = { state: 'running', scene: null, error: null }
   setTimeout(() => { edit = { state: 'done', scene: null, error: null } }, EDIT_MS)
   return { job_id: jobId, state: 'running', changed: true, scenes: changed }
+}
+
+export async function getGlossary() {
+  await delay(150)
+  return { glossary: { ...accountGlossary }, max_entries: 500 }
+}
+
+export async function saveGlossary(entries) {
+  await delay(200)
+  for (const [k, v] of Object.entries(entries)) {
+    if (v === null) delete accountGlossary[k]
+    else if (typeof v !== 'string' || !v.trim() || /[{}]/.test(v)) throw fail('glossary_invalid', 422)
+    else accountGlossary[k] = v.trim()
+  }
+  return { glossary: { ...accountGlossary }, max_entries: 500 }
 }

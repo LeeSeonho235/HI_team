@@ -1689,6 +1689,30 @@ a.pptx-download:hover {
   font-size: var(--font-size-small);
 }
 
+/* 접힌 발음 교정: 버튼 한 줄과 이 씬 요약 */
+.pron-collapsed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+}
+
+.pron-summary {
+  font-size: var(--font-size-small);
+}
+
+.pron-summary.is-warn {
+  color: var(--color-warn-text);
+}
+
+.pron-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
 .pron-speech {
   margin: 0;
   line-height: 1.9;
@@ -1792,6 +1816,67 @@ button.pron-word:disabled {
 .pron-all summary {
   cursor: pointer;
   color: var(--color-mute);
+}
+
+/* 낱말·읽는 법 칸: 이름과 입력칸을 한 줄에, 사이를 띄운다 (.pron-editor label 의 block 보다 우선) */
+.pron-editor .pron-field {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--font-size-small);
+}
+
+.pron-editor .pron-field span {
+  flex: 0 0 auto;
+  font-weight: 600;
+}
+
+.pron-editor .pron-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pron-hints {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-small);
+}
+
+.pron-registered {
+  margin-top: var(--space-3);
+  font-size: var(--font-size-small);
+}
+
+.pron-registered li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pron-check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: var(--space-3);
+  font-size: var(--font-size-small);
+}
+
+.pron-account-body textarea {
+  width: 100%;
+  margin-top: var(--space-2);
+  font: inherit;
+}
+
+.pron-bulk-label {
+  display: block;
+  margin-top: var(--space-3);
+}
+
+button.ghost.pron-remove {
+  min-height: 0;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-caption);
 }
 
 .pron-list {
