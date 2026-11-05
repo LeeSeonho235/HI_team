@@ -68,7 +68,7 @@ export const Scene = (props: SceneProps) => {
     <ThemeProvider value={theme}>
       <AbsoluteFill>
         {layout.render(props)}
-        {props.subtitles?.length ? <Subtitle cues={props.subtitles} /> : null /* 자막: 레이아웃 위, 페이드 아웃 아래(설명형 전환 밖이라 움직이지 않는다) */}
+        {props.subtitles?.length ? <Subtitle cues={props.subtitles} style={props.subtitleStyle} /> : null /* 자막: 레이아웃 위, 페이드 아웃 아래(설명형 전환 밖이라 움직이지 않는다) */}
         {layout.fadeOut?.(props) === false ? null : <FadeOut bg={layout.bg(theme)} />}
       </AbsoluteFill>
     </ThemeProvider>

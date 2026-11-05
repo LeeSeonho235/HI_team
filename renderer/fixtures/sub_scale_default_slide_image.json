@@ -1,0 +1,50 @@
+{
+  "template": "slide_image",
+  "title": "원본 슬라이드",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "image": {
+    "src": "images/fixture_landscape.png",
+    "width": 1200,
+    "height": 800
+  },
+  "bullets": [
+    "첫째 영역"
+  ],
+  "regions": [
+    [
+      200,
+      700,
+      900,
+      300
+    ]
+  ],
+  "cues": [
+    {
+      "t": 0.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 3.0,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ],
+  "subtitles": [
+    {
+      "start": 0.6,
+      "end": 2.4,
+      "lines": [
+        "지도 학습과 비지도 학습은 정답을 주는 방식이 서로 달라서 쓰"
+      ]
+    },
+    {
+      "start": 2.4,
+      "end": 4.4,
+      "lines": [
+        "프로그램끼리대화하는창구가바로에이피아이이고요청과응답의형식을미리약"
+      ]
+    }
+  ]
+}
