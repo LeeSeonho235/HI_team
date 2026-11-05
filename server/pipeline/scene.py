@@ -21,6 +21,7 @@ from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
 from media.speech import Lexicon, timing_record, to_speech
 from media.speech import clean_char_times
 from media.subtitles import scene_subtitles
+from media.subtitles import SubtitleStyleError, scene_subtitle_scale, subtitle_max_line, subtitle_render_style
 from media.templates import (
     DEFAULT_TEMPLATE,
     EXPLAINER_DEFAULT_THEME,
@@ -231,6 +232,10 @@ def run_scene(
     template = data.get("template", DEFAULT_TEMPLATE)
     check_renderable(render, template)  # TTS 호출(비용) 전에 렌더러가 못 그리는 템플릿을 거른다
     render_concurrency()  # 렌더 설정 오류도 TTS 전에
+    try:
+        sub_scale = scene_subtitle_scale(data)  # 자막 크기 퍼센트 ("subtitle" 키가 없으면 100). 틀린 값은 TTS 전에 거른다
+    except SubtitleStyleError as e:
+        raise SceneInputError(str(e)) from None
     images: tuple[tuple[str, bytes], ...] = ()
     image_props = None
     if data.get("image") is not None:  # 그림: JSON 기준 상대경로 검증 -> 바이트로 형식·크기 확인 -> public/images/img_<sha8>.<ext>
@@ -294,7 +299,7 @@ def run_scene(
     if burn:
         sub = scene_subtitles(parsed.clean_text, [m.char_index for m in parsed.markers],
                               clean_char_times(speech, parsed.clean_text, tts_result.char_timestamps)[0],
-                              tts_result.duration_sec, duration)  # fmt: skip
+                              tts_result.duration_sec, duration, max_line=subtitle_max_line(sub_scale))  # fmt: skip
         warnings += [f"자막: {w}" for w in sub.warnings]
     props = {
         "template": template,
@@ -311,6 +316,7 @@ def run_scene(
         **({k: bool(data.get(k, False)) for k in ("slideIn", "slideOut")} if explainer is not None else {}),
         "cues": cues,
         **({"subtitles": sub.cues} if burn else {}),  # 자막 [{start, end, lines}] (renderer subtitle/Subtitle.tsx)
+        **({"subtitleStyle": style} if burn and (style := subtitle_render_style(sub_scale)) else {}),  # 자막 크기 (기본이면 키 없음)
     }
     props_path = out_dir / "props.json"
     props_path.write_text(json.dumps(props, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

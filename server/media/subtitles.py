@@ -30,6 +30,17 @@ _OPENERS = "\"'“‘([{「『<"
 _NO_SPACE_BEFORE = _CLOSERS + _ENDS + ",;:"
 _HANGUL = re.compile(r"[가-힣ㄱ-ㅎㅏ-ㅣ]")
 
+# 자막 크기 (대본 수정 화면에서 장면마다, 3_script/scenes.json 의 "subtitle": {"scale": 120}). 퍼센트 정수, 키가 없으면 100 이고 예전과 같다.
+# 화면 띠(renderer subtitle/Subtitle.tsx)는 글자·줄 높이·안쪽 여백에 배율을 곱한다. 1줄 띠 윗변 = 1080 - 28 - 84 x 배율:
+# 80 -> 984.8, 100 -> 968, 140 -> 934.4. 내용 아래 끝(image_focus 를 뺀 템플릿 실측 최대 898)과 36px 이상 떨어지는 140 까지만 받는다.
+# image_focus 는 그림이 기본 크기에서도 띠와 겹칠 수 있어(평소 y 973, 강조 때 1014) 100 이하만 받는다.
+SUBTITLE_SCALE_DEFAULT = 100
+SUBTITLE_SCALE_MIN = 80
+SUBTITLE_SCALE_MAX = 140
+SUBTITLE_SCALE_STEP = 5
+SUBTITLE_SCALE_MAX_BY_TEMPLATE = {"image_focus": 100}
+SUBTITLE_STYLE_KEYS = ("scale",)  # 위치 등은 나중에 키를 더한다
+
 WARN_ESTIMATED = "subtitle_estimated"
 WARN_NO_TIMING = "subtitle_no_timing"
 
@@ -140,6 +151,7 @@ def scene_subtitles(
     chars: list[list[float]] | None,
     audio_sec: float | None,
     clip_sec: float | None = None,
+    max_line: int = MAX_LINE_CHARS,  # 한 줄 글자 수. 자막 크기를 키우면 subtitle_max_line 으로 줄인다 (기본이면 예전과 같다)
 ) -> SubtitleResult:
     """씬 하나의 자막. 시각은 씬 기준 초(소수 셋째 자리). clip_sec 가 있으면 페이드 전까지로 자른다."""
     warnings: list[str] = []
@@ -152,11 +164,11 @@ def scene_subtitles(
 
     raw: list[tuple[float, float, list[str]]] = []
     for sent in _sentences(_units(clean_text, marker_idxs)):
-        for chunk in _split_long(sent, MAX_LINE_CHARS * MAX_LINES):
+        for chunk in _split_long(sent, max_line * MAX_LINES):
             idxs = [i for _, i in chunk if i is not None]
             if not idxs:
                 continue
-            raw.append((float(chars[idxs[0]][0]), float(chars[idxs[-1]][1]), wrap(_text(chunk))))
+            raw.append((float(chars[idxs[0]][0]), float(chars[idxs[-1]][1]), wrap(_text(chunk), max_line)))
 
     limit = clip_sec - FADE_SEC if clip_sec else None
     cues: list[dict] = []
@@ -174,6 +186,50 @@ def scene_subtitles(
         cues.append({"start": start, "end": end, "lines": lines})
         prev_end = end
     return SubtitleResult(cues, warnings)
+
+
+# ---------------------------------------------------------------- 자막 크기
+
+
+class SubtitleStyleError(ValueError):
+    """자막 크기 값이 규칙에 맞지 않는다. code 는 짧은 식별자."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def check_subtitle_style(style: object, template: str | None) -> int:
+    """{"scale": 정수 퍼센트} -> 퍼센트. 다른 키, 정수가 아닌 값, 범위·단위 밖, 템플릿 상한을 넘으면 SubtitleStyleError."""
+    if not isinstance(style, dict) or not style or not set(style) <= set(SUBTITLE_STYLE_KEYS):
+        raise SubtitleStyleError("subtitle_invalid", f'자막 모양은 {{"scale": 정수}} 형식이어야 합니다 (받는 키: {", ".join(SUBTITLE_STYLE_KEYS)})')
+    scale = style.get("scale", SUBTITLE_SCALE_DEFAULT)
+    if isinstance(scale, bool) or not isinstance(scale, int):
+        raise SubtitleStyleError("subtitle_invalid", "자막 크기(scale)는 퍼센트 정수여야 합니다")
+    if not SUBTITLE_SCALE_MIN <= scale <= SUBTITLE_SCALE_MAX or scale % SUBTITLE_SCALE_STEP:
+        raise SubtitleStyleError("subtitle_out_of_range", f"자막 크기는 {SUBTITLE_SCALE_MIN}~{SUBTITLE_SCALE_MAX}% 사이 "
+                                 f"{SUBTITLE_SCALE_STEP}% 단위여야 합니다 (받은 값: {scale})")  # fmt: skip
+    top = SUBTITLE_SCALE_MAX_BY_TEMPLATE.get(template or "")
+    if top is not None and scale > top:
+        raise SubtitleStyleError("subtitle_out_of_range", f"{template} 화면은 자막 크기를 {top}% 이하로만 고를 수 있습니다 (받은 값: {scale})")
+    return scale
+
+
+def scene_subtitle_scale(scene: dict) -> int:
+    """장면(scenes.json·in.json)의 자막 크기 퍼센트. "subtitle" 키가 없으면 100. 값이 규칙에 맞지 않으면 SubtitleStyleError."""
+    if "subtitle" not in scene:
+        return SUBTITLE_SCALE_DEFAULT
+    return check_subtitle_style(scene["subtitle"], scene.get("template"))
+
+
+def subtitle_max_line(scale: int) -> int:
+    """자막 크기에 맞는 한 줄 글자 수: 100 이하는 34 그대로, 넘으면 floor(34 / 배율) (정수 계산, 120 -> 28, 140 -> 24)."""
+    return MAX_LINE_CHARS if scale <= SUBTITLE_SCALE_DEFAULT else MAX_LINE_CHARS * SUBTITLE_SCALE_DEFAULT // scale
+
+
+def subtitle_render_style(scale: int) -> dict | None:
+    """렌더러 props 의 subtitleStyle ({"scale": 배율}). 기본 크기면 None (props 에 키를 넣지 않아 예전과 같다)."""
+    return None if scale == SUBTITLE_SCALE_DEFAULT else {"scale": scale / SUBTITLE_SCALE_DEFAULT}
 
 
 # ---------------------------------------------------------------- 강의 파일 (SRT, WebVTT)
