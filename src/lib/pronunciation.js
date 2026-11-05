@@ -55,3 +55,23 @@ export function readingError(value) {
 export const scenesText = (scenes) => (scenes && scenes.length
   ? `씬 ${scenes.join(', ')}의 목소리를 다시 만들어요`
   : '지금 대본에는 이 낱말이 없어요. 저장해 두면 다음부터 이렇게 읽어요')
+
+// 여러 줄 입력 → 한 번에 보낼 entries. 빈 줄은 건너뛰고, 문제가 있는 줄은 errors[줄 id] 에 문구를 둔다.
+// 문제가 하나라도 있거나 적은 줄이 없으면 entries 는 null (적용하기를 막는다)
+export const MAX_ROWS = 50 // 서버 api/pronunciation.MAX_ENTRIES
+export function rowsToEntries(rows) {
+  const entries = {}
+  const errors = {}
+  for (const r of rows) {
+    const w = (r.word || '').trim()
+    const s = (r.say || '').trim()
+    if (!w && !s) continue
+    if (!w) errors[r.id] = '낱말을 적어 주세요'
+    else if (!s) errors[r.id] = '읽는 법을 적어 주세요'
+    else if (readingError(s)) errors[r.id] = readingError(s)
+    else if (entries[w] !== undefined) errors[r.id] = '같은 낱말이 위에 있어요'
+    else entries[w] = s
+  }
+  const ok = Object.keys(entries).length > 0 && Object.keys(errors).length === 0
+  return { entries: ok ? entries : null, errors, count: Object.keys(entries).length }
+}
