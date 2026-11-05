@@ -27,9 +27,20 @@ export const subtitleScale = (style?: SubtitleStyle): number => {
   if (typeof s !== "number" || !Number.isFinite(s)) return 1;
   return Math.min(SUBTITLE_SCALE_MAX, Math.max(SUBTITLE_SCALE_MIN, s));
 };
-// 1줄 띠의 윗변 y (1080 기준). 슬라이드 그림(SlideImage)은 이 위까지만 그린다
+// 자막 위치 (선택 props subtitleStyle.lift): 띠를 위로 올리는 px (1080 기준, 기본 0 이면 예전과 같다).
+// 안전 범위: 띠 윗변 = 1052 - lift - 84 x 배율 >= 914 (내용 아래 끝 898 + 여유 16) -> 최대 floor(138 - 84 x 배율)를 5 단위로 내림
+// (1.0 -> 50, 1.2 -> 35, 1.4 -> 20, 0.8 -> 70). 숫자가 아니거나 음수면 0, 최대를 넘으면 최대로 자른다 (서버가 먼저 검사한다).
+export const SUBTITLE_LIFT_STEP = 5;
+export const subtitleLiftMax = (scale: number): number =>
+  Math.max(0, Math.floor((138 - (SUBTITLE_LINE_HEIGHT + SUBTITLE_PAD_Y * 2) * scale) / SUBTITLE_LIFT_STEP + 1e-9) * SUBTITLE_LIFT_STEP);
+export const subtitleLift = (style?: SubtitleStyle): number => {
+  const l = style?.lift;
+  if (typeof l !== "number" || !Number.isFinite(l) || l <= 0) return 0;
+  return Math.min(l, subtitleLiftMax(subtitleScale(style)));
+};
+// 1줄 띠의 윗변 y (1080 기준). 슬라이드 그림(SlideImage)은 이 위까지만 그린다 (띠를 올리면 그만큼 그림도 위에서 줄어든다)
 export const subtitleTop = (style?: SubtitleStyle): number =>
-  1080 - SUBTITLE_BOTTOM - (SUBTITLE_LINE_HEIGHT + SUBTITLE_PAD_Y * 2) * subtitleScale(style);
+  1080 - SUBTITLE_BOTTOM - subtitleLift(style) - (SUBTITLE_LINE_HEIGHT + SUBTITLE_PAD_Y * 2) * subtitleScale(style);
 
 const valid = (c: SubtitleCue): boolean =>
   Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start && Array.isArray(c.lines) && c.lines.some((l) => typeof l === "string" && l.trim() !== "");
@@ -42,7 +53,7 @@ export const Subtitle = ({ cues, style }: { cues: SubtitleCue[]; style?: Subtitl
   if (!cue) return null;
   const lines = cue.lines.filter((l) => typeof l === "string" && l.trim() !== "").slice(0, SUBTITLE_MAX_LINES);
   return (
-    <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: SUBTITLE_BOTTOM }}>
+    <AbsoluteFill style={{ justifyContent: "flex-end", alignItems: "center", paddingBottom: SUBTITLE_BOTTOM + subtitleLift(style) }}>
       <div
         style={{
           backgroundColor: "rgba(0, 0, 0, 0.6)",

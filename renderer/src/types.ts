@@ -21,8 +21,8 @@ export type { PaletteId };
 export type Cue = { t: number; target: string; action: "highlight" };
 // 자막 한 개: 씬 기준 초 [start, end), lines 는 서버가 나눈 1~2줄 (subtitle/Subtitle.tsx)
 export type SubtitleCue = { start: number; end: number; lines: string[] };
-// 자막 모양 (선택, 대본 수정 화면에서 장면마다). 지금은 크기 배율 scale(0.8~1.4, 기본 1)만. 위치 등은 나중에 키를 더한다
-export type SubtitleStyle = { scale?: number };
+// 자막 모양 (선택, 대본 수정 화면에서 장면마다). 크기 배율 scale(0.8~1.4, 기본 1)과 위치 lift(띠를 위로 올리는 px, 기본 0)
+export type SubtitleStyle = { scale?: number; lift?: number };
 
 export type TemplateName =
   | "title_bullets"
