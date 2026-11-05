@@ -31,18 +31,23 @@ MAX_ENTRIES = 50  # 한 번에 등록·삭제할 낱말 수
 MAX_WORD_CHARS, MAX_SAY_CHARS = 40, 60
 
 
-def parse_entries(raw: bytes) -> dict[str, str | None]:
-    """요청 본문 {"entries": {"낱말": "읽는 법" | null}}. 크기 초과는 glossary_too_large, 모양 오류는 bad_request."""
-    if len(raw) > MAX_BODY_BYTES:
+def parse_entries(raw: bytes, *, allow_account: bool = False, max_entries: int = MAX_ENTRIES, max_bytes: int = MAX_BODY_BYTES):
+    """요청 본문 {"entries": {"낱말": "읽는 법" | null}} (allow_account 면 선택 키 "account": true|false 도).
+    크기·개수 초과는 glossary_too_large, 모양 오류는 bad_request, 낱말·읽는 법 오류는 glossary_invalid.
+    돌려주는 것: entries, allow_account 면 (entries, account)."""
+    if len(raw) > max_bytes:
         raise ApiError("glossary_too_large")
     try:
         body = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise ApiError("bad_request") from None
-    if not isinstance(body, dict) or set(body) != {"entries"} or not isinstance(body["entries"], dict):
-        raise ApiError("bad_request")  # entries 외의 필드는 무시하지 않고 거절
+    allowed = {"entries", "account"} if allow_account else {"entries"}
+    if not isinstance(body, dict) or "entries" not in body or not set(body) <= allowed or not isinstance(body["entries"], dict):
+        raise ApiError("bad_request")  # 다른 필드는 무시하지 않고 거절
+    if "account" in body and not isinstance(body["account"], bool):
+        raise ApiError("bad_request")
     entries = body["entries"]
-    if not entries or len(entries) > MAX_ENTRIES:
+    if not entries or len(entries) > max_entries:
         raise ApiError("glossary_too_large" if entries else "bad_request")
     out: dict[str, str | None] = {}
     for k, v in entries.items():
@@ -51,7 +56,7 @@ def parse_entries(raw: bytes) -> dict[str, str | None]:
         if v is not None and (not isinstance(v, str) or not v.strip() or len(v) > MAX_SAY_CHARS):
             raise ApiError("glossary_invalid")
         out[k.strip()] = v.strip() if isinstance(v, str) else None
-    return out
+    return (out, bool(body.get("account"))) if allow_account else out
 
 
 def _flat(folder: Path) -> dict[str, str]:

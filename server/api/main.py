@@ -26,6 +26,7 @@ from api import deck_real
 from api import doc_flow
 from api import outline_edit
 from api import pronunciation
+from api.glossary_store import GlossaryStore
 from api import real_run
 from api import scene_edit
 from api import subtitles
@@ -67,6 +68,7 @@ ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
 DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes"}
 UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+GLOSSARY_BODY_BYTES = 128 * 1024  # 계정 용어집 한 번에 붙여 넣기 (낱말 500개 여유)
 
 
 def error_response(code: str, status: int | None = None, extra: dict | None = None) -> JSONResponse:
@@ -165,6 +167,7 @@ def create_app(
     approve_lock = threading.Lock()  # 같은 작업의 승인을 두 번 시작하지 않게
     usage = real_run.Usage(settings.resolved_real_dir())  # 진짜 실행의 하루 누적 글자 (작업 폴더 밖)
     estimate_slot = threading.Semaphore(1)  # 흐름 A 예상 계산(LibreOffice)은 한 번에 하나
+    glossaries = GlossaryStore(settings.resolved_glossary_dir(), settings.glossary_max_entries)  # 계정(회사) 용어집
     meta_reader = auth.job_meta_reader(store.root)
     if settings.auth_enabled():  # 로그인 (기본 꺼짐). 꺼져 있으면 gate 는 None 이고 아래 모든 분기가 예전 동작 그대로다
         gate = gate or auth.make_gate(settings, meta_reader)  # 설정이 빠졌으면 여기서 시작을 거절한다
@@ -422,7 +425,9 @@ def create_app(
     def get_pronunciation(job_id: str):
         return pronunciation.view(job_id, store, settings)
 
-    async def read_entries(request: Request) -> dict:
+    async def read_entries(request: Request, *, allow_account: bool = False, max_entries: int = pronunciation.MAX_ENTRIES,
+                           max_bytes: int = pronunciation.MAX_BODY_BYTES):  # fmt: skip
+        """본문 {"entries": {...}} (allow_account 면 선택 키 "account": bool 도). allow_account 면 (entries, account) 를 돌려준다."""
         if request.url.query:
             raise ApiError("unsupported_param")
         if not request.headers.get("content-type", "").lower().startswith("application/json"):
@@ -430,9 +435,9 @@ def create_app(
         raw = bytearray()
         async for part in request.stream():
             raw += part
-            if len(raw) > pronunciation.MAX_BODY_BYTES:
+            if len(raw) > max_bytes:
                 raise ApiError("glossary_too_large")
-        return pronunciation.parse_entries(bytes(raw))
+        return pronunciation.parse_entries(bytes(raw), allow_account=allow_account, max_entries=max_entries, max_bytes=max_bytes)
 
     @app.post("/api/jobs/{job_id}/pronunciation/check")
     async def check_pronunciation(request: Request, job_id: str):
@@ -443,16 +448,34 @@ def create_app(
     @app.post("/api/jobs/{job_id}/pronunciation", status_code=202)
     async def edit_pronunciation(request: Request, job_id: str):
         """[저장]: 바뀌는 씬이 있으면 202 와 함께 뒤에서 그 씬만 다시 만든다 (진행은 GET /api/jobs/{id} 의 edit). 없으면 저장만 하고 200."""
-        entries = await read_entries(request)
+        entries, account = await read_entries(request, allow_account=True)
+        p = who(request)
 
         def work() -> dict:
             with approve_lock:  # 대본 수정, 목차 저장과 겹치지 않게
-                return pronunciation.start(job_id, entries, manager, usage)
+                res = pronunciation.start(job_id, entries, manager, usage)
+            if account:  # "내 모든 영상에도 저장": 이 영상 저장이 받아들여진 뒤 계정 용어집에도 (다음 영상부터 자동)
+                glossaries.update(p.email if p else None, entries)
+            return res
 
         res = await run_in_threadpool(work)
         if res["state"] == "done":
             return JSONResponse(res, status_code=200)
         return res
+
+    # ------------------------------------------------------------ 계정(회사) 용어집: 한 번 등록하면 다음에 올리는 영상부터 자동 (로그인이 꺼져 있으면 공용 하나)
+    @app.get("/api/glossary")
+    def get_glossary(request: Request):
+        p = who(request)
+        return {"glossary": glossaries.flat(p.email if p else None), "max_entries": settings.glossary_max_entries}
+
+    @app.post("/api/glossary")
+    async def save_glossary(request: Request):
+        """{"entries": {"낱말": "읽는 법" | null}} 를 계정 용어집에 더하거나 지운다 (여러 줄 붙여 넣기·CSV 는 화면이 entries 로 바꿔 보낸다)."""
+        entries = await read_entries(request, max_entries=settings.glossary_max_entries, max_bytes=GLOSSARY_BODY_BYTES)
+        p = who(request)
+        flat = await run_in_threadpool(glossaries.update, p.email if p else None, entries)
+        return {"glossary": flat, "max_entries": settings.glossary_max_entries}
 
     # ------------------------------------------------------------ 업로드 -> 실행
     def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True) -> None:
@@ -502,6 +525,7 @@ def create_app(
             if subs != subtitles.OFF:  # 자막을 고른 경우만 기록 (off 면 job.json 이 자막 전과 같다). 실행 스레드가 시작하기 전에 쓴다
                 write_json_atomic(job_dir / "job.json", {**store.meta(job_dir), **subtitles.meta(subs)})
             write_json_atomic(job_dir / "status.json", initial_status(sha256_file(pptx)))
+            glossaries.snapshot_into(owner, job_dir)  # 계정 용어집을 이 영상 용어집으로 (비어 있으면 아무것도 쓰지 않는다)
             manager.start(job_id, auto_deck_work if settings.real_auto_enabled() else None)  # 슬롯이 없으면 busy
         except BaseException:
             safe_rmtree(job_dir, store.root)
@@ -554,6 +578,7 @@ def create_app(
             write_json_atomic(job_dir / "job.json", {"display_name": shown, "created_at": now_iso(), "flow": FLOW_DOC,
                                                      **meta, "files": names, **({"owner": owner} if owner else {})})  # fmt: skip
             write_json_atomic(job_dir / "status.json", doc_flow.initial_status())
+            glossaries.snapshot_into(owner, job_dir)  # 승인 뒤 영상을 만들 때 video/glossary.json 으로 넘긴다 (doc_flow.approve_and_render)
             manager.start(job_id, doc_flow.run_until_review)
         except BaseException:
             safe_rmtree(job_dir, store.root)
