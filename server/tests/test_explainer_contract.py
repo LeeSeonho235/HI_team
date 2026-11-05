@@ -50,7 +50,7 @@ def test_registry():
     assert set(t.EXPLAINER_TEMPLATES) <= t.RENDERABLE and t.MAX_ITEMS == 4
     assert t.EXPLAINER_DEFAULT_THEME == "navy" and t.EXPLAINER_DEFAULT_THEME in t.PALETTE_IDS
     assert t.expected_markers(3) == ["e1", "e2", "e3"]  # 마커 수 = bullets 개수 (hub·badge·columns 는 마커 없음)
-    assert len(icon_names()) == 226 and {"key", "server", "triangle-alert"} <= icon_names()
+    assert len(icon_names()) == 271 and {"key", "server", "triangle-alert"} <= icon_names()
 
 
 @pytest.mark.parametrize("template", t.EXPLAINER_TEMPLATES)

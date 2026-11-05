@@ -48,7 +48,7 @@ def deck(tmp_path):
 
 def test_icons_all_convert_one_path_list_each():
     nodes = pi.icon_nodes()
-    assert set(nodes) == set(icon_names()) and len(nodes) == 226
+    assert set(nodes) == set(icon_names()) and len(nodes) == 271
     for name in nodes:
         xml = pi.cust_geom_xml(name)
         assert xml.count("<a:pathLst>") == 1 and xml.count("<a:moveTo>") >= 1
