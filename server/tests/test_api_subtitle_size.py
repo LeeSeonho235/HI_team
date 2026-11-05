@@ -22,6 +22,7 @@ from api.uploads import ERROR_MESSAGES, STATUS_CODES
 pytestmark = pytest.mark.skipif(not GOOD.exists() or not MD.exists(), reason="samples/ missing")
 
 NEW = "잠시 쉬었다가 다음 내용으로 넘어갈게요."
+LIFT_MAX = {80: 70, 85: 65, 90: 60, 95: 55, 100: 50, 105: 45, 110: 45, 115: 40, 120: 35, 125: 30, 130: 25, 135: 20, 140: 20}  # floor(138 - 84 x 배율), 5 단위
 VIEW_KEYS = {"n", "lecture", "title", "template", "items", "script", "original_script", "edited", "chars", "target_chars",
              "start_sec", "duration_sec", "cues"}  # fmt: skip  (test_api_scene_edit 의 문서 모양)
 
@@ -109,7 +110,8 @@ def test_view_adds_subtitle_size_only_for_burned_jobs(burn):
     for s in body["scenes"]:
         assert set(s) == VIEW_KEYS | {"subtitle"}
         top = 100 if s["template"] == "image_focus" else 140
-        assert s["subtitle"] == {"scale": 100, "min": 80, "max": top, "step": 5, "default": 100}
+        lift_max = {str(k): 0 if s["template"] == "image_focus" else LIFT_MAX[k] for k in range(80, top + 1, 5)}
+        assert s["subtitle"] == {"scale": 100, "min": 80, "max": top, "step": 5, "default": 100, "lift": 0, "lift_max": lift_max, "lift_step": 5}
     assert any(s["template"] == "image_focus" for s in body["scenes"])
 
 
@@ -194,7 +196,10 @@ def test_same_size_with_a_new_script_is_a_plain_script_edit(burn):
     ({"subtitle": {"scale": 1.2}}, 400, "bad_subtitle"),
     ({"subtitle": 120}, 400, "bad_subtitle"),
     ({"subtitle": None}, 400, "bad_subtitle"),
-    ({"subtitle": {"scale": 120, "lift": 20}}, 400, "bad_subtitle"),
+    ({"subtitle": {"scale": 120, "lift": 40}}, 400, "bad_subtitle"),  # 120% 위치 최대 35
+    ({"subtitle": {"scale": 140, "lift": 25}}, 400, "bad_subtitle"),  # 140% 위치 최대 20
+    ({"subtitle": {"scale": 100, "lift": 7}}, 400, "bad_subtitle"),
+    ({"subtitle": {"scale": 100, "lift": "10"}}, 400, "bad_subtitle"),
     ({"subtitle": {"scale": 120}, "tts": "real"}, 400, "bad_request"),
     ({"subtitle": {"scale": 120}, "allow_real": True}, 400, "bad_request"),
     ({"subtitle": {"scale": 120}, "title": "새 제목"}, 400, "bad_request"),
@@ -220,7 +225,9 @@ def test_image_focus_is_100_or_less(burn):
     assert r.status_code == 400 and r.json()["error"] == "bad_subtitle" and burn.files() == before
     assert burn.edit(n, {"subtitle": {"scale": 80}}).status_code == 202
     assert burn.wait_edit()["edit"]["state"] == "done" and burn.render.scenes == [n]
-    assert burn.scenes()["scenes"][n - 1]["subtitle"] == {"scale": 80, "min": 80, "max": 100, "step": 5, "default": 100}
+    sub = burn.scenes()["scenes"][n - 1]["subtitle"]
+    assert {k: sub[k] for k in ("scale", "min", "max", "lift")} == {"scale": 80, "min": 80, "max": 100, "lift": 0}
+    assert set(sub["lift_max"].values()) == {0}  # 그림 화면은 위치를 올리지 않는다
 
 
 def test_check_still_takes_only_a_script(burn):
@@ -323,3 +330,46 @@ def test_real_script_and_size_reserve_like_a_script_edit(real):
     assert usage_of(real.settings).used() == len(speech_of(script))
     entry = real.history()[-1]
     assert entry["tts_mode"] == "real" and entry["subtitle"] == {"before": 100, "after": 120}
+
+
+# ---------------------------------------------------------------- 자막 위치 (lift)
+
+
+def test_lift_only_rerenders_that_scene(burn):
+    n = burn.first(not_template="image_focus")
+    audio = burn.audio()
+    r = burn.edit(n, {"subtitle": {"scale": 100, "lift": 50}})
+    assert r.status_code == 202
+    assert burn.wait_edit()["edit"]["state"] == "done" and burn.render.scenes == [n] and burn.audio() == audio
+    sub = burn.scenes()["scenes"][n - 1]["subtitle"]
+    assert sub["scale"] == 100 and sub["lift"] == 50 and sub["lift_max"]["100"] == 50
+    entry = burn.history()[-1]
+    assert entry["kind"] == "subtitle" and entry["subtitle"] == {"before": 100, "after": 100, "lift": {"before": 0, "after": 50}}
+
+
+def test_same_size_and_lift_is_not_a_change(burn):
+    n = burn.first(not_template="image_focus")
+    assert burn.edit(n, {"subtitle": {"scale": 120, "lift": 35}}).status_code == 202
+    assert burn.wait_edit()["edit"]["state"] == "done"
+    before = burn.files()
+    r = burn.edit(n, {"subtitle": {"scale": 120, "lift": 35}})
+    assert r.status_code == 200 and r.json()["changed"] is False and burn.files() == before
+
+
+def test_image_focus_lift_is_refused(burn):
+    n = burn.first(template="image_focus")
+    before = burn.files()
+    r = burn.edit(n, {"subtitle": {"scale": 100, "lift": 5}})
+    assert r.status_code == 400 and r.json()["error"] == "bad_subtitle" and burn.files() == before and burn.render.scenes == []
+
+
+def test_real_lift_only_reserves_nothing_and_sends_nothing(real):
+    n = real.first(not_template="image_focus")
+    settle(real, n)
+    counter, audio = usage_file_bytes(real.settings), real.audio()
+    r = real.edit(n, {"subtitle": {"scale": 100, "lift": 50}})
+    assert r.status_code == 202
+    assert real.wait_edit()["edit"] == {"state": "done", "scene": n, "error": None}
+    assert real.http.texts == [] and usage_of(real.settings).used() == 0 and usage_file_bytes(real.settings) == counter
+    assert real.render.scenes == [n] and real.audio() == audio
+    assert "tts_mode" not in real.history()[-1]

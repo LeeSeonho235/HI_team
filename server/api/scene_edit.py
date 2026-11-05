@@ -23,7 +23,7 @@ from api.jobs import EDIT_PENDING_NAME, FLOW_DOC, KIND_EXAMPLE, JobManager, JobS
 from api.settings import ApiSettings
 from api.uploads import ApiError
 from core.config import get_settings
-from media.subtitles import SubtitleStyleError, check_subtitle_style, scene_subtitle_scale
+from media.subtitles import SubtitleStyleError, check_subtitle, scene_subtitle
 from pipeline import edit_scene as es
 from pipeline.outline_to_video import PPTX_NAME
 from pipeline.scenes_to_pptx import build_pptx
@@ -246,7 +246,7 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
         raise ApiError("edit_busy")
     _, cur, cur_in = _scene_files(store, job_dir)
     scene, scene_in = pick(n, cur, cur_in)
-    size = subtitle_size_change(store, job_dir, scene, subtitle)  # (고치기 전, 고친 뒤) 퍼센트. 보내지 않았으면 None (지금과 같은 수정)
+    size = subtitle_size_change(store, job_dir, scene, subtitle)  # ((크기, 위치) 고치기 전, 고친 뒤). 보내지 않았으면 None (지금과 같은 수정)
     if script is None:
         script = scene["script"]  # 자막 크기만: 대본은 그대로
     script_changed = script != scene["script"]
@@ -267,7 +267,7 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
     elif voice:  # 진짜 음성 결과의 자막 크기만: 예약 없음(하루 카운터 그대로). 음성은 모두 캐시여야 하고, 아니면 보내지 않고 실패한다
         tts_extra = size_only_tts(manager)
     size_changed = size is not None and size[0] != size[1]  # 크기가 그대로면 보내지 않는다 (대본만 고친 것과 같은 기록)
-    changes = {**({"script": script} if script_changed or not size_changed else {}), **({"subtitle": {"scale": size[1]}} if size_changed else {})}
+    changes = {**({"script": script} if script_changed or not size_changed else {}), **({"subtitle": {"scale": size[1][0], "lift": size[1][1]}} if size_changed else {})}
     saved = None
     try:
         saved = store.start_edit_record(job_dir, int(n))
@@ -305,13 +305,13 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
     return {"job_id": job_id, "state": "running"}
 
 
-def subtitle_size_change(store: JobStore, job_dir: Path, scene: dict, subtitle: dict | None) -> tuple[int, int] | None:
+def subtitle_size_change(store: JobStore, job_dir: Path, scene: dict, subtitle: dict | None) -> tuple[tuple[int, int], tuple[int, int]] | None:
     """보낸 자막 크기 (고치기 전, 고친 뒤) 퍼센트. 보내지 않았으면 None. 템플릿 상한을 넘거나 화면 자막(burn)이 아닌 영상이면 bad_subtitle."""
     if subtitle is None:
         return None
     try:
-        after = check_subtitle_style(subtitle, scene.get("template"))
-        before = scene_subtitle_scale(scene)
+        after = check_subtitle(subtitle, scene.get("template"))
+        before = scene_subtitle(scene)
     except SubtitleStyleError:
         raise ApiError("bad_subtitle") from None
     out, layout = target(store, job_dir)
