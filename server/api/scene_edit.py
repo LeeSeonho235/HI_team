@@ -96,7 +96,11 @@ def real_edit_count(rd: es.ResultDir) -> int:
 def real_preview(rd: es.ResultDir, cur: list[dict], n: int, script: str, voice: str, settings: ApiSettings,
                  usage: real_run.Usage | None) -> dict:  # fmt: skip
     """진짜 음성 수정의 예상 (호출 0회, 키 불필요): 새로 부를 글자와 넘은 상한 코드. 하루 사용량 숫자는 담지 않는다."""
-    plan = es.real_speech_plan(cur, n, script, voice, rd.out)
+    return plan_preview(rd, es.real_speech_plan(cur, n, script, voice, rd.out), settings, usage)
+
+
+def plan_preview(rd: es.ResultDir, plan: dict, settings: ApiSettings, usage: real_run.Usage | None) -> dict:
+    """음성 글자 계획(lecture.speech_plan, real) -> 새로 부를 글자와 넘은 상한 코드 (대본 수정·읽는 법 수정 공통)."""
     new = plan["new_chars"]
     exceeded = []
     if real_edit_count(rd) >= settings.real_edit_max_count:
@@ -184,7 +188,8 @@ def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> d
             "target_chars": scene_in.get("target_chars"), "start_sec": start, "duration_sec": entry.get("duration_sec"),
             "cues": _cues(rd, entry),
         })  # fmt: skip
-    history = [{k: e.get(k) for k in ("n", "scene", "before_chars", "after_chars", "rendered_scenes", "state", "finished_at")}
+    history = [{**{k: e.get(k) for k in ("n", "scene", "before_chars", "after_chars", "rendered_scenes", "state", "finished_at")},
+                **({"kind": "glossary", "scenes": e.get("scenes")} if e.get("kind") == "glossary" else {})}  # 읽는 법 수정 (씬 대신 scenes)
                for e in (read_json(rd.history) or {}).get("edits", []) if e.get("state") == "done"] if rd.history.is_file() else []
     limits = LIMITS
     extra = {}
@@ -295,6 +300,12 @@ def reserve_real(manager: JobManager, usage: real_run.Usage, job_id: str, job_di
     out, layout = target(store, job_dir)
     rd = es.ResultDir(out, layout)
     p = real_preview(rd, cur, n, script, voice, settings, None)  # 하루 한도는 아래 reserve 가 잠금 안에서 확인한다
+    return reserve_preview(manager, usage, job_id, p)
+
+
+def reserve_preview(manager: JobManager, usage: real_run.Usage, job_id: str, p: dict) -> tuple[tuple[str, str] | None, dict]:
+    """plan_preview 결과로 상한 확인 → 키 확인 → 하루 카운터 예약 (대본 수정·읽는 법 수정 공통). 넘으면 호출 0회로 거절한다."""
+    settings = manager.settings
     if "edit_count_exceeded" in p["exceeded"]:
         raise ApiError("edit_count_exceeded")
     if "edit_chars_exceeded" in p["exceeded"]:

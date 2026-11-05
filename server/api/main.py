@@ -25,6 +25,7 @@ from api import auth
 from api import deck_real
 from api import doc_flow
 from api import outline_edit
+from api import pronunciation
 from api import real_run
 from api import scene_edit
 from api import subtitles
@@ -413,6 +414,43 @@ def create_app(
 
         res = await run_in_threadpool(work)
         if res["state"] == "done":  # 바뀐 게 없어 다시 만들지 않았다 (202 대신 200)
+            return JSONResponse(res, status_code=200)
+        return res
+
+    # ------------------------------------------------------------ 읽는 법(발음) 수정: 용어집과 음성 글자 미리보기는 GET .../pronunciation 에서만 나간다
+    @app.get("/api/jobs/{job_id}/pronunciation")
+    def get_pronunciation(job_id: str):
+        return pronunciation.view(job_id, store, settings)
+
+    async def read_entries(request: Request) -> dict:
+        if request.url.query:
+            raise ApiError("unsupported_param")
+        if not request.headers.get("content-type", "").lower().startswith("application/json"):
+            raise ApiError("bad_request")
+        raw = bytearray()
+        async for part in request.stream():
+            raw += part
+            if len(raw) > pronunciation.MAX_BODY_BYTES:
+                raise ApiError("glossary_too_large")
+        return pronunciation.parse_entries(bytes(raw))
+
+    @app.post("/api/jobs/{job_id}/pronunciation/check")
+    async def check_pronunciation(request: Request, job_id: str):
+        """[검사]: 저장하지 않는다. 읽는 법이 바뀌는 씬 번호와 코드만."""
+        entries = await read_entries(request)
+        return await run_in_threadpool(pronunciation.check, job_id, entries, store, settings, usage)
+
+    @app.post("/api/jobs/{job_id}/pronunciation", status_code=202)
+    async def edit_pronunciation(request: Request, job_id: str):
+        """[저장]: 바뀌는 씬이 있으면 202 와 함께 뒤에서 그 씬만 다시 만든다 (진행은 GET /api/jobs/{id} 의 edit). 없으면 저장만 하고 200."""
+        entries = await read_entries(request)
+
+        def work() -> dict:
+            with approve_lock:  # 대본 수정, 목차 저장과 겹치지 않게
+                return pronunciation.start(job_id, entries, manager, usage)
+
+        res = await run_in_threadpool(work)
+        if res["state"] == "done":
             return JSONResponse(res, status_code=200)
         return res
 
