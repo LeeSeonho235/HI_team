@@ -7,6 +7,9 @@ import {
 } from '../lib/sceneScript'
 import { unsureByScene } from '../lib/pronunciation'
 import PronunciationPanel from './PronunciationPanel'
+import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange } from '../lib/subtitleSize'
+import SubtitlePreview from './SubtitlePreview'
+import SubtitleSizeControl from './SubtitleSizeControl'
 
 // 대본 수정 화면 (결과 화면의 [대본 수정하기]): 여러 씬의 대본을 고쳐 두었다가 [이대로 만들기]로 한꺼번에 다시 만든다. 명세: docs/scene_edit/README.md
 // 대본 본문은 여기서만 불러온다 (GET /scenes). 작업 목록·상태(App)에는 넣지 않는다.
@@ -189,6 +192,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('') // 안내 한 줄 (처음 대본 불러옴, 다시 만들기 끝남)
   const [drafts, setDrafts] = useState({}) // {씬 번호: 고친 대본}: 지금 보는 씬 말고 고쳐 둔 씬들
+  const [sizeDrafts, setSizeDrafts] = useState({}) // {씬 번호: 고르는 중인 자막 크기 %}: 저장된 값과 같으면 바뀐 게 아니다 (lib/subtitleSize)
   const [slot, setSlot] = useState(0) // 영상이 가리키는 칸
   const [wholeError, setWholeError] = useState('') // 전체 대본 칸에서 강조 표시를 건드렸을 때
   const [playT, setPlayT] = useState(-1) // 영상 재생 위치 (강의 기준 초)
@@ -282,7 +286,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             else load(rebuilding.scene)
             return
           }
-          editScene(jobId, next.n, next.script)
+          editScene(jobId, next.n, next.script, next.subtitle)
             .then(() => alive.current && setRebuilding({ ...rebuilding, scene: next.n, startedAt: Date.now(), queue: rest, done: rebuilding.done + 1 }))
             .catch((e) => {
               if (!alive.current) return
@@ -373,6 +377,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     return out
   }
   const allDrafts = withDraft(drafts, scene.n, dirty ? text : null)
+  // 자막 크기 (자막을 화면에 넣은 영상만 서버가 장면마다 subtitle 을 보낸다. 없으면 컨트롤·미리보기 없이 지금 화면 그대로)
+  const sizeChanges = changedSizes(scenes, sizeDrafts) // 저장 전 크기 {씬 번호: %}
+  const sizeEnabled = scenes.some((s) => sizeRange(s))
+  const sceneRange = sizeRange(scene)
+  const sceneSize = draftSize(scene, sizeDrafts)
 
   // 줄에서 바로 고치기: 그 문장만 바꿔 칸에도 반영한다. 강조 표시가 깨지면 오류 문구
   function editLine(line, value) {
@@ -443,7 +452,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     const all = saveDrafts()
     if (!all) return
     const pending = Object.entries(all).map(([n, script]) => ({ n: Number(n), script })).sort((a, b) => a.n - b.n)
-    if (!pending.length) {
+    if (!pending.length && !Object.keys(sizeChanges).length) {
       onFinish()
       return
     }
@@ -467,13 +476,13 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         setActionError(blocked)
         return
       }
-      const queue = pending.filter((p, k) => results[k].changed)
+      const queue = mergeEdits(pending.filter((p, k) => results[k].changed), sizeChanges) // 크기만 바뀐 씬도 넣는다 ({n, subtitle})
       if (!queue.length) {
         onFinish()
         return
       }
       const [head, ...rest] = queue
-      await editScene(jobId, head.n, head.script)
+      await editScene(jobId, head.n, head.script, head.subtitle)
       if (!alive.current) return
       setCheck(null)
       setRebuilding({ scene: head.n, startedAt: Date.now(), queue: rest, done: 0, total: queue.length, finish: true })
@@ -578,7 +587,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                   <span className="muted">{formatDuration(s.duration_sec)}</span>
                   {rebuildingScene(s.n) && <span className="mark-tag is-busy">다시 만드는 중</span>}
                   {unsureCount[s.n] > 0 && <span className="mark-tag is-warn" title="읽는 법 확인이 필요한 낱말이 있어요">발음 확인</span>}
-                  {(draft !== undefined || s.edited) && <span className="mark-tag">수정됨</span>}
+                  {(draft !== undefined || s.edited || sizeEdited(s, sizeDrafts)) && <span className="mark-tag">수정됨</span>}
                 </span>
               </button>
             </li>
@@ -596,6 +605,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
         <div className="scene-edit-main">
           {lecture && (
+            <SubtitlePreview enabled={sizeEnabled} videoKey={`${lecture.video_url}#${version}`} scale={sceneSize} saved={savedSize(scene)} text={(timeline[Math.max(0, current)] || {}).text}>
             <video
               key={`${lecture.video_url}#${version}`} ref={videoRef} className="video" controls preload="metadata"
               src={versionedUrl(lecture.video_url, version)}
@@ -619,6 +629,15 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             >
               이 브라우저는 영상 재생을 지원하지 않습니다.
             </video>
+            </SubtitlePreview>
+          )}
+          {sceneRange && (
+            <SubtitleSizeControl
+              value={sceneSize} saved={savedSize(scene)} range={sceneRange} disabled={busy || checking}
+              note={sceneRange.max <= sceneRange.default ? `그림 화면은 그림을 가리지 않게 ${sceneRange.max}%까지만 고를 수 있어요` : null}
+              onChange={(v) => setSizeDrafts((d) => ({ ...d, [scene.n]: v }))}
+              onApplyAll={(v) => setSizeDrafts((d) => applyToAll(scenes, d, v))}
+            />
           )}
 
           <FollowLines key={scene.n}
