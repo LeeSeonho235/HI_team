@@ -106,3 +106,46 @@ export function mergeEdits(scriptEdits, sizes) {
   }
   return [...byN.values()].sort((a, b) => a.n - b.n)
 }
+
+// ---------------------------------------------------------------- 영상에 구워진 띠 찾기 (미리보기에서 그 사각형만 덮으려고)
+// 1920x1080 기준으로 읽을 두 줄: 띠 아래 안쪽 여백 줄(띠 아래 끝 1052 바로 위, 글자가 없는 곳)과 띠 아래 바깥 여백 줄(배경)
+export const BAND_INNER_Y = 1080 - BAND.bottom - 4
+export const BAND_BELOW_Y = 1080 - 8
+
+const lum = (d, x) => 0.299 * d[x * 4] + 0.587 * d[x * 4 + 1] + 0.114 * d[x * 4 + 2]
+export const rgbAt = (d, x) => [d[x * 4], d[x * 4 + 1], d[x * 4 + 2]]
+export const cssRgb = (c) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`
+
+// 한 줄 RGBA(row)와 그 아래 배경 줄(below)에서 가운데를 지나는 어두운 띠 [left, right] (픽셀). 띠는 배경을 40% 밝기로 덮는다 (rgba(0,0,0,0.6)).
+// 가운데가 어둡지 않으면(지금 자막이 없으면) null
+export function findBand(row, below, width) {
+  const dark = (x) => lum(row, x) < 0.75 * lum(below, x)
+  const mid = Math.floor(width / 2)
+  if (!(width > 2) || !dark(mid)) return null
+  let left = mid
+  while (left > 0 && dark(left - 1)) left--
+  let right = mid
+  while (right < width - 1 && dark(right + 1)) right++
+  return { left, right }
+}
+
+// 두 줄을 읽은 결과 -> 1920 기준 띠 가로 범위와 색 (띠 색, 띠 바깥 배경색). 띠가 없으면 null
+export function burnedBand(row, below, width) {
+  const band = findBand(row, below, width)
+  if (!band) return null
+  const k = width / CANVAS_W
+  const inside = Math.min(band.right, band.left + Math.max(2, Math.round(4 * k))) // 띠 안 왼쪽 여백 (글자 없음)
+  return {
+    left: band.left / k,
+    right: (band.right + 1) / k,
+    band: rgbAt(row, inside),
+    bg: rgbAt(below, Math.floor((band.left + band.right) / 2)),
+  }
+}
+
+// 덮을 사각형 (1920 기준): 저장된 크기의 1줄 띠 윗변부터 아래 끝까지, 가장자리 번짐만큼 2px 여유
+export function coverRect(burned, savedScale) {
+  const s = savedScale / 100
+  const top = CANVAS_H - BAND.bottom - (BAND.line + BAND.padY * 2) * s
+  return { left: burned.left - 2, top: top - 2, width: burned.right - burned.left + 4, height: CANVAS_H - BAND.bottom - top + 4 }
+}

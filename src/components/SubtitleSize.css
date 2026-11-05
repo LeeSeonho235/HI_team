@@ -1,11 +1,11 @@
 /* 자막 크기 막대와 미리보기 (SubtitleSizeControl.jsx, SubtitlePreview.jsx). 색·간격은 styles.css 의 토큰만 쓴다. */
 
-/* ---------------- 크기 막대: 영상 바로 아래 붙은 어두운 띠 */
+/* ---------------- 크기 막대: 영상 바로 아래, 페이지 카드와 어울리는 밝은 띠 (영상과 한 덩어리로 보이게 윗변은 영상에 붙인다) */
 .subtitle-size {
   max-width: var(--video-max-width);
 }
 
-/* 막대가 붙는 영상(미리보기로 감싼 영상)은 아래 모서리만 각지게 해 막대와 한 덩어리로 보이게 한다 */
+/* 막대가 붙는 영상(미리보기로 감싼 영상)은 아래 모서리만 각지게 */
 .subtitle-preview > .video {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
@@ -17,21 +17,23 @@
   gap: var(--space-3);
   min-height: 44px;
   padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-hairline);
+  border-top: 0;
   border-radius: 0 0 var(--radius) var(--radius);
-  background: var(--color-surface-dark);
-  color: var(--color-on-dark);
+  background: var(--color-canvas);
+  color: var(--color-body);
   font-size: var(--font-size-small);
 }
 
 .subtitle-size-label {
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--color-mute);
   white-space: nowrap;
 }
 
 .subtitle-size-ga {
   font-weight: 700;
   line-height: 1;
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--color-ash);
   user-select: none;
 }
 
@@ -43,7 +45,7 @@
   font-size: 20px;
 }
 
-/* 얇은 슬라이더: 지나온 부분은 흰색, 남은 부분은 옅게 (--fill 은 컴포넌트가 넣는다) */
+/* 얇은 슬라이더: 지나온 부분은 진하게, 남은 부분은 옅게 (--fill 은 컴포넌트가 넣는다) */
 .subtitle-size-range {
   flex: 1 1 160px;
   min-width: 96px;
@@ -59,19 +61,19 @@
 .subtitle-size-range::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: var(--radius-pill);
-  background: linear-gradient(to right, #ffffff var(--fill, 0%), rgba(255, 255, 255, 0.28) var(--fill, 0%));
+  background: linear-gradient(to right, var(--color-ink) var(--fill, 0%), var(--color-stone) var(--fill, 0%));
 }
 
 .subtitle-size-range::-moz-range-track {
   height: 3px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.28);
+  background: var(--color-stone);
 }
 
 .subtitle-size-range::-moz-range-progress {
   height: 3px;
   border-radius: var(--radius-pill);
-  background: #ffffff;
+  background: var(--color-ink);
 }
 
 .subtitle-size-range::-webkit-slider-thumb {
@@ -80,7 +82,7 @@
   margin-top: -4.5px;
   border: 0;
   border-radius: 50%;
-  background: #ffffff;
+  background: var(--color-ink);
   transition: transform 0.12s ease;
   -webkit-appearance: none;
 }
@@ -90,7 +92,7 @@
   height: 12px;
   border: 0;
   border-radius: 50%;
-  background: #ffffff;
+  background: var(--color-ink);
   transition: transform 0.12s ease;
 }
 
@@ -117,12 +119,13 @@
 
 .subtitle-size-value {
   min-width: 4.5em;
+  color: var(--color-ink);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .subtitle-size-pending {
-  color: rgba(255, 255, 255, 0.6);
+  color: var(--color-mute);
   font-size: var(--font-size-caption);
 }
 
@@ -131,17 +134,17 @@
   min-height: 0;
   height: 30px;
   padding: 0 var(--space-3);
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--color-on-dark);
+  background: var(--color-canvas);
+  color: var(--color-ink);
   font-size: var(--font-size-caption);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .subtitle-size-all:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--color-surface-card);
 }
 
 .subtitle-size-all:focus-visible {
@@ -171,7 +174,7 @@
   }
 }
 
-/* ---------------- 미리보기: 영상 위에 겹친 층 (클릭은 영상으로) */
+/* ---------------- 미리보기: 영상 위에 겹친 층. 모두 pointer-events: none 이라 기본 재생바를 그대로 누른다 */
 .subtitle-preview {
   position: relative;
   max-width: var(--video-max-width);
@@ -182,16 +185,19 @@
   overflow: hidden;
   pointer-events: none;
   border-radius: var(--radius) var(--radius) 0 0;
+  opacity: 1;
+  transition: opacity 0.2s ease;
 }
 
-.subtitle-preview-mask {
+/* 마우스가 영상 위에 있거나 일시정지(슬라이더를 움직인 직후 제외)면 숨겨 재생바가 보이게 */
+.subtitle-preview-layer.is-hidden {
+  opacity: 0;
+}
+
+/* 구워진 띠의 사각형만 그 바깥 배경색으로 덮는다 (색은 컴포넌트가 프레임에서 읽어 넣는다) */
+.subtitle-preview-cover {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(to bottom, rgba(17, 17, 17, 0.55), rgba(17, 17, 17, 0.9));
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  pointer-events: none;
 }
 
 .subtitle-preview-band-row {
@@ -200,9 +206,10 @@
   right: 0;
   display: flex;
   justify-content: center;
+  pointer-events: none;
 }
 
-/* renderer/src/subtitle/Subtitle.tsx 와 같은 모양 (크기는 컴포넌트가 배율로 넣는다) */
+/* renderer/src/subtitle/Subtitle.tsx 와 같은 모양 (크기는 배율로, 색은 프레임에서 읽은 띠 색으로 컴포넌트가 넣는다) */
 .subtitle-preview-band {
   background: rgba(0, 0, 0, 0.6);
   color: #ffffff;
@@ -210,15 +217,24 @@
   font-weight: 700;
   text-align: center;
   white-space: nowrap;
+  pointer-events: none;
 }
 
+/* 볼륨 막대(오른쪽 아래)와 겹치지 않게 왼쪽 위 */
 .subtitle-preview-tag {
   position: absolute;
   top: var(--space-2);
-  right: var(--space-2);
+  left: var(--space-2);
   padding: 2px var(--space-2);
   border-radius: var(--radius-pill);
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.55);
   color: var(--color-on-dark);
   font-size: var(--font-size-caption);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .subtitle-preview-layer {
+    transition: none;
+  }
 }

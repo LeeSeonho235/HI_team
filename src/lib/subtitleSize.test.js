@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  applyToAll, bandStyle, changedSizes, clampSize, draftSize, maxLineChars, mergeEdits, previewText, savedSize, sizeEdited, sizeLabel, sizeRange, videoBox,
+  applyToAll, bandStyle, burnedBand, changedSizes, clampSize, coverRect, cssRgb, draftSize, findBand, maxLineChars, mergeEdits, previewText, rgbAt, savedSize,
+  sizeEdited, sizeLabel, sizeRange, videoBox,
 } from './subtitleSize.js'
 
 const sub = (scale, max = 140) => ({ scale, min: 80, max, step: 5, default: 100 })
@@ -91,4 +92,40 @@ test('mergeEdits: 대본만 / 크기만 / 둘 다, 씬 번호 순', () => {
     { n: 1, script: 'b' }, { n: 2, subtitle: { scale: 120 } }, { n: 3, script: 'a', subtitle: { scale: 90 } },
   ])
   assert.deepEqual(mergeEdits(undefined, undefined), [])
+})
+
+// RGBA 한 줄: 기본은 배경색, [a, b) 구간만 다른 색
+function rowOf(width, bg, part = null) {
+  const d = new Uint8ClampedArray(width * 4)
+  for (let x = 0; x < width; x++) {
+    const c = part && x >= part[0] && x < part[1] ? part[2] : bg
+    d.set([c[0], c[1], c[2], 255], x * 4)
+  }
+  return d
+}
+
+test('findBand·burnedBand: 가운데를 지나는 어두운 띠의 가로 범위와 색', () => {
+  const white = [250, 250, 250]
+  const band = [100, 100, 100] // 흰 배경을 40% 로 덮은 색
+  const row = rowOf(1920, white, [600, 1320, band])
+  const below = rowOf(1920, white)
+  assert.deepEqual(findBand(row, below, 1920), { left: 600, right: 1319 })
+  const b = burnedBand(row, below, 1920)
+  assert.equal(b.left, 600)
+  assert.equal(b.right, 1320)
+  assert.deepEqual(b.band, band)
+  assert.deepEqual(b.bg, white)
+  assert.equal(findBand(below, below, 1920), null) // 지금 자막이 없다
+  assert.equal(findBand(rowOf(1920, white, [0, 300, band]), below, 1920), null) // 가운데를 지나지 않으면 자막 띠가 아니다
+  const half = burnedBand(rowOf(960, white, [300, 660, band]), rowOf(960, white), 960) // 960 폭 영상: 1920 기준으로 바꾼다
+  assert.equal(half.left, 600)
+  assert.equal(half.right, 1320)
+})
+
+test('coverRect: 저장된 크기의 띠 사각형 + 2px 여유', () => {
+  const r = coverRect({ left: 600, right: 1320 }, 100)
+  assert.deepEqual(r, { left: 598, top: 966, width: 724, height: 88 })
+  assert.equal(coverRect({ left: 600, right: 1320 }, 120).top, 1080 - 28 - 84 * 1.2 - 2)
+  assert.equal(cssRgb([1, 2, 3]), 'rgb(1, 2, 3)')
+  assert.deepEqual(rgbAt(rowOf(4, [9, 8, 7]), 2), [9, 8, 7])
 })
