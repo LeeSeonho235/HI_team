@@ -30,6 +30,25 @@ _OPENERS = "\"'“‘([{「『<"
 _NO_SPACE_BEFORE = _CLOSERS + _ENDS + ",;:"
 _HANGUL = re.compile(r"[가-힣ㄱ-ㅎㅏ-ㅣ]")
 
+# 자막 크기 (대본 수정 화면에서 장면마다, 3_script/scenes.json 의 "subtitle": {"scale": 120}). 퍼센트 정수, 키가 없으면 100 이고 예전과 같다.
+# 화면 띠(renderer subtitle/Subtitle.tsx)는 글자·줄 높이·안쪽 여백에 배율을 곱한다. 1줄 띠 윗변 = 1080 - 28 - 84 x 배율:
+# 80 -> 984.8, 100 -> 968, 140 -> 934.4. 내용 아래 끝(image_focus 를 뺀 템플릿 실측 최대 898)과 36px 이상 떨어지는 140 까지만 받는다.
+# image_focus 는 그림이 기본 크기에서도 띠와 겹칠 수 있어(평소 y 973, 강조 때 1014) 100 이하만 받는다.
+SUBTITLE_SCALE_DEFAULT = 100
+SUBTITLE_SCALE_MIN = 80
+SUBTITLE_SCALE_MAX = 140
+SUBTITLE_SCALE_STEP = 5
+SUBTITLE_SCALE_MAX_BY_TEMPLATE = {"image_focus": 100}
+# 자막 위치 "lift": 띠를 위로 올리는 px (1080 기준, 0 이상 정수, 5 단위, 키가 없으면 0). 띠 윗변 = 1052 - lift - 84 x 배율 >= 914
+# (내용 아래 끝 898 + 여유 16) 이 되게 크기마다 최대 floor(138 - 84 x 배율)를 5 단위로 내린 값까지 (80 -> 70, 100 -> 50, 120 -> 35, 140 -> 20).
+# image_focus 는 그림이 띠와 겹칠 수 있어 0 만. slide_image 는 렌더러가 그림을 띠 윗변 위까지 줄인다.
+SUBTITLE_LIFT_DEFAULT = 0
+SUBTITLE_LIFT_STEP = 5
+SUBTITLE_LIFT_SAFE_TOP = 914  # 띠 윗변이 이 y 보다 위로 오지 않는다
+SUBTITLE_LIFT_SAFE_TOP_ROOM = 1080 - 28 - SUBTITLE_LIFT_SAFE_TOP  # 138: 띠 아래 끝(1052)에서 안전 윗변까지
+SUBTITLE_LIFT_ZERO_TEMPLATES = ("image_focus",)
+SUBTITLE_STYLE_KEYS = ("scale", "lift")
+
 WARN_ESTIMATED = "subtitle_estimated"
 WARN_NO_TIMING = "subtitle_no_timing"
 
@@ -140,6 +159,7 @@ def scene_subtitles(
     chars: list[list[float]] | None,
     audio_sec: float | None,
     clip_sec: float | None = None,
+    max_line: int = MAX_LINE_CHARS,  # 한 줄 글자 수. 자막 크기를 키우면 subtitle_max_line 으로 줄인다 (기본이면 예전과 같다)
 ) -> SubtitleResult:
     """씬 하나의 자막. 시각은 씬 기준 초(소수 셋째 자리). clip_sec 가 있으면 페이드 전까지로 자른다."""
     warnings: list[str] = []
@@ -152,11 +172,11 @@ def scene_subtitles(
 
     raw: list[tuple[float, float, list[str]]] = []
     for sent in _sentences(_units(clean_text, marker_idxs)):
-        for chunk in _split_long(sent, MAX_LINE_CHARS * MAX_LINES):
+        for chunk in _split_long(sent, max_line * MAX_LINES):
             idxs = [i for _, i in chunk if i is not None]
             if not idxs:
                 continue
-            raw.append((float(chars[idxs[0]][0]), float(chars[idxs[-1]][1]), wrap(_text(chunk))))
+            raw.append((float(chars[idxs[0]][0]), float(chars[idxs[-1]][1]), wrap(_text(chunk), max_line)))
 
     limit = clip_sec - FADE_SEC if clip_sec else None
     cues: list[dict] = []
@@ -174,6 +194,86 @@ def scene_subtitles(
         cues.append({"start": start, "end": end, "lines": lines})
         prev_end = end
     return SubtitleResult(cues, warnings)
+
+
+# ---------------------------------------------------------------- 자막 크기
+
+
+class SubtitleStyleError(ValueError):
+    """자막 크기 값이 규칙에 맞지 않는다. code 는 짧은 식별자."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def subtitle_lift_max(scale: int, template: str | None = None) -> int:
+    """그 크기에서 올릴 수 있는 최대 px: floor(138 - 84 x 배율)를 5 단위로 내림 (정수 계산). image_focus 는 0."""
+    if template in SUBTITLE_LIFT_ZERO_TEMPLATES:
+        return 0
+    room = (SUBTITLE_LIFT_SAFE_TOP_ROOM * SUBTITLE_SCALE_DEFAULT - 84 * scale) // SUBTITLE_SCALE_DEFAULT
+    return max(0, room - room % SUBTITLE_LIFT_STEP)
+
+
+
+def check_subtitle(style: object, template: str | None) -> tuple[int, int]:
+    """{"scale": 정수 퍼센트, "lift": 정수 px} (둘 다 선택) -> (퍼센트, px). 다른 키, 정수가 아닌 값, 범위·단위 밖, 템플릿 상한을 넘으면 SubtitleStyleError."""
+    scale = check_subtitle_style(style, template)
+    lift = style.get("lift", SUBTITLE_LIFT_DEFAULT)
+    if isinstance(lift, bool) or not isinstance(lift, int):
+        raise SubtitleStyleError("subtitle_invalid", "자막 위치(lift)는 px 정수여야 합니다")
+    top = subtitle_lift_max(scale, template)
+    if not 0 <= lift <= top or lift % SUBTITLE_LIFT_STEP:
+        where = f"{template} 화면은 " if template in SUBTITLE_LIFT_ZERO_TEMPLATES else f"크기 {scale}% 에서는 "
+        raise SubtitleStyleError("subtitle_out_of_range", f"{where}자막 위치를 0~{top}px 사이 {SUBTITLE_LIFT_STEP}px 단위로만 고를 수 있습니다 (받은 값: {lift})")
+    return scale, lift
+
+
+def check_subtitle_style(style: object, template: str | None) -> int:
+    """{"scale": 정수 퍼센트} -> 퍼센트 (lift 는 check_subtitle 이 본다). 다른 키, 정수가 아닌 값, 범위·단위 밖, 템플릿 상한을 넘으면 SubtitleStyleError."""
+    if not isinstance(style, dict) or not style or not set(style) <= set(SUBTITLE_STYLE_KEYS):
+        raise SubtitleStyleError("subtitle_invalid", f'자막 모양은 {{"scale": 정수, "lift": 정수}} 형식이어야 합니다 (받는 키: {", ".join(SUBTITLE_STYLE_KEYS)})')
+    scale = style.get("scale", SUBTITLE_SCALE_DEFAULT)
+    if isinstance(scale, bool) or not isinstance(scale, int):
+        raise SubtitleStyleError("subtitle_invalid", "자막 크기(scale)는 퍼센트 정수여야 합니다")
+    if not SUBTITLE_SCALE_MIN <= scale <= SUBTITLE_SCALE_MAX or scale % SUBTITLE_SCALE_STEP:
+        raise SubtitleStyleError("subtitle_out_of_range", f"자막 크기는 {SUBTITLE_SCALE_MIN}~{SUBTITLE_SCALE_MAX}% 사이 "
+                                 f"{SUBTITLE_SCALE_STEP}% 단위여야 합니다 (받은 값: {scale})")  # fmt: skip
+    top = SUBTITLE_SCALE_MAX_BY_TEMPLATE.get(template or "")
+    if top is not None and scale > top:
+        raise SubtitleStyleError("subtitle_out_of_range", f"{template} 화면은 자막 크기를 {top}% 이하로만 고를 수 있습니다 (받은 값: {scale})")
+    return scale
+
+
+def scene_subtitle(scene: dict) -> tuple[int, int]:
+    """장면(scenes.json·in.json)의 자막 (크기 퍼센트, 위치 px). "subtitle" 키가 없으면 (100, 0). 값이 규칙에 맞지 않으면 SubtitleStyleError."""
+    if "subtitle" not in scene:
+        return SUBTITLE_SCALE_DEFAULT, SUBTITLE_LIFT_DEFAULT
+    return check_subtitle(scene["subtitle"], scene.get("template"))
+
+
+def scene_subtitle_scale(scene: dict) -> int:
+    """장면의 자막 크기 퍼센트 (위치도 함께 검사한다). "subtitle" 키가 없으면 100."""
+    return scene_subtitle(scene)[0]
+
+
+def subtitle_scene_value(scale: int, lift: int = SUBTITLE_LIFT_DEFAULT) -> dict | None:
+    """scenes.json 에 저장할 "subtitle" 값. 크기 100·위치 0 이면 None (키를 지운다), 위치가 0 이면 lift 키를 넣지 않는다."""
+    if scale == SUBTITLE_SCALE_DEFAULT and lift == SUBTITLE_LIFT_DEFAULT:
+        return None
+    return {"scale": scale, **({"lift": lift} if lift != SUBTITLE_LIFT_DEFAULT else {})}
+
+
+def subtitle_max_line(scale: int) -> int:
+    """자막 크기에 맞는 한 줄 글자 수: 100 이하는 34 그대로, 넘으면 floor(34 / 배율) (정수 계산, 120 -> 28, 140 -> 24)."""
+    return MAX_LINE_CHARS if scale <= SUBTITLE_SCALE_DEFAULT else MAX_LINE_CHARS * SUBTITLE_SCALE_DEFAULT // scale
+
+
+def subtitle_render_style(scale: int, lift: int = SUBTITLE_LIFT_DEFAULT) -> dict | None:
+    """렌더러 props 의 subtitleStyle ({"scale": 배율, "lift": px}). 기본 크기·위치면 None (props 에 키를 넣지 않아 예전과 같다). 위치가 0 이면 lift 키 없음."""
+    if scale == SUBTITLE_SCALE_DEFAULT and lift == SUBTITLE_LIFT_DEFAULT:
+        return None
+    return {"scale": scale / SUBTITLE_SCALE_DEFAULT, **({"lift": lift} if lift != SUBTITLE_LIFT_DEFAULT else {})}
 
 
 # ---------------------------------------------------------------- 강의 파일 (SRT, WebVTT)

@@ -1,0 +1,68 @@
+{
+  "template": "explain_fanout",
+  "title": "가장 작은 단계에 딱 맞는 중심 개념과 항목",
+  "theme": "navy",
+  "hub": "관계형데이터베이스시스템 분산트랜잭션처리구조",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "bullets": [
+    "온라인결제승인처리서비스요청접수",
+    "사용자인증토큰발급과갱신처리절차",
+    "실시간위치정보조회와경로안내기능",
+    "요청횟수초과시서비스접근차단안내"
+  ],
+  "icons": [
+    "credit-card",
+    "lock",
+    "map-pin",
+    null
+  ],
+  "tones": [
+    "normal",
+    "normal",
+    "normal",
+    "warn"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.5,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ],
+  "subtitles": [
+    {
+      "start": 0.6,
+      "end": 2.4,
+      "lines": [
+        "지도 학습과 비지도 학습은 정답을 주는 방식이 서로 달라서 쓰"
+      ]
+    },
+    {
+      "start": 2.4,
+      "end": 4.4,
+      "lines": [
+        "프로그램끼리대화하는창구가바로에이피아이이고요청과응답의형식을미리약"
+      ]
+    }
+  ],
+  "subtitleStyle": {
+    "scale": 1.0,
+    "lift": 50
+  }
+}

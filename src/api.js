@@ -82,9 +82,14 @@ export const checkScene = (jobId, n, script) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.checkScene(jobId, n, script)).catch(rethrow)
   : postScript(sceneUrl(jobId, n, 'check'), script))
 // [저장하고 이 씬 다시 만들기]: 202 {job_id, state: running}. 진행은 getEditState 로 본다
-export const editScene = (jobId, n, script) => (SCENE_EDIT_FAKE
+// subtitle(선택): 자막 크기 {scale}. 없으면 본문이 지금과 같은 {script}, 있으면 {script?, subtitle} (script 가 없으면 크기만 바꾼다)
+export const editScene = (jobId, n, script, subtitle) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.editScene(jobId, n, script)).catch(rethrow)
-  : postScript(sceneUrl(jobId, n, 'edit'), script))
+  : subtitle === undefined ? postScript(sceneUrl(jobId, n, 'edit'), script) : postEdit(sceneUrl(jobId, n, 'edit'), script, subtitle))
+const postEdit = (url, script, subtitle) => request(url, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ ...(script !== undefined ? { script } : {}), subtitle }),
+})
 // 다시 만드는 진행: GET /api/jobs/{id} 의 edit 필드 {state, scene, error} (없으면 null)
 export const getEditState = (jobId) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.getEditState(jobId))

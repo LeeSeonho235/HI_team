@@ -27,6 +27,7 @@ from pathlib import Path
 from media.cues import CueMarkerError, parse_markers
 from media.speech import GLOSSARY_FILE, Lexicon, PronunciationError, build_lexicon, check_glossary, job_lexicon, load_glossary, to_speech
 from media.explainer import is_explainer
+from media.subtitles import SubtitleStyleError, check_subtitle, scene_subtitle, subtitle_scene_value
 from providers.base import TTSProvider
 from providers.tts.elevenlabs import TTSError
 
@@ -48,7 +49,7 @@ EDITS_DIR = "edits"
 HISTORY_VERSION = 1
 MAX_SCRIPT_BYTES = 8192  # --script-file 크기 상한
 MAX_LENGTH_RATIO = 2.0  # 마커를 뺀 글자 수가 목표의 이 배수를 넘으면 거절 (그 아래 분량 위반은 경고만)
-CHANGE_KINDS = ("script",)  # 지금 고칠 수 있는 것. 화면 글·템플릿은 기업 답변 뒤에 kind 를 늘린다
+CHANGE_KINDS = ("script", "subtitle")  # 지금 고칠 수 있는 것 (subtitle: 자막 크기). 화면 글·템플릿은 기업 답변 뒤에 kind 를 늘린다
 
 ERROR_IDS: dict[type, str] = {
     SceneInputError: "scene_input_invalid",
@@ -225,6 +226,39 @@ def check_script(script: str, scene_in: dict, scene_out: dict) -> dict:
     return {"hard": hard, "warnings": warnings, "soft": soft}
 
 
+_KEEP = None  # 자막 크기를 보내지 않은 수정: 장면의 "subtitle" 키를 그대로 둔다
+
+
+def subtitle_change(rd: ResultDir, changes: dict, cur: dict) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """보낸 자막 ((고치기 전 크기, 위치), (고친 뒤 크기, 위치)). 보내지 않았으면 None. 값이 틀리거나 화면 자막(burn)이 아닌 결과면 EditError."""
+    if "subtitle" not in changes:
+        return None
+    try:
+        after = check_subtitle(changes["subtitle"], cur.get("template"))
+        before = scene_subtitle(cur)
+    except SubtitleStyleError as e:
+        raise EditError(e.code, str(e)) from None
+    if subtitle_mode(rd) != "burn":
+        raise EditError("subtitle_not_burned", "자막을 화면에 넣은 영상(burn)만 자막 크기를 고칠 수 있습니다")
+    return before, after
+
+
+def _new_scene(scene: dict, script: str, subtitle: tuple[int, int] | None) -> dict:
+    """고친 장면. subtitle 이 _KEEP(None)이면 대본만 바꾼다 (지금과 같은 바이트). (크기, 위치)가 (100, 0)이면 "subtitle" 키를 지운다."""
+    out = {**scene, "script": script}
+    if subtitle is _KEEP:
+        return out
+    out.pop("subtitle", None)
+    value = subtitle_scene_value(*subtitle)
+    return out if value is None else {**out, "subtitle": value}
+
+
+def _subtitle_record(style: tuple[tuple[int, int], tuple[int, int]]) -> dict:
+    """기록 항목의 subtitle: 크기 {"before", "after"} (위치를 쓰지 않으면 지금과 같은 모양), 위치가 하나라도 0 이 아니면 "lift": {"before", "after"}."""
+    (s0, l0), (s1, l1) = style
+    return {"before": s0, "after": s1, **({"lift": {"before": l0, "after": l1}} if l0 or l1 else {})}
+
+
 def real_speech_plan(scenes: list[dict], scene: int, script: str, voice: str, folder: Path | None = None) -> dict:
     """고친 대본을 넣은 씬 목록의 음성 글자 계획 (lecture.speech_plan, real). 호출하지 않는다. new_chars = 캐시에 없어 새로 부를 글자.
 
@@ -292,17 +326,17 @@ def apply_scene_edit(
 ) -> dict:
     """씬 하나를 고치고 그 강의들을 다시 만든다. scene 은 1부터 (scenes/NN, deck_result 와 같은 번호).
 
-    changes: {"script": 새 대본}. 반환: history.json 항목과 같은 dict (+ changed). 거절·실패는 EditError.
+    changes: {"script": 새 대본, "subtitle": {"scale": 퍼센트, "lift": px}} 중 하나 이상 (자막만이면 대본은 그대로). 반환: history.json 항목과 같은 dict (+ changed). 거절·실패는 EditError.
     dry_run: 검사만 하고 아무 파일도 쓰지 않는다. layout: 단계 폴더·결과 파일 이름 (흐름 B 는 LAYOUT_DOC, out 은 <작업>/video).
     allow_real: 진짜 음성 결과도 고친다 (tts 필수: 호출하는 쪽이 만든 provider. 여기서는 키를 읽거나 provider 를 만들지 않는다).
     """
     unknown = sorted(set(changes) - set(CHANGE_KINDS))
-    if unknown or "script" not in changes:
-        raise EditError("unsupported_change", f"지금은 대본(script)만 고칠 수 있습니다 (받은 것: {', '.join(unknown) or '없음'})")
-    script = changes["script"]
-    if not isinstance(script, str) or not script.strip():
+    if unknown or not changes:
+        raise EditError("unsupported_change", f"지금은 대본(script)과 자막 크기(subtitle)만 고칠 수 있습니다 (받은 것: {', '.join(unknown) or '없음'})")
+    script = changes.get("script")  # 자막 크기만 바꾸면 None (아래에서 지금 대본으로)
+    if "script" in changes and (not isinstance(script, str) or not script.strip()):
         raise EditError("script_empty", "대본이 비어 있습니다")
-    script = script.strip()
+    script = script.strip() if "script" in changes else None
 
     rd = load_result_dir(out_dir, layout, allow_real)
     models = _read_json(rd.result).get("models") or {}
@@ -322,13 +356,16 @@ def apply_scene_edit(
     cur, cur_in = scenes[scene - 1], scenes_in[scene - 1]
     if cur.get("template") != cur_in.get("template"):
         raise EditError("result_invalid", f"씬 {scene}의 템플릿이 2_scenes 와 3_script 에서 다릅니다")
+    style = subtitle_change(rd, changes, cur)  # 자막 ((크기, 위치) 고치기 전, 고친 뒤). 보내지 않았으면 None (지금과 같은 대본 수정)
+    if script is None:
+        script = cur["script"]  # 자막 크기만: 대본은 그대로 (음성 글자가 같아 음성은 캐시에서 나온다)
 
     history = _load_history(rd)
     if history is not None and _sha256(scenes_bytes) != _expected_sha(history):
         raise EditError("edits_out_of_sync", "3_script/scenes.json 이 마지막 수정 뒤에 바뀌었습니다 (대본 단계가 다시 돌았나요?). "
                         "새 결과 폴더에서 고치세요")  # fmt: skip
 
-    checked = check_script(script, cur_in, cur)
+    checked = check_script(script, cur_in, cur) if style is None or script != cur["script"] else {"hard": [], "warnings": [], "soft": []}
     for v in checked["hard"]:
         say(f"  거절: 씬 {scene} {describe(v)}")
     for v in checked["warnings"]:
@@ -345,10 +382,12 @@ def apply_scene_edit(
         "warnings": [v.as_dict() for v in checked["warnings"]],
         "soft": [v.as_dict() for v in checked["soft"]],
     }
-    if script == cur["script"]:
+    if style is not None:  # 자막 크기를 보냈을 때만 기록에 더한다 (대본만 고치면 기록 항목이 지금과 같다)
+        entry = {**entry, **({"kind": "subtitle"} if script == cur["script"] else {}), "subtitle": _subtitle_record(style)}
+    if script == cur["script"] and (style is None or style[0] == style[1]):
         say(f"씬 {scene}: 대본이 그대로라 다시 만들지 않습니다")
         return {**entry, "changed": False}
-    if real:  # 숫자만 남긴다 (새로 부를 음성 글자 = 캐시에 없는 씬의 음성 글자 합계)
+    if real and script != cur["script"]:  # 숫자만 남긴다 (새로 부를 음성 글자 = 캐시에 없는 씬의 음성 글자 합계). 자막 크기만이면 음성 수정이 아니다
         entry = {**entry, "tts_mode": "real", "speech_chars_new": real_speech_plan(scenes, scene, script, voice, rd.out)["new_chars"]}
     if dry_run:
         say(f"[dry-run] 씬 {scene}: 검사 통과 (경고 {len(checked['warnings'])}개). 파일을 쓰지 않았습니다")
@@ -361,18 +400,19 @@ def apply_scene_edit(
         raise EditError("edit_busy", "다른 수정이 진행 중입니다 (edits/.lock). 끝난 뒤 다시 하세요") from None
     os.close(fd)
     try:
-        return _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice)
+        return _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice,
+                             subtitle=style[1] if style is not None else _KEEP)  # fmt: skip
     finally:
         rd.lock.unlink(missing_ok=True)
 
 
-def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice=None) -> dict:  # noqa: ANN001
+def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice=None, subtitle=None) -> dict:  # noqa: ANN001
     if not rd.original.exists():  # 첫 수정 전 대본 (덮어쓰지 않는다)
         _write_bytes_atomic(rd.original, scenes_bytes)
     if history is None:
         history = {"version": HISTORY_VERSION, "original_sha256": _sha256(rd.original.read_bytes()), "edits": []}
     n = len(history["edits"]) + 1
-    new_scenes = [*scenes[: scene - 1], {**scenes[scene - 1], "script": script}, *scenes[scene:]]
+    new_scenes = [*scenes[: scene - 1], _new_scene(scenes[scene - 1], script, subtitle), *scenes[scene:]]
     new_bytes = (json.dumps({"scenes": new_scenes}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     entry = {"n": n, **entry, "at": _now(), "finished_at": None, "state": "running", "error": None,
              "scenes_sha_before": _sha256(scenes_bytes), "scenes_sha_after": _sha256(new_bytes)}  # fmt: skip

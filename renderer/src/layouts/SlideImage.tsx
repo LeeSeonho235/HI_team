@@ -2,8 +2,9 @@ import { AbsoluteFill, Audio, Img, interpolateColors, staticFile, useCurrentFram
 import { useTheme } from "../theme/ThemeContext";
 import { cueTargetCount } from "../cueTargets";
 import { fadeUp, cueState, resolveAudio, validCues } from "./TitleBullets";
+import { subtitleTop } from "../subtitle/Subtitle";
 
-import type { SlideImageProps } from "../types";
+import type { SlideImageProps, SubtitleStyle } from "../types";
 
 export type { SlideImageProps };
 
@@ -18,14 +19,14 @@ const CANVAS_H = 1080;
 const ZOOM = 1.12; // 영역 강조 때 최대 확대 (클수록 가장자리가 많이 잘린다)
 const SPOT_DIM = 0.55; // 영역 밖을 덮는 어두움
 const SPOT_PAD = 16; // 영역 둘레 여유 (원본 픽셀)
-const SUBTITLE_TOP = 968; // 자막 띠(1줄) 윗변 (server/media/subtitles.py). 자막이 있으면 그림을 이 위까지만 그린다
 
 const resolveImage = (src: string) => (/^https?:\/\//.test(src) ? src : staticFile(src));
 
 // 순수 함수: 슬라이드 그림이 들어갈 크기 (비율 유지, 여백 안, 잘리지 않음)
-export const slideBox = (w: number, h: number, subtitles = false) => {
+// 자막이 있으면 그림을 자막 띠(1줄) 윗변 subtitleTop 위까지만 그린다: 기본 크기 968, 자막 크기를 키우면 그만큼 그림이 작아진다
+export const slideBox = (w: number, h: number, subtitles = false, style?: SubtitleStyle) => {
   const boxW = 1920 - MARGIN * 2 - BORDER * 2;
-  const boxH = (subtitles ? SUBTITLE_TOP : 1080) - MARGIN * 2 - BORDER * 2;
+  const boxH = (subtitles ? subtitleTop(style) : 1080) - MARGIN * 2 - BORDER * 2;
   const scale = Math.min(boxW / w, boxH / h);
   return { width: Math.round(w * scale), height: Math.round(h * scale) };
 };
@@ -41,13 +42,13 @@ export const validRegion = (r: unknown): Region | null => {
 };
 
 export const SlideImage = (props: SlideImageProps) => {
-  const { image, bullets, regions, audioSrc, durationInSeconds, cues, subtitles } = props;
+  const { image, bullets, regions, audioSrc, durationInSeconds, cues, subtitles, subtitleStyle } = props;
   const withSubs = (subtitles?.length ?? 0) > 0;
   const theme = useTheme();
   const frame = useCurrentFrame();
   const count = cueTargetCount(props); // e1 = 슬라이드 전체
   const state = cueState(frame, count, validCues(cues, count, durationInSeconds));
-  const size = slideBox(image.width, image.height, withSubs);
+  const size = slideBox(image.width, image.height, withSubs, subtitleStyle);
   const sx = size.width / CANVAS_W;
   const sy = size.height / CANVAS_H;
   const enter = fadeUp(frame, 0);
@@ -71,7 +72,7 @@ export const SlideImage = (props: SlideImageProps) => {
 
   return (
     <AbsoluteFill
-      style={{ backgroundColor: theme.bg, alignItems: "center", justifyContent: "center", paddingBottom: withSubs ? 1080 - SUBTITLE_TOP : 0 }}
+      style={{ backgroundColor: theme.bg, alignItems: "center", justifyContent: "center", paddingBottom: withSubs ? 1080 - subtitleTop(subtitleStyle) : 0 }}
     >
       <Audio src={resolveAudio(audioSrc)} />
       <div

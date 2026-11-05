@@ -10,8 +10,10 @@
 
 import argparse
 import datetime as dt
+import io
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 from lxml import etree
@@ -237,8 +239,19 @@ class _Builder:
         cp.title, cp.author, cp.last_modified_by, cp.revision = title, "", "", 1
         cp.created = cp.modified = cp.last_printed = FIXED_TIME
         out.parent.mkdir(parents=True, exist_ok=True)
-        self.prs.save(str(out))
+        buf = io.BytesIO()
+        self.prs.save(buf)
+        out.write_bytes(_fixed_zip_times(buf.getvalue()))
 
+
+def _fixed_zip_times(data: bytes) -> bytes:
+    """python-pptx 는 zip 항목마다 저장한 시각(2초 단위)을 적는다. 같은 입력이 저장 시각에 따라 다른 바이트가 되지 않게
+    항목 순서·내용·압축은 그대로 두고 시각만 FIXED_TIME 으로 바꿔 다시 쓴다."""
+    src, dst = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
+    with src, zipfile.ZipFile(dst, "w") as z:
+        for info in src.infolist():
+            z.writestr(zipfile.ZipInfo(info.filename, FIXED_TIME.timetuple()[:6]), src.read(info), compress_type=info.compress_type)
+    return dst.getvalue()
 
 
 def _marked_runs(text: str, mark: str | None, color: str, mark_color: str) -> list[tuple[str, bool, str]]:

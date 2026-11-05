@@ -21,6 +21,8 @@ export type { PaletteId };
 export type Cue = { t: number; target: string; action: "highlight" };
 // 자막 한 개: 씬 기준 초 [start, end), lines 는 서버가 나눈 1~2줄 (subtitle/Subtitle.tsx)
 export type SubtitleCue = { start: number; end: number; lines: string[] };
+// 자막 모양 (선택, 대본 수정 화면에서 장면마다). 크기 배율 scale(0.8~1.4, 기본 1)과 위치 lift(띠를 위로 올리는 px, 기본 0)
+export type SubtitleStyle = { scale?: number; lift?: number };
 
 export type TemplateName =
   | "title_bullets"
@@ -47,6 +49,7 @@ export type SceneBaseProps = {
   cues?: Cue[];
   theme?: PaletteId | (string & {}); // 팔레트 ID (theme/palettes.ts). 생략하거나 모르는 ID 면 기본 팔레트(burgundy)
   subtitles?: SubtitleCue[]; // 자막 (서버 --subtitles burn 일 때만). 없거나 비어 있으면 아무것도 그리지 않아 기존과 같다
+  subtitleStyle?: SubtitleStyle; // 자막 모양 (subtitle/Subtitle.tsx). 없으면 기본 크기라 기존과 같다
 };
 
 // 구현됨

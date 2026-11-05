@@ -75,6 +75,7 @@ ERROR_MESSAGES = {
     "estimate_timeout": "예상을 계산하는 데 시간이 너무 오래 걸려 중단했습니다 (호출 0회). 잠시 뒤 다시 시도하세요",
     # 자막 선택 (api/subtitles.py)
     "bad_subtitles": "자막 값은 off, file, burn 중 하나여야 합니다",
+    "bad_subtitle": "자막 크기(80~140%, 5% 단위)나 위치(크기에 따라 0~70px, 5px 단위)가 범위를 벗어났습니다 (그림 화면은 100% 이하·위치 0, 자막을 화면에 넣은 영상만)",
     "subtitles_not_found": "자막 파일을 찾을 수 없습니다",
     "approve_body_too_large": "요청 내용이 너무 커요.",
     # 로그인 (api/auth.py, AUTH_REQUIRED 가 켜졌을 때만)
@@ -96,6 +97,7 @@ STATUS_CODES = {
     "real_disabled": 403, "admin_required": 401, "estimate_changed": 409, "estimate_exceeded": 400, "real_not_configured": 503,
     "real_source_invalid": 409, "estimate_timeout": 504, "scenes_gen_failed": 422,
     "bad_subtitles": 400,
+    "bad_subtitle": 400,
     "subtitles_not_found": 404,
     "approve_body_too_large": 413,
     "login_required": 401, "invalid_token": 401, "forbidden": 403,
