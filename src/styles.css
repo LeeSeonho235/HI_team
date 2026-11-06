@@ -1582,6 +1582,78 @@ a.pptx-download:hover {
   font-size: 15px;
 }
 
+/* [이대로 만들기] 옆 [← 돌아가기]: 버튼과 같은 높이·글자 크기 */
+.scene-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.scene-edit-head .scene-edit-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 0 16px 0 12px;
+  font-size: 15px;
+}
+
+/* 돌아가기 확인 상자: 화면 가운데 흰 카드, 뒤는 어둡게. 버튼은 오른쪽 아래 ([계속 수정하기]가 맨 오른쪽) */
+.leave-confirm {
+  width: min(460px, calc(100vw - 32px)); /* 설명이 한 줄에 들어가는 폭 */
+  padding: var(--space-5);
+  border: none;
+  border-radius: var(--radius);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
+}
+
+.leave-confirm::backdrop {
+  background: rgba(17, 17, 17, 0.45);
+}
+
+.leave-confirm-title {
+  margin: 0 0 var(--space-2);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.leave-confirm-text {
+  margin: 0;
+  color: var(--color-mute);
+  line-height: 1.5;
+  text-wrap: balance; /* 좁은 화면에서 두 줄이 되면 비슷한 길이로 나눈다 */
+}
+
+.leave-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+.leave-confirm-actions button {
+  min-height: 42px;
+  padding: 0 18px;
+  font-size: 15px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .leave-confirm[open] {
+    animation: leave-confirm-in 0.2s var(--ease-out-soft);
+  }
+}
+
+@keyframes leave-confirm-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 .scene-edit-head .muted {
   margin: 0;
 }
@@ -1631,6 +1703,19 @@ a.pptx-download:hover {
   background: var(--color-canvas);
   text-align: left;
   line-height: 1.3;
+  /* 재생하다 다음 씬으로 넘어갈 때 고른 칸이 천천히 옮겨 가게 */
+  transition: background-color 0.6s var(--ease-out-soft), color 0.6s var(--ease-out-soft);
+}
+
+.scene-edit-list button .muted {
+  transition: color 0.6s var(--ease-out-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scene-edit-list button,
+  .scene-edit-list button .muted {
+    transition: none;
+  }
 }
 
 .scene-edit-list button[aria-current='true'] {
@@ -2147,11 +2232,7 @@ button.ghost.pron-remove {
   color: #6c4ab6;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .scene-edit-follow {
-    scroll-behavior: smooth;
-  }
-}
+/* 자동으로 올라가는 움직임은 코드가 그린다 (FollowLines, FOLLOW_SCROLL_MS) */
 
 .scene-edit-follow-line .mark-tag {
   flex: none;
