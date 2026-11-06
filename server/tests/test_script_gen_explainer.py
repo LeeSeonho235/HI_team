@@ -90,7 +90,7 @@ def test_prompt_sections_for_explainers_exist_and_old_sections_unchanged():
     assert text.index("<!-- screen:explain_lines -->") > text.index("<!-- source:empty_checklist -->")  # 끝에 추가
 
 
-@pytest.mark.parametrize("index", range(7))
+@pytest.mark.parametrize("index", range(8))  # 2026-11-06: explain_contrast 장면 추가로 7 -> 8
 def test_mock_script_is_valid_for_every_example_scene(index):
     sc = sg.validate_slides({"scenes": [example_scenes()[index]]})[0]
     script = sg.template_script(sc)
@@ -132,10 +132,10 @@ def test_dry_run_counts_without_writing(tmp_path, capsys):
     assert sg.main([str(EXAMPLE), "--out", str(out), "--dry-run"]) == 0
     assert not out.exists()
     text = capsys.readouterr().out
-    assert "예상 Claude 호출 7회 (재요청 포함 최대 14회)" in text
-    assert "예상 ElevenLabs 글자 수 약 970자 (합격 범위 873~1067자" in text
+    assert "예상 Claude 호출 8회 (재요청 포함 최대 16회)" in text  # 2026-11-06: 샘플 7 -> 8장면 (explain_contrast)
+    assert "예상 ElevenLabs 글자 수 약 1110자 (합격 범위 999~1221자" in text
     summary = sg.dry_run(EXAMPLE, say=lambda _: None)
-    assert summary["llm_calls"] == 7 and summary["tts_chars_target"] == 970
+    assert summary["llm_calls"] == 8 and summary["tts_chars_target"] == 1110
 
 
 # ---------------------------------------------------------------- lecture: 덱 순서로 slideIn·slideOut

@@ -14,6 +14,7 @@
 //   - explain_table : 설명형. 열 이름 columns 2~4개(마커 없음) + 행 이름 2~4개(e1..eN) + 칸 cells(check·x·none)
 //   - explain_flow  : 설명형. 단계 2~4개(e1..eN)가 왼쪽에서 오른쪽으로 화살표로 이어짐
 //   - explain_callout: 설명형. 강조 라벨 badge(마커 없음) + 문장 1~2개(e1..eN)
+//   - explain_contrast: 설명형. 왼쪽 잘못된 예(e1) -> 화살표 -> 오른쪽 올바른 예(e2). 칸 라벨 labels(마커 없음, 선택)
 
 import type { PaletteId } from "./theme/palettes";
 
@@ -38,7 +39,8 @@ export type TemplateName =
   | "explain_fanout"
   | "explain_table"
   | "explain_flow"
-  | "explain_callout";
+  | "explain_callout"
+  | "explain_contrast";
 
 export type SceneImage = { src: string; width: number; height: number };
 
@@ -123,6 +125,12 @@ export type ExplainCalloutProps = SceneBaseProps & ExplainSlideProps & {
   marks?: (string | null)[];
   tone?: "warn" | "info"; // 장면 단위, 기본 info
 };
+export type ExplainContrastProps = SceneBaseProps & ExplainSlideProps & {
+  template: "explain_contrast";
+  bullets: string[]; // 정확히 2개 [전(잘못된 예), 후(올바른 예)]. 한도는 textBudget.ts 의 contrastStep (칸마다 3줄)
+  labels?: string[]; // 칸 라벨 2개 (마커 없음). 없으면 "잘못된 예", "올바른 예" (server/media/templates.py CONTRAST_DEFAULT_LABELS)
+  icons?: (string | null)[];
+};
 
 // Scene 컴포지션이 받는 props. template 이 없으면 title_bullets.
 export type SceneProps =
@@ -139,4 +147,5 @@ export type SceneProps =
   | ExplainFanoutProps
   | ExplainTableProps
   | ExplainFlowProps
-  | ExplainCalloutProps;
+  | ExplainCalloutProps
+  | ExplainContrastProps;

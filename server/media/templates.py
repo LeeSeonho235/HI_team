@@ -4,7 +4,7 @@ script_gen(입력 검증·마커), scene(렌더 입력 검증), slides_to_scenes
 강조 대상 id 는 e1..eN 이고, 그림이 있으면 그림이 e1, 글머리가 그다음 번호다.
 big_statement 는 e1 하나, definition 은 e1 용어·e2 정의, checklist 는 e1..eN 항목 순서
 (renderer/src/cueTargets.ts 와 같은 규칙. 모두 글머리 수 = 마커 수).
-설명형 5종(explain_*)도 bullets 가 강조 항목 e1..eN 이고, hub·badge·columns 같은 추가 글은 마커가 없다.
+설명형 6종(explain_*)도 bullets 가 강조 항목 e1..eN 이고, hub·badge·columns 같은 추가 글은 마커가 없다.
 설명형의 화면 글 한도는 글자 수가 아니라 줄 수다 (media/text_budget.py, 추가 필드 검사는 media/explainer.py).
 """
 
@@ -50,6 +50,7 @@ TEMPLATES: dict[str, TemplateSpec] = {
         TemplateSpec("explain_table", 2, 4, "none", explainer=True),  # 행 이름 (+ columns, cells)
         TemplateSpec("explain_flow", 2, 4, "none", explainer=True),  # 단계
         TemplateSpec("explain_callout", 1, 2, "none", explainer=True),  # 문장 (+ badge)
+        TemplateSpec("explain_contrast", 2, 2, "none", explainer=True),  # [전(잘못된 예), 후(올바른 예)] (+ labels)
     )
 }
 
@@ -73,7 +74,10 @@ EXPLAINER_FIELDS: dict[str, tuple[str, ...]] = {
     "explain_table": ("columns", "cells", "tones"),
     "explain_flow": ("icons", "tones"),
     "explain_callout": ("badge", "tone", "marks"),
+    "explain_contrast": ("labels", "icons"),
 }
+# explain_contrast 에 labels 가 없을 때 화면·PPT 가 쓰는 칸 라벨 (renderer ExplainContrast.tsx 와 같아야 한다)
+CONTRAST_DEFAULT_LABELS = ("잘못된 예", "올바른 예")
 SLIDE_FIELDS = ("slideIn", "slideOut")
 # 설명형 전용 키 전체 (다른 템플릿에 있으면 거절)
 ALL_EXPLAINER_KEYS = frozenset(k for fs in EXPLAINER_FIELDS.values() for k in fs) | frozenset(SLIDE_FIELDS)
@@ -82,10 +86,10 @@ EXPLAINER_DEFAULT_THEME = "navy"
 
 # 렌더러(renderer/src)에 실제로 구현된 템플릿. renderer/src/Scene.tsx 의 LAYOUTS 키와 같아야 한다 (테스트가 확인).
 # 새 템플릿은 TEMPLATES, 렌더러 구현, 여기를 함께 추가한다.
-# 설명형 5종은 렌더러에서 임시로 renderer/src/explainer/layouts.tsx 의 EXPLAINER_LAYOUTS 에 있다 (테스트는 두 표의 키를 합쳐 비교).
+# 설명형 6종은 렌더러에서 임시로 renderer/src/explainer/layouts.tsx 의 EXPLAINER_LAYOUTS 에 있다 (테스트는 두 표의 키를 합쳐 비교).
 RENDERABLE = frozenset(
     {"title_bullets", "image_focus", "slide_image", "steps", "cards", "section_title", "big_statement", "definition", "checklist",
-     "explain_lines", "explain_fanout", "explain_table", "explain_flow", "explain_callout"}
+     "explain_lines", "explain_fanout", "explain_table", "explain_flow", "explain_callout", "explain_contrast"}
 )  # fmt: skip
 
 MAX_ITEMS = max(s.max_items for s in TEMPLATES.values())

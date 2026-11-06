@@ -5,13 +5,14 @@
 글상자, 도형, 표로 만든다. 좌표와 글자 크기는 렌더러(renderer/src/explainer, 1920x1080)와 같다: 1px = 6350 EMU = 0.5pt.
 글자 크기 단계는 media/text_budget 이 고른 것을 그대로 쓰고, 글상자 폭은 안전 영역 끝까지 넓혀 글꼴 차이를 흡수한다.
 아이콘은 media/pptx_icons 의 자유형 도형 하나(아이콘 하나의 모든 경로). 흰 배경, 포인트 색 하나, 경고만 빨강.
-설명형 5종만 받는다 (다른 템플릿이 있으면 거절). 외부 호출 없음, 결정적(파일 안 시각은 고정값).
+설명형 6종만 받는다 (다른 템플릿이 있으면 거절). 외부 호출 없음, 결정적(파일 안 시각은 고정값).
 """
 
 import argparse
 import datetime as dt
 import io
 import json
+import math
 import sys
 import zipfile
 from pathlib import Path
@@ -28,7 +29,7 @@ from media import text_budget as tb
 from media.cues import parse_markers
 from media.explainer import check_explainer, is_explainer
 from media.pptx_icons import cust_geom_xml
-from media.templates import EXPLAINER_DEFAULT_THEME
+from media.templates import CONTRAST_DEFAULT_LABELS, EXPLAINER_DEFAULT_THEME
 
 PX = 6350  # EMU / px (1920px = 12,192,000 EMU = 13.333in)
 DEFAULT_FONT = "맑은 고딕"
@@ -61,6 +62,18 @@ MIN_SIZE = 28
 RADIUS = 24  # 둥근 상자 모서리 (px)
 RR_TEXT_INSET = RADIUS * 0.29289  # 둥근 사각형(roundRect)의 글 영역은 모서리 반지름 x (1 - 1/sqrt2) 만큼 안쪽이다 (프리셋 정의)
 CALLOUT_PAD, CALLOUT_ICON, CALLOUT_ICON_GAP, CALLOUT_BADGE_GAP, CALLOUT_ROW_GAP = 40, 80, 28, 36, 28
+# explain_contrast: 상자 752 x 2 + 가운데 화살표 칸 96 = 1600. 상자 높이는 글 3줄(60) 기준 고정 332 -> 위 462, 아래 794
+CONTRAST_BOX_W, CONTRAST_GAP, CONTRAST_PAD, CONTRAST_HEAD, CONTRAST_HEAD_GAP, CONTRAST_LABEL_GAP = 752, 96, 28, 64, 24, 20
+CONTRAST_BOX_H = 2 * (CONTRAST_PAD + STROKE) + CONTRAST_HEAD + CONTRAST_HEAD_GAP + 3 * 60
+# 렌더러 ExplainContrast.tsx 와 같은 값: 기본 아이콘, 상자 배경(왼쪽 옅은 회색, 오른쪽 포인트 색 8%), 굵은 화살표(칸 96 = 12 + 72 + 12)
+CONTRAST_DEFAULT_ICONS = ("x", "circle-check")
+CONTRAST_LEFT_BG, CONTRAST_RIGHT_TINT = "F3F4F6", 0.08
+CONTRAST_ARROW_GAP, CONTRAST_ARROW_STROKE = 12, 6
+
+
+def _tint(hex6: str, a: float) -> str:
+    """RRGGBB 를 흰색과 섞는다 (a = 색의 비율, 렌더러와 같은 반올림)."""
+    return "".join(f"{math.floor(255 - (255 - int(hex6[k:k + 2], 16)) * a + 0.5):02X}" for k in (0, 2, 4))  # JS Math.round
 
 
 class ScenesPptxError(Exception):
@@ -424,8 +437,41 @@ def slide_callout(b: _Builder, slide, sc: dict, f: dict, point: str) -> None:
     b.text(slide, tx, y0 + row_h + CALLOUT_BADGE_GAP, tw, body_h, paras)
 
 
+def slide_contrast(b: _Builder, slide, sc: dict, f: dict, point: str) -> None:
+    """왼쪽 잘못된 예(회색) -> 화살표 -> 오른쪽 올바른 예(포인트 색). 칸마다 아이콘 + 라벨 한 줄 아래 전·후 글.
+    아이콘이 없으면(null 포함) 왼쪽 x, 오른쪽 circle-check."""
+    bullets = sc["bullets"]
+    labels = f.get("labels") or list(CONTRAST_DEFAULT_LABELS)
+    icons = [name or CONTRAST_DEFAULT_ICONS[i] for i, name in enumerate(f.get("icons") or [None, None])]
+    inner = CONTRAST_PAD + STROKE
+    text_w = CONTRAST_BOX_W - 2 * inner  # 688 (text_budget TEXT_W["contrast"])
+    L = tb.LIMITS["contrast"]
+    st, _ = b.fit(bullets, text_w, tb.contrast_step(bullets), L["maxLinesEach"], whole_words=True)
+    ls, _ = b.fit(labels, tb.TEXT_W["contrastLabel"], tb.contrast_label_step(labels), L["labelMaxLines"])
+    top = CENTER_Y - CONTRAST_BOX_H / 2
+    lefts = (PAD_X, PAD_X + CONTRAST_BOX_W + CONTRAST_GAP)
+    arrow = b.arrow(slide, lefts[0] + CONTRAST_BOX_W + CONTRAST_ARROW_GAP, CENTER_Y, lefts[1] - CONTRAST_ARROW_GAP, CENTER_Y, point, curved=False)
+    arrow.line.width = px(CONTRAST_ARROW_STROKE)
+    tail = arrow._element.spPr.find(qn("a:ln")).find(qn("a:tailEnd"))
+    tail.set("w", "lg")
+    tail.set("len", "lg")
+    for i, text in enumerate(bullets):
+        color = SUB if i == 0 else point
+        x = lefts[i]
+        bg = CONTRAST_LEFT_BG if i == 0 else _tint(point, CONTRAST_RIGHT_TINT)
+        box = b.rect(slide, x, top, CONTRAST_BOX_W, CONTRAST_BOX_H, line=color, fill=bg, radius=RADIUS)
+        pad = inner - RR_TEXT_INSET
+        b._fill_text(box.text_frame, [{"runs": [(text, False, TEXT)], "size": st["size"], "lineH": st["lineH"]}], anchor=MSO_ANCHOR.TOP,
+                     align=PP_ALIGN.LEFT, insets=(pad, inner + CONTRAST_HEAD + CONTRAST_HEAD_GAP - RR_TEXT_INSET, pad, pad))  # fmt: skip
+        lx = x + inner
+        b.icon(slide, icons[i], lx, top + inner, ICON, color)
+        lx += ICON + CONTRAST_LABEL_GAP
+        b.text(slide, lx, top + inner, x + CONTRAST_BOX_W - inner - lx, CONTRAST_HEAD,
+               [{"runs": [(labels[i], True, color)], "size": ls["size"], "lineH": ls["lineH"]}], anchor=MSO_ANCHOR.MIDDLE)  # fmt: skip
+
+
 BUILDERS = {"explain_lines": slide_lines, "explain_fanout": slide_fanout, "explain_flow": slide_flow,
-            "explain_table": slide_table, "explain_callout": slide_callout}  # fmt: skip
+            "explain_table": slide_table, "explain_callout": slide_callout, "explain_contrast": slide_contrast}  # fmt: skip
 
 
 def build_pptx(scenes: list[dict], out: Path, *, font: str = DEFAULT_FONT) -> dict:

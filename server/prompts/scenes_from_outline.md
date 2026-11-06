@@ -3,7 +3,7 @@
 화면에는 짧은 핵심 글만 두고, 자세한 설명은 나중에 따로 쓰는 대본이 말합니다.
 반드시 JSON 객체 하나만 출력합니다. 설명, 코드블록, 다른 키는 쓰지 않습니다.
 형식: {"scenes": [{"role": "intro|body|outro", "points": ["<핵심 내용 id>", ...], "template": "<템플릿>", "title": "<장면 제목>", "bullets": ["<항목>", ...], <템플릿이 받는 추가 필드>}, ...]}
-추가 필드는 hub, columns, cells, badge, tone, tones, icons, marks 이고, 템플릿이 받지 않거나 쓰지 않는 필드는 적지 않습니다.
+추가 필드는 hub, columns, cells, badge, tone, tones, icons, marks, labels 이고, 템플릿이 받지 않거나 쓰지 않는 필드는 적지 않습니다.
 
 <!-- rules -->
 장면 구성:
@@ -19,7 +19,8 @@
 - explain_flow (순서): 2~4단계가 차례로 일어날 때. bullets 는 단계 이름.
 - explain_table (비교): 대상 2~4개(bullets, 행)를 기준 2~4개(columns, 열)로 비교할 때. cells 는 행마다 열 수만큼 "check" | "x" | "none".
 - explain_callout (경고·주의): 금지, 경고, 꼭 지켜야 할 규칙. badge 는 "주의" 또는 "중요", tone 은 경고면 "warn", 아니면 "info". bullets 는 문장 1~2개.
-- 같은 템플릿이 세 장면 넘게 이어지지 않게 고릅니다.
+- explain_contrast (전/후 비교): 같은 일의 잘못된 방법과 올바른 방법, 또는 바꾸기 전과 뒤를 짝지어 말할 때. bullets 는 정확히 2개 [전, 후]. labels 는 선택(칸 라벨 2개, 없으면 "잘못된 예", "올바른 예"). 셋 이상을 비교하면 explain_table, 장단점 나열은 explain_lines.
+- 바로 앞 장면과 같은 템플릿은 쓰지 않습니다.
 
 화면 글 길이 (넘으면 화면에 들어가지 않아 다시 요청합니다. 글자 수는 띄어쓰기 포함 대략):
 - title: 한 줄, 25자 이하.
@@ -28,9 +29,10 @@
 - explain_flow: 단계마다 2줄 이하, 띄어쓰기 없이 붙은 낱말 하나는 단계 4개면 7자, 3개면 10자, 2개면 12자 이하.
 - explain_table: 행 이름 14자 이하, 열 이름은 열 4개면 6자, 3개면 7자, 2개면 9자 이하.
 - explain_callout: badge 10자 이하, 문장마다 60자 이하(최대 2줄).
+- explain_contrast: 전·후 문장마다 45자 이하(최대 3줄), 띄어쓰기 없이 붙은 낱말 하나는 16자 이하, labels 는 8자 이하.
 
 추가 필드:
-- icons (lines, fanout, flow): bullets 와 같은 길이. 아래 허용 목록의 이름만 씁니다. 항목의 뜻과 아이콘의 뜻이 분명히 맞을 때만 고르고, 애매하면 null 입니다.
+- icons (lines, fanout, flow, contrast): bullets 와 같은 길이. 아래 허용 목록의 이름만 씁니다. 항목의 뜻과 아이콘의 뜻이 분명히 맞을 때만 고르고, 애매하면 null 입니다.
 - marks (lines, callout): bullets 와 같은 길이. 그 문장 안에 글자 그대로 들어 있는 핵심어(12자 이하) 또는 null.
 - tones (lines, fanout, flow, table): bullets 와 같은 길이, "normal" 또는 "warn"(경고 항목만).
 - 템플릿이 받지 않는 필드는 적지 않습니다.

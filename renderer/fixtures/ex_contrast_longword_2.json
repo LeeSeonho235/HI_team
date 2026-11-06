@@ -1,0 +1,27 @@
+{
+  "template": "explain_contrast",
+  "title": "자리 비울 때",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "bullets": [
+    "화면을 켜 둔 채 자리를 비운다",
+    "Windows+L화면잠금단축키를 누르고 일어난다"
+  ],
+  "icons": [
+    "monitor",
+    "lock"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 3.0,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

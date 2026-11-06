@@ -1,0 +1,27 @@
+{
+  "template": "explain_contrast",
+  "title": "무거운 상자 들기",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "bullets": [
+    "허리를 굽혀 한 번에 들어 올린다",
+    "무릎을 굽히고 상자를 몸에 붙여 든다"
+  ],
+  "icons": [
+    "x",
+    "circle-check"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 3.0,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}
