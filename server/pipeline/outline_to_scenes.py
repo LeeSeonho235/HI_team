@@ -60,7 +60,7 @@ REPEAT_LIMIT = 3  # 같은 템플릿이 이만큼 이어지면 경고만
 WEAK_RATIO = 0.5
 THEME = EXPLAINER_DEFAULT_THEME
 EXPLAINER_NAMES = tuple(name for name, s in TEMPLATES.items() if s.explainer)
-SCREEN_FIELDS = ("hub", "columns", "cells", "badge", "tone", "tones", "icons", "marks")
+SCREEN_FIELDS = ("hub", "columns", "cells", "badge", "tone", "tones", "icons", "marks", "labels")
 
 # mock: 경고·금지를 뜻하는 낱말이 있으면 강조(주의) 장면
 WARN_PATTERN = re.compile(r"않는다|않습니다|말고|말아야|금지|잠긴다|잠깁니다|의심|주의|경고")
@@ -106,6 +106,7 @@ class SceneOut(BaseModel):
     tones: list[str] | None = None
     icons: list[str | None] | None = None
     marks: list[str | None] | None = None
+    labels: list[str] | None = None  # explain_contrast 칸 라벨 (없으면 _raw 가 키를 빼서 다른 장면의 재요청 글은 예전과 같다)
 
 
 class ScenesOut(BaseModel):
@@ -588,7 +589,10 @@ def build_retry_prompts(ctx: Context, problems: list[tuple[int, Slot]]) -> tuple
 
 
 def _raw(sc: SceneOut) -> dict:
-    return sc.model_dump()
+    raw = sc.model_dump()
+    if raw.get("labels") is None:
+        del raw["labels"]
+    return raw
 
 
 def arrange(ctx: Context, out: ScenesOut) -> tuple[list[Slot], list[dict]]:

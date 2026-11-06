@@ -77,6 +77,16 @@
     },
     {
       "section": "API를 쓰는 이유",
+      "title": "비밀번호 보관",
+      "template": "explain_contrast",
+      "theme": "navy",
+      "role": "body",
+      "target_chars": 140,
+      "bullets": ["모니터에 비밀번호 메모를 붙여 둔다", "회사 비밀번호 관리 도구에 저장한다"],
+      "source_text": "모니터에 비밀번호 메모를 붙여 둔다. 회사 비밀번호 관리 도구에 저장한다."
+    },
+    {
+      "section": "API를 쓰는 이유",
       "title": "오늘의 정리",
       "template": "explain_lines",
       "theme": "navy",

@@ -3,6 +3,7 @@ import { EX } from "../theme/explainer";
 import type { Theme } from "../theme/palettes";
 import type {
   ExplainCalloutProps,
+  ExplainContrastProps,
   ExplainFanoutProps,
   ExplainFlowProps,
   ExplainLinesProps,
@@ -12,6 +13,7 @@ import type {
   TemplateName,
 } from "../types";
 import { ExplainCallout } from "./ExplainCallout";
+import { ExplainContrast } from "./ExplainContrast";
 import { ExplainFanout } from "./ExplainFanout";
 import { ExplainFlow } from "./ExplainFlow";
 import { ExplainLines } from "./ExplainLines";
@@ -37,4 +39,5 @@ export const EXPLAINER_LAYOUTS: Partial<Record<TemplateName, Layout>> = {
   explain_table: { render: (p) => slide(p, <ExplainTable {...(p as ExplainTableProps)} />), bg: () => EX.bg, fadeOut },
   explain_flow: { render: (p) => slide(p, <ExplainFlow {...(p as ExplainFlowProps)} />), bg: () => EX.bg, fadeOut },
   explain_callout: { render: (p) => slide(p, <ExplainCallout {...(p as ExplainCalloutProps)} />), bg: () => EX.bg, fadeOut },
+  explain_contrast: { render: (p) => slide(p, <ExplainContrast {...(p as ExplainContrastProps)} />), bg: () => EX.bg, fadeOut },
 };

@@ -19,6 +19,7 @@ BASE = {
     "explain_table": {"columns": ["가능", "불가"], "bullets": ["행 하나", "행 둘"], "cells": [["check", "x"], ["none", "check"]]},
     "explain_flow": {"bullets": ["요청", "응답"]},
     "explain_callout": {"badge": "주의", "bullets": ["키는 비밀번호처럼 다뤄요"]},
+    "explain_contrast": {"bullets": ["모니터에 비밀번호 메모를 붙여 둔다", "회사 비밀번호 관리 도구에 저장한다"]},
 }
 
 
@@ -38,6 +39,7 @@ def check(template, **kw):
         ("explain_table", 1, False), ("explain_table", 4, True), ("explain_table", 5, False),
         ("explain_flow", 1, False), ("explain_flow", 2, True), ("explain_flow", 5, False),
         ("explain_callout", 0, False), ("explain_callout", 2, True), ("explain_callout", 3, False),
+        ("explain_contrast", 1, False), ("explain_contrast", 2, True), ("explain_contrast", 3, False),
     ],
 )  # fmt: skip
 def test_item_counts_and_no_image(template, n, ok):
@@ -46,7 +48,8 @@ def test_item_counts_and_no_image(template, n, ok):
 
 
 def test_registry():
-    assert t.EXPLAINER_TEMPLATES == ("explain_lines", "explain_fanout", "explain_table", "explain_flow", "explain_callout")
+    assert t.EXPLAINER_TEMPLATES == ("explain_lines", "explain_fanout", "explain_table", "explain_flow", "explain_callout",
+                                     "explain_contrast")
     assert set(t.EXPLAINER_TEMPLATES) <= t.RENDERABLE and t.MAX_ITEMS == 4
     assert t.EXPLAINER_DEFAULT_THEME == "navy" and t.EXPLAINER_DEFAULT_THEME in t.PALETTE_IDS
     assert t.expected_markers(3) == ["e1", "e2", "e3"]  # 마커 수 = bullets 개수 (hub·badge·columns 는 마커 없음)

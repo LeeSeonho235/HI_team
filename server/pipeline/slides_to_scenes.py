@@ -55,7 +55,7 @@ from providers.base import LLMProvider
 from providers.factory import get_llm
 from providers.llm.claude import LLMError, LLMResponseError
 
-ICON_LLM_MAX_INPUT_CHARS = 8000  # 아이콘 고르기 한 번의 입력 (허용 목록 226줄 약 2.8천 자 + 항목)
+ICON_LLM_MAX_INPUT_CHARS = 8000  # 아이콘 고르기 한 번의 입력 (허용 목록 271줄 약 3.5천 자 + 항목)
 ICON_LLM_MAX_TOKENS = 1500
 
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "keywords.md"

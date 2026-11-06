@@ -987,6 +987,196 @@
    "expect": {
     "ok": false
    }
+  },
+  {
+   "id": "contrast_normal",
+   "fn": "contrastStep",
+   "args": [
+    [
+     "모니터에 비밀번호 메모를 붙여 둔다",
+     "회사 비밀번호 관리 도구에 저장한다"
+    ]
+   ],
+   "expect": {
+    "size": 48,
+    "lineH": 60,
+    "lines": [
+     2,
+     2
+    ],
+    "ok": true
+   }
+  },
+  {
+   "id": "contrast_limit_40",
+   "fn": "contrastStep",
+   "args": [
+    [
+     "허리를 굽힌 채 무거운 상자를 혼자서 한 번에 들어 올리고 그대로 몸을 비틀어 옮긴 뒤 바닥에 던지듯 내려놓는다",
+     "무릎을 굽혀 앉은 뒤 상자를 몸에 바짝 붙이고 허리를 곧게 편 채로 다리 힘으로 천천히 일어서며 들어 올린다"
+    ]
+   ],
+   "expect": {
+    "size": 40,
+    "lineH": 52,
+    "lines": [
+     3,
+     3
+    ],
+    "ok": true
+   }
+  },
+  {
+   "id": "contrast_over_4_lines",
+   "fn": "contrastStep",
+   "args": [
+    [
+     "허리를 굽힌 채 무거운 상자를 혼자서 한 번에 들어 올리고 그대로 몸을 비틀어 옮긴 뒤 바닥에 던지듯 내려놓는다 그러다 허리를 다친다",
+     "무릎을 굽혀 앉은 뒤 상자를 몸에 바짝 붙이고 허리를 곧게 편 채로 다리 힘으로 천천히 일어서며 들어 올린다"
+    ]
+   ],
+   "expect": {
+    "size": 40,
+    "lines": [
+     4,
+     3
+    ],
+    "ok": false
+   }
+  },
+  {
+   "id": "contrast_word_17_44",
+   "fn": "contrastStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가",
+     "나"
+    ]
+   ],
+   "expect": {
+    "size": 44,
+    "ok": true
+   }
+  },
+  {
+   "id": "contrast_longword_40",
+   "fn": "contrastStep",
+   "args": [
+    [
+     "Windows+L화면잠금단축키를 누르고 일어난다",
+     "화면을 켜 둔 채 자리를 비운다"
+    ]
+   ],
+   "expect": {
+    "size": 40,
+    "ok": true
+   }
+  },
+  {
+   "id": "contrast_word_20_reject",
+   "fn": "contrastStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가가가가",
+     "나"
+    ]
+   ],
+   "expect": {
+    "size": 40,
+    "ok": false
+   }
+  },
+  {
+   "id": "contrast_1_reject",
+   "fn": "contrastStep",
+   "args": [
+    [
+     "가"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "contrast_3_reject",
+   "fn": "contrastStep",
+   "args": [
+    [
+     "가",
+     "나",
+     "다"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "contrast_label_default",
+   "fn": "contrastLabelStep",
+   "args": [
+    [
+     "잘못된 예",
+     "올바른 예"
+    ]
+   ],
+   "expect": {
+    "size": 40,
+    "lineH": 52,
+    "lines": [
+     1,
+     1
+    ],
+    "ok": true
+   }
+  },
+  {
+   "id": "contrast_label_limit",
+   "fn": "contrastLabelStep",
+   "args": [
+    [
+     "허리 굽혀 한 번에 번쩍 드는 방법",
+     "무릎을 굽혀 몸에 붙여서 드는 법"
+    ]
+   ],
+   "expect": {
+    "lines": [
+     1,
+     1
+    ],
+    "ok": true
+   }
+  },
+  {
+   "id": "contrast_label_18_reject",
+   "fn": "contrastLabelStep",
+   "args": [
+    [
+     "가가가가가가가가가가가가가가가가가가",
+     "나"
+    ]
+   ],
+   "expect": {
+    "lines": [
+     2,
+     1
+    ],
+    "ok": false
+   }
+  },
+  {
+   "id": "contrast_label_empty_reject",
+   "fn": "contrastLabelStep",
+   "args": [
+    [
+     " ",
+     "나"
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
   }
  ]
 }

@@ -64,7 +64,8 @@ def longest_word_em(text: str, mark: str | None = None) -> float:
 
 
 # 글 폭(px). 근거는 textBudget.ts 주석과 Architecture.md 7장.
-TEXT_W = {"lines": 1360, "hub": 456, "item": 576, "title": 1600, "tableRow": 560, "callout": 1384, "badge": 720}
+TEXT_W = {"lines": 1360, "hub": 456, "item": 576, "title": 1600, "tableRow": 560, "callout": 1384, "badge": 720,
+          "contrast": 688, "contrastLabel": 604}
 TABLE_COL_TEXT_W = {2: 264, 3: 224, 4: 184}
 FLOW_TEXT_W = {2: 456, 3: 376, 4: 256}
 
@@ -82,6 +83,8 @@ STEPS = {
     "flow": [_s(48, 60), _s(44, 56), _s(40, 52)],
     "badge": [_s(80, 96), _s(72, 86), _s(64, 77)],
     "callout": [_s(56, 80), _s(48, 70)],
+    "contrast": [_s(48, 60), _s(44, 56), _s(40, 52)],
+    "contrastLabel": [_s(40, 52)],
 }
 OVER = {"lines": _s(40, 58), "callout": _s(40, 58)}
 
@@ -92,6 +95,7 @@ LIMITS = {
     "table": {"rowMaxLines": 1, "colMaxLines": 1, "minRows": 2, "maxRows": 4, "minCols": 2, "maxCols": 4},
     "flow": {"maxLines": 2, "minItems": 2, "maxItems": 4},
     "callout": {"badgeMaxLines": 1, "maxLinesEach": 2, "maxLinesTotal": 4, "minItems": 1, "maxItems": 2},
+    "contrast": {"maxLinesEach": 3, "labelMaxLines": 1, "items": 2},
 }
 
 CELL_VALUES = ("check", "x", "none")
@@ -211,6 +215,31 @@ def callout_step(bullets: list[str], marks: list | None = None) -> dict:
     return {**OVER["callout"], "lines": count(OVER["callout"]["size"]), "ok": False}
 
 
+def contrast_step(bullets: list[str]) -> dict:
+    """explain_contrast 의 [전, 후] 글: 칸마다 3줄 이내이고 단어 중간에서 끊기지 않는 가장 큰 단계."""
+    L = LIMITS["contrast"]
+    count_ok = len(bullets) == L["items"]
+
+    def count(size: int) -> list[int]:
+        return [estimate_lines(b, _cap(TEXT_W["contrast"], size)) for b in bullets]
+
+    for s in STEPS["contrast"]:
+        c = _cap(TEXT_W["contrast"], s["size"])
+        if all(estimate_lines(b, c) <= L["maxLinesEach"] and longest_word_em(b) <= c for b in bullets):
+            return {**s, "lines": count(s["size"]), "ok": count_ok}
+    s = STEPS["contrast"][-1]
+    return {**s, "lines": count(s["size"]), "ok": False}
+
+
+def contrast_label_step(labels: list[str]) -> dict:
+    """explain_contrast 의 칸 라벨 2개: 40px 한 줄."""
+    L = LIMITS["contrast"]
+    s = STEPS["contrastLabel"][-1]
+    lines = [estimate_lines(t, _cap(TEXT_W["contrastLabel"], s["size"])) for t in labels]
+    ok = len(labels) == L["items"] and all(len(t.strip()) > 0 for t in labels) and all(n <= L["labelMaxLines"] for n in lines)
+    return {**s, "lines": lines, "ok": ok}
+
+
 def title_fits(title: str) -> bool:
     return estimate_lines(title, _cap(TEXT_W["title"], LIMITS["title"]["size"])) <= LIMITS["title"]["maxLines"]
 
@@ -227,5 +256,7 @@ BY_TS_NAME = {
     "flowStep": flow_step,
     "calloutBadgeStep": callout_badge_step,
     "calloutStep": callout_step,
+    "contrastStep": contrast_step,
+    "contrastLabelStep": contrast_label_step,
     "titleFits": title_fits,
 }

@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from media import text_budget as tb
-from media.templates import ALL_EXPLAINER_KEYS, EXPLAINER_FIELDS, SLIDE_FIELDS, TEMPLATES
+from media.templates import ALL_EXPLAINER_KEYS, CONTRAST_DEFAULT_LABELS, EXPLAINER_FIELDS, SLIDE_FIELDS, TEMPLATES
 
 ICON_CATALOG = Path(__file__).resolve().parents[2] / "renderer" / "src" / "icons" / "catalog.json"
 TONES = ("normal", "warn")
@@ -87,6 +87,11 @@ def check_explainer(template: str, data: dict) -> ExplainerCheck:
         if badge is None:
             return fail("'badge'(강조 라벨)는 비어 있지 않은 문자열이어야 합니다")
         res.fields["badge"] = badge
+    if "labels" in allowed and data.get("labels") is not None:
+        labels = data["labels"]
+        if not isinstance(labels, list) or len(labels) != n or not all(_text(v) for v in labels):
+            return fail(f"'labels'(칸 라벨)는 비어 있지 않은 문자열 {n}개의 목록이어야 합니다")
+        res.fields["labels"] = [v.strip() for v in labels]
     if "tone" in allowed and data.get("tone") is not None:
         if data["tone"] not in CALLOUT_TONES:
             return fail(f"'tone' 은 {'|'.join(CALLOUT_TONES)} 중 하나여야 합니다")
@@ -159,6 +164,11 @@ def check_explainer(template: str, data: dict) -> ExplainerCheck:
         st = tb.callout_step(bullets, res.fields.get("marks"))
         if not st["ok"]:
             return fail("문장이 한도를 넘습니다 (48px 에서 문장당 2줄·합계 4줄 이내)")
+    elif template == "explain_contrast":
+        if not tb.contrast_label_step(res.fields.get("labels", list(CONTRAST_DEFAULT_LABELS)))["ok"]:
+            return fail("labels 가 40px 한 줄(한글 17자 안팎)에 들어가지 않습니다")
+        if not tb.contrast_step(bullets)["ok"]:
+            return fail("전·후 글이 40px 에서도 칸마다 3줄 안에 들어가지 않거나 단어 중간에서 끊깁니다")
     return res
 
 

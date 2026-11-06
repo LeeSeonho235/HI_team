@@ -48,7 +48,9 @@ export const longestWordEm = (text: string, mark?: string | null) => Math.max(0,
 //  explain_table: 행 이름 칸 620px = 안쪽 여백 28 + 글 폭 560px + 32. 열 칸 {2: 320, 3: 280, 4: 240}px = 안쪽 여백 28 x 2 + 글 폭 (TABLE_COL_TEXT_W).
 //  explain_flow: 단계 상자 {2: 520, 3: 440, 4: 320}px = 테두리 4 x 2 + 안쪽 여백 28 x 2 + 글 폭 (FLOW_TEXT_W).
 //  explain_callout: 상자 1600px = 테두리 4 + 안쪽 여백 40 + 아이콘 80 + 간격 28 + 글 폭 1384px + 오른쪽 64 (그중 테두리 4 + 여백 40). 강조 라벨(badge) 글 폭 720px.
-export const TEXT_W = { lines: 1360, hub: 456, item: 576, title: 1600, tableRow: 560, callout: 1384, badge: 720 } as const;
+//  explain_contrast: 상자 752px x 2 + 가운데 화살표 칸 96 = 1600. 상자 = 테두리 4 x 2 + 안쪽 여백 28 x 2 + 글 폭 688px.
+//                    칸 라벨 글 폭 604px = 688 - 아이콘 64 - 간격 20 (아이콘이 없어도 같은 폭으로 센다).
+export const TEXT_W = { lines: 1360, hub: 456, item: 576, title: 1600, tableRow: 560, callout: 1384, badge: 720, contrast: 688, contrastLabel: 604 } as const;
 export const TABLE_COL_TEXT_W: Record<number, number> = { 2: 264, 3: 224, 4: 184 };
 export const FLOW_TEXT_W: Record<number, number> = { 2: 456, 3: 376, 4: 256 };
 
@@ -63,6 +65,8 @@ export const STEPS = {
   flow: [ { size: 48, lineH: 60 }, { size: 44, lineH: 56 }, { size: 40, lineH: 52 } ],
   badge: [ { size: 80, lineH: 96 }, { size: 72, lineH: 86 }, { size: 64, lineH: 77 } ],
   callout: [ { size: 56, lineH: 80 }, { size: 48, lineH: 70 } ],
+  contrast: [ { size: 48, lineH: 60 }, { size: 44, lineH: 56 }, { size: 40, lineH: 52 } ],
+  contrastLabel: [ { size: 40, lineH: 52 } ],
 } as const;
 // 계약 위반(서버가 거절할 입력)일 때 렌더러가 덜 넘치게 쓰는 크기. 계약 판정에는 쓰지 않는다.
 export const OVER = { lines: { size: 40, lineH: 58 }, callout: { size: 40, lineH: 58 } } as const;
@@ -74,6 +78,7 @@ export const LIMITS = {
   table: { rowMaxLines: 1, colMaxLines: 1, minRows: 2, maxRows: 4, minCols: 2, maxCols: 4 },
   flow: { maxLines: 2, minItems: 2, maxItems: 4 },
   callout: { badgeMaxLines: 1, maxLinesEach: 2, maxLinesTotal: 4, minItems: 1, maxItems: 2 },
+  contrast: { maxLinesEach: 3, labelMaxLines: 1, items: 2 },
 } as const;
 
 const cap = (textW: number, size: number) => textW / size;
@@ -177,6 +182,29 @@ export const calloutStep = (bullets: string[], marks?: (string | null)[]) => {
     if (countOk && each.every((n) => n <= L.maxLinesEach) && each.reduce((a, b) => a + b, 0) <= L.maxLinesTotal) return { ...s, lines: each, ok: true };
   }
   return { ...OVER.callout, lines: count(OVER.callout.size), ok: false };
+};
+
+// explain_contrast [전, 후] 글: 칸마다 3줄 안에 들어가고 단어 중간에서 끊기지 않는 가장 큰 단계 하나를 두 칸에 쓴다 (48 -> 44 -> 40, 글 폭 688px).
+// 계약 = 가장 작은 단계(40)에서 그렇게 되는 것, 항목 정확히 2개. 3줄 x 60 = 180 으로 상자 높이(332)를 고정한다.
+export const contrastStep = (bullets: string[]) => {
+  const L = LIMITS.contrast;
+  const countOk = bullets.length === L.items;
+  const count = (size: number) => bullets.map((b) => estimateLines(b, cap(TEXT_W.contrast, size)));
+  for (const s of STEPS.contrast) {
+    const c = cap(TEXT_W.contrast, s.size);
+    if (bullets.every((b) => estimateLines(b, c) <= L.maxLinesEach && longestWordEm(b) <= c)) return { ...s, lines: count(s.size), ok: countOk };
+  }
+  const s = lastOf(STEPS.contrast);
+  return { ...s, lines: count(s.size), ok: false };
+};
+
+// explain_contrast 칸 라벨 2개(마커 없음): 40px 한 줄 (글 폭 604px). 계약 = 2개, 비어 있지 않고 한 줄.
+export const contrastLabelStep = (labels: string[]) => {
+  const L = LIMITS.contrast;
+  const s = lastOf(STEPS.contrastLabel);
+  const lines = labels.map((t) => estimateLines(t, cap(TEXT_W.contrastLabel, s.size)));
+  const ok = labels.length === L.items && labels.every((t) => t.trim().length > 0) && lines.every((n) => n <= L.labelMaxLines);
+  return { ...s, lines, ok };
 };
 
 export const titleFits = (title: string) => estimateLines(title, cap(TEXT_W.title, LIMITS.title.size)) <= LIMITS.title.maxLines;
