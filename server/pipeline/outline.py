@@ -380,6 +380,8 @@ def warning_entry(v: Violation) -> dict:
         "budget_per_section": lambda: f"핵심 내용 {d['found']}개 (섹션마다 {d['lo']}~{d['hi']}개)",
         "retry_invalid_json": lambda: "재요청 응답이 JSON 형식이 아니어서 1차 응답을 썼습니다",
         "heading_dropped": lambda: "분량 때문에 목차에 넣지 못한 제목: " + ", ".join(f"'{t}'" for t in d["titles"]),
+        "pair_dropped": lambda: "분량 상한 때문에 짝 문단(나쁜 예/좋은 예 등)을 함께 넣지 못한 섹션: "
+        + ", ".join(f"'{t}'" for t in d["titles"]),
     }[v.kind]()
     return {"code": v.kind, "where": v.where, "detail": detail}
 
@@ -517,6 +519,70 @@ def _heading_groups(sources: Sources) -> list[tuple[str, list[list[tuple[Chunk, 
 
     Markdown 이 아닌 자료가 섞였거나 묶음이 2개 미만이면 None. 문서 제목 바로 아래 머리글(## 전 글)은 쓰지 않는다.
     """
+    groups = _heading_groups_with_items(sources)
+    return None if groups is None else [(title, blocks) for title, blocks, _ in groups]
+
+
+# 짝 표현 (묶음 -> (A쪽, B쪽)). 이웃한 두 단위가 같은 묶음의 반대쪽이면 한 덩어리로 넣는다 (heading_outline).
+PAIR_WORDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "example": (("나쁜 예", "잘못된 예", "틀린 예"), ("좋은 예", "올바른 예", "바른 예")),
+    "before_after": (("바꾸기 전", "고치기 전", "전"), ("바꾼 뒤", "바꾼 후", "고친 뒤", "고친 후", "후")),
+    "do_dont": (("하지 말 것", "하지 말아야 할 것"), ("할 것", "해야 할 것")),
+    "forbid_allow": (("금지",), ("허용",)),
+}
+_PAIR_SHORT = frozenset({"전", "후", "금지", "허용"})  # 문단 첫머리에서는 라벨 모양("전:", "[금지]")일 때만
+_PAIR_INDEX = sorted(((w, fam, side) for fam, sides in PAIR_WORDS.items() for side, ws in enumerate(sides) for w in ws),
+                     key=lambda x: -len(x[0]))  # fmt: skip
+_PAIR_LEAD = re.compile(r"^[\s\-*•\[(【「'\"‘“]+")
+_PAIR_TAIL = re.compile(r"[\s:：)\]」】'\"’”]+$")
+_AFTER_LONG = frozenset(" :：)]」】,은는로으")
+_AFTER_SHORT = frozenset(":：)]」】")
+
+
+def pair_label(text: str) -> tuple[str, int] | None:
+    """짝 표현만 있는 글("### 나쁜 예", "**좋은 예**", "좋은 예:", "[금지]")이면 (묶음, 쪽 0=A·1=B). 완전히 같을 때만."""
+    s = _PAIR_TAIL.sub("", _PAIR_LEAD.sub("", text.replace("**", "")))
+    return next(((fam, side) for w, fam, side in _PAIR_INDEX if s == w), None)
+
+
+def pair_lead(text: str) -> tuple[str, int] | None:
+    """문단 첫머리가 짝 표현이면 (묶음, 쪽). 긴 표현은 뒤가 띄어쓰기·조사·문장부호, 짧은 표현(전, 후, 금지, 허용)은 라벨 모양만."""
+    s = _PAIR_LEAD.sub("", text.replace("**", ""))
+    for w, fam, side in _PAIR_INDEX:
+        if s.startswith(w):
+            rest = s[len(w):]
+            if not rest or rest[0] in (_AFTER_SHORT if w in _PAIR_SHORT else _AFTER_LONG):
+                return fam, side
+    return None
+
+
+# 섹션 안 넣을 덩어리: (문장들, 짝 덩어리인가)
+Item = tuple[list[tuple[Chunk, str]], bool]
+
+
+def _pair_items(units: list[tuple[list[list[tuple[Chunk, str]]], tuple[str, int] | None]]) -> list[Item]:
+    """단위(문단 하나 또는 짝 제목 ### 구역 하나)를 이웃한 반대쪽 짝끼리 한 덩어리로. 나머지는 문단 하나씩 그대로."""
+    items: list[Item] = []
+    i = 0
+    while i < len(units):
+        blocks, side = units[i]
+        nxt = units[i + 1] if i + 1 < len(units) else None
+        if side and nxt and nxt[1] and nxt[1][0] == side[0] and nxt[1][1] != side[1]:
+            items.append(([s for b in blocks + nxt[0] for s in b], True))
+            i += 2
+            continue
+        items += [(b, False) for b in blocks]
+        i += 1
+    return items
+
+
+def _heading_groups_with_items(sources: Sources) -> list[tuple[str, list[list[tuple[Chunk, str]]], list[Item]]] | None:
+    """_heading_groups 의 묶음에 짝 덩어리 표시를 더한다: [(제목, [덩어리], [넣을 덩어리])].
+
+    짝 판정 단위 3가지: ① 문단 첫머리가 짝 표현 ② ## 아래 작은 제목(heading 경로 마지막 단계)이 짝 표현이면 그 구역 전체
+    ③ 짝 표현만 있는 한 줄 문단은 문장으로 세지 않고(10자 미만이라 원래도 세지 않음) 같은 구역의 바로 다음 문단 쪽을 정한다.
+    짝이 하나도 없으면 [넣을 덩어리] 는 [(덩어리, False)] 로 덩어리와 같다.
+    """
     chunks = list(sources.chunks.values())
     if not chunks or any(Path(c.file).suffix.lower() not in MARKDOWN_SUFFIXES for c in chunks):
         return None
@@ -524,22 +590,49 @@ def _heading_groups(sources: Sources) -> list[tuple[str, list[list[tuple[Chunk, 
     for f in dict.fromkeys(c.file for c in chunks):
         heads = [c.heading.split(" > ") for c in chunks if c.file == f and c.heading]
         level[f] = int(bool(heads) and len({h[0] for h in heads}) == 1 and any(len(h) > 1 for h in heads))
-    groups: list[tuple[tuple[str, str], list[list[tuple[Chunk, str]]]]] = []
+    # 묶음마다 단위 목록: (구역 열쇠, 구역 짝, [(덩어리, 문단 짝)])
+    groups: list[tuple[tuple[str, str], list[list[tuple[Chunk, str]]], list[list]]] = []
+    pending: tuple[str, int] | None = None
+    region_key: tuple | None = None
     for c in chunks:
         parts = c.heading.split(" > ") if c.heading else []
         if len(parts) <= level[c.file]:
             continue
         key = (c.file, parts[level[c.file]].strip())
         if not groups or groups[-1][0] != key:
-            groups.append((key, []))
+            groups.append((key, [], []))
+        rkey = (c.file, c.heading)
+        if rkey != region_key:  # 새 구역: 머리말 줄은 구역을 넘지 않는다
+            region_key, pending = rkey, None
+            region_side = pair_label(parts[-1]) if len(parts) > level[c.file] + 1 else None
+            groups[-1][2].append([rkey, region_side, []])
+        unit = groups[-1][2][-1]
         for para in c.text.split("\n\n"):
             block = [(c, s) for s in _first_sentences(para) if len(squash(s)) >= 10]
+            flat = " ".join(squash_markdown(para).split())
+            if "\n" not in para.strip() and pair_label(flat):
+                pending = pair_label(flat)
+                continue
             if block:
                 groups[-1][1].append(block)
-    groups = [(k, blocks) for k, blocks in groups if blocks]
-    if len(groups) < 2:
+                unit[2].append((block, pair_lead(flat) or pending))
+            pending = None
+    out = []
+    for key, blocks, regions in groups:
+        if not blocks:
+            continue
+        units: list[tuple[list[list[tuple[Chunk, str]]], tuple[str, int] | None]] = []
+        for _, region_side, paras in regions:
+            if not paras:
+                continue
+            if region_side:
+                units.append(([b for b, _ in paras], region_side))
+            else:
+                units += [([b], side) for b, side in paras]
+        out.append((key, blocks, _pair_items(units)))
+    if len(out) < 2:
         return None
-    return [(re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", title)[:30], blocks) for (_, title), blocks in groups]  # _section_title 과 같은 규칙
+    return [(re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", title)[:30], blocks, items) for (_, title), blocks, items in out]  # _section_title 과 같은 규칙
 
 
 def _share_blocks(blocks: list[list[tuple[Chunk, str]]], share: int) -> list[tuple[Chunk, str]]:
@@ -552,16 +645,21 @@ def _share_blocks(blocks: list[list[tuple[Chunk, str]]], share: int) -> list[tup
     return out[:MAX_PER_SECTION]
 
 
-def heading_outline(topic: str, audience: str | None, b: Budget, sources: Sources) -> tuple[OutlineOut, list[str]] | None:
-    """Markdown ## 제목 순서대로 섹션을 만든다 (웹 문서 흐름의 mock). 쓸 수 없으면 None (mock_outline 을 쓴다).
+def _share_items(items: list[Item], share: int) -> tuple[list[tuple[Chunk, str]], bool]:
+    """_share_blocks 와 같되 짝 덩어리는 몫 대신 섹션 상한(5)까지 통째로. 자르지 않는다. (문장들, 짝 덩어리를 넣었나)."""
+    out: list[tuple[Chunk, str]] = []
+    has_pair = False
+    for sents, is_pair in items:
+        if out and len(out) + len(sents) > (MAX_PER_SECTION if is_pair else share):
+            break
+        out += sents
+        has_pair = has_pair or is_pair
+    return out, has_pair
 
-    분량 우선 + 앞에서 자르기: 핵심 내용은 허용 상한(P+1), 섹션은 허용 상한까지.
-    섹션 몫 = 핵심 내용 상한 // 섹션 상한 (최소 2). 섹션마다 문단 단위로 몫을 넘지 않게 앞에서부터 넣는다
-    (짝·단계 문단은 쪼개지 않고, 한 문단이 몫보다 크면 그 문단만 통째로). 제목 순서대로 채우다가
-    섹션 상한에 닿거나 다음 섹션이 핵심 내용 상한을 넘기면 거기서 멈춘다.
-    돌려주는 두 번째 값은 넣지 못한 제목들 (heading_dropped 경고).
-    """
-    groups = _heading_groups(sources) if sources.grounded else None
+
+def _heading_outline(topic: str, audience: str | None, b: Budget, sources: Sources) -> tuple[OutlineOut, list[str], list[str]] | None:
+    """heading_outline + 짝을 함께 넣지 못한 섹션 제목들 (pair_dropped 경고)."""
+    groups = _heading_groups_with_items(sources) if sources.grounded else None
     if groups is None:
         return None
     max_points, max_sections = b.points_range[1], b.sections_range[1]
@@ -569,18 +667,46 @@ def heading_outline(topic: str, audience: str | None, b: Budget, sources: Source
     sections: list[SectionOut] = []
     used = 0
     dropped: list[str] = []
-    for i, (heading, blocks) in enumerate(groups):
+    pairs_dropped: list[str] = []
+    for i, (heading, blocks, items) in enumerate(groups):
         picked = _share_blocks(blocks, share)
         if not sections:
             picked = picked[:max_points]  # 첫 섹션 한 문단이 핵심 내용 상한보다 큰 드문 경우만 자른다 (섹션 1개는 남긴다)
+        pair_lost = False
+        if any(is_pair for _, is_pair in items):
+            cand, has_pair = _share_items(items, share)
+            if has_pair:
+                # 짝을 통째로 넣을 수 있으면 넣고, 아니면 이 섹션만 예전 결과(picked)로 되돌리고 경고
+                fits = len(cand) <= min(MAX_PER_SECTION, max_points) and used + len(cand) <= max_points
+                if fits:
+                    picked = cand
+                else:
+                    pair_lost = True
         if len(sections) >= max_sections or used + len(picked) > max_points:
-            dropped = [h for h, _ in groups[i:]]
+            dropped = [h for h, _, _ in groups[i:]]
             break
         used += len(picked)
+        if pair_lost:
+            pairs_dropped.append(heading)
         sections.append(SectionOut(title=heading, points=[PointOut(text=_cut(t), sources=[c.id]) for c, t in picked]))
     objectives = [f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections]
     out = OutlineOut(title=topic, audience=audience or "입문자", objectives=objectives, sections=sections)
-    return out, dropped
+    return out, dropped, pairs_dropped
+
+
+def heading_outline(topic: str, audience: str | None, b: Budget, sources: Sources) -> tuple[OutlineOut, list[str]] | None:
+    """Markdown ## 제목 순서대로 섹션을 만든다 (웹 문서 흐름의 mock). 쓸 수 없으면 None (mock_outline 을 쓴다).
+
+    분량 우선 + 앞에서 자르기: 핵심 내용은 허용 상한(P+1), 섹션은 허용 상한까지.
+    섹션 몫 = 핵심 내용 상한 // 섹션 상한 (최소 2). 섹션마다 문단 단위로 몫을 넘지 않게 앞에서부터 넣는다
+    (짝·단계 문단은 쪼개지 않고, 한 문단이 몫보다 크면 그 문단만 통째로). 제목 순서대로 채우다가
+    섹션 상한에 닿거나 다음 섹션이 핵심 내용 상한을 넘기면 거기서 멈춘다.
+    이웃한 짝 단위(나쁜 예/좋은 예, 전/후 등: PAIR_WORDS)는 한 덩어리로 몫을 넘어도 섹션 상한(5)까지 통째로 넣는다.
+    통째로 못 넣으면(5 초과, 핵심 내용 상한 초과) 그 섹션만 예전처럼 넣고 pair_dropped 경고 (_heading_outline).
+    돌려주는 두 번째 값은 넣지 못한 제목들 (heading_dropped 경고).
+    """
+    res = _heading_outline(topic, audience, b, sources)
+    return None if res is None else (res[0], res[1])
 
 
 def heading_dropped_violations(previous: dict | None, out: OutlineOut) -> tuple[list[Violation], list[str] | None]:
@@ -748,10 +874,12 @@ def run_outline(
 
     dropped: list[str] | None = None
     if llm is None:
-        by_heading = heading_outline(topic, audience, b, sources) if follow_headings else None
+        by_heading = _heading_outline(topic, audience, b, sources) if follow_headings else None
         if by_heading is not None:
-            out, dropped = by_heading
+            out, dropped, pairs_dropped = by_heading
             extra, dropped = heading_dropped_violations({"headings_dropped": dropped}, out)
+            # 짝을 함께 넣지 못한 섹션: 처음 만들 때만 경고 (사람이 고친 뒤에는 다시 판정할 수 없어 이어받지 않는다)
+            extra += [Violation("pair_dropped", "outline", {"titles": pairs_dropped})] if pairs_dropped else []
             gen = GenResult(out, 0, validate_outline(out, b, sources) + extra)
         else:
             out = mock_outline(topic, audience, b, sources)
