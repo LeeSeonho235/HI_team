@@ -44,6 +44,7 @@
 추가 필드:
 - icons (lines, fanout, flow, contrast): bullets 와 같은 길이. 아래 허용 목록의 이름만 씁니다. 항목의 뜻과 아이콘의 뜻이 분명히 맞을 때만 고르고, 애매하면 null 입니다.
 - marks (lines, callout): bullets 와 같은 길이. 그 문장 안에 글자 그대로 들어 있는 핵심어(12자 이하) 또는 null.
+- marks 는 bullets 문장에서 글자 그대로 복사한 부분만 쓰고, 줄이거나 바꾸지 않습니다.
 - tones (lines, fanout, flow, table): bullets 와 같은 길이, "normal" 또는 "warn"(경고 항목만).
 - 템플릿이 받지 않는 필드는 적지 않습니다.
 
