@@ -5,7 +5,8 @@
 -> 상한 길이 안에서 section 단위로 묶기 -> lecture_N.mp4 (concat, 가능하면 -c copy) + lectures.json
 
 묶는 규칙 (늘리지 않는다):
-- 3~4분은 강의 길이의 '상한'이다. 전체가 상한 이하면 짧은 채로 강의 1개. 하한은 없다.
+- 기본은 강의 길이 상한이 없다 (max=None): 전체를 강의 1개로 만든다. 아래 규칙은 --max-seconds 를 줬을 때만 쓴다.
+- max 는 강의 길이의 '상한'이다. 전체가 상한 이하면 짧은 채로 강의 1개. 하한은 없다.
 - section(입력 순서상 연속된 같은 값)은 쪼개지 않는 덩어리다. 한 section이 max 보다 길 때만 씬 경계에서 나눈다.
 - 한 강의에는 section 여러 개를 합친 길이가 max 이하일 때만 같이 담는다. 씬 중간에서는 자르지 않고 순서를 유지한다.
 - 마지막 강의가 min 보다 짧으면: (1) 앞 강의의 section 을 통째로 옮겨 균형 (앞 강의도 min 이상, 합쳐진 쪽은 max 이하)
@@ -47,8 +48,8 @@ from pipeline.scene import (
     validate_input,
 )
 
-DEFAULT_MAX_SECONDS = 240.0
-DEFAULT_MIN_SECONDS = 45.0
+DEFAULT_MAX_SECONDS: float | None = None  # 강의 길이 상한 없음 = 전체를 강의 1개로 (예전 기본 240초)
+DEFAULT_MIN_SECONDS = 45.0  # max 를 줬을 때만 쓴다
 MERGE_LIMIT_RATIO = 1.25
 EPS = 1e-6
 SYNC_TOLERANCE_SEC = 0.1  # 이어 붙인 결과의 영상/오디오 길이 허용 차이
@@ -70,7 +71,9 @@ class LectureAborted(RuntimeError):
 # ---------------------------------------------------------------- 묶기 (순수 함수)
 
 
-def check_params(max_s: float, min_s: float) -> None:
+def check_params(max_s: float | None, min_s: float) -> None:
+    if max_s is None:  # 상한 없음: min 은 쓰지 않는다
+        return
     if max_s <= 0:
         raise LectureParamError(f"max-seconds 는 0보다 커야 합니다 (현재: {max_s})")
     if min_s < 0:
@@ -87,8 +90,8 @@ def _ids(chunks: list[dict]) -> list[int]:
     return [i for c in chunks for i in c["idxs"]]
 
 
-def plan_lectures(scenes: list[dict], max_s: float, min_s: float) -> dict:
-    """scenes: [{"section": str, "duration": float}] (입력 순서).
+def plan_lectures(scenes: list[dict], max_s: float | None, min_s: float) -> dict:
+    """scenes: [{"section": str, "duration": float}] (입력 순서). max_s=None 이면 상한 없이 강의 1개.
 
     반환: {"lectures": [{"scenes": [0-based 인덱스], "sections": [...], "duration": float, "warnings": [...]}],
            "rules": [{"rule": ..., ...}], "warnings": [...]}
@@ -98,6 +101,15 @@ def plan_lectures(scenes: list[dict], max_s: float, min_s: float) -> dict:
     warnings: list[str] = []
     if not scenes:
         return {"lectures": [], "rules": rules, "warnings": warnings}
+    if max_s is None:
+        sections: list[str] = []
+        for s in scenes:
+            if s["section"] not in sections:
+                sections.append(s["section"])
+        rules.append({"rule": "single_lecture", "reason": "강의 길이 상한이 없어 전체를 강의 1개로"})
+        return {"lectures": [{"scenes": list(range(len(scenes))), "sections": sections,
+                              "duration": round(sum(s["duration"] for s in scenes), 3), "warnings": []}],
+                "rules": rules, "warnings": warnings}  # fmt: skip
 
     # 1) section 덩어리 (입력 순서상 연속된 같은 section)
     runs: list[dict] = []
@@ -386,7 +398,7 @@ def neighbor_speech(scenes: list[dict], lexicon: Lexicon | None = None) -> list[
 def run_lecture(
     input_path: Path,
     out_dir: Path,
-    max_seconds: float = DEFAULT_MAX_SECONDS,
+    max_seconds: float | None = DEFAULT_MAX_SECONDS,
     min_seconds: float = DEFAULT_MIN_SECONDS,
     tts_mode: str = "mock",
     voice_id: str | None = None,
@@ -505,7 +517,7 @@ def run_lecture(
         "input": str(input_path),
         "tts_mode": tts_mode,
         "params": {"max_seconds": max_seconds, "min_seconds": min_seconds,
-                   "merge_limit_seconds": round(max_seconds * MERGE_LIMIT_RATIO, 3)},  # fmt: skip
+                   "merge_limit_seconds": None if max_seconds is None else round(max_seconds * MERGE_LIMIT_RATIO, 3)},  # fmt: skip
         "total_scene_seconds": round(sum(durations), 3),
         "lectures": lectures_out,
         "rules": plan["rules"],
@@ -598,8 +610,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--tts", choices=["mock", "real"], default="mock", help="real 은 실제 API 호출(비용)")
     ap.add_argument("--voice", help="보이스 ID (씬 JSON의 voice_id보다 우선). real 모드에서는 필수 (없으면 ELEVENLABS_DEFAULT_VOICE_ID)")
-    ap.add_argument("--max-seconds", type=float, default=DEFAULT_MAX_SECONDS, help="한 강의의 상한(목표 아님)")
-    ap.add_argument("--min-seconds", type=float, default=DEFAULT_MIN_SECONDS, help="마지막 강의가 이보다 짧을 때만 조정")
+    ap.add_argument("--max-seconds", type=float, default=DEFAULT_MAX_SECONDS, help="한 강의의 상한(목표 아님). 안 주면 상한 없이 강의 1개")
+    ap.add_argument("--min-seconds", type=float, default=DEFAULT_MIN_SECONDS, help="--max-seconds 를 줬을 때, 마지막 강의가 이보다 짧으면 조정")
     ap.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS,
                     help=f"real 일 때 새로 부를 ElevenLabs 글자 수 상한 (캐시 적중 제외, 기본 {DEFAULT_MAX_CHARS})")  # fmt: skip
     ap.add_argument("--yes", action="store_true", help="real 확인 프롬프트를 건너뜀 (비대화형 실행에 필요)")

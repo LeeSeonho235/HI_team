@@ -21,8 +21,11 @@ import SubtitleSizeControl from './SubtitleSizeControl'
 // 다시 만드는 동안은 칸·씬 목록을 잠근다. 끝나면 onSaved (결과 화면이 작업 상태와 영상을 새로 읽는다).
 // 영상 아래 따라 읽기: 재생 위치의 문장을 가운데에 강조하며 올린다. 문장을 누르면 그 문장부터 들려주고 그 문장이 든 칸에 테두리를 표시한다.
 const POLL_MS = 2000
-// 씬 끝 멈춤을 조금 일찍: timeupdate 는 0.25초쯤마다 와서 늦으면 다음 씬 첫 화면이 보인다. 씬 끝 0.8초는 말 없는 여백이다
+// 씬 끝 처리(다음 씬으로 넘어가기·마지막 씬에서 멈춤)를 조금 일찍: timeupdate 는 0.25초쯤마다 와서 늦으면 다음 씬 첫 화면이 보인다. 씬 끝 0.8초는 말 없는 여백이다
 const SCENE_END_EARLY = 0.3
+// 따라 읽기 상자: 다음 대사로 올라가는 시간, 직접 스크롤한 뒤 지금 대사로 돌아오기까지 기다리는 시간
+const FOLLOW_SCROLL_MS = 300
+const FOLLOW_HOLD_MS = 2000
 const TEMPLATE_NAMES = { section_title: '표지', cards: '카드', title_bullets: '글머리', steps: '단계', image_focus: '그림', checklist: '체크리스트' }
 
 // 칸 하나: 글 길이에 맞춰 높이가 늘어난다 (높이만 코드가 맞추고 모양은 styles.css)
@@ -46,6 +49,7 @@ const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
 const CHECK = 'M5 12l5 5L20 7'
 const RESET = 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5'
 const REMOVE = 'M6 6l12 12M18 6L6 18'
+const BACK = 'M19 12H5M11 18l-6-6 6-6'
 const WARN = 'M12 3L2 20h20L12 3zM12 10v4M12 17h.01'
 
 // 대본 아래 안내 한 줄: 앞에 경고 아이콘, sub 는 다음 줄 (글자 수처럼 따로 보여 줄 것)
@@ -62,6 +66,29 @@ function Meter({ children, sub }) {
   )
 }
 
+// 돌아가기 확인: 화면 안에 띄우는 상자 (<dialog> 라서 뒤 화면은 막히고 Esc 는 [계속 수정하기]와 같다). 처음 초점은 [계속 수정하기]
+function LeaveConfirm({ onStay, onLeave }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const d = ref.current
+    if (d && !d.open) d.showModal()
+  }, [])
+  return (
+    <dialog
+      ref={ref} className="leave-confirm" aria-labelledby="leave-confirm-title" aria-describedby="leave-confirm-text"
+      onCancel={(e) => { e.preventDefault(); onStay() }}
+      onClick={(e) => e.target === e.currentTarget && onStay()} // 바깥 어두운 곳을 누르면 닫기
+    >
+      <h3 id="leave-confirm-title" className="leave-confirm-title">수정한 내용이 사라져요</h3>
+      <p id="leave-confirm-text" className="leave-confirm-text">돌아가면 수정한 대본과 자막 크기가 모두 사라져요.</p>
+      <div className="leave-confirm-actions">
+        <button type="button" className="ghost" onClick={onLeave}>버리고 돌아가기</button>
+        <button type="button" className="primary" autoFocus onClick={onStay}>계속 수정하기</button>
+      </div>
+    </dialog>
+  )
+}
+
 // 따라 읽기 줄: 지금 대본(고치는 중이면 고친 대본)의 문장들. 지금 문장이 상자 맨 위(영상 쪽)로 올라오고
 // 다음 문장들이 그 아래에서 기다린다. 상자 안에서만 스크롤한다 (페이지는 그대로).
 // 줄 오른쪽 연필을 누르거나 줄을 두 번 누르면 그 줄이 입력 칸이 된다. 강조 표시는 ①②로 보이고 지우거나 옮기면 onEdit 이 오류 문구를 돌려준다.
@@ -74,11 +101,68 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
   const [value, setValue] = useState('')
   const [error, setError] = useState('')
   const shown = editing >= 0 ? editing : current // 고치는 줄이 있으면 그 줄만 강조한다
+  const anim = useRef(0) // 올라가는 중인 애니메이션
+  const userAt = useRef(-Infinity) // 마지막으로 직접 스크롤한 때
+  const holdTimer = useRef(0)
+  const mounted = useRef(false)
+  const latest = useRef({ current, editing }) // 기다린 뒤 돌아올 때 그때의 지금 대사로
+  latest.current = { current, editing }
+
+  // i 번째 대사를 상자 맨 위로 천천히 올린다 (브라우저 smooth 스크롤보다 느리게. 동작 줄이기 설정이면 바로)
+  const scrollToLine = useCallback((i, instant) => {
+    const box = boxRef.current
+    const el = box && i >= 0 ? box.children[i] : null
+    if (!el) return
+    cancelAnimationFrame(anim.current)
+    const from = box.scrollTop
+    const to = Math.min(el.offsetTop - box.firstElementChild.offsetTop, box.scrollHeight - box.clientHeight)
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (instant || reduce || Math.abs(to - from) < 1) {
+      box.scrollTop = to
+      return
+    }
+    const t0 = performance.now()
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / FOLLOW_SCROLL_MS)
+      const e = p < 0.5 ? 2 * p * p : 1 - (-2 * p + 2) ** 2 / 2 // 천천히 시작해서 천천히 멈춘다
+      box.scrollTop = from + (to - from) * e
+      if (p < 1) anim.current = requestAnimationFrame(step)
+    }
+    anim.current = requestAnimationFrame(step)
+  }, [])
+
+  // 지금 대사가 바뀌면 올린다. 직접 스크롤하고 FOLLOW_HOLD_MS 가 안 지났으면 기다린다 (처음 열 때는 움직임 없이 바로)
+  useEffect(() => {
+    const first = !mounted.current
+    mounted.current = true
+    if (editing >= 0 || current < 0) return
+    if (performance.now() - userAt.current < FOLLOW_HOLD_MS) return
+    scrollToLine(current, first)
+  }, [current, editing, scrollToLine])
+
+  // 휠·터치로 직접 스크롤하면 자동 이동을 멈추고, 손을 뗀 뒤 FOLLOW_HOLD_MS 가 지나면 지금 대사로 돌아온다
   useEffect(() => {
     const box = boxRef.current
-    const el = box && current >= 0 && editing < 0 ? box.children[current] : null
-    if (el) box.scrollTop = el.offsetTop - box.firstElementChild.offsetTop
-  }, [current, editing])
+    if (!box) return undefined
+    const onUser = () => {
+      cancelAnimationFrame(anim.current)
+      userAt.current = performance.now()
+      clearTimeout(holdTimer.current)
+      holdTimer.current = setTimeout(() => {
+        userAt.current = -Infinity
+        const { current: c, editing: ed } = latest.current
+        if (ed < 0) scrollToLine(c)
+      }, FOLLOW_HOLD_MS)
+    }
+    box.addEventListener('wheel', onUser, { passive: true })
+    box.addEventListener('touchmove', onUser, { passive: true })
+    return () => {
+      box.removeEventListener('wheel', onUser)
+      box.removeEventListener('touchmove', onUser)
+      clearTimeout(holdTimer.current)
+      cancelAnimationFrame(anim.current)
+    }
+  }, [scrollToLine])
   useEffect(() => {
     if (disabled) setEditing(-1)
   }, [disabled])
@@ -135,7 +219,7 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
               <button
                 type="button" aria-current={i === shown}
                 className={`scene-edit-follow-line${shown >= 0 && i < shown ? ' is-past' : ''}`}
-                onClick={() => finish() && onPick(line, i)}
+                onClick={() => { userAt.current = -Infinity; if (finish()) onPick(line, i) }}
                 onDoubleClick={() => !disabled && finish() && start(i)}
               >
                 <span className="scene-edit-follow-time">{formatClock(offset + line.start)}</span>
@@ -197,9 +281,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const [wholeError, setWholeError] = useState('') // 전체 대본 칸에서 강조 표시를 건드렸을 때
   const [playT, setPlayT] = useState(-1) // 영상 재생 위치 (강의 기준 초)
   const [picked, setPicked] = useState(null) // {i, t}: 누르거나 고치기 시작한 줄. 영상이 그 자리에 있는 동안은 시간 계산 대신 이 줄을 강조한다
+  const [leaving, setLeaving] = useState(false) // 돌아가기 확인 상자를 띄웠는지
   const [pron, setPron] = useState(null) // 발음 교정 (GET /pronunciation). 불러오지 못하면 null 이고 발음 교정 칸만 안 보인다
   const videoRef = useRef(null)
   const playOnSeek = useRef(false) // 씬 버튼으로 옮겨 갔을 때: 그 씬 처음으로 옮긴 뒤 재생한다
+  const keepPlaying = useRef(false) // 재생하다 같은 영상의 다음 씬으로 넘어갈 때: 위치를 옮기지 않고 그대로 이어 간다 (옮기면 잠깐 검은 화면이 보인다)
   const lastT = useRef(-1) // 씬 끝을 지나가는 순간을 알아보려고 직전 재생 위치를 기억한다
   const alive = useRef(true)
   const savedRef = useRef(onSaved) // 폴링이 부모의 다시 그리기마다 새로 시작하지 않게
@@ -316,6 +402,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   }, [])
   useEffect(() => {
     if (!scene) return
+    if (keepPlaying.current) {
+      keepPlaying.current = false
+      playOnSeek.current = false
+      return
+    }
     seek(scene.start_sec)
     if (playOnSeek.current && videoRef.current) videoRef.current.play().catch(() => {})
     playOnSeek.current = false
@@ -367,7 +458,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   // 누른 줄 시작 시각이 앞 줄과 같거나 소수점 오차로 조금 앞이면 앞 줄이 강조되던 문제: 누른 줄을 그대로 쓴다
   const current = picked && picked.i < timeline.length && Math.abs(playT - picked.t) < 0.3
     ? picked.i
-    : sentenceAt(timeline, playT - scene.start_sec + 0.001)
+    : sentenceAt(timeline, Math.max(playT - scene.start_sec, playT >= scene.start_sec - 0.5 ? 0 : -1) + 0.001) // 다음 씬으로 막 넘어온 순간(씬 시작 0.5초 전까지)에도 첫 대사를 강조
 
   // 고쳐 둔 씬 전체 (지금 씬은 parts 에서): {씬 번호: 대본}
   const withDraft = (map, n, script) => {
@@ -437,13 +528,15 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   }
 
   // 다른 씬으로: 고친 대본은 drafts 에 남겨 두고 옮긴다 (그 씬을 처음부터 재생)
+  // 옮겼으면 true (재생하다 씬 끝에서 다음 씬으로 넘어갈 때 쓴다)
   function go(target) {
-    if (busy || checking || target === scene.n) return
-    if (!saveDrafts()) return
+    if (busy || checking || target === scene.n) return false
+    if (!saveDrafts()) return false
     setNotice('')
     setActionError('')
     playOnSeek.current = true
     showScene(scenes.find((s) => s.n === target))
+    return true
   }
 
   // [이대로 만들기]: 고친 씬이 없으면 바로 최종 영상 화면으로 가고, 있으면 모두 검사해서 다 통과할 때만 차례로 다시 만든다 (진행은 폴링이 이어 간다)
@@ -563,15 +656,33 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
   return (
     <section className="panel scene-edit" aria-labelledby="scene-edit-title">
+      {leaving && <LeaveConfirm onStay={() => setLeaving(false)} onLeave={() => { setLeaving(false); onClose() }} />}
       <div className="scene-edit-head">
         <div>
           <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
           <p className="muted">씬 {scenes.length}개 · 총 {formatClock(total)}</p>
           {realEditNotice(data) && <p className="muted">{realEditNotice(data)}</p>}
         </div>
-        <button type="button" className="primary scene-edit-make" disabled={busy || checking} onClick={makeAsIs}>
-          {checking ? '수정한 곳이 있는지 확인 중…' : busy ? '다시 만드는 중…' : '이대로 만들기'}
-        </button>
+        <div className="scene-edit-actions">
+          {/* 이전 화면(결과)으로. 고친 대본·자막 크기가 남아 있으면 버릴지 묻는다. 다시 만드는 중에는 남은 씬이 멈추니 막는다 */}
+          <button
+            type="button" className="ghost scene-edit-back" disabled={busy || checking}
+            title="이전 화면으로 돌아가기"
+            onClick={() => {
+              if (pendingDrafts || Object.keys(sizeChanges).length > 0) setLeaving(true)
+              else onClose()
+            }}
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+              fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d={BACK} />
+            </svg>
+            돌아가기
+          </button>
+          <button type="button" className="primary scene-edit-make" disabled={busy || checking} onClick={makeAsIs}>
+            {checking ? '수정한 곳이 있는지 확인 중…' : busy ? '다시 만드는 중…' : '이대로 만들기'}
+          </button>
+        </div>
       </div>
 
       <div className="scene-edit-body">
@@ -612,8 +723,15 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               onTimeUpdate={(e) => {
                 const v = e.currentTarget
                 const end = scene.start_sec + scene.duration_sec - SCENE_END_EARLY
-                // 재생하다 이 씬 끝을 지나가면 멈춘다 (다음 씬으로 넘어가지 않는다. 직접 옮긴 위치는 건드리지 않는다)
-                if (!v.paused && lastT.current < end && v.currentTime >= end) v.pause()
+                // 재생하다 이 씬 끝을 지나가면 다음 씬으로 넘어가 이어서 재생한다 (마지막 씬이거나 넘어갈 수 없으면 멈춘다. 직접 옮긴 위치는 건드리지 않는다)
+                if (!v.paused && lastT.current < end && v.currentTime >= end) {
+                  const next = scenes[scenes.indexOf(scene) + 1]
+                  keepPlaying.current = Boolean(next) && next.lecture === scene.lecture
+                  if (!next || !go(next.n)) {
+                    keepPlaying.current = false
+                    v.pause()
+                  }
+                }
                 lastT.current = v.currentTime
                 setPlayT(v.currentTime)
               }}

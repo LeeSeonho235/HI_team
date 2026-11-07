@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -67,6 +68,7 @@ OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
 ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
 DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes"}
+RECOMMEND_RATE_FACTOR = 4  # 추천 분량 요청은 IP당 분당 업로드 한도의 이 배수까지 (한도가 0 이면 같이 꺼진다)
 UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 GLOSSARY_BODY_BYTES = 128 * 1024  # 계정 용어집 한 번에 붙여 넣기 (낱말 500개 여유)
@@ -164,6 +166,8 @@ def create_app(
     manager = manager or JobManager(settings)
     store = manager.store
     limiter = RateLimiter(settings.upload_rate_per_min, clock)
+    # 추천 분량: 파일을 넣고 뺄 때마다 부르므로 업로드 한도와 따로 센다 (업로드 한도를 먹으면 정작 만들기가 막힌다)
+    recommend_limiter = RateLimiter(settings.upload_rate_per_min * RECOMMEND_RATE_FACTOR, clock)
     max_upload = settings.max_upload_mb * 1024 * 1024
     approve_lock = threading.Lock()  # 같은 작업의 승인을 두 번 시작하지 않게
     usage = real_run.Usage(settings.resolved_real_dir())  # 진짜 실행의 하루 누적 글자 (작업 폴더 밖)
@@ -559,6 +563,45 @@ def create_app(
                 return await run_in_threadpool(_accept_doc, files, exts, meta, who(request).email if who(request) else None)
         except (MultiPartException, HTTPException):
             raise ApiError("bad_form") from None
+
+    @app.post("/api/doc-recommend")
+    async def recommend_doc_minutes(request: Request):
+        """문서 화면의 추천 분량. 파일(files)만 받아 읽고 버린다: 작업을 만들지 않고 외부 호출도 없다.
+
+        검사는 /api/doc-jobs 와 같다 (형식·개수·확장자·합계 크기·PDF 시그니처). 응답은 doc_flow.recommend_from_files.
+        """
+        ip = request.client.host if request.client else "unknown"
+        if not recommend_limiter.allow(ip):
+            raise ApiError("rate_limited")
+        if request.url.query:
+            raise ApiError("unsupported_param")
+        if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+            raise ApiError("bad_form")
+        try:
+            async with request.form(max_files=doc_flow.MAX_DOC_FILES + 1, max_fields=1) as form:
+                if {k for k, _ in form.multi_items()} != {"files"}:
+                    raise ApiError("unsupported_param" if form.multi_items() else "missing_doc")
+                files = form.getlist("files")
+                if len(files) > doc_flow.MAX_DOC_FILES:
+                    raise ApiError("too_many_files")
+                if not all(isinstance(f, UploadFile) for f in files):
+                    raise ApiError("bad_form")
+                exts = [check_doc_extension(f.filename, doc_flow.EXTENSIONS) for f in files]
+                return await run_in_threadpool(_recommend_doc, files, exts)
+        except (MultiPartException, HTTPException):
+            raise ApiError("bad_form") from None
+
+    def _recommend_doc(files: list[UploadFile], exts: list[str]) -> dict:
+        with tempfile.TemporaryDirectory(prefix="doc-recommend-") as tmp:  # 작업 폴더(JOBS_DIR) 밖: 작업 목록에 잡히지 않게
+            root = Path(tmp)
+            left, paths = max_upload, []
+            for i, (f, ext) in enumerate(zip(files, exts, strict=True), 1):
+                path = root / f"{i:02d}{ext}"
+                left -= save_limited(f.file, path, left)
+                if ext == ".pdf":
+                    validate_pdf(path)
+                paths.append(path)
+            return doc_flow.recommend_from_files(paths, root)
 
     def _accept_doc(files: list[UploadFile], exts: list[str], meta: dict, owner: str | None = None) -> dict:
         job_id = uuid.uuid4().hex

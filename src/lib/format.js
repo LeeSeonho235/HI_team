@@ -131,6 +131,7 @@ const ERROR_TEXT = {
   scenes_gen_failed: '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.',
   scenes_failed: '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.', // 일반 승인의 백그라운드 장면 구성 실패 (상태 폴링 코드)
   estimate_timeout: '계산하는 데 시간이 너무 오래 걸렸어요. 잠시 뒤에 다시 시도해 주세요',
+  too_long_for_minutes: '대본이 고른 분량보다 너무 길게 나왔어요. 다시 만들어 주세요',
   ...REASON_TEXT, // not_done, real_edit_not_supported, flow_not_supported
 }
 // 소리 있는 영상 한도: 하루 한도(글자, 작업 횟수)를 다 쓴 경우와 자료가 너무 긴 경우(씬 수, 글자 수)를 나눠 안내한다
@@ -158,6 +159,14 @@ export const realEditNotice = (data) => (data && data.real
   ? '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들고, 그만큼 하루 사용량이 줄어요'
   : null)
 // 자동으로 소리 있는 영상을 만드는 서버(config.real_auto)일 때만 업로드 화면에 보이는 안내 (없으면 null)
+// 문서 화면의 추천 분량 안내 한 줄. rec: 'loading' | { minutes, points, over } | { minutes: null, reason } | null
+export const recommendText = (rec) => {
+  if (rec === 'loading') return '자료를 읽고 추천 분량을 계산하고 있어요…'
+  if (!rec || !rec.minutes) return '' // 읽을 글이 없으면 [목차 만들기]에서 이유를 알려 준다
+  if (rec.over) return `자료가 많아 ${rec.minutes}분을 추천해요. ${rec.minutes}분에도 자료의 일부만 담겨요`
+  return `이 자료는 ${rec.minutes}분을 추천해요. 핵심 내용 ${rec.points}개가 모두 담겨요`
+}
+
 export const realAutoNotice = (config) => (config && config.real_auto
   ? `소리 있는 영상으로 만들어져요 (한 번에 최대 ${Number(config.real_auto.max_chars).toLocaleString('en-US')}자 사용)`
   : null)

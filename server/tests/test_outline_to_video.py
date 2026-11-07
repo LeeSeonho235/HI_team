@@ -61,7 +61,7 @@ def test_dry_run_estimate_and_no_files(tmp_path, outline_path, sources_path):  #
     est = res["estimate"]
     assert res["dry_run"] and len(res["scenes"]) == 9 and render.calls == 0
     assert est["llm"]["min_calls"] == 1 + 9 and est["llm"]["max_calls"] == 2 + 18 and est["llm"]["scene_calls"] == 1
-    assert est["tts"]["estimated_chars"] == 160 + 7 * 140 + 170
+    assert est["tts"]["estimated_chars"] == 9 * 180
     assert est["exceeded"] == []
     assert not (tmp_path / "out").exists()
     assert any("장면 구성 1회(최대 2회)" in ln for ln in lines)

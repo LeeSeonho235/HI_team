@@ -52,7 +52,9 @@ from providers.llm.claude import PRICE_NOTES, PRICE_PER_MTOK, ClaudeLLM, LLMErro
 PROMPT_PATH = Path(__file__).resolve().parents[1] / "prompts" / "scenes_from_outline.md"
 SCHEMA_VERSION = 1
 
-TARGET_CHARS = {"intro": 160, "body": 140, "outro": 170}  # samples/explainer_example.json 과 같은 값 (약 22초, 19초, 23초)
+# 장면 하나를 진짜 음성 약 25초로 (180자 x 0.135초 + 여백 0.8초). 목차 분량 계산(outline.SCENE_SECONDS=25)과 맞춘다.
+# 예전 값 intro 160, body 140, outro 170(약 22·19·23초)은 고른 분량의 약 80% 영상이 나왔다.
+TARGET_CHARS = {"intro": 180, "body": 180, "outro": 180}
 MERGED_CHARS_PER_POINT = 90  # 핵심 내용 여러 개를 묶은 장면: 핵심 내용당 90자
 MAX_TARGET_CHARS = 230
 MAX_POINTS_PER_SCENE = 3

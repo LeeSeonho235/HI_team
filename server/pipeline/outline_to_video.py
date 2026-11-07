@@ -46,6 +46,7 @@ from pipeline.deck_to_video import (
     summarize_script,
 )
 from pipeline.lecture import ffmpeg_concat, probe_media, run_lecture
+from pipeline.length_fit import fit_to_minutes
 from pipeline.outline_md import OutlineNotApproved
 from pipeline.outline_to_scenes import (
     MARKER_KINDS,
@@ -395,6 +396,9 @@ def run_outline_to_video(
                 save_scenes(scenes, plan)
                 simplified.append(i)
         summaries["scenes"] = summarize_plan(plan)
+        if minutes := ctx.outline.get("minutes"):  # 고른 분량의 110% 를 넘으면 긴 장면만 줄여 다시 쓰고, 그래도 넘치면 음성 전에 종료
+            fit_to_minutes(dirs["script"], scenes, int(minutes), llm_proxy if llm_mode == "real" else None, say)
+            res = _read_json(dirs["script"] / "result.json")
         return {**summarize_script(res), "warning_count": len(res.get("length_warning_scenes", [])), "simplified_scenes": simplified}
 
     def read_script() -> dict:
