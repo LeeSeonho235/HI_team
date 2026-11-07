@@ -163,6 +163,25 @@ def snap_mark(text: str, mark: object) -> str | None:
     return snapped if valid_mark(text, snapped) else None
 
 
+def trim_mark(text: str, mark: object) -> str | None:
+    """문장 안에 그대로 있지만 12자를 넘는 밑줄 핵심어를, 시작 위치는 두고 12자 이내 마지막 낱말 경계(공백)까지 잘라 돌려준다.
+
+    못 하면 None: 문자열이 아님·문장에 없음·12자 이하(이미 valid_mark 통과)·낱말 경계 없음.
+    결과는 2자 이상, 끝의 . , 제거 후에도 낱말 1개 이상이며 text 의 부분 문자열(valid_mark 통과)이다.
+    """
+    limit = LIMITS["lines"]["markMaxChars"]
+    if not isinstance(mark, str) or len(mark) <= limit or mark not in text:
+        return None
+    head = mark[: limit + 1]  # 12자 다음 글자가 공백이면 12자 전체가 낱말 경계에서 끝난다
+    cut = head.rfind(" ")
+    if cut <= 0:
+        return None
+    trimmed = mark[:cut].rstrip().rstrip(".,").rstrip()
+    if len(trimmed) < 2 or not trimmed.split():
+        return None
+    return trimmed if valid_mark(text, trimmed) else None
+
+
 def _mark_at(marks: list | None, i: int) -> object:
     return marks[i] if marks is not None and i < len(marks) else None
 

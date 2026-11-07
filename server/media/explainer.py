@@ -124,7 +124,7 @@ def check_explainer(template: str, data: dict, *, snap_marks: bool = False) -> E
                 return fail(f"marks[{i}] 는 문자열 또는 null 이어야 합니다")
             ok = tb.valid_mark(bullets[i], v)
             if ok is None and snap_marks:
-                ok = tb.snap_mark(bullets[i], v)
+                ok = tb.trim_mark(bullets[i], v) or tb.snap_mark(bullets[i], v)
                 if ok is not None:
                     res.warnings.append({"code": "mark_snapped", "field": "marks", "index": i, "from": v, "to": ok})
             if ok is None and isinstance(v, str) and v:
