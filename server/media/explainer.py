@@ -177,6 +177,9 @@ def check_explainer(template: str, data: dict, *, snap_marks: bool = False) -> E
             return fail("labels 가 40px 한 줄(한글 17자 안팎)에 들어가지 않습니다")
         if not tb.contrast_step(bullets)["ok"]:
             return fail("전·후 글이 40px 에서도 칸마다 3줄 안에 들어가지 않거나 단어 중간에서 끊깁니다")
+    elif template == "explain_checklist":
+        if not tb.checklist_step(bullets)["ok"]:
+            return fail("확인 항목이 한도를 넘습니다 (44px 에서 항목당 2줄·합계 7줄 이내, 항목 3~5개)")
     return res
 
 

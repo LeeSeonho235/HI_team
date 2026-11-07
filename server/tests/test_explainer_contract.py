@@ -20,6 +20,7 @@ BASE = {
     "explain_flow": {"bullets": ["요청", "응답"]},
     "explain_callout": {"badge": "주의", "bullets": ["키는 비밀번호처럼 다뤄요"]},
     "explain_contrast": {"bullets": ["모니터에 비밀번호 메모를 붙여 둔다", "회사 비밀번호 관리 도구에 저장한다"]},
+    "explain_checklist": {"bullets": ["안건을 정리했는지 확인한다", "자료를 미리 공유했는지 확인한다", "회의실을 예약했는지 확인한다"]},
 }
 
 
@@ -40,6 +41,7 @@ def check(template, **kw):
         ("explain_flow", 1, False), ("explain_flow", 2, True), ("explain_flow", 5, False),
         ("explain_callout", 0, False), ("explain_callout", 2, True), ("explain_callout", 3, False),
         ("explain_contrast", 1, False), ("explain_contrast", 2, True), ("explain_contrast", 3, False),
+        ("explain_checklist", 2, False), ("explain_checklist", 3, True), ("explain_checklist", 5, True), ("explain_checklist", 6, False),
     ],
 )  # fmt: skip
 def test_item_counts_and_no_image(template, n, ok):
@@ -49,8 +51,8 @@ def test_item_counts_and_no_image(template, n, ok):
 
 def test_registry():
     assert t.EXPLAINER_TEMPLATES == ("explain_lines", "explain_fanout", "explain_table", "explain_flow", "explain_callout",
-                                     "explain_contrast")
-    assert set(t.EXPLAINER_TEMPLATES) <= t.RENDERABLE and t.MAX_ITEMS == 4
+                                     "explain_contrast", "explain_checklist")
+    assert set(t.EXPLAINER_TEMPLATES) <= t.RENDERABLE and t.MAX_ITEMS == 4  # 2026-11-07: explain_checklist(최대 5)는 MAX_ITEMS 에 넣지 않는다
     assert t.EXPLAINER_DEFAULT_THEME == "navy" and t.EXPLAINER_DEFAULT_THEME in t.PALETTE_IDS
     assert t.expected_markers(3) == ["e1", "e2", "e3"]  # 마커 수 = bullets 개수 (hub·badge·columns 는 마커 없음)
     assert len(icon_names()) == 271 and {"key", "server", "triangle-alert"} <= icon_names()
@@ -180,7 +182,8 @@ def test_all_explainers_pass_the_renderer_gate():
 def test_example_file_is_valid_and_covers_all_five():
     data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
     names = [s["template"] for s in data["scenes"]]
-    assert set(t.EXPLAINER_TEMPLATES) <= set(names) and "section_title" in names and 6 <= len(names) <= 8
+    # 2026-11-07: explain_checklist 는 이 샘플(이미 8장면)이 아니라 samples/explainer_checklist_example.json 에 있다 (test_explain_checklist.py)
+    assert set(t.EXPLAINER_TEMPLATES) - {"explain_checklist"} <= set(names) and "section_title" in names and 6 <= len(names) <= 8
     assert {s["theme"] for s in data["scenes"]} == {"navy"}
     for s in data["scenes"]:
         if s["template"] in t.EXPLAINER_TEMPLATES:

@@ -65,7 +65,7 @@ def longest_word_em(text: str, mark: str | None = None) -> float:
 
 # 글 폭(px). 근거는 textBudget.ts 주석과 Architecture.md 7장.
 TEXT_W = {"lines": 1360, "hub": 456, "item": 576, "title": 1600, "tableRow": 560, "callout": 1384, "badge": 720,
-          "contrast": 688, "contrastLabel": 604}
+          "contrast": 688, "contrastLabel": 604, "checklist": 1360}
 TABLE_COL_TEXT_W = {2: 264, 3: 224, 4: 184}
 FLOW_TEXT_W = {2: 456, 3: 376, 4: 256}
 
@@ -85,8 +85,9 @@ STEPS = {
     "callout": [_s(56, 80), _s(48, 70)],
     "contrast": [_s(48, 60), _s(44, 56), _s(40, 52)],
     "contrastLabel": [_s(40, 52)],
+    "checklist": [_s(48, 66), _s(44, 60)],
 }
-OVER = {"lines": _s(40, 58), "callout": _s(40, 58)}
+OVER = {"lines": _s(40, 58), "callout": _s(40, 58), "checklist": _s(40, 56)}
 
 LIMITS = {
     "title": {"size": 60, "maxLines": 1},
@@ -96,6 +97,7 @@ LIMITS = {
     "flow": {"maxLines": 2, "minItems": 2, "maxItems": 4},
     "callout": {"badgeMaxLines": 1, "maxLinesEach": 2, "maxLinesTotal": 4, "minItems": 1, "maxItems": 2},
     "contrast": {"maxLinesEach": 3, "labelMaxLines": 1, "items": 2},
+    "checklist": {"maxLinesEach": 2, "maxLinesTotal": 7, "minItems": 3, "maxItems": 5},
 }
 
 CELL_VALUES = ("check", "x", "none")
@@ -306,6 +308,22 @@ def contrast_label_step(labels: list[str]) -> dict:
     return {**s, "lines": lines, "ok": ok}
 
 
+def checklist_step(bullets: list[str]) -> dict:
+    """explain_checklist 의 확인 항목: 항목당 2줄, 합계 7줄 안에 들어가는 가장 큰 단계 (48 -> 44, 글 폭 1360px). 계약 = 44px 에서 그렇게 되는 것, 항목 3~5개.
+    넘는 입력은 40px 로 줄여 덜 넘치게만 한다 (explain_lines 와 같은 방식)."""
+    L = LIMITS["checklist"]
+
+    def count(size: int) -> list[int]:
+        return [estimate_lines(b, _cap(TEXT_W["checklist"], size)) for b in bullets]
+
+    count_ok = _in_range(len(bullets), L["minItems"], L["maxItems"])
+    for s in STEPS["checklist"]:
+        each = count(s["size"])
+        if count_ok and all(n <= L["maxLinesEach"] for n in each) and sum(each) <= L["maxLinesTotal"]:
+            return {**s, "lines": each, "ok": True}
+    return {**OVER["checklist"], "lines": count(OVER["checklist"]["size"]), "ok": False}
+
+
 def title_fits(title: str) -> bool:
     return estimate_lines(title, _cap(TEXT_W["title"], LIMITS["title"]["size"])) <= LIMITS["title"]["maxLines"]
 
@@ -324,5 +342,6 @@ BY_TS_NAME = {
     "calloutStep": callout_step,
     "contrastStep": contrast_step,
     "contrastLabelStep": contrast_label_step,
+    "checklistStep": checklist_step,
     "titleFits": title_fits,
 }

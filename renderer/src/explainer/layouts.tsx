@@ -3,6 +3,7 @@ import { EX } from "../theme/explainer";
 import type { Theme } from "../theme/palettes";
 import type {
   ExplainCalloutProps,
+  ExplainChecklistProps,
   ExplainContrastProps,
   ExplainFanoutProps,
   ExplainFlowProps,
@@ -13,6 +14,7 @@ import type {
   TemplateName,
 } from "../types";
 import { ExplainCallout } from "./ExplainCallout";
+import { ExplainChecklist } from "./ExplainChecklist";
 import { ExplainContrast } from "./ExplainContrast";
 import { ExplainFanout } from "./ExplainFanout";
 import { ExplainFlow } from "./ExplainFlow";
@@ -40,4 +42,5 @@ export const EXPLAINER_LAYOUTS: Partial<Record<TemplateName, Layout>> = {
   explain_flow: { render: (p) => slide(p, <ExplainFlow {...(p as ExplainFlowProps)} />), bg: () => EX.bg, fadeOut },
   explain_callout: { render: (p) => slide(p, <ExplainCallout {...(p as ExplainCalloutProps)} />), bg: () => EX.bg, fadeOut },
   explain_contrast: { render: (p) => slide(p, <ExplainContrast {...(p as ExplainContrastProps)} />), bg: () => EX.bg, fadeOut },
+  explain_checklist: { render: (p) => slide(p, <ExplainChecklist {...(p as ExplainChecklistProps)} />), bg: () => EX.bg, fadeOut },
 };
