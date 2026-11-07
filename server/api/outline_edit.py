@@ -37,6 +37,7 @@ from pipeline.outline import (
     assemble,
     budget,
     content_sha256,
+    heading_dropped_violations,
     load_sources,
     validate_outline,
     write_outline,
@@ -216,8 +217,10 @@ def save_edit(job_dir: Path, body: object, *, base_sha256: str | None = None) ->
         b = budget(int(current["minutes"]))
     except (OutlineInputError, KeyError, TypeError, ValueError):
         raise ApiError("outline_not_found") from None
+    dropped_vs, dropped = heading_dropped_violations(current, out)  # 제목 순서 mock 이 빠뜨린 제목 경고를 이어받는다
     outline = assemble(out, topic=current["topic"], audience=current.get("audience", ""), b=b, sources=sources,
-                       warnings=validate_outline(out, b, sources), llm_info=current.get("llm"))  # fmt: skip
+                       warnings=validate_outline(out, b, sources) + dropped_vs, llm_info=current.get("llm"),
+                       headings_dropped=dropped)  # fmt: skip
     if not _md_matches(outline, render_md(outline, sources)):
         raise ApiError("bad_outline")
 

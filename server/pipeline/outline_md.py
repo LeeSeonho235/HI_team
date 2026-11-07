@@ -37,6 +37,7 @@ from pipeline.outline import (
     assemble,
     budget,
     content_sha256,
+    heading_dropped_violations,
     key_words,
     load_sources,
     loc_label,
@@ -298,14 +299,18 @@ def apply_md(
                           + "; ".join(f"{v.where} {', '.join(v.detail['ids'])}" for v in unknown)])  # fmt: skip
 
     llm_info = None
+    previous = None
     prev = out_dir / "outline.json"
     if prev.exists():
         try:
-            llm_info = json.loads(prev.read_text(encoding="utf-8")).get("llm")
+            previous = json.loads(prev.read_text(encoding="utf-8"))
+            llm_info = previous.get("llm")
         except ValueError:
             llm_info = None
+    # 웹의 제목 순서 mock 이 남긴 빠진 제목 기록만 이어받는다 (기록이 없는 명령줄·LLM 목차는 예전과 같다)
+    dropped_vs, dropped = heading_dropped_violations(previous if isinstance(previous, dict) else None, out)
     outline = assemble(out, topic=md.meta["topic"], audience=md.meta.get("audience"), b=b, sources=sources,
-                       warnings=violations, llm_info=llm_info)  # fmt: skip
+                       warnings=violations + dropped_vs, llm_info=llm_info, headings_dropped=dropped)  # fmt: skip
     if approve:
         outline["review"] = {"status": "approved", "content_sha256": content_sha256(outline), "by": by.strip()}
     write_outline(outline, out_dir, sources)

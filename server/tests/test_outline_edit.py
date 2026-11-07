@@ -193,7 +193,7 @@ def test_save_edit_add_delete_move_keeps_sources_of_edited(tmp_path):
         body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
         s1, s2 = body["sections"][0]["points"], body["sections"][1]["points"]
         edited_from, moved, deleted = s1[0]["from"], s2[0], s1.pop()  # 첫 항목 고침, 마지막 항목 삭제
-        s1[0]["text"] = s1[0]["text"] + " 고침"
+        s1[0]["text"] = s1[0]["text"][:50] + " 고침"  # 고친 글이 60자 상한 안에 들어가게
         s1.insert(1, moved)  # 섹션 2 첫 항목을 섹션 1 로 옮김
         s2.remove(moved)
         s2.append({"text": "새로 넣은 핵심 내용입니다.", "from": None})
@@ -227,7 +227,7 @@ def test_marks_follow_the_first_outline_across_saves(tmp_path):
         job = _job(c, settings)
         body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
         original = body["sections"][0]["points"][0]["text"]
-        body["sections"][0]["points"][0]["text"] = original + " 고침"
+        body["sections"][0]["points"][0]["text"] = original[:50] + " 고침"  # 고친 글이 60자 상한 안에 들어가게
         body["sections"][0]["points"].append({"text": "추가한 항목", "from": None})
         view = save_edit(job, body)
         assert _marks(view)[0] == "edited"
@@ -249,7 +249,7 @@ def test_saved_outline_is_approved_as_saved(tmp_path):
         job = _job(c, settings)
         folder = job / "outline"
         body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
-        body["sections"][0]["points"][0]["text"] += " 고침"
+        body["sections"][0]["points"][0]["text"] = body["sections"][0]["points"][0]["text"][:50] + " 고침"  # 60자 상한 안
         body["sections"][0]["points"].append({"text": "추가한 항목", "from": None})
         save_edit(job, body)
         saved = _read(folder)
@@ -350,7 +350,7 @@ def test_stale_record_rebases_on_current_outline(tmp_path):
         job = _job(c, settings)
         folder = job / "outline"
         body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
-        body["sections"][0]["points"][0]["text"] += " 고침"
+        body["sections"][0]["points"][0]["text"] = body["sections"][0]["points"][0]["text"][:50] + " 고침"  # 60자 상한 안
         save_edit(job, body)
         outline = _read(folder)
         outline["title"] = "CLI 에서 고친 제목"
@@ -400,7 +400,7 @@ def test_put_saves_then_existing_approve_runs(tmp_path):
     with TestClient(app) as c:
         job = _job(c, settings)
         body = _put_body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
-        body["sections"][0]["points"][0]["text"] += " 고침"
+        body["sections"][0]["points"][0]["text"] = body["sections"][0]["points"][0]["text"][:50] + " 고침"  # 60자 상한 안
         body["sections"][0]["points"].append({"text": "추가한 항목", "from": None})
         r = _put(c, job.name, body)
         assert r.status_code == 200, r.text
