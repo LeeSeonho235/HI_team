@@ -50,7 +50,8 @@ export const longestWordEm = (text: string, mark?: string | null) => Math.max(0,
 //  explain_callout: 상자 1600px = 테두리 4 + 안쪽 여백 40 + 아이콘 80 + 간격 28 + 글 폭 1384px + 오른쪽 64 (그중 테두리 4 + 여백 40). 강조 라벨(badge) 글 폭 720px.
 //  explain_contrast: 상자 752px x 2 + 가운데 화살표 칸 96 = 1600. 상자 = 테두리 4 x 2 + 안쪽 여백 28 x 2 + 글 폭 688px.
 //                    칸 라벨 글 폭 604px = 688 - 아이콘 64 - 간격 20 (아이콘이 없어도 같은 폭으로 센다).
-export const TEXT_W = { lines: 1360, hub: 456, item: 576, title: 1600, tableRow: 560, callout: 1384, badge: 720, contrast: 688, contrastLabel: 604 } as const;
+//  explain_checklist: 항목 줄 = 체크 아이콘 64 + 간격 36 + 글 폭 1360px (explain_lines 와 같다, 오른쪽 끝 1760).
+export const TEXT_W = { lines: 1360, hub: 456, item: 576, title: 1600, tableRow: 560, callout: 1384, badge: 720, contrast: 688, contrastLabel: 604, checklist: 1360 } as const;
 export const TABLE_COL_TEXT_W: Record<number, number> = { 2: 264, 3: 224, 4: 184 };
 export const FLOW_TEXT_W: Record<number, number> = { 2: 456, 3: 376, 4: 256 };
 
@@ -67,9 +68,10 @@ export const STEPS = {
   callout: [ { size: 56, lineH: 80 }, { size: 48, lineH: 70 } ],
   contrast: [ { size: 48, lineH: 60 }, { size: 44, lineH: 56 }, { size: 40, lineH: 52 } ],
   contrastLabel: [ { size: 40, lineH: 52 } ],
+  checklist: [ { size: 48, lineH: 66 }, { size: 44, lineH: 60 } ],
 } as const;
 // 계약 위반(서버가 거절할 입력)일 때 렌더러가 덜 넘치게 쓰는 크기. 계약 판정에는 쓰지 않는다.
-export const OVER = { lines: { size: 40, lineH: 58 }, callout: { size: 40, lineH: 58 } } as const;
+export const OVER = { lines: { size: 40, lineH: 58 }, callout: { size: 40, lineH: 58 }, checklist: { size: 40, lineH: 56 } } as const;
 
 export const LIMITS = {
   title: { size: 60, maxLines: 1 },
@@ -79,6 +81,7 @@ export const LIMITS = {
   flow: { maxLines: 2, minItems: 2, maxItems: 4 },
   callout: { badgeMaxLines: 1, maxLinesEach: 2, maxLinesTotal: 4, minItems: 1, maxItems: 2 },
   contrast: { maxLinesEach: 3, labelMaxLines: 1, items: 2 },
+  checklist: { maxLinesEach: 2, maxLinesTotal: 7, minItems: 3, maxItems: 5 },
 } as const;
 
 const cap = (textW: number, size: number) => textW / size;
@@ -205,6 +208,19 @@ export const contrastLabelStep = (labels: string[]) => {
   const lines = labels.map((t) => estimateLines(t, cap(TEXT_W.contrastLabel, s.size)));
   const ok = labels.length === L.items && labels.every((t) => t.trim().length > 0) && lines.every((n) => n <= L.labelMaxLines);
   return { ...s, lines, ok };
+};
+
+// explain_checklist 확인 항목: 항목당 2줄, 합계 7줄 안에 들어가는 가장 큰 단계 (48 -> 44, 글 폭 1360px). 계약 = 44px 에서 그렇게 되는 것, 항목 3~5개.
+// 최악(48px 7줄 + 간격 28 x 4) = 66 x 7 + 112 = 574 <= 624 (본문 시작 y 316 에서 안전 영역 940 까지). 넘는 입력은 40px 로 줄여 덜 넘치게만 한다.
+export const checklistStep = (bullets: string[]) => {
+  const L = LIMITS.checklist;
+  const count = (size: number) => bullets.map((b) => estimateLines(b, cap(TEXT_W.checklist, size)));
+  const countOk = inRange(bullets.length, L.minItems, L.maxItems);
+  for (const s of STEPS.checklist) {
+    const each = count(s.size);
+    if (countOk && each.every((n) => n <= L.maxLinesEach) && each.reduce((a, b) => a + b, 0) <= L.maxLinesTotal) return { ...s, lines: each, ok: true };
+  }
+  return { ...OVER.checklist, lines: count(OVER.checklist.size), ok: false };
 };
 
 export const titleFits = (title: string) => estimateLines(title, cap(TEXT_W.title, LIMITS.title.size)) <= LIMITS.title.maxLines;

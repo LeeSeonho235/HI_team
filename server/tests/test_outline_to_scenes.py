@@ -123,16 +123,20 @@ def S(role, points, template, title, bullets, **extra) -> dict:
 
 
 def good_response() -> dict:
-    """모든 핵심 내용을 담은 맞는 응답. S2.P1~P2 는 한 장면(표 대신 lines)으로 묶었다."""
+    """모든 핵심 내용을 담은 맞는 응답. S2.P1~P2 는 한 장면(표 대신 lines)으로 묶었다.
+
+    바로 이웃한 장면의 템플릿이 같은 곳이 없다 (fanout, lines, contrast, callout, lines, callout, flow, lines).
+    같으면 이웃 반복 재요청(outline_to_scenes.mark_adjacent)이 생겨 호출 수가 달라진다.
+    """
     return {"scenes": [
         S("intro", [], "explain_fanout", "모래시계소프트 보안 기본", ["계정과 비밀번호", "기기와 문서"], hub="보안 수칙", icons=["key-round", None]),
-        S("body", ["S1.P1"], "explain_fanout", "비밀번호 만들기", ["12자 이상", "세 종류 이상"], hub="비밀번호", icons=[None, None]),
-        S("body", ["S1.P2"], "explain_callout", "비밀번호 바꾸기", ["90일마다 바꾸고 모래톡으로 보내지 않아요"], badge="주의", tone="warn", marks=["모래톡"]),
+        S("body", ["S1.P1"], "explain_lines", "비밀번호 만들기", ["12자 이상", "세 종류 이상"], icons=[None, None]),
+        S("body", ["S1.P2"], "explain_contrast", "비밀번호 바꾸기", ["모래톡으로 보낸다", "90일마다 바꾼다"]),
         S("body", ["S1.P3"], "explain_callout", "계정 잠김", ["5번 연속 틀리면 30분 동안 잠겨요"], badge="주의", tone="warn", marks=["30분"]),
         S("body", ["S2.P1", "S2.P2"], "explain_lines", "외부 기기 연결", ["USB는 노란 스티커가 붙은 것만", "방문객 기기는 MS-GUEST에만"],
           icons=["usb", "wifi"], marks=["노란 스티커", "MS-GUEST"]),
-        S("body", ["S2.P3"], "explain_lines", "퇴근할 때 출력물", ["파란 뚜껑의 파쇄함 B에 넣어요"], icons=[None], marks=["파쇄함 B"]),
-        S("body", ["S2.P4"], "explain_callout", "유출 신고", ["의심되면 30분 안에 내선 7700으로"], badge="중요", tone="warn"),
+        S("body", ["S2.P3"], "explain_callout", "퇴근할 때 출력물", ["파란 뚜껑의 파쇄함 B에 넣어요"], badge="중요", tone="info", marks=["파쇄함 B"]),
+        S("body", ["S2.P4"], "explain_flow", "유출 신고", ["유출이 의심되면", "30분 안에 내선 7700으로"]),
         S("outro", [], "explain_lines", "오늘의 정리", ["비밀번호 규칙을 말할 수 있다", "기기와 문서 규칙을 말할 수 있다"]),
     ]}  # fmt: skip
 

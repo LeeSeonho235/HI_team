@@ -1,0 +1,35 @@
+{
+  "template": "explain_checklist",
+  "title": "회의 준비 점검",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 8,
+  "bullets": [
+    "안건을 정리했는지 확인한다",
+    "자료를 미리 공유했는지 확인한다",
+    "회의실을 예약했는지 확인한다",
+    "참석자에게 시간을 알렸는지 확인한다"
+  ],
+  "cues": [
+    {
+      "t": 1.2,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.6,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 4.0,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 5.4,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

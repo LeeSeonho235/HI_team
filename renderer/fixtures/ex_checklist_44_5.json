@@ -1,0 +1,41 @@
+{
+  "template": "explain_checklist",
+  "title": "발표 준비물",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 10,
+  "bullets": [
+    "발표 시작 전에 마이크와 화면 연결 상태를 점검하고 예비 케이블이 가방에 들어 있는지 마지막으로 한 번 더 확인한다 그리고 시간도 맞춘다",
+    "자료를 미리 공유했는지 확인한다",
+    "회의실을 예약했는지 확인한다",
+    "참석자에게 시간을 알렸는지 확인한다",
+    "간식과 물을 준비했는지 확인한다"
+  ],
+  "cues": [
+    {
+      "t": 1.2,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.72,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 4.24,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 5.76,
+      "target": "e4",
+      "action": "highlight"
+    },
+    {
+      "t": 7.28,
+      "target": "e5",
+      "action": "highlight"
+    }
+  ]
+}

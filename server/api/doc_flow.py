@@ -149,6 +149,7 @@ def run_until_review(job_dir: Path, on_progress: ProgressFn) -> None:
         outline = run_outline(
             topic=topic, out_dir=job_dir / OUTLINE_DIR, sources_path=sources_path if files else None,
             audience=meta.get("audience") or None, minutes=meta["minutes"], llm=None, say=lambda _m: None,
+            follow_headings=True,  # Markdown ## 제목 순서로 섹션 (PDF·TXT·제목 없는 문서는 예전 mock 그대로)
         )  # fmt: skip
         if not meta.get("topic"):  # 주제를 비워 두었으면 정한 주제와 목차 제목을 작업 이름으로 남긴다
             write_json_atomic(job_dir / "job.json", {**meta, "topic": topic, "topic_auto": True,

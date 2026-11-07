@@ -20,8 +20,12 @@ def example_scenes():
     return json.loads(EXAMPLE.read_text(encoding="utf-8"))["scenes"]
 
 
+CHECKLIST_EXAMPLE = REPO / "samples" / "explainer_checklist_example.json"  # 2026-11-07: explain_checklist 장면은 별도 샘플 파일에 있다
+
+
 def by_template(name):
-    return next(s for s in example_scenes() if s["template"] == name)
+    scenes = example_scenes() + json.loads(CHECKLIST_EXAMPLE.read_text(encoding="utf-8"))["scenes"]
+    return next(s for s in scenes if s["template"] == name)
 
 
 def test_validate_passes_explainer_fields_and_skips_15_char_limit():

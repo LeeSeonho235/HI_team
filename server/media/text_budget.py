@@ -65,7 +65,7 @@ def longest_word_em(text: str, mark: str | None = None) -> float:
 
 # 글 폭(px). 근거는 textBudget.ts 주석과 Architecture.md 7장.
 TEXT_W = {"lines": 1360, "hub": 456, "item": 576, "title": 1600, "tableRow": 560, "callout": 1384, "badge": 720,
-          "contrast": 688, "contrastLabel": 604}
+          "contrast": 688, "contrastLabel": 604, "checklist": 1360}
 TABLE_COL_TEXT_W = {2: 264, 3: 224, 4: 184}
 FLOW_TEXT_W = {2: 456, 3: 376, 4: 256}
 
@@ -85,8 +85,9 @@ STEPS = {
     "callout": [_s(56, 80), _s(48, 70)],
     "contrast": [_s(48, 60), _s(44, 56), _s(40, 52)],
     "contrastLabel": [_s(40, 52)],
+    "checklist": [_s(48, 66), _s(44, 60)],
 }
-OVER = {"lines": _s(40, 58), "callout": _s(40, 58)}
+OVER = {"lines": _s(40, 58), "callout": _s(40, 58), "checklist": _s(40, 56)}
 
 LIMITS = {
     "title": {"size": 60, "maxLines": 1},
@@ -96,6 +97,7 @@ LIMITS = {
     "flow": {"maxLines": 2, "minItems": 2, "maxItems": 4},
     "callout": {"badgeMaxLines": 1, "maxLinesEach": 2, "maxLinesTotal": 4, "minItems": 1, "maxItems": 2},
     "contrast": {"maxLinesEach": 3, "labelMaxLines": 1, "items": 2},
+    "checklist": {"maxLinesEach": 2, "maxLinesTotal": 7, "minItems": 3, "maxItems": 5},
 }
 
 CELL_VALUES = ("check", "x", "none")
@@ -114,6 +116,72 @@ def valid_mark(text: str, mark: object) -> str | None:
     if isinstance(mark, str) and len(mark) > 0 and len(mark) <= LIMITS["lines"]["markMaxChars"] and mark in text:
         return mark
     return None
+
+
+SNAP_MIN_TOKEN = 2  # 보정에 쓰는 낱말의 최소 글자 수
+SNAP_MAX_GAP = 4  # 낱말 사이에 끼어도 되는 글자 수 (조사·어미 정도)
+SNAP_MIN_COVER = 0.5  # 낱말 글자 합 / 보정 결과 길이
+SNAP_BREAKS = ".,!?;:"
+
+
+def snap_mark(text: str, mark: object) -> str | None:
+    """LLM 이 문장에서 낱말을 빼고 줄여 쓴 밑줄 핵심어를, 문장 안의 연속 구간으로 바꿔 돌려준다. 못 찾으면 None.
+
+    보수 기준: 이미 valid_mark 를 통과하면 보정하지 않는다(None). 띄어쓰기로 나눈 낱말이 2개 이상이고 각 2자 이상이며,
+    모두 문장 안에 글자 그대로 같은 순서(겹침 없이)로 있어야 한다. 낱말 사이는 4자 이하이고 . , ! ? ; : 가 없어야 하며,
+    결과는 12자 이하이고 낱말 글자 합이 결과 길이의 50% 이상. 후보가 여럿이면 가장 짧은 구간, 그다음 가장 왼쪽.
+    결과는 text 의 부분 문자열이라 valid_mark 계약(문장 안 그대로, 12자 이하)을 항상 만족한다.
+    """
+    if not isinstance(mark, str) or valid_mark(text, mark) is not None:
+        return None
+    tokens = mark.split()
+    if len(tokens) < 2 or any(len(t) < SNAP_MIN_TOKEN for t in tokens):
+        return None
+    limit = LIMITS["lines"]["markMaxChars"]
+    best: tuple[int, int] | None = None  # (길이, 시작)
+
+    def walk(k: int, pos: int, first: int) -> None:
+        nonlocal best
+        if k == len(tokens):
+            span = (pos - first, first)
+            if best is None or span < best:
+                best = span
+            return
+        at = text.find(tokens[k], pos)
+        while at >= 0:
+            gap = text[pos:at] if k > 0 else ""
+            if k > 0 and (len(gap) > SNAP_MAX_GAP or any(c in SNAP_BREAKS for c in gap)):
+                break  # 더 뒤 위치는 빈틈이 더 커진다
+            walk(k + 1, at + len(tokens[k]), at if k == 0 else first)
+            at = text.find(tokens[k], at + 1)
+
+    walk(0, 0, 0)
+    if best is None:
+        return None
+    length, begin = best
+    snapped = text[begin : begin + length]
+    if length > limit or sum(len(t) for t in tokens) / length < SNAP_MIN_COVER:
+        return None
+    return snapped if valid_mark(text, snapped) else None
+
+
+def trim_mark(text: str, mark: object) -> str | None:
+    """문장 안에 그대로 있지만 12자를 넘는 밑줄 핵심어를, 시작 위치는 두고 12자 이내 마지막 낱말 경계(공백)까지 잘라 돌려준다.
+
+    못 하면 None: 문자열이 아님·문장에 없음·12자 이하(이미 valid_mark 통과)·낱말 경계 없음.
+    결과는 2자 이상, 끝의 . , 제거 후에도 낱말 1개 이상이며 text 의 부분 문자열(valid_mark 통과)이다.
+    """
+    limit = LIMITS["lines"]["markMaxChars"]
+    if not isinstance(mark, str) or len(mark) <= limit or mark not in text:
+        return None
+    head = mark[: limit + 1]  # 12자 다음 글자가 공백이면 12자 전체가 낱말 경계에서 끝난다
+    cut = head.rfind(" ")
+    if cut <= 0:
+        return None
+    trimmed = mark[:cut].rstrip().rstrip(".,").rstrip()
+    if len(trimmed) < 2 or not trimmed.split():
+        return None
+    return trimmed if valid_mark(text, trimmed) else None
 
 
 def _mark_at(marks: list | None, i: int) -> object:
@@ -240,6 +308,22 @@ def contrast_label_step(labels: list[str]) -> dict:
     return {**s, "lines": lines, "ok": ok}
 
 
+def checklist_step(bullets: list[str]) -> dict:
+    """explain_checklist 의 확인 항목: 항목당 2줄, 합계 7줄 안에 들어가는 가장 큰 단계 (48 -> 44, 글 폭 1360px). 계약 = 44px 에서 그렇게 되는 것, 항목 3~5개.
+    넘는 입력은 40px 로 줄여 덜 넘치게만 한다 (explain_lines 와 같은 방식)."""
+    L = LIMITS["checklist"]
+
+    def count(size: int) -> list[int]:
+        return [estimate_lines(b, _cap(TEXT_W["checklist"], size)) for b in bullets]
+
+    count_ok = _in_range(len(bullets), L["minItems"], L["maxItems"])
+    for s in STEPS["checklist"]:
+        each = count(s["size"])
+        if count_ok and all(n <= L["maxLinesEach"] for n in each) and sum(each) <= L["maxLinesTotal"]:
+            return {**s, "lines": each, "ok": True}
+    return {**OVER["checklist"], "lines": count(OVER["checklist"]["size"]), "ok": False}
+
+
 def title_fits(title: str) -> bool:
     return estimate_lines(title, _cap(TEXT_W["title"], LIMITS["title"]["size"])) <= LIMITS["title"]["maxLines"]
 
@@ -258,5 +342,6 @@ BY_TS_NAME = {
     "calloutStep": callout_step,
     "contrastStep": contrast_step,
     "contrastLabelStep": contrast_label_step,
+    "checklistStep": checklist_step,
     "titleFits": title_fits,
 }

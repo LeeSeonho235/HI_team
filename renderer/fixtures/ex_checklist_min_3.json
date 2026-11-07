@@ -1,0 +1,29 @@
+{
+  "template": "explain_checklist",
+  "title": "보고서 제출 전 점검",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "bullets": [
+    "맞춤법을 점검한다",
+    "숫자가 맞는지 점검한다",
+    "출처를 적었는지 점검한다"
+  ],
+  "cues": [
+    {
+      "t": 1.2,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.4,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.6,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

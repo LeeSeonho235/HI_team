@@ -13,6 +13,7 @@
 
 mock(결정적): 경고·금지 낱말이 있으면 explain_callout(주의), 아니면 explain_lines [핵심 내용 글]. 아이콘은 media/icon_pick.rule_icon.
 real: 덱 하나에 한 번 호출(prompts/scenes_from_outline.md). 문제 있는 장면만 모아 한 번 더 부른다 (최대 2회).
+  바로 이웃한 LLM 장면의 템플릿이 같으면 뒤 장면(3연속이면 가운데)도 함께 다시 요청한다. 그래도 남으면 경고(template_adjacent)만.
 검증: 계약(media/explainer.check_explainer, 가장 작은 글자 단계로 들어가는지), 화면 글의 숫자·따옴표 낱말·영문이 근거 글에 있는지
   (pipeline.outline.grounding_check, 공백 무시). 재요청 뒤에도 남으면 그 장면만 explain_lines [핵심 내용 글]로 대신하고 경고.
   근거 글 = 그 장면이 인용한 조각 + 승인된 목차 글(핵심 내용, 섹션 제목). 도입·정리는 인용된 모든 조각 + 목차 전체.
@@ -239,7 +240,7 @@ def hay_for(ctx: Context, role: str, points: list[Point]) -> str:
 class Checked:
     scene: dict | None  # title, template, bullets, <정리된 추가 필드>
     violations: list[dict] = field(default_factory=list)  # {"code": "contract"|"ungrounded", ...} -> 재요청 대상
-    warnings: list[dict] = field(default_factory=list)  # icon_unknown, mark_dropped, field_dropped, weak_grounding
+    warnings: list[dict] = field(default_factory=list)  # icon_unknown, mark_dropped, mark_snapped, field_dropped, weak_grounding
 
 
 def screen_text(scene: dict) -> str:
@@ -270,7 +271,7 @@ def check_scene(raw: dict, hay: str) -> Checked:
     warnings = [{"code": "field_dropped", "field": k} for k in SCREEN_FIELDS if k not in allowed and raw.get(k) is not None]
     data = {"title": title.strip(), "bullets": [b.strip() for b in bullets]}
     data.update({k: raw[k] for k in allowed if raw.get(k) is not None})
-    chk = check_explainer(t, data)
+    chk = check_explainer(t, data, snap_marks=True)
     if chk.error:
         return Checked(None, [{"code": "contract", "detail": chk.error}], warnings)
     scene = {"title": data["title"], "template": t, "bullets": data["bullets"], **chk.fields}
@@ -388,6 +389,7 @@ class Slot:
     origin: str = "rule"  # rule | rule_fill | llm | llm_retry | fallback
     violations: list[dict] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
+    repeat: dict | None = None  # 이웃과 같은 템플릿 {"template", "neighbors"} -> 재요청에 함께 넣는다 (violations 와 달리 장면은 버리지 않음)
 
 
 def mock_slots(ctx: Context) -> list[Slot]:
@@ -458,7 +460,7 @@ def finalize(ctx: Context, slots: list[Slot]) -> tuple[list[dict], list[dict], l
             if truncated:
                 warnings.append({"scene": len(scenes), "code": "source_text_truncated", "chars": SOURCE_TEXT_MAX_CHARS})
     templates = [sc["template"] for sc in scenes]
-    for i in range(len(templates) - REPEAT_LIMIT + 1):
+    for i in range(len(templates) - REPEAT_LIMIT + 1):  # mock·real 공통 (경고만)
         if len(set(templates[i : i + REPEAT_LIMIT])) == 1 and (i == 0 or templates[i - 1] != templates[i]):
             run = REPEAT_LIMIT
             while i + run < len(templates) and templates[i + run] == templates[i]:
@@ -566,6 +568,12 @@ def _describe(sec: dict[str, str], v: dict) -> str:
     return _fill(sec["violation:ungrounded"], {"WORDS": ", ".join(f"'{w}'" for w in v["words"])})
 
 
+def _describe_repeat(sec: dict[str, str], slot: Slot) -> list[str]:
+    if slot.repeat is None:
+        return []
+    return [_fill(sec["violation:repeat"], {"TEMPLATE": slot.repeat["template"], "NEIGHBORS": ", ".join(slot.repeat["neighbors"])})]
+
+
 def build_retry_prompts(ctx: Context, problems: list[tuple[int, Slot]]) -> tuple[str, str]:
     sec = load_prompt_sections()
     blocks = []
@@ -578,7 +586,7 @@ def build_retry_prompts(ctx: Context, problems: list[tuple[int, Slot]]) -> tuple
             src = (intro_source(ctx) if slot.role == "intro" else outro_source(ctx))[0]
         blocks.append(_fill(sec["problem"], {
             "INDEX": str(idx), "ROLE": slot.role, "POINTS": pts, "SOURCES": src,
-            "VIOLATIONS": "\n".join(_describe(sec, v) for v in slot.violations),
+            "VIOLATIONS": "\n".join([*(_describe(sec, v) for v in slot.violations), *_describe_repeat(sec, slot)]),
             "PREVIOUS": json.dumps(slot.raw, ensure_ascii=False),
         }))  # fmt: skip
     user = _fill(sec["retry"], {"COUNT": str(len(problems)), "PROBLEMS": "\n\n".join(blocks)})
@@ -642,6 +650,36 @@ def validate_slot(ctx: Context, slot: Slot) -> None:
     slot.scene = chk.scene if not chk.violations else None
 
 
+def _template_of(slot: Slot) -> str | None:
+    if slot.scene is not None:
+        return slot.scene["template"]
+    return (slot.raw or {}).get("template")
+
+
+def mark_adjacent(slots: list[Slot]) -> None:
+    """검사를 통과한 LLM 장면 둘이 바로 이웃하고 템플릿이 같으면 뒤 칸에 repeat 표시 (재요청 대상).
+
+    표시한 칸 바로 다음 쌍은 건너뛴다: 3연속이면 가운데만, 4연속이면 2·4번째 (표시한 칸이 바뀌면 모두 풀린다).
+    규칙으로 채운 칸(rule_fill)이 낀 이웃은 LLM 이 고칠 수 없어 표시하지 않는다 (마지막 경고만).
+    """
+    skip = False
+    for i in range(1, len(slots)):
+        a, b = slots[i - 1], slots[i]
+        same = all(s.origin == "llm" and s.scene is not None for s in (a, b)) and a.scene["template"] == b.scene["template"]  # type: ignore[index]
+        if same and not skip:
+            near = [_template_of(s) for s in slots[i - 1 : i + 2] if s is not b]
+            b.repeat = {"template": b.scene["template"], "neighbors": list(dict.fromkeys(t for t in near if t))}  # type: ignore[index]
+            skip = True
+        else:
+            skip = False
+
+
+def adjacent_warnings(scenes: list[dict]) -> list[dict]:
+    """최종 장면에서 바로 이웃한 두 장면의 템플릿이 같은 곳 (real 만, 경고만 남기고 통과)."""
+    return [{"scene": i + 1, "code": "template_adjacent", "template": scenes[i]["template"]}
+            for i in range(1, len(scenes)) if scenes[i]["template"] == scenes[i - 1]["template"]]  # fmt: skip
+
+
 @dataclass
 class GenResult:
     slots: list[Slot]
@@ -671,7 +709,8 @@ def generate(llm: LLMProvider, ctx: Context) -> GenResult:
             s.scene, s.origin = rule_scene(ctx, s), "rule_fill"
         else:
             validate_slot(ctx, s)
-    problems = [(i + 1, s) for i, s in enumerate(slots) if s.raw is not None and s.violations]
+    mark_adjacent(slots)
+    problems = [(i + 1, s) for i, s in enumerate(slots) if s.raw is not None and (s.violations or s.repeat)]
     if problems and calls < 2:
         system, user = build_retry_prompts(ctx, problems)
         calls += 1
@@ -687,10 +726,14 @@ def generate(llm: LLMProvider, ctx: Context) -> GenResult:
                     warnings.append({"code": "retry_points_changed", "points": [p.id for p in slot.points]})
                 continue
             first = slot.violations
+            kept = (slot.raw, slot.scene, slot.warnings)
             slot.raw = _raw(new)
             validate_slot(ctx, slot)
             if slot.scene is not None:
                 slot.origin = "llm_retry"
+            elif not first:  # 이웃 반복만 있던 멀쩡한 장면: 새 응답이 안 맞으면 원래 장면을 그대로 쓴다
+                slot.raw, slot.scene, slot.warnings = kept
+                slot.violations = []
             elif not slot.violations:
                 slot.violations = first
     for s in slots:
@@ -804,6 +847,8 @@ def make_scenes(ctx: Context, llm: LLMProvider | None, model_label: str = "mock"
         gen = generate(llm, ctx)
         slots, gen_warnings, llm_info = gen.slots, gen.warnings, {"mode": "real", "model": model_label, "calls": gen.calls}
     scenes, rows, warnings = finalize(ctx, slots)
+    if llm is not None:  # mock 은 이 검사를 타지 않는다 (mock 결과 바이트 그대로)
+        warnings += adjacent_warnings(scenes)
     return scenes, build_plan(ctx, scenes, rows, gen_warnings + warnings, llm_info)
 
 

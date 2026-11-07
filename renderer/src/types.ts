@@ -14,6 +14,7 @@
 //   - explain_table : 설명형. 열 이름 columns 2~4개(마커 없음) + 행 이름 2~4개(e1..eN) + 칸 cells(check·x·none)
 //   - explain_flow  : 설명형. 단계 2~4개(e1..eN)가 왼쪽에서 오른쪽으로 화살표로 이어짐
 //   - explain_callout: 설명형. 강조 라벨 badge(마커 없음) + 문장 1~2개(e1..eN)
+//   - explain_checklist: 설명형. 확인 항목 3~5개(e1..eN)가 위에서 아래로 하나씩 나타나고 앞의 체크가 켜짐
 //   - explain_contrast: 설명형. 왼쪽 잘못된 예(e1) -> 화살표 -> 오른쪽 올바른 예(e2). 칸 라벨 labels(마커 없음, 선택)
 
 import type { PaletteId } from "./theme/palettes";
@@ -40,7 +41,8 @@ export type TemplateName =
   | "explain_table"
   | "explain_flow"
   | "explain_callout"
-  | "explain_contrast";
+  | "explain_contrast"
+  | "explain_checklist";
 
 export type SceneImage = { src: string; width: number; height: number };
 
@@ -132,6 +134,11 @@ export type ExplainContrastProps = SceneBaseProps & ExplainSlideProps & {
   icons?: (string | null)[];
 };
 
+export type ExplainChecklistProps = SceneBaseProps & ExplainSlideProps & {
+  template: "explain_checklist";
+  bullets: string[]; // 확인 항목 3~5개 (문장). 추가 필드 없음. 한도는 textBudget.ts 의 checklistStep (항목당 2줄, 합계 7줄)
+};
+
 // Scene 컴포지션이 받는 props. template 이 없으면 title_bullets.
 export type SceneProps =
   | TitleBulletsProps
@@ -148,4 +155,5 @@ export type SceneProps =
   | ExplainTableProps
   | ExplainFlowProps
   | ExplainCalloutProps
-  | ExplainContrastProps;
+  | ExplainContrastProps
+  | ExplainChecklistProps;
