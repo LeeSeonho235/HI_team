@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  computeStages, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, formatBytes, formatCounts, formatDuration, formatElapsed,
+  computeStages, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
   jobHash, lectureElapsedMs, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
 } from './format.js'
 
@@ -156,4 +156,12 @@ test('다시 만든 영상 주소: 서명 주소에는 ?v= 를 붙이지 않는�
   assert.equal(versionedUrl(signed, 0), signed)
   assert.equal(versionedUrl(signed, 3), signed)
   assert.equal(versionedUrl(undefined, 1), undefined)
+})
+
+test('recommendText: 계산 중·추천·자료가 많을 때, 읽을 글이 없으면 빈 문자열', () => {
+  assert.equal(recommendText('loading'), '자료를 읽고 추천 분량을 계산하고 있어요…')
+  assert.equal(recommendText({ minutes: 6, points: 12, over: false }), '이 자료는 6분을 추천해요. 핵심 내용 12개가 모두 담겨요')
+  assert.equal(recommendText({ minutes: 10, points: 22, over: true }), '자료가 많아 10분을 추천해요. 10분에도 자료의 일부만 담겨요')
+  assert.equal(recommendText({ minutes: null, reason: 'pdf_scanned' }), '')
+  assert.equal(recommendText(null), '')
 })

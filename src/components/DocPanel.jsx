@@ -1,5 +1,8 @@
-import { useRef, useState } from 'react'
-import { DOC_EXTENSIONS, formatBytes, realAutoNotice, splitDocFiles, validateDocFiles } from '../lib/format'
+import { useEffect, useRef, useState } from 'react'
+import { recommendDocMinutes } from '../api'
+import { DOC_EXTENSIONS, formatBytes, realAutoNotice, recommendText, splitDocFiles, validateDocFiles } from '../lib/format'
+
+const RECOMMEND_DELAY_MS = 400 // 파일을 연달아 넣고 뺄 때 마지막 한 번만 묻는다
 
 // 문서로 만들기 (흐름 B): 문서 파일(1개 이상) + 주제(선택, 비우면 문서에서 정한다) · 분량 → "목차 만들기"
 // PPT 나 지원하지 않는 형식이 들어오면 목록에 넣지 않고 안내를 띄운다 (PPT 는 "PPT로 만들기"로 옮길 수 있다).
@@ -11,6 +14,23 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
   const filesError = validateDocFiles(form.files, doc)
   const topicMax = doc ? doc.topic_max_len : 100
   const minutes = doc ? range(doc.min_minutes, doc.max_minutes) : []
+  // 추천 분량: 파일이 바뀌면 서버가 읽고 계산한다. 안내만 하고 고른 분량은 바꾸지 않는다
+  const [rec, setRec] = useState(null)
+  const files = form.files
+  useEffect(() => {
+    if (!files.length || filesError) {
+      setRec(null)
+      return undefined
+    }
+    let alive = true
+    setRec('loading')
+    const timer = setTimeout(() => {
+      recommendDocMinutes(files).then((r) => alive && setRec(r)).catch(() => alive && setRec(null)) // 실패하면 안내 없이 (만들기는 그대로 된다)
+    }, RECOMMEND_DELAY_MS)
+    return () => { alive = false; clearTimeout(timer) }
+  }, [files, filesError])
+  const recMinutes = rec && rec !== 'loading' ? rec.minutes : null
+  const recLine = recommendText(rec)
 
   const set = (key, value) => onFormChange({ ...form, [key]: value })
   function add(list) {
@@ -44,10 +64,11 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
         <div className="field field-narrow">
           <label htmlFor="doc-minutes">분량</label>
           <select id="doc-minutes" value={form.minutes} onChange={(e) => set('minutes', Number(e.target.value))}>
-            {minutes.map((m) => <option key={m} value={m}>{m}분</option>)}
+            {minutes.map((m) => <option key={m} value={m}>{m}분{m === recMinutes ? ' (추천)' : ''}</option>)}
           </select>
         </div>
       </div>
+      {recLine && <p className="muted recommend-line" role="status">{recLine}</p>}
 
       <div
         className={`dropzone${dragging ? ' is-active' : ''}`}

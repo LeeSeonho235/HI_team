@@ -24,6 +24,7 @@ from pipeline import outline_to_video as o2v
 from pipeline.outline import load_sources, loc_label, run_outline
 from pipeline.outline_md import ApplyError, apply_md
 from pipeline.outline_to_scenes import ScenesGenError, ScenesInputError, load_context, make_scenes
+from pipeline.recommend_minutes import recommend
 from pipeline.sources import KINDS, MAX_FILES, write_sources
 
 log = logging.getLogger("api.doc_flow")
@@ -41,6 +42,21 @@ TOPIC_AUTO_MAX_LEN = 40  # 문서에서 정한 주제 (화면 제목에 쓰이�
 APPROVED_BY = "웹 화면"
 SCANNED_CODE = "pdf_no_text"  # pipeline.sources 의 경고 코드: 쪽당 글자가 너무 적어 스캔본으로 보고 건너뛴 PDF
 ProgressFn = Callable[[str, str, dict], None]
+
+
+def recommend_from_files(paths: list[Path], root: Path) -> dict:
+    """문서 화면의 추천 분량. 작업을 만들지 않고 root 아래 임시 폴더에서 자료를 읽어 계산만 한다 (외부 호출 0회).
+
+    {"minutes": 추천 분량, "points": 핵심 내용 개수, "over": 10분으로도 다 못 담는가} 또는 읽을 글이 없으면
+    {"minutes": None, "reason": "pdf_scanned" | "sources_empty"}.
+    """
+    sources_dir = root / SOURCES_DIR
+    write_sources(paths, sources_dir, root=root)
+    data = read_json(sources_dir / "sources.json") or {}
+    if not data.get("sources"):
+        scanned = any(w.get("code") == SCANNED_CODE for w in data.get("warnings", []))
+        return {"minutes": None, "reason": "pdf_scanned" if scanned else "sources_empty"}
+    return recommend(load_sources(sources_dir / "sources.json"))
 
 
 def initial_status() -> dict:
