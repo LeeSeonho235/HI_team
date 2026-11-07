@@ -379,6 +379,7 @@ def warning_entry(v: Violation) -> dict:
         "budget_sections": lambda: f"섹션 {d['found']}개 (허용 {d['lo']}~{d['hi']}개, 목표 {d['target']}개)",
         "budget_per_section": lambda: f"핵심 내용 {d['found']}개 (섹션마다 {d['lo']}~{d['hi']}개)",
         "retry_invalid_json": lambda: "재요청 응답이 JSON 형식이 아니어서 1차 응답을 썼습니다",
+        "heading_dropped": lambda: "분량 때문에 목차에 넣지 못한 제목: " + ", ".join(f"'{t}'" for t in d["titles"]),
     }[v.kind]()
     return {"code": v.kind, "where": v.where, "detail": detail}
 
@@ -406,8 +407,13 @@ def assemble(
     sources: Sources,
     warnings: list[Violation],
     llm_info: dict | None,
+    headings_dropped: list[str] | None = None,
 ) -> dict:
-    """모델 응답(또는 사람이 고친 목차)을 outline.json dict 로. id 는 위치 순서로 다시 매기고, 없는 조각 id 는 뺀다."""
+    """모델 응답(또는 사람이 고친 목차)을 outline.json dict 로. id 는 위치 순서로 다시 매기고, 없는 조각 id 는 뺀다.
+
+    headings_dropped: 제목 순서 mock(heading_outline)이 분량 때문에 넣지 못한 제목. 있을 때만 맨 뒤 칸으로 남긴다
+    (승인 해시 content_of 에는 들어가지 않는다).
+    """
     sections = []
     for si, sec in enumerate(out.sections, start=1):
         points = []
@@ -418,7 +424,7 @@ def assemble(
     sources_ref = None
     if sources.grounded:
         sources_ref = {"file": sources.path.name, "sha256": sources.sha256}
-    return {
+    outline = {
         "version": SCHEMA_VERSION,
         "topic": topic,
         "title": out.title.strip(),
@@ -433,6 +439,9 @@ def assemble(
         "review": {"status": "draft", "content_sha256": None, "by": None},
         "llm": llm_info,
     }
+    if headings_dropped:
+        outline["headings_dropped"] = list(headings_dropped)
+    return outline
 
 
 def outline_to_out(outline: dict) -> OutlineOut:
@@ -498,6 +507,94 @@ def mock_outline(topic: str, audience: str | None, b: Budget, sources: Sources) 
         sections.append(SectionOut(title=title, points=points))
     objectives = [f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections]
     return OutlineOut(title=topic, audience=audience or "입문자", objectives=objectives, sections=sections)
+
+
+MARKDOWN_SUFFIXES = (".md", ".markdown")
+
+
+def _heading_groups(sources: Sources) -> list[tuple[str, list[list[tuple[Chunk, str]]]]] | None:
+    """Markdown 조각을 첫 단계 제목(문서 제목 # 아래면 ##)별로 원문 순서대로 묶는다: [(제목, [덩어리=문단의 문장들])].
+
+    Markdown 이 아닌 자료가 섞였거나 묶음이 2개 미만이면 None. 문서 제목 바로 아래 머리글(## 전 글)은 쓰지 않는다.
+    """
+    chunks = list(sources.chunks.values())
+    if not chunks or any(Path(c.file).suffix.lower() not in MARKDOWN_SUFFIXES for c in chunks):
+        return None
+    level: dict[str, int] = {}  # 파일마다: 0 = 첫 단계가 섹션, 1 = 첫 단계는 문서 제목이고 둘째 단계가 섹션
+    for f in dict.fromkeys(c.file for c in chunks):
+        heads = [c.heading.split(" > ") for c in chunks if c.file == f and c.heading]
+        level[f] = int(bool(heads) and len({h[0] for h in heads}) == 1 and any(len(h) > 1 for h in heads))
+    groups: list[tuple[tuple[str, str], list[list[tuple[Chunk, str]]]]] = []
+    for c in chunks:
+        parts = c.heading.split(" > ") if c.heading else []
+        if len(parts) <= level[c.file]:
+            continue
+        key = (c.file, parts[level[c.file]].strip())
+        if not groups or groups[-1][0] != key:
+            groups.append((key, []))
+        for para in c.text.split("\n\n"):
+            block = [(c, s) for s in _first_sentences(para) if len(squash(s)) >= 10]
+            if block:
+                groups[-1][1].append(block)
+    groups = [(k, blocks) for k, blocks in groups if blocks]
+    if len(groups) < 2:
+        return None
+    return [(re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", title)[:30], blocks) for (_, title), blocks in groups]  # _section_title 과 같은 규칙
+
+
+def _share_blocks(blocks: list[list[tuple[Chunk, str]]], share: int) -> list[tuple[Chunk, str]]:
+    """앞에서부터 덩어리(문단)를 통째로 share 개를 넘지 않게. 첫 덩어리가 share 보다 크면 그 덩어리만 통째로 (섹션 상한 5개까지)."""
+    out: list[tuple[Chunk, str]] = []
+    for block in blocks:
+        if out and len(out) + len(block) > share:
+            break
+        out += block
+    return out[:MAX_PER_SECTION]
+
+
+def heading_outline(topic: str, audience: str | None, b: Budget, sources: Sources) -> tuple[OutlineOut, list[str]] | None:
+    """Markdown ## 제목 순서대로 섹션을 만든다 (웹 문서 흐름의 mock). 쓸 수 없으면 None (mock_outline 을 쓴다).
+
+    분량 우선 + 앞에서 자르기: 핵심 내용은 허용 상한(P+1), 섹션은 허용 상한까지.
+    섹션 몫 = 핵심 내용 상한 // 섹션 상한 (최소 2). 섹션마다 문단 단위로 몫을 넘지 않게 앞에서부터 넣는다
+    (짝·단계 문단은 쪼개지 않고, 한 문단이 몫보다 크면 그 문단만 통째로). 제목 순서대로 채우다가
+    섹션 상한에 닿거나 다음 섹션이 핵심 내용 상한을 넘기면 거기서 멈춘다.
+    돌려주는 두 번째 값은 넣지 못한 제목들 (heading_dropped 경고).
+    """
+    groups = _heading_groups(sources) if sources.grounded else None
+    if groups is None:
+        return None
+    max_points, max_sections = b.points_range[1], b.sections_range[1]
+    share = max(MIN_PER_SECTION, max_points // max_sections)
+    sections: list[SectionOut] = []
+    used = 0
+    dropped: list[str] = []
+    for i, (heading, blocks) in enumerate(groups):
+        picked = _share_blocks(blocks, share)
+        if not sections:
+            picked = picked[:max_points]  # 첫 섹션 한 문단이 핵심 내용 상한보다 큰 드문 경우만 자른다 (섹션 1개는 남긴다)
+        if len(sections) >= max_sections or used + len(picked) > max_points:
+            dropped = [h for h, _ in groups[i:]]
+            break
+        used += len(picked)
+        sections.append(SectionOut(title=heading, points=[PointOut(text=_cut(t), sources=[c.id]) for c, t in picked]))
+    objectives = [f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections]
+    out = OutlineOut(title=topic, audience=audience or "입문자", objectives=objectives, sections=sections)
+    return out, dropped
+
+
+def heading_dropped_violations(previous: dict | None, out: OutlineOut) -> tuple[list[Violation], list[str] | None]:
+    """목차를 다시 쓸 때(웹 저장·승인) 처음 만들 때 빠진 제목 기록(outline.json 의 headings_dropped)을 이어받는다.
+
+    (경고, 이어 쓸 기록). 기록이 없으면 ([], None) — 명령줄 mock·LLM 목차는 늘 이쪽이라 결과가 예전과 같다.
+    사람이 그 제목의 섹션을 넣으면 그 제목은 경고에서 빠진다 (기록은 그대로 둔다).
+    """
+    record = (previous or {}).get("headings_dropped")
+    if not record:
+        return [], None
+    have = {s.title.strip() for s in out.sections}
+    missing = [t for t in record if t not in have]
+    return ([Violation("heading_dropped", "outline", {"titles": missing})] if missing else []), list(record)
 
 
 # ---------------------------------------------------------------- 생성 + 재요청
@@ -621,8 +718,12 @@ def run_outline(
     dry_run: bool = False,
     force: bool = False,
     say: Callable[[str], None] = print,
+    follow_headings: bool = False,
 ) -> dict:
-    """llm=None 이면 mock. 성공하면 outline dict (dry_run 이면 예상 dict, 파일 안 씀)."""
+    """llm=None 이면 mock. 성공하면 outline dict (dry_run 이면 예상 dict, 파일 안 씀).
+
+    follow_headings: mock 일 때 Markdown ## 제목 순서로 섹션을 만든다 (heading_outline, 웹 문서 흐름만 켠다).
+    """
     topic = topic.strip()
     if not topic:
         raise OutlineInputError("--topic 이 비었습니다")
@@ -645,9 +746,16 @@ def run_outline(
     if (out_dir / "outline.md").exists() and not force:
         raise OutlineInputError(f"{out_dir / 'outline.md'} 가 이미 있습니다. 사람이 고친 내용을 덮어쓰지 않습니다 (--force)")
 
+    dropped: list[str] | None = None
     if llm is None:
-        out = mock_outline(topic, audience, b, sources)
-        gen = GenResult(out, 0, validate_outline(out, b, sources))
+        by_heading = heading_outline(topic, audience, b, sources) if follow_headings else None
+        if by_heading is not None:
+            out, dropped = by_heading
+            extra, dropped = heading_dropped_violations({"headings_dropped": dropped}, out)
+            gen = GenResult(out, 0, validate_outline(out, b, sources) + extra)
+        else:
+            out = mock_outline(topic, audience, b, sources)
+            gen = GenResult(out, 0, validate_outline(out, b, sources))
         llm_info = {"mode": "mock", "model": "mock", "calls": 0}
     else:
         for line in format_estimate(est, sources, b):
@@ -672,7 +780,8 @@ def run_outline(
             raise OutlineGenError(f"Claude 호출 실패로 중단했습니다 (errors.json): {type(e).__name__}") from e
         llm_info = {"mode": "real", "model": model_label, "calls": gen.calls}
 
-    outline = assemble(gen.out, topic=topic, audience=audience, b=b, sources=sources, warnings=gen.warnings, llm_info=llm_info)
+    outline = assemble(gen.out, topic=topic, audience=audience, b=b, sources=sources, warnings=gen.warnings, llm_info=llm_info,
+                       headings_dropped=dropped)  # fmt: skip
     write_outline(outline, out_dir, sources)
     return outline
 
