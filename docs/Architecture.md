@@ -1471,7 +1471,7 @@ cd server
 | JSON·스키마 | 1회 (덱 전체) | 두 번 다 아니면 중단(`errors.json`). 2차 응답을 쓰면 장면 재요청은 없다(최대 2회) |
 | 계약 `contract`: 템플릿, 항목 수, `check_explainer`(가장 작은 글자 단계로 들어가는지, 필수 필드, 모양) | 문제 장면만 모아 1회 | 그 장면만 `explain_lines` [핵심 내용 글]로 대신(`fallback_contract`). 묶은 장면이 안 맞으면 핵심 내용마다 한 장면, 한 문장이 2줄을 넘으면 가운데 띄어쓰기에서 두 문장으로. 그래도 안 되면 중단 |
 | 근거 `ungrounded`: 화면 글(제목, 항목, hub, 열 이름, badge)의 숫자·따옴표 낱말·영문이 근거 글에 없음 (`outline.grounding_check`, 공백·`*`·`` ` `` 무시, 11-8 과 같은 규칙) | 문제 장면만 모아 1회 | 같은 방식으로 대신(`fallback_ungrounded`) |
-| 아이콘 목록 밖, 밑줄이 문장에 없음 | 안 함 | null + `icon_unknown`, `mark_dropped` |
+| 아이콘 목록 밖, 밑줄이 문장에 없음 | 안 함 | null + `icon_unknown`, `mark_dropped`. 밑줄이 줄여 적은 말이면 문장 속 구간으로 바꾸고 `mark_snapped` (낱말이 모두 순서대로 있고 12자 이하일 때만) |
 | 템플릿이 받지 않는 필드 | 안 함 | 빼고 `field_dropped` |
 | 한글 낱말이 근거 글에 있는 비율 50% 미만 | 안 함 | `weak_grounding` |
 
