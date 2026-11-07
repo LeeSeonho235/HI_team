@@ -240,7 +240,7 @@ def hay_for(ctx: Context, role: str, points: list[Point]) -> str:
 class Checked:
     scene: dict | None  # title, template, bullets, <정리된 추가 필드>
     violations: list[dict] = field(default_factory=list)  # {"code": "contract"|"ungrounded", ...} -> 재요청 대상
-    warnings: list[dict] = field(default_factory=list)  # icon_unknown, mark_dropped, field_dropped, weak_grounding
+    warnings: list[dict] = field(default_factory=list)  # icon_unknown, mark_dropped, mark_snapped, field_dropped, weak_grounding
 
 
 def screen_text(scene: dict) -> str:
@@ -271,7 +271,7 @@ def check_scene(raw: dict, hay: str) -> Checked:
     warnings = [{"code": "field_dropped", "field": k} for k in SCREEN_FIELDS if k not in allowed and raw.get(k) is not None]
     data = {"title": title.strip(), "bullets": [b.strip() for b in bullets]}
     data.update({k: raw[k] for k in allowed if raw.get(k) is not None})
-    chk = check_explainer(t, data)
+    chk = check_explainer(t, data, snap_marks=True)
     if chk.error:
         return Checked(None, [{"code": "contract", "detail": chk.error}], warnings)
     scene = {"title": data["title"], "template": t, "bullets": data["bullets"], **chk.fields}

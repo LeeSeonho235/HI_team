@@ -3,6 +3,7 @@
 계약 위반(거절): 필수 필드 없음, 모양·값이 틀림, 화면 글이 가장 작은 글자 단계로도 들어가지 않음(media/text_budget).
 계약 위반이 아닌 것(경고만): 아이콘 이름이 허용 목록(renderer/src/icons/catalog.json) 밖 -> null (icon_unknown),
 밑줄 핵심어가 그 문장 안에 없거나 12자 초과 -> null (mark_dropped). 렌더러도 이 경우 아이콘·밑줄 없이 그린다.
+LLM 장면(snap_marks=True)은 버리기 전에 문장 속 가까운 구간으로 바꿔 보고, 바꿨으면 mark_snapped 경고를 남긴다.
 """
 
 import json
@@ -33,7 +34,7 @@ def is_explainer(template: str) -> bool:
 class ExplainerCheck:
     error: str | None = None
     fields: dict = field(default_factory=dict)  # 정리된 추가 필드 (EXPLAINER_FIELDS 순서, 입력에 있던 것만)
-    warnings: list[dict] = field(default_factory=list)  # {"code": "icon_unknown"|"mark_dropped", "field", "index", ...}
+    warnings: list[dict] = field(default_factory=list)  # {"code": "icon_unknown"|"mark_dropped"|"mark_snapped", "field", "index", ...}
 
 
 def foreign_keys(template: str, data: dict) -> list[str]:
@@ -52,8 +53,11 @@ def _per_item(name: str, value: object, n: int) -> str | None:
     return None
 
 
-def check_explainer(template: str, data: dict) -> ExplainerCheck:
-    """data: title, bullets(비어 있지 않은 문자열 목록, 개수는 check_shape 로 이미 확인) + 추가 필드."""
+def check_explainer(template: str, data: dict, *, snap_marks: bool = False) -> ExplainerCheck:
+    """data: title, bullets(비어 있지 않은 문자열 목록, 개수는 check_shape 로 이미 확인) + 추가 필드.
+
+    snap_marks: 문장에 그대로 없는 밑줄 핵심어를 문장 안의 가까운 구간으로 바꿔 끼운다 (LLM 장면만, 기본 꺼짐. 바꾸면 mark_snapped 경고).
+    """
     res = ExplainerCheck()
 
     def fail(msg: str) -> ExplainerCheck:
@@ -119,6 +123,10 @@ def check_explainer(template: str, data: dict) -> ExplainerCheck:
             if v is not None and not isinstance(v, str):
                 return fail(f"marks[{i}] 는 문자열 또는 null 이어야 합니다")
             ok = tb.valid_mark(bullets[i], v)
+            if ok is None and snap_marks:
+                ok = tb.snap_mark(bullets[i], v)
+                if ok is not None:
+                    res.warnings.append({"code": "mark_snapped", "field": "marks", "index": i, "from": v, "to": ok})
             if ok is None and isinstance(v, str) and v:
                 res.warnings.append({"code": "mark_dropped", "field": "marks", "index": i})
             marks.append(ok)
@@ -175,4 +183,6 @@ def check_explainer(template: str, data: dict) -> ExplainerCheck:
 def describe_warning(w: dict) -> str:
     if w["code"] == "icon_unknown":
         return f"icon_unknown: icons[{w['index']}] '{w['value']}' 는 허용 목록 밖이라 아이콘 없이 그림"
+    if w["code"] == "mark_snapped":
+        return f"mark_snapped: marks[{w['index']}] '{w['from']}' 를 문장 속 '{w['to']}' 로 바꿔 밑줄"
     return f"mark_dropped: marks[{w['index']}] 는 그 문장 안에 없거나 12자를 넘어 밑줄 없이 그림"

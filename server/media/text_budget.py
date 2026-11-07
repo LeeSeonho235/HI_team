@@ -116,6 +116,53 @@ def valid_mark(text: str, mark: object) -> str | None:
     return None
 
 
+SNAP_MIN_TOKEN = 2  # 보정에 쓰는 낱말의 최소 글자 수
+SNAP_MAX_GAP = 4  # 낱말 사이에 끼어도 되는 글자 수 (조사·어미 정도)
+SNAP_MIN_COVER = 0.5  # 낱말 글자 합 / 보정 결과 길이
+SNAP_BREAKS = ".,!?;:"
+
+
+def snap_mark(text: str, mark: object) -> str | None:
+    """LLM 이 문장에서 낱말을 빼고 줄여 쓴 밑줄 핵심어를, 문장 안의 연속 구간으로 바꿔 돌려준다. 못 찾으면 None.
+
+    보수 기준: 이미 valid_mark 를 통과하면 보정하지 않는다(None). 띄어쓰기로 나눈 낱말이 2개 이상이고 각 2자 이상이며,
+    모두 문장 안에 글자 그대로 같은 순서(겹침 없이)로 있어야 한다. 낱말 사이는 4자 이하이고 . , ! ? ; : 가 없어야 하며,
+    결과는 12자 이하이고 낱말 글자 합이 결과 길이의 50% 이상. 후보가 여럿이면 가장 짧은 구간, 그다음 가장 왼쪽.
+    결과는 text 의 부분 문자열이라 valid_mark 계약(문장 안 그대로, 12자 이하)을 항상 만족한다.
+    """
+    if not isinstance(mark, str) or valid_mark(text, mark) is not None:
+        return None
+    tokens = mark.split()
+    if len(tokens) < 2 or any(len(t) < SNAP_MIN_TOKEN for t in tokens):
+        return None
+    limit = LIMITS["lines"]["markMaxChars"]
+    best: tuple[int, int] | None = None  # (길이, 시작)
+
+    def walk(k: int, pos: int, first: int) -> None:
+        nonlocal best
+        if k == len(tokens):
+            span = (pos - first, first)
+            if best is None or span < best:
+                best = span
+            return
+        at = text.find(tokens[k], pos)
+        while at >= 0:
+            gap = text[pos:at] if k > 0 else ""
+            if k > 0 and (len(gap) > SNAP_MAX_GAP or any(c in SNAP_BREAKS for c in gap)):
+                break  # 더 뒤 위치는 빈틈이 더 커진다
+            walk(k + 1, at + len(tokens[k]), at if k == 0 else first)
+            at = text.find(tokens[k], at + 1)
+
+    walk(0, 0, 0)
+    if best is None:
+        return None
+    length, begin = best
+    snapped = text[begin : begin + length]
+    if length > limit or sum(len(t) for t in tokens) / length < SNAP_MIN_COVER:
+        return None
+    return snapped if valid_mark(text, snapped) else None
+
+
 def _mark_at(marks: list | None, i: int) -> object:
     return marks[i] if marks is not None and i < len(marks) else None
 
