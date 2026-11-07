@@ -5,7 +5,7 @@
 글상자, 도형, 표로 만든다. 좌표와 글자 크기는 렌더러(renderer/src/explainer, 1920x1080)와 같다: 1px = 6350 EMU = 0.5pt.
 글자 크기 단계는 media/text_budget 이 고른 것을 그대로 쓰고, 글상자 폭은 안전 영역 끝까지 넓혀 글꼴 차이를 흡수한다.
 아이콘은 media/pptx_icons 의 자유형 도형 하나(아이콘 하나의 모든 경로). 흰 배경, 포인트 색 하나, 경고만 빨강.
-설명형 6종만 받는다 (다른 템플릿이 있으면 거절). 외부 호출 없음, 결정적(파일 안 시각은 고정값).
+설명형 7종만 받는다 (다른 템플릿이 있으면 거절). 외부 호출 없음, 결정적(파일 안 시각은 고정값).
 """
 
 import argparse
@@ -69,6 +69,8 @@ CONTRAST_BOX_H = 2 * (CONTRAST_PAD + STROKE) + CONTRAST_HEAD + CONTRAST_HEAD_GAP
 CONTRAST_DEFAULT_ICONS = ("x", "circle-check")
 CONTRAST_LEFT_BG, CONTRAST_RIGHT_TINT = "F3F4F6", 0.08
 CONTRAST_ARROW_GAP, CONTRAST_ARROW_STROKE = 12, 6
+# explain_checklist: 항목 사이 간격 (렌더러 ExplainChecklist.tsx 의 ROW_GAP 과 같다). 항목 앞 아이콘은 circle-check
+CHECKLIST_ROW_GAP, CHECKLIST_ICON = 28, "circle-check"
 
 
 def _tint(hex6: str, a: float) -> str:
@@ -470,8 +472,23 @@ def slide_contrast(b: _Builder, slide, sc: dict, f: dict, point: str) -> None:
                [{"runs": [(labels[i], True, color)], "size": ls["size"], "lineH": ls["lineH"]}], anchor=MSO_ANCHOR.MIDDLE)  # fmt: skip
 
 
+def slide_checklist(b: _Builder, slide, sc: dict, f: dict, point: str) -> None:
+    """확인 항목이 위에서 아래로: 왼쪽 circle-check 아이콘(포인트 색) + 오른쪽 글상자 하나(항목 하나 = 문단 하나)."""
+    bullets = sc["bullets"]
+    x = PAD_X + ICON + ICON_GAP
+    L = tb.LIMITS["checklist"]
+    st, counts = b.fit(bullets, RIGHT - x, tb.checklist_step(bullets), L["maxLinesEach"], total=L["maxLinesTotal"])
+    y = BODY_TOP
+    for i, text in enumerate(bullets):
+        h = counts[i] * st["lineH"]
+        b.icon(slide, CHECKLIST_ICON, PAD_X, y + (st["lineH"] - ICON) / 2, ICON, point)
+        b.text(slide, x, y, RIGHT - x, h, [{"runs": [(text, False, TEXT)], "size": st["size"], "lineH": st["lineH"], "bullet": None}])  # 아이콘이 글머리 자리  # fmt: skip
+        y += h + CHECKLIST_ROW_GAP
+
+
 BUILDERS = {"explain_lines": slide_lines, "explain_fanout": slide_fanout, "explain_flow": slide_flow,
-            "explain_table": slide_table, "explain_callout": slide_callout, "explain_contrast": slide_contrast}  # fmt: skip
+            "explain_table": slide_table, "explain_callout": slide_callout, "explain_contrast": slide_contrast,
+            "explain_checklist": slide_checklist}  # fmt: skip
 
 
 def build_pptx(scenes: list[dict], out: Path, *, font: str = DEFAULT_FONT) -> dict:

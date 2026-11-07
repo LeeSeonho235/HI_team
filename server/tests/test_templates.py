@@ -83,7 +83,9 @@ def test_cue_targets_follow_renderer_rule():  # renderer/src/cueTargets.ts: 항�
 
 
 def test_new_templates_do_not_change_max_items_or_default_split():
-    assert t.MAX_ITEMS == 4 and all(s.max_items <= 4 for s in t.TEMPLATES.values())
+    # 2026-11-07: explain_checklist(설명형, 3~5개)는 MAX_ITEMS(PPT 입력 흐름의 씬당 상한)에 넣지 않는다. 설명형 아닌 템플릿은 그대로 4 이하
+    assert t.MAX_ITEMS == 4 and all(s.max_items <= 4 for s in t.TEMPLATES.values() if not s.explainer)
+    assert all(s.max_items <= 4 for s in t.TEMPLATES.values() if s.explainer and s.name != "explain_checklist")
     from pipeline.slides_to_scenes import balanced_sizes
 
     assert [balanced_sizes(n) for n in (1, 4, 5, 7, 9, 12)] == [[1], [4], [3, 2], [4, 3], [3, 3, 3], [4, 4, 4]]
@@ -92,12 +94,13 @@ def test_new_templates_do_not_change_max_items_or_default_split():
 def test_renderable_is_explicit_and_matches_renderer_layouts():
     # 2026-10-30: slide_image(원본 슬라이드 그림) 추가로 13 -> 14종. 기존 13종은 그대로다 (렌더러 협의 완료, ⑤)
     # 2026-11-06: 설명형 explain_contrast(전/후 비교) 추가로 14 -> 15종. 기존 14종은 그대로다 (조장 승인)
+    # 2026-11-07: 설명형 explain_checklist(체크리스트) 추가로 15 -> 16종. 기존 15종은 그대로다 (조장 허락)
     assert t.RENDERABLE == {"title_bullets", "image_focus", "slide_image", "steps", "cards", "section_title",
                             "big_statement", "definition", "checklist",
                             "explain_lines", "explain_fanout", "explain_table", "explain_flow", "explain_callout",
-                            "explain_contrast"}  # fmt: skip
-    assert len(t.RENDERABLE) == 15 and t.RENDERABLE <= set(t.TEMPLATES)
-    # 렌더러는 기존 9종을 Scene.tsx 의 LAYOUTS 에, 설명형 6종을 explainer/layouts.tsx 의 EXPLAINER_LAYOUTS 에 둔다 (두 표를 합쳐 비교)
+                            "explain_contrast", "explain_checklist"}  # fmt: skip
+    assert len(t.RENDERABLE) == 16 and t.RENDERABLE <= set(t.TEMPLATES)
+    # 렌더러는 기존 9종을 Scene.tsx 의 LAYOUTS 에, 설명형 7종을 explainer/layouts.tsx 의 EXPLAINER_LAYOUTS 에 둔다 (두 표를 합쳐 비교)
     text = (REPO / "renderer/src/Scene.tsx").read_text(encoding="utf-8")
     block = text.split("const LAYOUTS", 1)[1].split("\n};", 1)[0]
     layouts = set(re.findall(r"^\s{2}(\w+): \{ render", block, re.M))

@@ -18,6 +18,11 @@ from providers.tts.mock import MockTTS
 
 ORDER_INPUT = Path(__file__).resolve().parents[1] / "quality" / "inputs" / "order_mismatch.json"
 EXPLAINER_EXAMPLE = REPO_ROOT / "samples" / "explainer_example.json"
+CHECKLIST_EXAMPLE = REPO_ROOT / "samples" / "explainer_checklist_example.json"  # 2026-11-07: explain_checklist 장면은 별도 샘플 파일에 있다
+
+
+def explainer_example_scenes():
+    return [s for p in (EXPLAINER_EXAMPLE, CHECKLIST_EXAMPLE) for s in json.loads(p.read_text(encoding="utf-8"))["scenes"]]
 # samples/good_deck.pptx 4번 씬: 화면은 3·2·1계층 순서, 원문은 "1계층부터" (진짜 실행에서 두 번 다 e3, e2, e1 로 실패)
 OSI = {"section": "OSI 7계층", "title": "OSI 7계층 한눈에 보기", "template": "cards", "bullets": ["네트워크", "데이터 링크", "물리"],
        "source_text": "오늘은 아래쪽 1계층부터 4계층까지, 즉 데이터를 실제로 실어 나르는 층을 먼저 볼 거예요.",
@@ -107,7 +112,7 @@ def test_order_rule_not_added_where_order_is_already_said():
     # checklist·설명형은 "목록 순서대로", definition 은 용어→정의 순서를 자기 섹션에 이미 말한다
     others = [{**OSI, "template": "checklist"}, {**OSI, "template": "definition", "bullets": ["캐시", "자주 쓰는 데이터를 가까이 두는 방식"]},
               {**OSI, "template": "big_statement", "bullets": ["핵심 문장"]}]  # fmt: skip
-    others += [s for s in json.loads(EXPLAINER_EXAMPLE.read_text(encoding="utf-8"))["scenes"] if s["template"] in EXPLAINER_TEMPLATES]
+    others += [s for s in explainer_example_scenes() if s["template"] in EXPLAINER_TEMPLATES]
     assert {s["template"] for s in others} >= {"checklist", "definition", "big_statement", *EXPLAINER_TEMPLATES}
     for sc in others:
         assert ORDER_LINE not in sg.build_prompts(checked(sc))[0], sc["template"]
@@ -165,7 +170,7 @@ def test_reversed_script_passes_for_any_order_templates(tmp_path, template):
 
 
 def explainer_scene(template):
-    sc = next(s for s in json.loads(EXPLAINER_EXAMPLE.read_text(encoding="utf-8"))["scenes"] if s["template"] == template)
+    sc = next(s for s in explainer_example_scenes() if s["template"] == template)
     return {**sc, "bullets": sc["bullets"][:3], **{k: sc[k][:3] for k in ("icons", "marks", "tones", "cells") if isinstance(sc.get(k), list)}}
 
 

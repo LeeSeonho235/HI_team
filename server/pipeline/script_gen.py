@@ -86,7 +86,7 @@ ORDER_RULE_KINDS = ("items", "image_items")
 # 따라가서, 원문 순서(예: 1계층부터)대로 말해도 화면이 어색하지 않다. steps(화살표 방향), checklist(체크 순서), 설명형(항목이 큐 시각에
 # 나타남), definition(용어 → 정의)은 순서를 지킨다. 프롬프트는 그대로 화면 순서를 권한다.
 ANY_ORDER_TEMPLATES = ("title_bullets", "cards")
-# 설명형 6종도 섹션 이름이 템플릿 이름이다. markers: 뒤에 공통 규칙 markers:explain_common 을 붙이고,
+# 설명형 7종도 섹션 이름이 템플릿 이름이다. markers: 뒤에 공통 규칙 markers:explain_common 을 붙이고,
 # 마커 없는 추가 글(hub, columns, badge)은 items:explain_* 줄로 키워드 목록 앞에 넣는다.
 TABLE_CELL_MARKS = {"check": "✓", "x": "✗", "none": "-"}  # 프롬프트 items:explain_table 의 범례와 같은 기호
 # 설명형만: 끊어 읽기 규칙 (script.md 끝 rules:explain_pace). 위반은 soft 로 기록만 한다 (재요청 안 함)
@@ -798,7 +798,7 @@ def _ieyo(word: str) -> str:
     return "이에요" if _has_batchim(word) else "예요"
 
 
-_ORDINALS = ["첫", "두", "세", "네"]
+_ORDINALS = ["첫", "두", "세", "네", "다섯"]  # 다섯은 explain_checklist(최대 5개)용. 앞 4개를 쓰는 기존 템플릿 결과는 그대로
 
 
 def _screen_core(template: str, n: int) -> list[str]:
@@ -820,7 +820,7 @@ def _screen_core(template: str, n: int) -> list[str]:
 
 
 _EXPLAINER_UNIT = {"explain_lines": "문장", "explain_fanout": "갈래", "explain_table": "줄",
-                   "explain_flow": "단계", "explain_callout": "문장", "explain_contrast": "예"}  # fmt: skip
+                   "explain_flow": "단계", "explain_callout": "문장", "explain_contrast": "예", "explain_checklist": "항목"}  # fmt: skip
 _EXPLAINER_LEAD = {  # 마커 없는 추가 글(hub, columns, badge)을 가리키는 문장. 화면 글은 끼워 넣지 않는다
     "explain_fanout": "가운데 개념에서 여러 갈래로 나뉘어요.",
     "explain_table": "위쪽 기준으로 하나씩 비교해 볼게요.",
