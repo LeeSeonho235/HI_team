@@ -82,6 +82,7 @@ test('parseHash / jobHash keep the screen in the URL', () => {
   assert.deepEqual(parseHash(`#job=${ID}`), { jobId: ID, view: null })
   assert.deepEqual(parseHash(`#job=${ID}&view=edit`), { jobId: ID, view: 'edit' })
   assert.equal(parseJobHash(`#job=${ID}&view=edit`), ID)
+  assert.deepEqual(parseHash(`#job=${ID}&view=final`), { jobId: ID, view: 'final' })
   assert.deepEqual(parseHash(`#job=${ID}&view=nope`), { jobId: null, view: null })
   assert.deepEqual(parseHash(''), { jobId: null, view: null })
   assert.equal(jobHash(ID, 'edit'), `#job=${ID}&view=edit`)

@@ -34,7 +34,7 @@ export default function App() {
   const [config, setConfig] = useState(null)
   const [configError, setConfigError] = useState('')
   const [jobId, setJobId] = useState(() => parseHash(window.location.hash).jobId)
-  const [jobView, setJobView] = useState(() => parseHash(window.location.hash).view) // 끝난 작업의 화면: null (결과) | edit (대본 수정). 주소에 남겨 새로고침해도 그 화면으로
+  const [jobView, setJobView] = useState(() => parseHash(window.location.hash).view) // 끝난 작업의 화면: null (결과) | edit (대본 수정) | final (최종 영상). 주소에 남겨 새로고침해도 그 화면으로
   const [job, setJob] = useState(null)
   const [jobError, setJobError] = useState('')
   const [mode, setMode] = useState('doc') // 첫 화면은 문서로 만들기
@@ -65,11 +65,14 @@ export default function App() {
     window.history.replaceState(null, '', id ? jobHash(id) : window.location.pathname + window.location.search)
   }, [])
 
-  // 같은 작업 안에서 화면만 바꾼다 (결과 ↔ 대본 수정): 작업을 다시 불러오지 않는다.
-  // 대본 수정에 들어갈 때만 기록을 남겨(pushed) 브라우저 뒤로가기가 결과 화면으로 오게 하고, 나올 때는 그 기록을 되돌린다
+  // 같은 작업 안에서 화면만 바꾼다 (결과 → 대본 수정 → 최종 영상): 작업을 다시 불러오지 않는다.
+  // 대본 수정에 들어갈 때만 기록을 남겨(pushed) 브라우저 뒤로가기가 결과 화면으로 오게 하고, [돌아가기]는 그 기록을 되돌린다.
+  // 최종 영상은 대본 수정 기록 자리를 바꿔 쓴다 (뒤로가기 → 결과 화면)
   const openView = useCallback((v) => {
     if (v === 'edit') {
       window.history.pushState({ pushed: true }, '', jobHash(jobId, v))
+    } else if (v === 'final') {
+      window.history.replaceState(window.history.state, '', jobHash(jobId, v))
     } else if (jobView === 'edit' && window.history.state && window.history.state.pushed) {
       editDirty.current = false // [돌아가기]는 SceneEditor 가 이미 물었다
       window.history.back() // 결과 화면은 아래 popstate 가 연다
