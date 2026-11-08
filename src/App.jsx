@@ -26,6 +26,7 @@ const MODES = [
   { key: 'deck', label: 'PPT로 만들기' },
 ]
 const emptyDocForm = (minutes = 4) => ({ topic: '', minutes, files: [] })
+const LEAVE_TEXT = '수정한 내용이 사라져요. 이 화면을 나가면 수정한 대본과 자막 크기가 모두 사라져요.'
 // 문서로 만들기에 보낸 주제·분량: 목차 확인에서 새로고침한 뒤 [돌아가기]를 눌러도 채우려고 이 브라우저에 남긴다 (파일은 남길 수 없다)
 const docFormKey = (jobId) => `docForm:${jobId}`
 const readDocForm = (jobId) => { try { return JSON.parse(window.localStorage.getItem(docFormKey(jobId))) } catch { return null } }
@@ -56,6 +57,13 @@ export default function App() {
   const formJobId = useRef(null) // 지금 입력 칸(docForm)으로 만든 작업
   const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 알려 준다)
   const setEditDirty = useCallback((d) => { editDirty.current = d }, [])
+  // 대본 수정 화면에 만들지 않은 수정이 있으면 다른 화면으로 가기 전에 묻는다 (상단 바 버튼·브라우저 뒤로가기). 나가기로 하면 true
+  const confirmLeave = useCallback(() => {
+    if (!editDirty.current) return true
+    if (!window.confirm(LEAVE_TEXT)) return false
+    editDirty.current = false
+    return true
+  }, [])
 
   const refreshJobs = useCallback(() => {
     listJobs().then((j) => { setJobs(j); setForbidden(false) }).catch((e) => { if (e.code === 'forbidden') setForbidden(true) })
@@ -140,12 +148,9 @@ export default function App() {
   useEffect(() => {
     const onHash = () => {
       const { jobId: id, view: v } = parseHash(window.location.hash)
-      if (editDirty.current && v !== 'edit') {
-        if (!window.confirm('수정한 내용이 사라져요. 돌아가면 수정한 대본과 자막 크기가 모두 사라져요.')) {
-          window.history.pushState({ pushed: true }, '', jobHash(jobIdRef.current, 'edit'))
-          return
-        }
-        editDirty.current = false
+      if (v !== 'edit' && !confirmLeave()) {
+        window.history.pushState({ pushed: true }, '', jobHash(jobIdRef.current, 'edit'))
+        return
       }
       if (id !== jobIdRef.current) {
         setJob(null)
@@ -357,7 +362,12 @@ export default function App() {
 
   return (
     <>
-      <TopNav onNew={startNew} user={loggedIn ? sessionEmail(auth.session) : null} onMine={openMine} onSignOut={() => signOut()} />
+      <TopNav
+        user={loggedIn ? sessionEmail(auth.session) : null}
+        onNew={() => { if (confirmLeave()) startNew() }}
+        onMine={() => { if (confirmLeave()) openMine() }}
+        onSignOut={() => { if (confirmLeave()) signOut() }}
+      />
       <main className="app">
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
           <div className="hero">
