@@ -10,7 +10,7 @@ import ProgressPanel from './components/ProgressPanel'
 import TopNav from './components/TopNav'
 import ResultPanel from './components/ResultPanel'
 import UploadPanel from './components/UploadPanel'
-import { WAIT_STATES, errorText, jobHash, parseHash } from './lib/format'
+import { MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash } from './lib/format'
 
 const POLL_MS = 2000
 const SIGNED_URL_REFRESH_MS = 45 * 60 * 1000 // 로그인이 켜진 서버의 영상·자막·PPT 주소는 1시간 뒤 만료되므로 결과 화면이 열려 있으면 그전에 다시 받는다
@@ -34,7 +34,7 @@ export default function App() {
   const [config, setConfig] = useState(null)
   const [configError, setConfigError] = useState('')
   const [jobId, setJobId] = useState(() => parseHash(window.location.hash).jobId)
-  const [jobView, setJobView] = useState(() => parseHash(window.location.hash).view) // 끝난 작업의 화면: null (결과) | edit (대본 수정) | final (최종 영상). 주소에 남겨 새로고침해도 그 화면으로
+  const [jobView, setJobView] = useState(() => { const h = parseHash(window.location.hash); return h.jobId ? h.view : null }) // 끝난 작업의 화면: null (결과) | edit (대본 수정) | final (최종 영상). 주소에 남겨 새로고침해도 그 화면으로
   const [job, setJob] = useState(null)
   const [jobError, setJobError] = useState('')
   const [mode, setMode] = useState('doc') // 첫 화면은 문서로 만들기
@@ -47,7 +47,7 @@ export default function App() {
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [auth, setAuth] = useState({ ready: false, required: false, session: null }) // 로그인이 꺼진 서버는 required: false 그대로 예전 동작
   const [forbidden, setForbidden] = useState(false) // 로그인은 됐지만 허용 목록에 없는 계정
-  const [view, setView] = useState('home') // home | mine (마이페이지, 로그인이 켜진 서버만)
+  const [view, setView] = useState(() => (parseHash(window.location.hash).view === 'mine' ? 'mine' : 'home')) // home | mine (마이페이지 #mypage, 로그인이 켜진 서버만)
   const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
   const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 알려 준다)
   const setEditDirty = useCallback((d) => { editDirty.current = d }, [])
@@ -56,14 +56,28 @@ export default function App() {
     listJobs().then((j) => { setJobs(j); setForbidden(false) }).catch((e) => { if (e.code === 'forbidden') setForbidden(true) })
   }, [])
 
-  const select = useCallback((id) => {
+  // push: 방문 기록을 남긴다 (마이페이지에서 고른 작업 → 뒤로가기로 마이페이지)
+  const select = useCallback((id, push = false) => {
     setJob(null)
     setJobError('')
     setSubmitError('')
     setJobId(id)
     setJobView(null)
-    window.history.replaceState(null, '', id ? jobHash(id) : window.location.pathname + window.location.search)
+    const url = id ? jobHash(id) : window.location.pathname + window.location.search
+    if (push) window.history.pushState({ pushed: true }, '', url)
+    else window.history.replaceState(null, '', url)
   }, [])
+
+  // 마이페이지: 주소 #mypage 에 기록을 남겨 F5 하면 다시 마이페이지, 뒤로가기는 이전 화면으로
+  function openMine() {
+    setJob(null)
+    setJobError('')
+    setSubmitError('')
+    setJobId(null)
+    setJobView(null)
+    setView('mine')
+    if (window.location.hash !== MYPAGE_HASH) window.history.pushState({ pushed: true }, '', MYPAGE_HASH)
+  }
 
   // 같은 작업 안에서 화면만 바꾼다 (결과 → 대본 수정 → 최종 영상): 작업을 다시 불러오지 않는다.
   // 대본 수정에 들어갈 때만 기록을 남겨(pushed) 브라우저 뒤로가기가 결과 화면으로 오게 하고, [돌아가기]는 그 기록을 되돌린다.
@@ -101,7 +115,10 @@ export default function App() {
   // 로그인 상태가 바뀌면 (로그인, 로그아웃, 만료) 화면도 따라간다
   useEffect(() => subscribe((session) => {
     setAuth((a) => ({ ...a, session }))
-    if (!session) { setJobs([]); setForbidden(false); setView('home') }
+    if (!session) {
+      setJobs([]); setForbidden(false); setView('home')
+      if (window.location.hash === MYPAGE_HASH) window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    }
   }), [])
 
   // 작업 목록: 설정을 받은 뒤, 로그인이 필요한 서버면 로그인한 뒤에
@@ -130,7 +147,8 @@ export default function App() {
         setJobError('')
       }
       setJobId(id)
-      setJobView(v)
+      setJobView(id ? v : null)
+      setView(v === 'mine' ? 'mine' : 'home')
     }
     window.addEventListener('popstate', onHash)
     window.addEventListener('hashchange', onHash)
@@ -248,7 +266,7 @@ export default function App() {
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
   } else if (mypage) {
-    main = <MyPage jobs={myJobs} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id) }} />
+    main = <MyPage jobs={myJobs} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id, true) }} />
   } else if (jobId && !job) {
     main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
   } else if (job && job.state === 'review') {
@@ -304,7 +322,7 @@ export default function App() {
 
   return (
     <>
-      <TopNav onNew={startNew} user={loggedIn ? sessionEmail(auth.session) : null} onMine={() => { select(null); setView('mine') }} onSignOut={() => signOut()} />
+      <TopNav onNew={startNew} user={loggedIn ? sessionEmail(auth.session) : null} onMine={openMine} onSignOut={() => signOut()} />
       <main className="app">
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
           <div className="hero">

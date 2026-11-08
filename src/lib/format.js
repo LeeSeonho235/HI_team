@@ -208,8 +208,10 @@ export function formatCounts(counts) {
   return entries.length ? entries.map(([k, v]) => `${k} ${v}`).join(', ') : '-'
 }
 
-// URL 해시 ↔ 화면: #job=<id> (결과·진행·목차), #job=<id>&view=edit|final (대본 수정·최종 영상). job_id 는 32자리 16진수만 받는다
+// URL 해시 ↔ 화면: #job=<id> (결과·진행·목차), #job=<id>&view=edit|final (대본 수정·최종 영상), #mypage (마이페이지). job_id 는 32자리 16진수만 받는다
+export const MYPAGE_HASH = '#mypage'
 export function parseHash(hash) {
+  if (hash === MYPAGE_HASH) return { jobId: null, view: 'mine' }
   const m = /^#job=([0-9a-f]{32})(?:&view=(edit|final))?$/.exec(hash || '')
   return m ? { jobId: m[1], view: m[2] || null } : { jobId: null, view: null }
 }
