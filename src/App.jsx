@@ -373,7 +373,8 @@ export default function App() {
         user={loggedIn ? sessionEmail(auth.session) : null}
         onNew={() => { if (confirmLeave()) startNew() }}
         onMine={() => { if (confirmLeave()) openMine() }}
-        onSignOut={() => { if (confirmLeave()) signOut() }}
+        // 로그아웃이 실패하면 (인터넷 끊김 등) 대본 수정 화면에 그대로 남으니, "나가기로 함" 표시를 풀어 다음 새로고침·뒤로가기 때 다시 묻는다
+        onSignOut={() => { if (confirmLeave()) signOut().finally(() => { leaveOk.current = false }) }}
       />
       <main className="app">
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
