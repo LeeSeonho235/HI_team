@@ -55,13 +55,20 @@ export default function App() {
   const [view, setView] = useState(() => (parseHash(window.location.hash).view === 'mine' ? 'mine' : 'home')) // home | mine (마이페이지 #mypage, 로그인이 켜진 서버만)
   const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
   const formJobId = useRef(null) // 지금 입력 칸(docForm)으로 만든 작업
-  const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 알려 준다)
-  const setEditDirty = useCallback((d) => { editDirty.current = d }, [])
+  const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 그릴 때마다 알려 준다)
+  // 버리고 나가기로 이미 정했는지: 화면이 실제로 바뀌기 전에 SceneEditor 가 다시 그려지며 editDirty 를 true 로 되돌려도 다시 묻지 않는다.
+  // SceneEditor 가 사라지거나 고친 게 없어지면 (false 를 알리면) 풀린다
+  const leaveOk = useRef(false)
+  const setEditDirty = useCallback((d) => {
+    editDirty.current = d
+    if (!d) leaveOk.current = false
+  }, [])
+  const mustAsk = () => editDirty.current && !leaveOk.current
   // 대본 수정 화면에 만들지 않은 수정이 있으면 다른 화면으로 가기 전에 묻는다 (상단 바 버튼·브라우저 뒤로가기). 나가기로 하면 true
   const confirmLeave = useCallback(() => {
-    if (!editDirty.current) return true
+    if (!mustAsk()) return true
     if (!window.confirm(LEAVE_TEXT)) return false
-    editDirty.current = false
+    leaveOk.current = true
     return true
   }, [])
 
@@ -101,7 +108,7 @@ export default function App() {
     } else if (v === 'final') {
       window.history.replaceState(window.history.state, '', jobHash(jobId, v))
     } else if (jobView === 'edit' && window.history.state && window.history.state.pushed) {
-      editDirty.current = false // [돌아가기]는 SceneEditor 가 이미 물었다
+      leaveOk.current = true // [돌아가기]는 SceneEditor 가 이미 물었다 (화면 안 상자)
       window.history.back() // 결과 화면은 아래 popstate 가 연다
       return
     } else {
@@ -171,7 +178,7 @@ export default function App() {
   // 대본 수정 화면에 만들지 않은 수정이 있으면 새로고침·탭 닫기 전에 브라우저가 묻는다 (문구는 브라우저가 정한다)
   useEffect(() => {
     const warn = (e) => {
-      if (!editDirty.current) return
+      if (!mustAsk()) return
       e.preventDefault()
       e.returnValue = ''
     }
