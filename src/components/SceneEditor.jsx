@@ -264,7 +264,7 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
   )
 }
 
-export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish = onClose }) {
+export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish = onClose, onDirtyChange }) {
   const [data, setData] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [sel, setSel] = useState(1)
@@ -292,6 +292,9 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   savedRef.current = onSaved
   const finishDoneRef = useRef(onFinish) // 다 다시 만든 뒤 최종 영상 화면으로
   finishDoneRef.current = onFinish
+  const dirtyRef = useRef(false) // 만들지 않은 대본·자막 크기가 있는지: 그릴 때마다 부모(onDirtyChange)에 알린다 (새로고침 경고)
+  useEffect(() => { if (onDirtyChange) onDirtyChange(dirtyRef.current) })
+  useEffect(() => () => { if (onDirtyChange) onDirtyChange(false) }, [onDirtyChange])
   const draftsRef = useRef(drafts) // showScene 이 고쳐 둔 대본을 읽는다
   draftsRef.current = drafts
   const finishRef = useRef(() => true) // 따라 읽기에서 고치던 줄 완료
@@ -611,6 +614,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
   // 발음 교정의 [저장]: 바뀌는 씬이 있으면 서버가 뒤에서 그 씬들을 다시 만들고 폴링이 끝을 본다. 오류 문구를 돌려준다 (없으면 null)
   const pendingDrafts = Object.keys(allDrafts).length > 0
+  dirtyRef.current = pendingDrafts || Object.keys(sizeChanges).length > 0
   // accountEntries: 그중 회사(계정) 용어집에도 저장할 낱말들 (줄마다 "모든 영상" 체크). 이 영상 저장이 받아들여진 뒤에 저장한다
   async function savePron(entries, accountEntries = null) {
     if (pendingDrafts) return '고친 대본이 있어요. [이대로 만들기]로 먼저 만든 뒤 읽는 법을 바꿔 주세요'

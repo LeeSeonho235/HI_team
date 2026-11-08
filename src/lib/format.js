@@ -208,12 +208,13 @@ export function formatCounts(counts) {
   return entries.length ? entries.map(([k, v]) => `${k} ${v}`).join(', ') : '-'
 }
 
-// URL 해시 #job=<id> ↔ job_id (32자리 16진수만 받는다)
-export function parseJobHash(hash) {
-  const m = /^#job=([0-9a-f]{32})$/.exec(hash || '')
-  return m ? m[1] : null
+// URL 해시 ↔ 화면: #job=<id> (결과·진행·목차), #job=<id>&view=edit (대본 수정). job_id 는 32자리 16진수만 받는다
+export function parseHash(hash) {
+  const m = /^#job=([0-9a-f]{32})(?:&view=(edit))?$/.exec(hash || '')
+  return m ? { jobId: m[1], view: m[2] || null } : { jobId: null, view: null }
 }
-export const jobHash = (jobId) => (jobId ? `#job=${jobId}` : '')
+export const parseJobHash = (hash) => parseHash(hash).jobId
+export const jobHash = (jobId, view = null) => (jobId ? `#job=${jobId}${view ? `&view=${view}` : ''}` : '')
 
 // 목차 핵심 내용의 표시 (GET /outline/edit 의 mark): 그대로 둔 것(kept)과 모르는 값(null)은 표시하지 않는다
 const POINT_MARK_LABELS = { edited: '수정됨', added: '출처 없음(직접 추가)' }

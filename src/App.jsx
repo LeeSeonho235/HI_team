@@ -10,7 +10,7 @@ import ProgressPanel from './components/ProgressPanel'
 import TopNav from './components/TopNav'
 import ResultPanel from './components/ResultPanel'
 import UploadPanel from './components/UploadPanel'
-import { WAIT_STATES, errorText, jobHash, parseJobHash } from './lib/format'
+import { WAIT_STATES, errorText, jobHash, parseHash } from './lib/format'
 
 const POLL_MS = 2000
 const SIGNED_URL_REFRESH_MS = 45 * 60 * 1000 // 로그인이 켜진 서버의 영상·자막·PPT 주소는 1시간 뒤 만료되므로 결과 화면이 열려 있으면 그전에 다시 받는다
@@ -33,7 +33,8 @@ const emptyDocForm = (minutes = 4) => ({ topic: '', minutes, files: [] })
 export default function App() {
   const [config, setConfig] = useState(null)
   const [configError, setConfigError] = useState('')
-  const [jobId, setJobId] = useState(() => parseJobHash(window.location.hash))
+  const [jobId, setJobId] = useState(() => parseHash(window.location.hash).jobId)
+  const [jobView, setJobView] = useState(() => parseHash(window.location.hash).view) // 끝난 작업의 화면: null (결과) | edit (대본 수정). 주소에 남겨 새로고침해도 그 화면으로
   const [job, setJob] = useState(null)
   const [jobError, setJobError] = useState('')
   const [mode, setMode] = useState('doc') // 첫 화면은 문서로 만들기
@@ -48,6 +49,8 @@ export default function App() {
   const [forbidden, setForbidden] = useState(false) // 로그인은 됐지만 허용 목록에 없는 계정
   const [view, setView] = useState('home') // home | mine (마이페이지, 로그인이 켜진 서버만)
   const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
+  const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 알려 준다)
+  const setEditDirty = useCallback((d) => { editDirty.current = d }, [])
 
   const refreshJobs = useCallback(() => {
     listJobs().then((j) => { setJobs(j); setForbidden(false) }).catch((e) => { if (e.code === 'forbidden') setForbidden(true) })
@@ -58,8 +61,15 @@ export default function App() {
     setJobError('')
     setSubmitError('')
     setJobId(id)
+    setJobView(null)
     window.history.replaceState(null, '', id ? jobHash(id) : window.location.pathname + window.location.search)
   }, [])
+
+  // 같은 작업 안에서 화면만 바꾼다 (결과 ↔ 대본 수정): 작업을 다시 불러오지 않는다
+  const openView = useCallback((v) => {
+    setJobView(v)
+    window.history.replaceState(null, '', jobHash(jobId, v))
+  }, [jobId])
 
   useEffect(() => {
     getConfig()
@@ -89,16 +99,32 @@ export default function App() {
     if (auth.ready && !needLogin) refreshJobs()
   }, [auth.ready, needLogin, refreshJobs])
 
-  // 주소창의 해시를 직접 바꾼 경우
+  // 주소창의 해시를 직접 바꾼 경우. 같은 작업이면 화면만 바꾼다
+  const jobIdRef = useRef(jobId)
+  jobIdRef.current = jobId
   useEffect(() => {
     const onHash = () => {
-      const id = parseJobHash(window.location.hash)
-      setJob(null)
-      setJobError('')
+      const { jobId: id, view: v } = parseHash(window.location.hash)
+      if (id !== jobIdRef.current) {
+        setJob(null)
+        setJobError('')
+      }
       setJobId(id)
+      setJobView(v)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  // 대본 수정 화면에 만들지 않은 수정이 있으면 새로고침·탭 닫기 전에 브라우저가 묻는다 (문구는 브라우저가 정한다)
+  useEffect(() => {
+    const warn = (e) => {
+      if (!editDirty.current) return
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
   }, [])
 
   // 작업 상태 폴링: 끝나거나(done/failed) 목차 확인을 기다리면(review) 멈춘다. 일시적인 네트워크 오류는 다음 주기에 다시 시도한다.
@@ -204,7 +230,12 @@ export default function App() {
   } else if (job && job.state === 'review') {
     main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onRestart={startNew} />
   } else if (job && job.state === 'done') {
-    main = <ResultPanel key={job.job_id} job={job} onNew={startNew} onRefresh={() => getJob(job.job_id).then(setJob).catch(() => {})} />
+    main = (
+      <ResultPanel
+        key={job.job_id} job={job} onNew={startNew} onRefresh={() => getJob(job.job_id).then(setJob).catch(() => {})}
+        view={jobView} onView={openView} onDirtyChange={setEditDirty}
+      />
+    )
   } else if (job) {
     main = (
       <ProgressPanel
