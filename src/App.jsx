@@ -26,6 +26,10 @@ const MODES = [
   { key: 'deck', label: 'PPT로 만들기' },
 ]
 const emptyDocForm = (minutes = 4) => ({ topic: '', minutes, files: [] })
+// 문서로 만들기에 보낸 주제·분량: 목차 확인에서 새로고침한 뒤 [돌아가기]를 눌러도 채우려고 이 브라우저에 남긴다 (파일은 남길 수 없다)
+const docFormKey = (jobId) => `docForm:${jobId}`
+const readDocForm = (jobId) => { try { return JSON.parse(window.localStorage.getItem(docFormKey(jobId))) } catch { return null } }
+const writeDocForm = (jobId, f) => { try { window.localStorage.setItem(docFormKey(jobId), JSON.stringify({ topic: f.topic, minutes: f.minutes })) } catch { /* 저장 못 해도 만들기는 그대로 */ } }
 
 // 한 페이지, 상태에 따라 영역 전환: (작업 없음) 업로드 → (진행/실패) 진행 → (완료) 결과. 예시·최근 작업 갤러리는 항상 아래에 둔다.
 // 입력은 두 가지: 주제 + 문서(doc, 첫 화면) 또는 PPT 한 개(deck). doc 은 진행 중간에 목차 확인(review)에서 멈추고 승인을 기다린다.
@@ -49,6 +53,7 @@ export default function App() {
   const [forbidden, setForbidden] = useState(false) // 로그인은 됐지만 허용 목록에 없는 계정
   const [view, setView] = useState(() => (parseHash(window.location.hash).view === 'mine' ? 'mine' : 'home')) // home | mine (마이페이지 #mypage, 로그인이 켜진 서버만)
   const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
+  const formJobId = useRef(null) // 지금 입력 칸(docForm)으로 만든 작업
   const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 알려 준다)
   const setEditDirty = useCallback((d) => { editDirty.current = d }, [])
 
@@ -251,6 +256,21 @@ export default function App() {
     setView('home')
     setFile(null)
     setDocForm(emptyDocForm(config && config.doc ? config.doc.default_minutes : 4))
+    formJobId.current = null
+    lastSubmit.current = null
+    select(null)
+  }
+
+  // 목차 확인의 [돌아가기]: 새로 만들기와 달리 입력값을 지우지 않는다 (새로고침 전이면 파일까지 그대로).
+  // 입력 칸이 다른 작업 것이면 (새로고침했거나 둘러보기에서 연 작업) 보낼 때 남긴 주제·분량을 채운다
+  function backToForm() {
+    const saved = formJobId.current === jobId ? null : readDocForm(jobId)
+    if (saved) {
+      setDocForm({ ...emptyDocForm(config && config.doc ? config.doc.default_minutes : 4), ...saved })
+      formJobId.current = jobId
+    }
+    setView('home')
+    setMode('doc')
     lastSubmit.current = null
     select(null)
   }
@@ -270,7 +290,7 @@ export default function App() {
   } else if (jobId && !job) {
     main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
   } else if (job && job.state === 'review') {
-    main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onRestart={startNew} />
+    main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onRestart={backToForm} />
   } else if (job && job.state === 'done') {
     main = (
       <ResultPanel
@@ -296,7 +316,11 @@ export default function App() {
         onFormChange={(f) => { setDocForm(f); setSubmitError('') }}
         onSubmit={() => {
           const payload = { ...docForm, topic: docForm.topic.trim() }
-          submit(() => createDocJob(payload))
+          submit(() => createDocJob(payload).then((created) => {
+            writeDocForm(created.job_id, payload)
+            formJobId.current = created.job_id
+            return created
+          }))
         }}
         submitting={submitting}
         submitError={submitError || jobError}
