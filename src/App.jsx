@@ -65,11 +65,20 @@ export default function App() {
     window.history.replaceState(null, '', id ? jobHash(id) : window.location.pathname + window.location.search)
   }, [])
 
-  // 같은 작업 안에서 화면만 바꾼다 (결과 ↔ 대본 수정): 작업을 다시 불러오지 않는다
+  // 같은 작업 안에서 화면만 바꾼다 (결과 ↔ 대본 수정): 작업을 다시 불러오지 않는다.
+  // 대본 수정에 들어갈 때만 기록을 남겨(pushed) 브라우저 뒤로가기가 결과 화면으로 오게 하고, 나올 때는 그 기록을 되돌린다
   const openView = useCallback((v) => {
+    if (v === 'edit') {
+      window.history.pushState({ pushed: true }, '', jobHash(jobId, v))
+    } else if (jobView === 'edit' && window.history.state && window.history.state.pushed) {
+      editDirty.current = false // [돌아가기]는 SceneEditor 가 이미 물었다
+      window.history.back() // 결과 화면은 아래 popstate 가 연다
+      return
+    } else {
+      window.history.replaceState(null, '', jobHash(jobId, v))
+    }
     setJobView(v)
-    window.history.replaceState(null, '', jobHash(jobId, v))
-  }, [jobId])
+  }, [jobId, jobView])
 
   useEffect(() => {
     getConfig()
@@ -99,12 +108,20 @@ export default function App() {
     if (auth.ready && !needLogin) refreshJobs()
   }, [auth.ready, needLogin, refreshJobs])
 
-  // 주소창의 해시를 직접 바꾼 경우. 같은 작업이면 화면만 바꾼다
+  // 브라우저 뒤로·앞으로, 주소창의 해시를 직접 바꾼 경우. 같은 작업이면 화면만 바꾼다.
+  // 대본 수정 화면에 만들지 않은 수정이 있으면 먼저 묻고, 남기로 하면 대본 수정 기록을 다시 넣는다
   const jobIdRef = useRef(jobId)
   jobIdRef.current = jobId
   useEffect(() => {
     const onHash = () => {
       const { jobId: id, view: v } = parseHash(window.location.hash)
+      if (editDirty.current && v !== 'edit') {
+        if (!window.confirm('수정한 내용이 사라져요. 돌아가면 수정한 대본과 자막 크기가 모두 사라져요.')) {
+          window.history.pushState({ pushed: true }, '', jobHash(jobIdRef.current, 'edit'))
+          return
+        }
+        editDirty.current = false
+      }
       if (id !== jobIdRef.current) {
         setJob(null)
         setJobError('')
@@ -112,8 +129,12 @@ export default function App() {
       setJobId(id)
       setJobView(v)
     }
+    window.addEventListener('popstate', onHash)
     window.addEventListener('hashchange', onHash)
-    return () => window.removeEventListener('hashchange', onHash)
+    return () => {
+      window.removeEventListener('popstate', onHash)
+      window.removeEventListener('hashchange', onHash)
+    }
   }, [])
 
   // 대본 수정 화면에 만들지 않은 수정이 있으면 새로고침·탭 닫기 전에 브라우저가 묻는다 (문구는 브라우저가 정한다)
