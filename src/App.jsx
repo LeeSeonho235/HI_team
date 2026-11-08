@@ -26,6 +26,11 @@ const MODES = [
   { key: 'deck', label: 'PPT로 만들기' },
 ]
 const emptyDocForm = (minutes = 4) => ({ topic: '', minutes, files: [] })
+const LEAVE_TEXT = '수정한 내용이 사라져요. 이 화면을 나가면 수정한 대본과 자막 크기가 모두 사라져요.'
+// 문서로 만들기에 보낸 주제·분량: 목차 확인에서 새로고침한 뒤 [돌아가기]를 눌러도 채우려고 이 브라우저에 남긴다 (파일은 남길 수 없다)
+const docFormKey = (jobId) => `docForm:${jobId}`
+const readDocForm = (jobId) => { try { return JSON.parse(window.localStorage.getItem(docFormKey(jobId))) } catch { return null } }
+const writeDocForm = (jobId, f) => { try { window.localStorage.setItem(docFormKey(jobId), JSON.stringify({ topic: f.topic, minutes: f.minutes })) } catch { /* 저장 못 해도 만들기는 그대로 */ } }
 
 // 한 페이지, 상태에 따라 영역 전환: (작업 없음) 업로드 → (진행/실패) 진행 → (완료) 결과. 예시·최근 작업 갤러리는 항상 아래에 둔다.
 // 입력은 두 가지: 주제 + 문서(doc, 첫 화면) 또는 PPT 한 개(deck). doc 은 진행 중간에 목차 확인(review)에서 멈추고 승인을 기다린다.
@@ -49,8 +54,23 @@ export default function App() {
   const [forbidden, setForbidden] = useState(false) // 로그인은 됐지만 허용 목록에 없는 계정
   const [view, setView] = useState(() => (parseHash(window.location.hash).view === 'mine' ? 'mine' : 'home')) // home | mine (마이페이지 #mypage, 로그인이 켜진 서버만)
   const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
-  const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 알려 준다)
-  const setEditDirty = useCallback((d) => { editDirty.current = d }, [])
+  const formJobId = useRef(null) // 지금 입력 칸(docForm)으로 만든 작업
+  const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 그릴 때마다 알려 준다)
+  // 버리고 나가기로 이미 정했는지: 화면이 실제로 바뀌기 전에 SceneEditor 가 다시 그려지며 editDirty 를 true 로 되돌려도 다시 묻지 않는다.
+  // SceneEditor 가 사라지거나 고친 게 없어지면 (false 를 알리면) 풀린다
+  const leaveOk = useRef(false)
+  const setEditDirty = useCallback((d) => {
+    editDirty.current = d
+    if (!d) leaveOk.current = false
+  }, [])
+  const mustAsk = () => editDirty.current && !leaveOk.current
+  // 대본 수정 화면에 만들지 않은 수정이 있으면 다른 화면으로 가기 전에 묻는다 (상단 바 버튼·브라우저 뒤로가기). 나가기로 하면 true
+  const confirmLeave = useCallback(() => {
+    if (!mustAsk()) return true
+    if (!window.confirm(LEAVE_TEXT)) return false
+    leaveOk.current = true
+    return true
+  }, [])
 
   const refreshJobs = useCallback(() => {
     listJobs().then((j) => { setJobs(j); setForbidden(false) }).catch((e) => { if (e.code === 'forbidden') setForbidden(true) })
@@ -88,7 +108,7 @@ export default function App() {
     } else if (v === 'final') {
       window.history.replaceState(window.history.state, '', jobHash(jobId, v))
     } else if (jobView === 'edit' && window.history.state && window.history.state.pushed) {
-      editDirty.current = false // [돌아가기]는 SceneEditor 가 이미 물었다
+      leaveOk.current = true // [돌아가기]는 SceneEditor 가 이미 물었다 (화면 안 상자)
       window.history.back() // 결과 화면은 아래 popstate 가 연다
       return
     } else {
@@ -135,12 +155,9 @@ export default function App() {
   useEffect(() => {
     const onHash = () => {
       const { jobId: id, view: v } = parseHash(window.location.hash)
-      if (editDirty.current && v !== 'edit') {
-        if (!window.confirm('수정한 내용이 사라져요. 돌아가면 수정한 대본과 자막 크기가 모두 사라져요.')) {
-          window.history.pushState({ pushed: true }, '', jobHash(jobIdRef.current, 'edit'))
-          return
-        }
-        editDirty.current = false
+      if (v !== 'edit' && !confirmLeave()) {
+        window.history.pushState({ pushed: true }, '', jobHash(jobIdRef.current, 'edit'))
+        return
       }
       if (id !== jobIdRef.current) {
         setJob(null)
@@ -161,7 +178,7 @@ export default function App() {
   // 대본 수정 화면에 만들지 않은 수정이 있으면 새로고침·탭 닫기 전에 브라우저가 묻는다 (문구는 브라우저가 정한다)
   useEffect(() => {
     const warn = (e) => {
-      if (!editDirty.current) return
+      if (!mustAsk()) return
       e.preventDefault()
       e.returnValue = ''
     }
@@ -251,6 +268,21 @@ export default function App() {
     setView('home')
     setFile(null)
     setDocForm(emptyDocForm(config && config.doc ? config.doc.default_minutes : 4))
+    formJobId.current = null
+    lastSubmit.current = null
+    select(null)
+  }
+
+  // 목차 확인의 [돌아가기]: 새로 만들기와 달리 입력값을 지우지 않는다 (새로고침 전이면 파일까지 그대로).
+  // 입력 칸이 다른 작업 것이면 (새로고침했거나 둘러보기에서 연 작업) 보낼 때 남긴 주제·분량을 채운다
+  function backToForm() {
+    const saved = formJobId.current === jobId ? null : readDocForm(jobId)
+    if (saved) {
+      setDocForm({ ...emptyDocForm(config && config.doc ? config.doc.default_minutes : 4), ...saved })
+      formJobId.current = jobId
+    }
+    setView('home')
+    setMode('doc')
     lastSubmit.current = null
     select(null)
   }
@@ -259,6 +291,17 @@ export default function App() {
   const galleryJobs = auth.required ? jobs.filter((j) => j.scope !== 'other') : jobs // 둘러보기: 내 작업과 공개 작업 (다른 사용자의 비공개 작업은 마이페이지, 관리자만)
   const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
   const mypage = loggedIn && view === 'mine' && !jobId
+
+  // 화면이 바뀌면 맨 위부터 보여 준다 (한 페이지 안에서 내용만 바꾸므로 그대로 두면 이전 화면의 스크롤 위치에서 시작한다).
+  // 새로고침도 맨 위부터: 브라우저가 스크롤 위치를 되살리지 않게 한다
+  const jobScreen = !job ? 'loading' : job.state === 'review' || job.state === 'done' ? job.state : 'progress'
+  const screen = needLogin ? 'login' : mypage ? 'mine' : jobId ? `${jobId}:${jobScreen}:${jobView || ''}` : 'home'
+  useEffect(() => {
+    if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual'
+  }, [])
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [screen])
 
   let main
   if (needLogin) {
@@ -270,7 +313,7 @@ export default function App() {
   } else if (jobId && !job) {
     main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
   } else if (job && job.state === 'review') {
-    main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onRestart={startNew} />
+    main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onRestart={backToForm} />
   } else if (job && job.state === 'done') {
     main = (
       <ResultPanel
@@ -296,7 +339,11 @@ export default function App() {
         onFormChange={(f) => { setDocForm(f); setSubmitError('') }}
         onSubmit={() => {
           const payload = { ...docForm, topic: docForm.topic.trim() }
-          submit(() => createDocJob(payload))
+          submit(() => createDocJob(payload).then((created) => {
+            writeDocForm(created.job_id, payload)
+            formJobId.current = created.job_id
+            return created
+          }))
         }}
         submitting={submitting}
         submitError={submitError || jobError}
@@ -322,7 +369,12 @@ export default function App() {
 
   return (
     <>
-      <TopNav onNew={startNew} user={loggedIn ? sessionEmail(auth.session) : null} onMine={openMine} onSignOut={() => signOut()} />
+      <TopNav
+        user={loggedIn ? sessionEmail(auth.session) : null}
+        onNew={() => { if (confirmLeave()) startNew() }}
+        onMine={() => { if (confirmLeave()) openMine() }}
+        onSignOut={() => { if (confirmLeave()) signOut() }}
+      />
       <main className="app">
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
           <div className="hero">
