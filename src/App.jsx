@@ -280,6 +280,17 @@ export default function App() {
   const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
   const mypage = loggedIn && view === 'mine' && !jobId
 
+  // 화면이 바뀌면 맨 위부터 보여 준다 (한 페이지 안에서 내용만 바꾸므로 그대로 두면 이전 화면의 스크롤 위치에서 시작한다).
+  // 새로고침도 맨 위부터: 브라우저가 스크롤 위치를 되살리지 않게 한다
+  const jobScreen = !job ? 'loading' : job.state === 'review' || job.state === 'done' ? job.state : 'progress'
+  const screen = needLogin ? 'login' : mypage ? 'mine' : jobId ? `${jobId}:${jobScreen}:${jobView || ''}` : 'home'
+  useEffect(() => {
+    if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual'
+  }, [])
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [screen])
+
   let main
   if (needLogin) {
     main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} />
