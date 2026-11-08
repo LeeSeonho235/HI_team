@@ -4,6 +4,9 @@ import SceneEditor from './SceneEditor'
 
 const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
 const CHECK = 'M5 12l5 5L20 7'
+const titleKey = (jobId) => `title:${jobId}`
+const readTitle = (jobId) => { try { return window.localStorage.getItem(titleKey(jobId)) } catch { return null } }
+const writeTitle = (jobId, v) => { try { window.localStorage.setItem(titleKey(jobId), v) } catch { /* 저장 못 해도 화면은 그대로 */ } }
 
 // 결과 영역: 강의 목록, HTML5 video 재생. PPT로 만든 결과도 문서로 만든 결과와 같은 모양 (요약 상자 없음). 예시(kind: example)는 웹이 만든 게 아니라는 배지를 반드시 붙인다.
 // 문서로 만든 작업(flow: doc)은 만든 PPT 받기 링크를 보여 준다.
@@ -11,12 +14,18 @@ const CHECK = 'M5 12l5 5L20 7'
 // 대본 수정 화면에서 [이대로 만들기]가 끝나면 최종 영상 화면이 된다: 모양은 결과 화면과 같고 [대본 수정하기] 자리에 [최종 영상] 받기가 있다.
 // [최종 영상]을 누르면 받기를 시작하고 바로 첫 화면(onNew)으로 간다 (링크의 받기가 먼저 시작되게 조금 뒤에).
 // 최종 영상 화면은 제목이 영상 아래에 작게 있고 연필로 고칠 수 있다 (서버에 이름 바꾸기 API가 없어 화면과 받는 파일 이름에만 쓴다).
+// 고친 제목은 이 브라우저의 localStorage(title:<job id>)에 남겨 새로고침·탭을 닫았다 열어도 그대로 보인다.
 // 씬을 다시 만들면 onRefresh(작업 상태 다시 읽기)를 부르고, 서명 없는 주소는 같으므로 ?v= 를 붙여 새 영상을 받는다 (서명 주소는 exp 가 바뀌어 새 주소).
-export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false }) {
+// 대본 수정·최종 영상 화면인지는 view/onView 로 App 이 주소(#job=…&view=edit|final)에 남긴다. onView 가 없으면 (main.jsx 미리 보기) 여기서만 기억한다.
+// onDirtyChange: 대본 수정 화면에 만들지 않은 수정이 있는지 (App 의 새로고침 경고)
+export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false, view = null, onView, onDirtyChange }) {
   const [selected, setSelected] = useState(0)
-  const [editing, setEditing] = useState(false)
-  const [final, setFinal] = useState(initialFinal) // 최종 영상 화면
-  const [title, setTitle] = useState(job.name || '')
+  const [localView, setLocalView] = useState(initialFinal ? 'final' : null)
+  const shown = onView ? view : localView
+  const setShown = onView || setLocalView
+  const editing = shown === 'edit'
+  const final = shown === 'final' // 최종 영상 화면
+  const [title, setTitle] = useState(() => readTitle(job.job_id) || job.name || '')
   const [titleDraft, setTitleDraft] = useState(null) // 제목을 고치는 중이면 입력 값
   const titleInput = useRef(null)
   const titleOpen = titleDraft !== null
@@ -36,15 +45,19 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
       <SceneEditor
         jobId={job.job_id}
         title={job.name}
-        onClose={() => setEditing(false)}
-        onFinish={() => { setEditing(false); setFinal(true) }}
+        onClose={() => setShown(null)}
+        onFinish={() => setShown('final')}
         onSaved={() => { setVersion((v) => v + 1); onRefresh() }}
+        onDirtyChange={onDirtyChange}
       />
     )
   }
   // 빈 제목은 받지 않고 원래대로 둔다
   function finishTitle() {
-    if (titleDraft.trim()) setTitle(titleDraft.trim())
+    if (titleDraft.trim()) {
+      setTitle(titleDraft.trim())
+      writeTitle(job.job_id, titleDraft.trim())
+    }
     setTitleDraft(null)
   }
   const videoUrl = lecture && versionedUrl(lecture.video_url, version) // 서명 주소에는 ?v= 를 붙이지 않는다 (붙이면 401)
@@ -156,7 +169,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
       {!final && (
         <p className="row result-actions">
           <button type="button" className="result-new" onClick={onNew}>새로 만들기</button>
-          {!isExample && lecture && <button type="button" className="primary result-edit" onClick={() => setEditing(true)}>대본 수정하기</button>}
+          {!isExample && lecture && <button type="button" className="primary result-edit" onClick={() => setShown('edit')}>대본 수정하기</button>}
         </p>
       )}
     </section>

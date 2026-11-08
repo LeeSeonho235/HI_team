@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   computeStages, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
-  jobHash, lectureElapsedMs, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
+  jobHash, lectureElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
 } from './format.js'
 
 const ID = 'a'.repeat(32)
@@ -76,6 +76,19 @@ test('errorText, formatCounts, job hash', () => {
   assert.equal(parseJobHash(''), null)
   assert.equal(jobHash(ID), `#job=${ID}`)
   assert.equal(jobHash(null), '')
+})
+
+test('parseHash / jobHash keep the screen in the URL', () => {
+  assert.deepEqual(parseHash(`#job=${ID}`), { jobId: ID, view: null })
+  assert.deepEqual(parseHash(`#job=${ID}&view=edit`), { jobId: ID, view: 'edit' })
+  assert.equal(parseJobHash(`#job=${ID}&view=edit`), ID)
+  assert.deepEqual(parseHash(`#job=${ID}&view=final`), { jobId: ID, view: 'final' })
+  assert.deepEqual(parseHash(`#job=${ID}&view=nope`), { jobId: null, view: null })
+  assert.deepEqual(parseHash(''), { jobId: null, view: null })
+  assert.deepEqual(parseHash('#mypage'), { jobId: null, view: 'mine' })
+  assert.equal(parseJobHash('#mypage'), null)
+  assert.equal(jobHash(ID, 'edit'), `#job=${ID}&view=edit`)
+  assert.equal(jobHash(null, 'edit'), '')
 })
 
 test('computeStages follows the doc flow (6 stages) when flow is doc', () => {
