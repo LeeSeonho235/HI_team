@@ -2,12 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, saveGlossary, savePronunciation } from '../api'
 import { editLimitText, errorText, realEditNotice, versionedUrl } from '../lib/format'
 import {
-  DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, formatClock, formatDuration, itemLabel, lengthDeltaSec, reasonText,
-  markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
+  DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
+  liveSentence, reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from '../lib/sceneScript'
 import { unsureByScene } from '../lib/pronunciation'
 import PronunciationPanel from './PronunciationPanel'
-import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange } from '../lib/subtitleSize'
+import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange, subtitleLines } from '../lib/subtitleSize'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
 
@@ -29,7 +29,7 @@ const FOLLOW_HOLD_MS = 2000
 const TEMPLATE_NAMES = { section_title: '표지', cards: '카드', title_bullets: '글머리', steps: '단계', image_focus: '그림', checklist: '체크리스트' }
 
 // 칸 하나: 글 길이에 맞춰 높이가 늘어난다 (높이만 코드가 맞추고 모양은 styles.css)
-function SlotField({ id, value, disabled, onChange }) {
+function SlotField({ id, value, disabled, onChange, onFocus }) {
   const ref = useRef(null)
   useLayoutEffect(() => {
     const el = ref.current
@@ -40,7 +40,7 @@ function SlotField({ id, value, disabled, onChange }) {
   return (
     <textarea
       ref={ref} id={id} rows={1} spellCheck={false} value={value} disabled={disabled}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={(e) => onChange(e.target.value)} onFocus={onFocus}
     />
   )
 }
@@ -95,8 +95,14 @@ function LeaveConfirm({ onStay, onLeave }) {
 // 고친 줄은 연필 옆 되돌리기 아이콘으로 저장된 대사로 돌린다 (origins[i]: 그 줄의 저장된 문장).
 // 저장된 대본에 짝이 없는 새 문장은 그 자리에 × 를 두어 문장째 지운다.
 // 오른쪽 체크(또는 Enter)로 끝내기, Esc 취소. 고치는 중에 다른 줄이나 연필을 누르면 먼저 완료한다. 한글 조합 중의 Enter 는 건드리지 않는다 (마지막 글자가 두 번 들어가거나 빠진다).
-function FollowLines({ timeline, offset, current, editedSet, origins, disabled, onPick, onEdit, onStartEdit, onReset, onRemove, finishRef }) {
+// 조합 중인지는 isComposing 만 믿지 않고 compositionstart/end 와 keyCode 229 도 본다 (브라우저마다 조합을 끝내는 Enter 가 조합 밖 keydown 으로 한 번 더 온다).
+// 완료하면 그 줄에 머문다: 초점을 그 줄로 돌리고, 따라 읽기가 지금 대사로 다시 올라가는 것은 FOLLOW_HOLD_MS 동안 미룬다 (줄이 갑자기 위로 밀려 아래 줄로 넘어간 것처럼 보였다).
+// 입력하는 동안 onLive(i, 글)로 화면(영상 자막·전체 대본·씬 카드)에 바로 알린다. 끝내거나 취소하면 onLive(-1). liveNote: 입력 칸 아래 안내 (자막이 2줄을 넘을 때)
+function FollowLines({ timeline, offset, current, editedSet, origins, disabled, onPick, onEdit, onStartEdit, onReset, onRemove, onLive, liveNote, finishRef }) {
   const boxRef = useRef(null)
+  const fieldRef = useRef(null)
+  const composing = useRef(false)
+  const refocus = useRef(-1) // 완료한 뒤 초점을 돌릴 줄
   const [editing, setEditing] = useState(-1)
   const [value, setValue] = useState('')
   const [error, setError] = useState('')
@@ -164,24 +170,62 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
     }
   }, [scrollToLine])
   useEffect(() => {
-    if (disabled) setEditing(-1)
-  }, [disabled])
+    if (disabled) {
+      setEditing(-1)
+      onLive(-1)
+    }
+  }, [disabled, onLive])
+  // 입력 칸 높이를 글에 맞춘다 (긴 문장은 줄바꿈)
+  useLayoutEffect(() => {
+    const el = fieldRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [value, editing])
+  // 완료한 줄로 초점을 돌린다 (페이지는 움직이지 않는다)
+  useEffect(() => {
+    const i = refocus.current
+    if (editing >= 0 || i < 0) return
+    refocus.current = -1
+    const row = boxRef.current && boxRef.current.children[i]
+    const btn = row && row.querySelector('.scene-edit-follow-line')
+    if (btn) btn.focus({ preventScroll: true })
+  }, [editing])
 
   function start(i) {
     onStartEdit(timeline[i], i)
     setEditing(i)
-    setValue(markersToCircled(timeline[i].raw))
+    const v = markersToCircled(timeline[i].raw)
+    setValue(v)
     setError('')
+    onLive(i, v)
+  }
+  function change(v) {
+    const one = v.replace(/\s*\n\s*/g, ' ') // 한 문장: 줄바꿈은 공백으로
+    setValue(one)
+    setError('')
+    onLive(editing, one)
+  }
+  function cancel() {
+    refocus.current = editing
+    setEditing(-1)
+    onLive(-1)
   }
   // 고치던 줄을 완료한다. 고치던 줄이 없으면 true, 강조 표시가 깨져 완료할 수 없으면 오류를 보여 주고 false
-  function finish() {
+  // stay: Enter·체크로 끝냈을 때 (그 줄에 머문다)
+  function finish(stay) {
     if (editing < 0) return true
     const err = onEdit(timeline[editing], value)
     if (err) {
       setError(err)
       return false
     }
+    if (stay === true) {
+      refocus.current = editing
+      userAt.current = performance.now() // 바로 지금 대사로 올라가지 않는다
+    }
     setEditing(-1)
+    onLive(-1)
     return true
   }
   finishRef.current = finish // 씬을 옮기거나 [이대로 만들기]를 누를 때 고치던 줄을 먼저 완료한다
@@ -192,19 +236,23 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
           {editing === i ? (
             <div className="scene-edit-follow-field">
               <div className="scene-edit-follow-row">
-                <input
-                  type="text" autoFocus value={value} aria-label={`${i + 1}번째 문장 고치기`}
-                  aria-invalid={Boolean(error)} aria-describedby={error ? 'scene-follow-error' : undefined}
-                  onChange={(e) => { setValue(e.target.value); setError('') }}
+                <textarea
+                  ref={fieldRef} rows={1} autoFocus spellCheck={false} value={value} aria-label={`${i + 1}번째 문장 고치기`}
+                  aria-invalid={Boolean(error)} aria-describedby={error ? 'scene-follow-error' : liveNote ? 'scene-follow-note' : undefined}
+                  onChange={(e) => change(e.target.value)}
+                  onCompositionStart={() => { composing.current = true }}
+                  onCompositionEnd={() => { composing.current = false }}
                   onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return
-                    if (e.key === 'Enter') { e.preventDefault(); finish() }
-                    if (e.key === 'Escape') { e.preventDefault(); setEditing(-1) }
+                    if (e.key !== 'Enter' && e.key !== 'Escape') return
+                    if (e.nativeEvent.isComposing || composing.current || e.keyCode === 229) return
+                    e.preventDefault()
+                    if (e.key === 'Enter') finish(true)
+                    else cancel()
                   }}
                 />
                 <button
                   type="button" className="scene-edit-follow-edit" aria-label={`${i + 1}번째 문장 고치기 완료`} title="고치기 완료"
-                  onClick={finish}
+                  onClick={() => finish(true)}
                 >
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
                     fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -213,6 +261,7 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
                 </button>
               </div>
               {error && <span id="scene-follow-error" className="error-text" role="alert">{error}</span>}
+              {!error && liveNote && <span id="scene-follow-note" className="scene-edit-follow-note" role="status">{liveNote}</span>}
             </div>
           ) : (
             <>
@@ -223,7 +272,7 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
                 onDoubleClick={() => !disabled && finish() && start(i)}
               >
                 <span className="scene-edit-follow-time">{formatClock(offset + line.start)}</span>
-                <span>{line.text}</span>
+                <span className="scene-edit-follow-text">{line.text}</span>
                 {editedSet && !editedSet.has(line.raw) && <span className="mark-tag">수정됨</span>}
               </button>
               <button
@@ -283,6 +332,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const [picked, setPicked] = useState(null) // {i, t}: 누르거나 고치기 시작한 줄. 영상이 그 자리에 있는 동안은 시간 계산 대신 이 줄을 강조한다
   const [leaving, setLeaving] = useState(false) // 돌아가기 확인 상자를 띄웠는지
   const [pron, setPron] = useState(null) // 발음 교정 (GET /pronunciation). 불러오지 못하면 null 이고 발음 교정 칸만 안 보인다
+  const [live, setLive] = useState(null) // {i, value}: 따라 읽기에서 고치는 중인 줄과 입력 중인 글 (완료 전). 영상 자막·전체 대본·씬 카드에 바로 보인다
+  const onLive = useCallback((i, value) => setLive(i >= 0 ? { i, value } : null), [])
   const videoRef = useRef(null)
   const playOnSeek = useRef(false) // 씬 버튼으로 옮겨 갔을 때: 그 씬 처음으로 옮긴 뒤 재생한다
   const keepPlaying = useRef(false) // 재생하다 같은 영상의 다음 씬으로 넘어갈 때: 위치를 옮기지 않고 그대로 이어 간다 (옮기면 잠깐 검은 화면이 보인다)
@@ -317,6 +368,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     setSlot(0)
     setWholeError('')
     setPicked(null)
+    setLive(null)
   }, [])
 
   // 처음 열 때와 다시 만들기가 끝났을 때: 대본·영상·기록을 새로 읽는다 (keepScene: 보던 씬을 유지)
@@ -463,19 +515,28 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     ? picked.i
     : sentenceAt(timeline, Math.max(playT - scene.start_sec, playT >= scene.start_sec - 0.5 ? 0 : -1) + 0.001) // 다음 씬으로 막 넘어온 순간(씬 시작 0.5초 전까지)에도 첫 대사를 강조
 
-  // 고쳐 둔 씬 전체 (지금 씬은 parts 에서): {씬 번호: 대본}
+  // 입력하는 대로 반영: 줄을 고치는 중이면 그 글을 넣은 대본 (완료 전, 강조 표시가 깨진 입력이면 지금 대본).
+  // 따라 읽기 줄 번호는 완료한 대본(timeline) 그대로 두고, 전체 대본·씬 카드·저장 안 됨 판정만 이 대본을 쓴다
+  const liveLine = live && !busy ? timeline[live.i] : null
+  const shownText = liveLine ? liveScript(text, liveLine, live.value) : text
+
+  // 고쳐 둔 씬 전체 (지금 씬은 parts 와 입력 중인 글에서): {씬 번호: 대본}
   const withDraft = (map, n, script) => {
     const out = { ...map }
     if (script === null) delete out[n]
     else out[n] = script
     return out
   }
-  const allDrafts = withDraft(drafts, scene.n, dirty ? text : null)
+  const allDrafts = withDraft(drafts, scene.n, shownText !== scene.script ? shownText : null)
   // 자막 크기 (자막을 화면에 넣은 영상만 서버가 장면마다 subtitle 을 보낸다. 없으면 컨트롤·미리보기 없이 지금 화면 그대로)
   const sizeChanges = changedSizes(scenes, sizeDrafts) // 저장 전 크기 {씬 번호: %}
   const sizeEnabled = scenes.some((s) => sizeRange(s))
   const sceneRange = sizeRange(scene)
   const sceneSize = draftSize(scene, sizeDrafts)
+  // 영상 위 자막: 고치는 중이면 입력 중인 문장 (최대 2줄, 넘치면 입력 칸 아래 안내)
+  const liveSub = liveLine ? { text: liveSentence(live.value) } : null
+  const liveNote = liveSub && subtitleLines(liveSub.text, sceneSize ? sceneSize.scale : 100).overflow
+    ? '자막이 2줄을 넘어요 · 문장을 나눠 보세요' : ''
 
   // 줄에서 바로 고치기: 그 문장만 바꿔 칸에도 반영한다. 강조 표시가 깨지면 오류 문구
   function editLine(line, value) {
@@ -693,6 +754,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         <ol className="scene-edit-list" aria-label="씬 목록">
           {scenes.map((s) => {
             const draft = allDrafts[s.n]
+            const count = editedCount(draft, s.script) // 아직 만들지 않은 수정 (서버에 저장된 대본과 비교)
             return (
             <li key={s.n}>
               <button type="button" aria-current={s.n === scene.n} disabled={busy || checking} onClick={() => go(s.n)}>
@@ -702,7 +764,9 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                   <span className="muted">{formatDuration(s.duration_sec)}</span>
                   {rebuildingScene(s.n) && <span className="mark-tag is-busy">다시 만드는 중</span>}
                   {unsureCount[s.n] > 0 && <span className="mark-tag is-warn" title="읽는 법 확인이 필요한 낱말이 있어요">발음 확인</span>}
-                  {(draft !== undefined || s.edited || sizeEdited(s, sizeDrafts)) && <span className="mark-tag">수정됨</span>}
+                  {count > 0
+                    ? <span className="mark-tag is-added">문장 {count}개 고침</span>
+                    : (draft !== undefined || s.edited || sizeEdited(s, sizeDrafts)) && <span className="mark-tag">수정됨</span>}
                 </span>
               </button>
             </li>
@@ -720,7 +784,10 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
         <div className="scene-edit-main">
           {lecture && (
-            <SubtitlePreview enabled={sizeEnabled} videoKey={`${lecture.video_url}#${version}`} scale={sceneSize} saved={savedSize(scene)} text={(timeline[Math.max(0, current)] || {}).text}>
+            <SubtitlePreview
+              enabled={sizeEnabled} videoKey={`${lecture.video_url}#${version}`} scale={sceneSize} saved={savedSize(scene)}
+              text={(timeline[Math.max(0, current)] || {}).text} live={liveSub}
+            >
             <video
               key={`${lecture.video_url}#${version}`} ref={videoRef} className="video" controls preload="metadata"
               src={versionedUrl(lecture.video_url, version)}
@@ -764,13 +831,14 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
           <FollowLines key={scene.n}
             timeline={timeline} offset={scene.start_sec} current={current} editedSet={editedSet} disabled={busy} onPick={pickLine} onEdit={editLine}
-            origins={origins} onStartEdit={startLineEdit} onReset={resetLine} onRemove={removeLine} finishRef={finishRef}
+            origins={origins} onStartEdit={startLineEdit} onReset={resetLine} onRemove={removeLine} onLive={onLive} liveNote={liveNote} finishRef={finishRef}
           />
 
           <div className="scene-edit-slots">
             <div className="scene-edit-slot">
               <label htmlFor="scene-script">전체 대본</label>
-              <SlotField id="scene-script" value={markersToCircled(text)} disabled={busy} onChange={editWhole} />
+              {/* 줄을 고치는 중에는 입력 중인 글까지 보인다. 이 칸을 누르면 고치던 줄을 먼저 완료한다 (강조 표시가 깨져 못 하면 그 줄에 오류) */}
+              <SlotField id="scene-script" value={markersToCircled(shownText)} disabled={busy} onChange={editWhole} onFocus={() => finishRef.current()} />
               {wholeError && <p className="error-text" role="alert">{wholeError}</p>}
             </div>
           </div>

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   checkMessage, countChars, cueTime, draftStats, fakeCheck, formatClock, formatDuration, joinScript, lengthDeltaSec, lengthRange, reasonText,
-  baseLines, circledToMarkers, removeSentence, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
+  baseLines, circledToMarkers, editedCount, liveScript, liveSentence, removeSentence, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from './sceneScript.js'
 
 const sample = JSON.parse(readFileSync(new URL('../../docs/scene_edit/sample_scenes.json', import.meta.url), 'utf8'))
@@ -171,4 +171,26 @@ test('removeSentence: 문장을 빼고 앞뒤를 한 칸으로 잇는다. 강조
   assert.equal(removeSentence(s, lines[0]).script, '새 문장. 셋이에요.')
   const m = '앞이에요. {{e1}}강조 문장.'
   assert.ok(removeSentence(m, sentenceTimeline(m, 10, [{ t: 1 }])[1]).error)
+})
+
+test('editedCount: 저장된 대본과 비교해 고친·새·지운 문장 수', () => {
+  const saved = '하나예요. 둘이에요. {{e1}}셋이에요.'
+  assert.equal(editedCount(saved, saved), 0)
+  assert.equal(editedCount(undefined, saved), 0) // 고쳐 둔 대본이 없는 씬
+  assert.equal(editedCount('하나예요. 둘이라요. {{e1}}셋이에요.', saved), 1) // 하나 고침
+  assert.equal(editedCount('하나예요. 둘이라요. {{e1}}셋이라요.', saved), 2)
+  assert.equal(editedCount('하나예요. 새 문장. 둘이에요. {{e1}}셋이에요.', saved), 1) // 하나 더함
+  assert.equal(editedCount('하나예요. {{e1}}셋이에요.', saved), 1) // 하나 지움
+  assert.equal(editedCount('하나라요. {{e1}}셋이에요.', saved), 2) // 하나 고치고 하나 지움
+})
+
+test('liveScript / liveSentence: 입력 중인 글을 미리 반영 (강조 표시가 깨지면 그대로)', () => {
+  const s = '하나예요. {{e1}}둘이에요.'
+  const lines = sentenceTimeline(s, 10, [{ t: 5 }])
+  assert.equal(liveScript(s, lines[0], '하나라요'), '하나라요. {{e1}}둘이에요.') // 끝맺음은 replaceSentence 처럼 다시 붙인다
+  assert.equal(liveScript(s, lines[1], '① 둘이라요.'), '하나예요. {{e1}} 둘이라요.')
+  assert.equal(liveScript(s, lines[1], '둘이라요.'), s) // ① 을 지우면 미리 보기도 그대로
+  assert.equal(liveScript(s, undefined, 'x'), s)
+  assert.equal(liveSentence('①  둘이라요.\n'), '둘이라요.')
+  assert.equal(liveSentence(undefined), '')
 })
