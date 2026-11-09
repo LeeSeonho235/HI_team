@@ -1,7 +1,7 @@
 // 대본 수정 화면의 문장 미리듣기 (스피커 버튼)용 순수 함수 (React 없음). 테스트: sentenceVoice.test.js (node --test)
 // 고친 문장은 서버(POST .../speak)가 그 문장 음성만 만들고, 고치지 않은 문장은 지금 영상의 그 구간을 재생한다.
 // 만든 음성과 "들어 봄"은 문장 글(voiceKey) 기준이라 같은 글이면 다시 만들지 않고, 다른 씬의 같은 글도 들은 것으로 친다.
-import { changedLines } from './sceneScript.js'
+import { baseLines, changedLines, removeSentence, replaceSentence, sentenceTimeline } from './sceneScript.js'
 
 // 문장 글 기준 키: 공백만 정리한다 (서버도 같은 글이면 TTS 캐시를 쓴다)
 export const voiceKey = (text) => String(text || '').replace(/\s+/g, ' ').trim()
@@ -22,17 +22,44 @@ export function originalSpan(lines, i, base, sentences) {
   return b && b.end > b.start ? { start: b.start, end: b.end } : null
 }
 
-// [이대로 만들기] 아래 숫자: 고친 문장 수(씬 카드 숫자의 합)와 그중 아직 안 들어 본 음성 수.
-// entries: [{script, saved}] (씬마다 고쳐 둔 대본과 저장된 대본, 고친 게 없으면 script 가 undefined). heard: 들어 본 문장 키 Set
-export function voiceSummary(entries, heard) {
-  let edited = 0
-  let unheard = 0
-  for (const { script, saved } of entries || []) {
-    const { added, removed } = changedLines(script, saved)
-    edited += Math.max(added.length, removed)
-    unheard += added.filter((l) => !(heard && heard.has(voiceKey(l.text)))).length
+// 고친 문장의 단계: 미리 듣기(preview, 새 음성을 아직 끝까지 안 들음) → 들어봄(heard, [반영] 버튼) → 수정됨(applied, [이대로 만들기]에 들어간다).
+// heard: 끝까지 들어 본 문장 글 키 Set, applied: 반영한 applyKey(씬, 글) Set
+export const applyKey = (n, text) => `${n}|${voiceKey(text)}`
+export function editStage(n, text, heard, applied) {
+  if (applied && applied.has(applyKey(n, text))) return 'applied'
+  return heard && heard.has(voiceKey(text)) ? 'heard' : 'preview'
+}
+
+// [이대로 만들기]에 보낼 대본: 고친 문장 중 반영하지 않은 것(isApplied 가 false)을 저장된 문장으로 되돌린다 (새로 넣은 문장은 뺀다).
+// 저장된 문장의 짝은 따라 읽기 되돌리기와 같은 baseLines. 지운 문장은 들을 음성이 없어 그대로 둔다(반영한 것으로 친다).
+// 짝이 없는데 강조 표시가 든 문장은 뺄 수 없어 그대로 둔다
+export function appliedScript(script, saved, isApplied) {
+  if (script === undefined || script === null || script === saved) return script
+  const { added } = changedLines(script, saved)
+  const lines = sentenceTimeline(script, 0)
+  const origins = baseLines(lines, sentenceTimeline(saved, 0))
+  let out = script
+  for (const { index } of [...added].reverse()) { // 뒤에서부터 바꿔 앞 문장 위치가 그대로다
+    const line = lines[index]
+    if (isApplied(line)) continue
+    const res = origins[index] !== null ? replaceSentence(out, line, origins[index]) : removeSentence(out, line)
+    if (!res.error) out = res.script
   }
-  return { edited, unheard }
+  return out
+}
+
+// [이대로 만들기] 아래 숫자: 반영 전 수정(고쳤지만 반영 안 한 문장) 수와 수정됨(만들 때 들어가는 수정, 씬 카드 숫자의 합) 수.
+// entries: [{n, script, saved}] (씬마다 고쳐 둔 대본과 저장된 대본, 고친 게 없으면 script 가 undefined)
+export function editSummary(entries, heard, applied) {
+  let pending = 0
+  let done = 0
+  for (const { n, script, saved } of entries || []) {
+    const isApplied = (l) => editStage(n, l.text, heard, applied) === 'applied'
+    pending += changedLines(script, saved).added.filter((l) => !isApplied(l)).length
+    const { added, removed } = changedLines(appliedScript(script, saved, isApplied), saved)
+    done += Math.max(added.length, removed)
+  }
+  return { pending, applied: done }
 }
 
 // 스피커 상태: 기본(idle) → 만드는 중(loading) → 재생 중(playing) → 확인 완료(heard, 고친 문장만).

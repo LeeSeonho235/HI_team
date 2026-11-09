@@ -232,7 +232,7 @@ export function baseLines(lines, baseLines) {
 }
 
 // 고쳐 둔 대본 script 와 서버에 저장된 대본 saved 를 문장 단위로 비교한다: 같은 문장을 순서대로 짝지은 뒤(LCS)
-// script 쪽에만 남은 문장(고친 문장·새 문장, [{text, raw}])과 saved 쪽에만 남은 문장 수(고치기 전 문장·지운 문장)
+// script 쪽에만 남은 문장(고친 문장·새 문장, [{text, raw, index: script 문장 번호}])과 saved 쪽에만 남은 문장 수(고치기 전 문장·지운 문장)
 export function changedLines(script, saved) {
   if (script === undefined || script === null || script === saved) return { added: [], removed: 0 }
   const a = sentenceTimeline(script, 0)
@@ -253,7 +253,7 @@ export function changedLines(script, saved) {
     } else if (j < b.length && lcs[i][j + 1] >= lcs[i + 1][j]) {
       j++
     } else {
-      added.push({ text: a[i].text, raw: a[i].raw })
+      added.push({ text: a[i].text, raw: a[i].raw, index: i })
       i++
     }
   }

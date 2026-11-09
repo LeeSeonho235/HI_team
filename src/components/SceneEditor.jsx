@@ -4,13 +4,13 @@ import {
 } from '../api'
 import { editLimitText, errorText, realEditNotice, versionedUrl } from '../lib/format'
 import {
-  DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
+  DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
   reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from '../lib/sceneScript'
 import { unsureByScene } from '../lib/pronunciation'
 import PronunciationPanel from './PronunciationPanel'
 import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange } from '../lib/subtitleSize'
-import { originalSpan, speakerState, voiceKey, voiceSummary } from '../lib/sentenceVoice'
+import { appliedScript, applyKey, editStage, editSummary, originalSpan, speakerState, voiceKey } from '../lib/sentenceVoice'
 import { createVoicePlayer, spanClip, speechClip, wholeClip } from '../lib/voicePlayer'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
@@ -62,7 +62,7 @@ const SPIN = 'M12 3a9 9 0 1 0 9 9'
 
 // 문장 스피커 (상태: lib/sentenceVoice speakerState). 기본·안 들어 봄(빨강)·재생 중은 스피커와 소리 물결, 만드는 중은 도는 원, 확인 완료는 스피커와 체크
 const SPEAKER_LABEL = {
-  idle: '원래 음성 듣기', unheard: '고친 음성 듣기 (아직 안 들어봄)', heard: '고친 음성 다시 듣기', loading: '음성 만드는 중', playing: '듣기 멈추기',
+  idle: '원래 음성 듣기', unheard: '미리 듣기 (새 음성)', heard: '고친 음성 다시 듣기', loading: '음성 만드는 중', playing: '듣기 멈추기',
 }
 function SpeakerIcon({ state }) {
   return (
@@ -92,8 +92,9 @@ function Meter({ children, sub }) {
   )
 }
 
-// 돌아가기 확인: 화면 안에 띄우는 상자 (<dialog> 라서 뒤 화면은 막히고 Esc 는 [계속 수정하기]와 같다). 처음 초점은 [계속 수정하기]
-function LeaveConfirm({ onStay, onLeave }) {
+// 확인 상자: 화면 안에 띄우는 상자 (<dialog> 라서 뒤 화면은 막히고 Esc 는 [계속 수정하기]와 같다). 처음 초점은 [계속 수정하기]
+// 돌아가기(버리고 돌아가기)와, 반영하지 않은 수정이 있을 때의 [이대로 만들기](반영한 것만 만들기)에 쓴다
+function LeaveConfirm({ title = '수정한 내용이 사라져요', text = '돌아가면 수정한 대본과 자막 크기가 모두 사라져요.', leaveLabel = '버리고 돌아가기', onStay, onLeave }) {
   const ref = useRef(null)
   useEffect(() => {
     const d = ref.current
@@ -105,10 +106,10 @@ function LeaveConfirm({ onStay, onLeave }) {
       onCancel={(e) => { e.preventDefault(); onStay() }}
       onClick={(e) => e.target === e.currentTarget && onStay()} // 바깥 어두운 곳을 누르면 닫기
     >
-      <h3 id="leave-confirm-title" className="leave-confirm-title">수정한 내용이 사라져요</h3>
-      <p id="leave-confirm-text" className="leave-confirm-text">돌아가면 수정한 대본과 자막 크기가 모두 사라져요.</p>
+      <h3 id="leave-confirm-title" className="leave-confirm-title">{title}</h3>
+      <p id="leave-confirm-text" className="leave-confirm-text">{text}</p>
       <div className="leave-confirm-actions">
-        <button type="button" className="ghost" onClick={onLeave}>버리고 돌아가기</button>
+        <button type="button" className="ghost" onClick={onLeave}>{leaveLabel}</button>
         <button type="button" className="primary" autoFocus onClick={onStay}>계속 수정하기</button>
       </div>
     </dialog>
@@ -125,8 +126,8 @@ function LeaveConfirm({ onStay, onLeave }) {
 // 완료하면 그 줄에 머문다: 초점을 그 줄로 돌리고, 따라 읽기가 지금 대사로 다시 올라가는 것은 FOLLOW_HOLD_MS 동안 미룬다 (줄이 갑자기 위로 밀려 아래 줄로 넘어간 것처럼 보였다).
 // 입력하는 동안 onLive(i, 글)로 화면(전체 대본·씬 카드)에 바로 알린다. 끝내거나 취소하면 onLive(-1). 영상 자막은 바꾸지 않는다
 // 줄마다 연필 앞 스피커: speakerOf(line, i, edited) 가 상태를, onSpeak(line, i, edited) 가 듣기를 맡는다 (고친 줄은 고친 음성, 아니면 원래 음성).
-// 고쳤는데 아직 안 들어 본 줄은 "수정됨" 대신 "수정됨 · 음성 아직 안 들어봄"
-function FollowLines({ timeline, offset, current, editedSet, origins, disabled, onPick, onEdit, onStartEdit, onReset, onRemove, onLive, speakerOf, onSpeak, finishRef }) {
+// 고친 줄은 문장 아래 줄에 단계 배지 (stageOf): [미리 듣기](누르면 새 음성) → 들어봄 + [반영](onApply) → 수정됨. 수정됨은 다시 고치지 않고 되돌리기만 한다
+function FollowLines({ timeline, offset, current, editedSet, origins, disabled, onPick, onEdit, onStartEdit, onReset, onRemove, onLive, speakerOf, onSpeak, stageOf, onApply, finishRef }) {
   const boxRef = useRef(null)
   const fieldRef = useRef(null)
   const composing = useRef(false)
@@ -262,6 +263,8 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
       {timeline.map((line, i) => {
         const edited = Boolean(editedSet && !editedSet.has(line.raw))
         const speaker = speakerOf(line, i, edited)
+        const stage = edited ? stageOf(line) : null
+        const locked = disabled || stage === 'applied' // 수정됨: 되돌린 뒤에 다시 고친다
         return (
         <li key={`${i}-${line.from}`} className={editing === i ? 'is-editing' : undefined}>
           {editing === i ? (
@@ -295,54 +298,75 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
             </div>
           ) : (
             <>
-              <button
-                type="button" aria-current={i === shown}
-                className={`scene-edit-follow-line${shown >= 0 && i < shown ? ' is-past' : ''}`}
-                onClick={() => { userAt.current = -Infinity; if (finish()) onPick(line, i) }}
-                onDoubleClick={() => !disabled && finish() && start(i)}
-              >
-                <span className="scene-edit-follow-time">{formatClock(offset + line.start)}</span>
-                <span className="scene-edit-follow-text">{line.text}</span>
-                {edited && (speaker === 'unheard'
-                  ? <span className="mark-tag is-unheard">수정됨 · 음성 아직 안 들어봄</span>
-                  : <span className="mark-tag">수정됨</span>)}
-              </button>
-              <button
-                type="button" className={`scene-edit-follow-edit scene-edit-speaker is-${speaker}`} disabled={disabled}
-                aria-label={`${i + 1}번째 문장 ${SPEAKER_LABEL[speaker]}`} title={SPEAKER_LABEL[speaker]} aria-busy={speaker === 'loading'}
-                onClick={() => finish() && onSpeak(line, i, edited)}
-              >
-                <SpeakerIcon state={speaker} />
-              </button>
-              <button
-                type="button" className="scene-edit-follow-edit" disabled={disabled}
-                aria-label={`${i + 1}번째 문장 고치기`} title="이 문장 고치기" onClick={() => finish() && start(i)}
-              >
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
-                  fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d={PENCIL} />
-                </svg>
-              </button>
-              {origins[i] !== null ? (
+              <div className="scene-edit-follow-main">
                 <button
-                  type="button" className="scene-edit-follow-edit" disabled={disabled}
-                  aria-label={`${i + 1}번째 문장 되돌리기`} title="원래 대사로 되돌리기" onClick={() => onReset(i, line.raw)}
+                  type="button" aria-current={i === shown}
+                  className={`scene-edit-follow-line${shown >= 0 && i < shown ? ' is-past' : ''}`}
+                  onClick={() => { userAt.current = -Infinity; if (finish()) onPick(line, i) }}
+                  onDoubleClick={() => !locked && finish() && start(i)}
                 >
-                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
-                    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d={RESET} />
-                  </svg>
+                  <span className="scene-edit-follow-time">{formatClock(offset + line.start)}</span>
+                  <span className="scene-edit-follow-text">{line.text}</span>
                 </button>
-              ) : editedSet && !editedSet.has(line.raw) && !/\{\{e\d+\}\}/.test(line.raw) && (
                 <button
-                  type="button" className="scene-edit-follow-edit" disabled={disabled}
-                  aria-label={`${i + 1}번째 문장 지우기`} title="이 문장 지우기" onClick={() => onRemove(i, line.raw)}
+                  type="button" className={`scene-edit-follow-edit scene-edit-speaker is-${speaker}`} disabled={disabled}
+                  aria-label={`${i + 1}번째 문장 ${SPEAKER_LABEL[speaker]}`} title={SPEAKER_LABEL[speaker]} aria-busy={speaker === 'loading'}
+                  onClick={() => finish() && onSpeak(line, i, edited)}
                 >
-                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
-                    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d={REMOVE} />
-                  </svg>
+                  <SpeakerIcon state={speaker} />
                 </button>
+                {stage !== 'applied' && (
+                  <button
+                    type="button" className="scene-edit-follow-edit" disabled={locked}
+                    aria-label={`${i + 1}번째 문장 ${stage === 'heard' ? '다시 ' : ''}고치기`} title={stage === 'heard' ? '다시 고치기' : '이 문장 고치기'}
+                    onClick={() => finish() && start(i)}
+                  >
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                      fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d={PENCIL} />
+                    </svg>
+                  </button>
+                )}
+                {origins[i] !== null ? (
+                  <button
+                    type="button" className="scene-edit-follow-edit" disabled={disabled}
+                    aria-label={`${i + 1}번째 문장 되돌리기`} title="원래 대사로 되돌리기" onClick={() => onReset(i, line.raw)}
+                  >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
+                      fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d={RESET} />
+                    </svg>
+                  </button>
+                ) : edited && !/\{\{e\d+\}\}/.test(line.raw) && (
+                  <button
+                    type="button" className="scene-edit-follow-edit" disabled={disabled}
+                    aria-label={`${i + 1}번째 문장 지우기`} title="이 문장 지우기" onClick={() => onRemove(i, line.raw)}
+                  >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
+                      fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d={REMOVE} />
+                    </svg>
+                  </button>
+                )}
+              </div>
+              {stage && (
+                <div className="scene-edit-follow-meta">
+                  {stage === 'preview' && (
+                    <button
+                      type="button" className="mark-tag is-preview" disabled={disabled} title="새 음성을 끝까지 들으면 반영할 수 있어요"
+                      onClick={() => finish() && onSpeak(line, i, true)}
+                    >
+                      미리 듣기
+                    </button>
+                  )}
+                  {stage === 'heard' && (
+                    <>
+                      <span className="mark-tag is-heard">들어봄</span>
+                      <button type="button" className="scene-edit-apply" disabled={disabled} onClick={() => finish() && onApply(line)}>반영</button>
+                    </>
+                  )}
+                  {stage === 'applied' && <span className="mark-tag is-applied">수정됨</span>}
+                </div>
               )}
             </>
           )}
@@ -370,7 +394,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const [wholeError, setWholeError] = useState('') // 전체 대본 칸에서 강조 표시를 건드렸을 때
   const [playT, setPlayT] = useState(-1) // 영상 재생 위치 (강의 기준 초)
   const [picked, setPicked] = useState(null) // {i, t}: 누르거나 고치기 시작한 줄. 영상이 그 자리에 있는 동안은 시간 계산 대신 이 줄을 강조한다
-  const [leaving, setLeaving] = useState(false) // 돌아가기 확인 상자를 띄웠는지
+  const [leaving, setLeaving] = useState(null) // 띄운 확인 상자: 'back'(돌아가기) | 'make'(반영 전 수정이 있는 [이대로 만들기]) | null
   const [pron, setPron] = useState(null) // 발음 교정 (GET /pronunciation). 불러오지 못하면 null 이고 발음 교정 칸만 안 보인다
   const [live, setLive] = useState(null) // {i, value}: 따라 읽기에서 고치는 중인 줄과 입력 중인 글 (완료 전). 영상 자막·전체 대본·씬 카드에 바로 보인다
   const onLive = useCallback((i, value) => setLive(i >= 0 ? { i, value } : null), [])
@@ -396,6 +420,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   //   원래 음성(고치지 않은 문장·수정 전): 씬 음성 파일(GET …/audio)에서 sentences 구간만 잘라 정확히 멈춘다 (가짜 모드는 원래 문장을 브라우저 음성으로)
   // 고친 문장은 끝까지 들어야 확인 완료 (중간에 멈추면 아니다). 영상은 음성을 재생하는 동안 멈춰 두고, 영상을 재생하면 음성을 멈춘다
   const [heard, setHeard] = useState(() => new Set()) // 끝까지 들어 본 고친 문장 (글 키)
+  const [applied, setApplied] = useState(() => new Set()) // [반영]한 고친 문장 applyKey(씬, 글): [이대로 만들기]에는 이것만 들어간다
   const [voiceLoading, setVoiceLoading] = useState(null) // 음성을 받는 중인 재생 id
   const [voicePlaying, setVoicePlaying] = useState(null) // 재생 중인 id (고친 음성 say:글, 원래 음성 orig:씬:줄)
   const playerRef = useRef(null)
@@ -743,12 +768,21 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   }
 
   // [이대로 만들기]: 고친 씬이 없으면 바로 최종 영상 화면으로 가고, 있으면 모두 검사해서 다 통과할 때만 차례로 다시 만든다 (진행은 폴링이 이어 간다)
-  async function makeAsIs() {
+  // 반영하지 않은 고친 문장은 저장된 대본으로 되돌려 보낸다. 반영 전 수정이 있으면 먼저 묻는다 (confirmed: [반영한 것만 만들기]를 눌렀다)
+  async function makeAsIs(confirmed = false) {
     if (busy || checking) return
     stopVoice()
     const all = saveDrafts()
     if (!all) return
-    const pending = Object.entries(all).map(([n, script]) => ({ n: Number(n), script })).sort((a, b) => a.n - b.n)
+    const isAppliedIn = (n) => (l) => applied.has(applyKey(n, l.text))
+    const sums = editSummary(scenes.map((s) => ({ n: s.n, script: all[s.n], saved: s.script })), heard, applied)
+    if (sums.pending > 0 && !confirmed) {
+      setLeaving('make')
+      return
+    }
+    const pending = Object.entries(all).map(([n, script]) => ({ n: Number(n), script: appliedScript(script, scenes.find((s) => s.n === Number(n)).script, isAppliedIn(Number(n))) }))
+      .filter((p) => p.script !== scenes.find((s) => s.n === p.n).script)
+      .sort((a, b) => a.n - b.n)
     if (!pending.length && !Object.keys(sizeChanges).length) {
       onFinish()
       return
@@ -806,12 +840,25 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     setNotice('')
     setActionError('')
   }
-  // 되돌리기: 저장된 대사로 / 지우기: 새로 생긴 문장을 뺀다
-  const resetLine = (i, raw) => lineAction(i, raw, (now, lines, k) => {
-    const base = baseLines(lines, baseTimeline)[k]
-    return base === null ? null : replaceSentence(now, lines[k], base)
-  })
-  const removeLine = (i, raw) => lineAction(i, raw, (now, lines, k) => removeSentence(now, lines[k]))
+  // 되돌리기: 저장된 대사로 / 지우기: 새로 생긴 문장을 뺀다. 그 문장의 [반영]도 지운다 (같은 글로 다시 고치면 다시 반영해야 한다)
+  const unapply = (raw) => {
+    const line = timeline.find((l) => l.raw === raw)
+    if (line) setApplied((a) => new Set([...a].filter((k) => k !== applyKey(scene.n, line.text))))
+  }
+  const resetLine = (i, raw) => {
+    unapply(raw)
+    lineAction(i, raw, (now, lines, k) => {
+      const base = baseLines(lines, baseTimeline)[k]
+      return base === null ? null : replaceSentence(now, lines[k], base)
+    })
+  }
+  const removeLine = (i, raw) => {
+    unapply(raw)
+    lineAction(i, raw, (now, lines, k) => removeSentence(now, lines[k]))
+  }
+  // 고친 문장의 단계와 [반영] (지금 씬)
+  const stageOf = (line) => editStage(scene.n, line.text, heard, applied)
+  const applyLine = (line) => setApplied((a) => new Set(a).add(applyKey(scene.n, line.text)))
 
   // 발음 교정의 [저장]: 바뀌는 씬이 있으면 서버가 뒤에서 그 씬들을 다시 만들고 폴링이 끝을 본다. 오류 문구를 돌려준다 (없으면 null)
   const pendingDrafts = Object.keys(allDrafts).length > 0
@@ -844,7 +891,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     }
   }
   // [이대로 만들기] 아래: 고친 문장 수(씬 카드 숫자의 합)와 아직 안 들어 본 음성 수 (아직 만들지 않은 수정만)
-  const voiceNums = voiceSummary(scenes.map((s) => ({ script: allDrafts[s.n], saved: s.script })), heard)
+  const editNums = editSummary(scenes.map((s) => ({ n: s.n, script: allDrafts[s.n], saved: s.script })), heard, applied)
   const unsureCount = pron ? unsureByScene(pron.unsure) : {}
   const rebuildingScene = (n) => Boolean(rebuilding && (rebuilding.scene === n || (rebuilding.scenes || []).includes(n)))
 
@@ -863,7 +910,20 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
   return (
     <section className="panel scene-edit" aria-labelledby="scene-edit-title">
-      {leaving && <LeaveConfirm onStay={() => setLeaving(false)} onLeave={() => { setLeaving(false); onClose() }} />}
+      {leaving === 'back' && (
+        <LeaveConfirm
+          {...(editNums.pending > 0 ? { title: `아직 반영하지 않은 수정이 ${editNums.pending}개 있어요` } : {})}
+          onStay={() => setLeaving(null)} onLeave={() => { setLeaving(null); onClose() }}
+        />
+      )}
+      {leaving === 'make' && (
+        <LeaveConfirm
+          title={`아직 반영하지 않은 수정이 ${editNums.pending}개 있어요`}
+          text="반영하지 않은 문장은 원래 대본 그대로 만들어요. 새 음성을 끝까지 듣고 [반영]을 누른 문장만 바뀌어요."
+          leaveLabel="반영한 것만 만들기"
+          onStay={() => setLeaving(null)} onLeave={() => { setLeaving(null); makeAsIs(true) }}
+        />
+      )}
       <div className="scene-edit-head">
         <div>
           <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
@@ -876,7 +936,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             type="button" className="ghost scene-edit-back" disabled={busy || checking}
             title="이전 화면으로 돌아가기"
             onClick={() => {
-              if (pendingDrafts || Object.keys(sizeChanges).length > 0) setLeaving(true)
+              if (pendingDrafts || Object.keys(sizeChanges).length > 0) setLeaving('back')
               else onClose()
             }}
           >
@@ -887,12 +947,12 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             돌아가기
           </button>
           <div className="scene-edit-make-wrap">
-            <button type="button" className="primary scene-edit-make" disabled={busy || checking} onClick={makeAsIs}>
+            <button type="button" className="primary scene-edit-make" disabled={busy || checking} onClick={() => makeAsIs()}>
               {checking ? '수정한 곳이 있는지 확인 중…' : busy ? '다시 만드는 중…' : '이대로 만들기'}
             </button>
-            {voiceNums.edited > 0 && (
-              <p className={`scene-edit-voice-sum${voiceNums.unheard > 0 ? ' is-unheard' : ''}`} role="status">
-                고친 문장 {voiceNums.edited}개 · 아직 안 들어본 음성 {voiceNums.unheard}개
+            {editNums.pending + editNums.applied > 0 && (
+              <p className={`scene-edit-voice-sum${editNums.pending > 0 ? ' is-unheard' : ''}`} role="status">
+                반영 전 수정 {editNums.pending}개 · 수정됨 {editNums.applied}개
               </p>
             )}
           </div>
@@ -903,7 +963,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         <ol className="scene-edit-list" aria-label="씬 목록">
           {scenes.map((s) => {
             const draft = allDrafts[s.n]
-            const count = editedCount(draft, s.script) // 아직 만들지 않은 수정 (서버에 저장된 대본과 비교)
+            const nums = editSummary([{ n: s.n, script: draft, saved: s.script }], heard, applied) // 아직 만들지 않은 수정 (서버에 저장된 대본과 비교)
             return (
             <li key={s.n}>
               <button type="button" aria-current={s.n === scene.n} disabled={busy || checking} onClick={() => go(s.n)}>
@@ -913,9 +973,9 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                   <span className="muted">{formatDuration(s.duration_sec)}</span>
                   {rebuildingScene(s.n) && <span className="mark-tag is-busy">다시 만드는 중</span>}
                   {unsureCount[s.n] > 0 && <span className="mark-tag is-warn" title="읽는 법 확인이 필요한 낱말이 있어요">발음 확인</span>}
-                  {count > 0
-                    ? <span className="mark-tag is-added">문장 {count}개 고침</span>
-                    : (draft !== undefined || s.edited || sizeEdited(s, sizeDrafts)) && <span className="mark-tag">수정됨</span>}
+                  {nums.applied > 0 && <span className="mark-tag is-added">수정됨 {nums.applied}개</span>}
+                  {nums.pending > 0 && <span className="mark-tag">반영 전 {nums.pending}개</span>}
+                  {nums.applied + nums.pending === 0 && (draft !== undefined || s.edited || sizeEdited(s, sizeDrafts)) && <span className="mark-tag">수정됨</span>}
                 </span>
               </button>
             </li>
@@ -982,7 +1042,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           <FollowLines key={scene.n}
             timeline={timeline} offset={scene.start_sec} current={current} editedSet={editedSet} disabled={busy} onPick={pickLine} onEdit={editLine}
             origins={origins} onStartEdit={startLineEdit} onReset={resetLine} onRemove={removeLine} onLive={onLive}
-            speakerOf={speakerOf} onSpeak={speakLine} finishRef={finishRef}
+            speakerOf={speakerOf} onSpeak={speakLine} stageOf={stageOf} onApply={applyLine} finishRef={finishRef}
           />
 
           <div className="scene-edit-slots">

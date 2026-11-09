@@ -2200,13 +2200,71 @@ button.ghost.pron-remove {
   height: calc((var(--font-size-base) * 1.5 + var(--space-2) * 2) * 2 + var(--space-2) * 2);
 }
 
+/* 줄 한 칸: 위는 시각·문장·아이콘 한 줄(문장이 남는 폭을 다 쓴다), 고친 문장은 그 아래 줄에 단계 배지 (좁은 화면에서도 배지가 찌그러지지 않게) */
 .scene-edit-follow li {
   display: flex;
-  align-items: center;
-  gap: 0;
-  padding-right: var(--space-1);
+  flex-direction: column;
   border-radius: var(--radius);
   background: var(--color-body);
+}
+
+.scene-edit-follow-main {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-right: var(--space-1);
+}
+
+/* 배지 줄: 문장 글 시작에 맞춘다 (시각 칸 3em + 간격) */
+.scene-edit-follow-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-2) calc(var(--space-3) * 2 + 3em);
+}
+
+.scene-edit-follow-meta .mark-tag {
+  margin-left: 0;
+  white-space: nowrap;
+}
+
+/* [미리 듣기]: 누르는 배지 (안 들어 본 빨강) / 들어봄: 초록 / 수정됨: 기본 회색 배지 */
+.scene-edit-follow-meta .mark-tag.is-preview {
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--speaker-unheard);
+  color: var(--speaker-unheard);
+  cursor: pointer;
+}
+
+.scene-edit-follow-meta .mark-tag.is-heard {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--speaker-heard);
+  color: var(--speaker-heard);
+}
+
+/* [반영]: 작은 버건디 알약 버튼 */
+.scene-edit-apply {
+  min-height: 0;
+  height: 26px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-on-dark);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+}
+
+.scene-edit-apply:disabled {
+  opacity: 0.5;
+}
+
+@media (max-width: 479px) {
+  .scene-edit-follow-meta {
+    padding-left: var(--space-3);
+  }
 }
 
 .scene-edit-follow li + li {
@@ -2260,16 +2318,6 @@ button.ghost.pron-remove {
 
 /* 자동으로 올라가는 움직임은 코드가 그린다 (FollowLines, FOLLOW_SCROLL_MS) */
 
-.scene-edit-follow-line .mark-tag {
-  flex: 0 1 auto; /* 좁으면 "수정됨 · 음성 아직 안 들어봄"도 줄바꿈 (가로로 넘치지 않게) */
-  min-width: 0;
-  text-align: center;
-  align-self: center; /* 줄 가운데에, 글자 위아래 여백도 같게 */
-  margin-left: auto;
-  padding: 4px var(--space-2);
-  line-height: 1;
-}
-
 /* 줄 오른쪽 연필: 동그란 아이콘 버튼 */
 .scene-edit-follow-edit {
   flex: none;
@@ -2303,14 +2351,8 @@ button.ghost.pron-remove {
   --speaker-heard: #7fd6a0;
 }
 
-.scene-edit-speaker.is-unheard,
-.scene-edit-follow-line .mark-tag.is-unheard {
+.scene-edit-speaker.is-unheard {
   color: var(--speaker-unheard);
-}
-
-.scene-edit-follow-line .mark-tag.is-unheard {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--speaker-unheard);
 }
 
 .scene-edit-speaker.is-playing {

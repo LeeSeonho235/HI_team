@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { changedLines, sentenceTimeline } from './sceneScript.js'
-import { originalSpan, speakerState, voiceKey, voiceSummary } from './sentenceVoice.js'
+import { appliedScript, applyKey, editStage, editSummary, originalSpan, speakerState, voiceKey } from './sentenceVoice.js'
 
 const saved = '하나예요. {{e1}}둘이에요. 셋이에요.'
 
@@ -34,16 +34,38 @@ test('originalSpan: 서버 문장 시각에서 같은 글의 몇 번째로, 없�
   assert.deepEqual(originalSpan(lines, 0, base, [{ text: '같아요.', start: 2, end: 2 }]), { start: base[0].start, end: base[0].end }) // 길이 0 은 버린다
 })
 
-test('voiceSummary: 고친 문장 수(씬 카드 합)와 아직 안 들어 본 음성 수', () => {
+test('editStage: 미리 듣기 → 들어봄 → 수정됨 (반영은 씬마다)', () => {
+  const heard = new Set(['고친 말.'])
+  const applied = new Set([applyKey(2, '고친  말.')])
+  assert.equal(editStage(1, '새 말.', heard, applied), 'preview')
+  assert.equal(editStage(1, '고친 말.', heard, applied), 'heard')
+  assert.equal(editStage(2, '고친 말.', heard, applied), 'applied')
+  assert.equal(applyKey(3, ' 가  나 '), '3|가 나')
+})
+
+test('appliedScript: 반영하지 않은 고친 문장은 저장된 문장으로, 새 문장은 빼고, 반영한 것만 남긴다', () => {
+  const work = '하나라요. {{e1}}둘이라요. 셋이에요. 새 문장.'
+  const ok = (texts) => (l) => texts.includes(l.text)
+  assert.equal(appliedScript(work, saved, ok([])), saved)
+  assert.equal(appliedScript(work, saved, ok(['하나라요.'])), '하나라요. {{e1}}둘이에요. 셋이에요.')
+  assert.equal(appliedScript(work, saved, ok(['둘이라요.', '새 문장.'])), '하나예요. {{e1}}둘이라요. 셋이에요. 새 문장.')
+  assert.equal(appliedScript(work, saved, () => true), work)
+  assert.equal(appliedScript(undefined, saved, () => false), undefined)
+  assert.equal(appliedScript('하나예요. {{e1}}둘이에요.', saved, () => false), '하나예요. {{e1}}둘이에요.') // 지운 문장은 그대로
+})
+
+test('editSummary: 반영 전 수정 수와 수정됨 수 (씬 카드 숫자의 합)', () => {
   const entries = [
-    { script: '하나라요. {{e1}}둘이에요. 셋이라요.', saved }, // 2개 고침
-    { script: undefined, saved: '그대로예요.' },
-    { script: '새 문장. 그대로예요.', saved: '그대로예요.' }, // 1개 더함
+    { n: 1, script: '하나라요. {{e1}}둘이에요. 셋이라요.', saved }, // 2개 고침
+    { n: 2, script: undefined, saved: '그대로예요.' },
+    { n: 3, script: '새 문장. 그대로예요.', saved: '그대로예요.' }, // 1개 더함
   ]
-  assert.deepEqual(voiceSummary(entries, new Set()), { edited: 3, unheard: 3 })
-  assert.deepEqual(voiceSummary(entries, new Set(['하나라요.', '새 문장.'])), { edited: 3, unheard: 1 })
-  assert.deepEqual(voiceSummary([{ script: '하나예요. {{e1}}둘이에요.', saved }], new Set()), { edited: 1, unheard: 0 }) // 지우기만은 들을 것 없음
-  assert.deepEqual(voiceSummary([], new Set()), { edited: 0, unheard: 0 })
+  const none = new Set()
+  assert.deepEqual(editSummary(entries, none, none), { pending: 3, applied: 0 })
+  const applied = new Set([applyKey(1, '하나라요.'), applyKey(3, '새 문장.')])
+  assert.deepEqual(editSummary(entries, none, applied), { pending: 1, applied: 2 })
+  assert.deepEqual(editSummary(entries, none, new Set([applyKey(2, '하나라요.')])), { pending: 3, applied: 0 }) // 다른 씬의 반영은 상관없다
+  assert.deepEqual(editSummary([], none, none), { pending: 0, applied: 0 })
 })
 
 test('speakerState: 기본 → 만드는 중 → 재생 중 → 확인 완료, 고쳤는데 안 들었으면 unheard', () => {
