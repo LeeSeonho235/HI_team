@@ -9,6 +9,7 @@ from pydantic import SecretStr
 
 from media.cues import parse_markers
 from media.subtitles import (
+    sentence_spans,
     FADE_SEC,
     MAX_LINE_CHARS,
     MAX_LINES,
@@ -449,3 +450,33 @@ def test_deck_bad_subtitle_mode_and_cli_choice(tmp_path, capsys):
     with pytest.raises(SystemExit):
         d2v.main([str(GOOD), "--out", str(tmp_path / "c"), "--subtitles", "on"])
     assert "--subtitles" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- 문장별 음성 구간 (대본 수정 화면의 원래 음성 듣기)
+
+
+def test_sentence_spans_use_char_times_per_sentence():
+    text = "첫 문장이에요. 둘째 문장은 조금 길어요! 셋?"
+    chars = [[i * 0.1, i * 0.1 + 0.1] for i in range(len(text))]
+    spans = sentence_spans(text, [], chars, None)
+    assert [s["text"] for s in spans] == ["첫 문장이에요.", "둘째 문장은 조금 길어요!", "셋?"]
+    assert spans[0] == {"text": "첫 문장이에요.", "start": 0.0, "end": 0.8}
+    second = text.index("둘째")
+    assert spans[1]["start"] == pytest.approx(second * 0.1) and spans[1]["end"] == pytest.approx(text.index("!") * 0.1 + 0.1)
+    assert spans[2]["end"] == pytest.approx(len(text) * 0.1)
+
+
+def test_sentence_spans_do_not_split_long_sentences_and_keep_marker_spaces():
+    parsed = parse_markers("먼저{{e1}}포장 단계예요. " + "가" * 80 + ".")
+    chars = [[i, i + 1] for i in range(len(parsed.clean_text))]
+    spans = sentence_spans(parsed.clean_text, [m.char_index for m in parsed.markers], chars, None)
+    assert [s["text"] for s in spans] == ["먼저 포장 단계예요.", "가" * 80 + "."]  # 자막과 달리 긴 문장도 한 덩어리
+
+
+def test_sentence_spans_estimate_without_char_times():
+    text = "하나예요. 둘이에요."
+    spans = sentence_spans(text, [], None, 2.0)
+    assert len(spans) == 2 and spans[0]["start"] == 0 and spans[1]["end"] == pytest.approx(2.0)
+    assert sentence_spans(text, [], [[0, 1]], 2.0)[1]["end"] == pytest.approx(2.0)  # 글자 수가 안 맞아도 어림
+    assert sentence_spans(text, [], None, None) == []
+    assert sentence_spans("", [], None, 2.0) == []

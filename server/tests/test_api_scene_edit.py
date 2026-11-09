@@ -1,6 +1,7 @@
 """웹 API 대본 수정 (GET scenes, POST check, POST edit): TestClient + 가짜 렌더러만. 실제 API·실제 Remotion 렌더 없음."""
 
 import json
+import re
 import threading
 from functools import partial
 from pathlib import Path
@@ -118,7 +119,7 @@ def test_scenes_view_has_the_documented_shape(env):
     scenes = body["scenes"]
     assert [s["n"] for s in scenes] == list(range(1, len(scenes) + 1)) and len(scenes) >= 5
     keys = {"n", "lecture", "title", "template", "items", "script", "original_script", "edited", "chars", "target_chars",
-            "start_sec", "duration_sec", "cues"}  # fmt: skip
+            "start_sec", "duration_sec", "cues", "sentences"}  # fmt: skip
     assert all(set(s) == keys for s in scenes)
     assert scenes[0]["start_sec"] == 0 and scenes[1]["start_sec"] == pytest.approx(scenes[0]["duration_sec"])  # 강의 안에서 이어 붙인다
     assert all(s["script"] == s["original_script"] and s["edited"] is False for s in scenes)
@@ -128,6 +129,35 @@ def test_scenes_view_has_the_documented_shape(env):
     assert all(isinstance(t, int | float) for t in ts) and ts[0] >= 0 and ts == sorted(ts) and ts[-1] < with_items["duration_sec"]
     image = [s for s in scenes if s["template"] == "image_focus"]
     assert image and image[0]["items"][0] == "그림"  # 그림이 있는 화면은 첫 항목이 "그림"
+
+
+def test_scenes_view_has_sentence_times_from_the_voice(env):
+    """sentences: 지금 영상 속 문장마다 씬 기준 시작·끝 초 (고치지 않은 문장의 원래 음성 구간). 마커는 빠지고 순서대로, 씬 길이 안."""
+    for s in env.scenes()["scenes"]:
+        sents = s["sentences"]
+        assert sents, s["n"]
+        assert all(set(x) == {"text", "start", "end"} for x in sents)
+        assert all("{{" not in x["text"] and x["text"] == x["text"].strip() for x in sents)
+        assert all(0 <= x["start"] < x["end"] <= s["duration_sec"] for x in sents)
+        assert [x["start"] for x in sents] == sorted(x["start"] for x in sents)
+        joined = "".join(x["text"] for x in sents).replace(" ", "")
+        clean = re.sub(r"\{\{[^}]*\}\}", "", s["script"]).replace(" ", "")
+        assert joined == clean.replace("\n", "")  # 문장을 이으면 대본 글 그대로 (빠지거나 더한 글자 없음)
+
+
+def test_sentence_times_follow_the_new_voice_after_edit(env):
+    before = env.scenes()["scenes"][SCENE - 1]["sentences"]
+    assert env.post(SCENE, "edit", env.new_script()).status_code == 202
+    assert env.wait_edit()["edit"]["state"] == "done"
+    after = env.scenes()["scenes"][SCENE - 1]["sentences"]
+    assert NEW in [x["text"] for x in after] and OLD not in [x["text"] for x in after]
+    assert after[-1]["end"] != before[-1]["end"]  # mock 음성은 글자 수로 길이가 정해진다
+
+
+def test_sentence_times_are_empty_without_timing_file(env):
+    for timing in env.dir.rglob("timing.json"):
+        timing.unlink()
+    assert all(s["sentences"] == [] for s in env.scenes()["scenes"])
 
 
 # ---------------------------------------------------------------- 대본 본문 규칙: GET .../scenes 에서만

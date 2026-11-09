@@ -153,6 +153,26 @@ def wrap(text: str, max_line: int = MAX_LINE_CHARS) -> list[str]:
     return [head, *wrap(rest, max_line)] if rest else [head]
 
 
+def sentence_spans(
+    clean_text: str, marker_idxs: list[int], chars: list[list[float]] | None, audio_sec: float | None
+) -> list[dict]:
+    """씬 하나의 문장별 음성 구간 [{"text", "start", "end"}] (씬 기준 초). 대본 수정 화면이 고치지 않은 문장의 원래 음성을 들려줄 때 쓴다.
+    문장 나누기는 자막과 같다(긴 문장도 나누지 않는다). 글자 시각이 없으면 음성 길이를 글자 수로 나눈 어림, 그것도 없으면 []."""
+    if not clean_text:
+        return []
+    if chars is None or len(chars) != len(clean_text):
+        if not audio_sec or audio_sec <= 0:
+            return []
+        step = audio_sec / len(clean_text)
+        chars = [[i * step, (i + 1) * step] for i in range(len(clean_text))]
+    out: list[dict] = []
+    for sent in _sentences(_units(clean_text, marker_idxs)):
+        idxs = [i for _, i in sent if i is not None]
+        if idxs:
+            out.append({"text": _text(sent), "start": round(float(chars[idxs[0]][0]), 3), "end": round(float(chars[idxs[-1]][1]), 3)})
+    return out
+
+
 def scene_subtitles(
     clean_text: str,
     marker_idxs: list[int],

@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(not GOOD.exists() or not MD.exists(), reason="sa
 NEW = "잠시 쉬었다가 다음 내용으로 넘어갈게요."
 LIFT_MAX = {80: 70, 85: 65, 90: 60, 95: 55, 100: 50, 105: 45, 110: 45, 115: 40, 120: 35, 125: 30, 130: 25, 135: 20, 140: 20}  # floor(138 - 84 x 배율), 5 단위
 VIEW_KEYS = {"n", "lecture", "title", "template", "items", "script", "original_script", "edited", "chars", "target_chars",
-             "start_sec", "duration_sec", "cues"}  # fmt: skip  (test_api_scene_edit 의 문서 모양)
+             "start_sec", "duration_sec", "cues", "sentences"}  # fmt: skip  (test_api_scene_edit 의 문서 모양)
 
 
 @pytest.fixture(autouse=True)

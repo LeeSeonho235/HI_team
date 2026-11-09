@@ -56,6 +56,7 @@
 | `scenes[].chars`, `target_chars` | 마커를 뺀 글자 수, 목표 글자 수 |
 | `scenes[].lecture`, `start_sec`, `duration_sec` | 몇 강의 몇 초부터인지 |
 | `scenes[].cues[]` | `{marker: "e2", t: 2.34}`: 씬 시작 후 몇 초에 그 항목이 강조되는지 |
+| `scenes[].sentences[]` | `{text, start, end}`: 지금 영상 속 문장마다 씬 시작 후 몇 초부터 몇 초까지 말하는지 (씬 폴더 `timing.json`의 글자별 시각, 없으면 음성 길이로 어림, 그것도 없으면 빈 목록). 문장 나누기는 자막과 같고 긴 문장도 나누지 않는다. `text`는 마커를 뺀 문장. 화면은 **고치지 않은 문장의 원래 음성**을 이 구간만큼 영상으로 들려준다 |
 | `edits.history[]` | 수정 기록(숫자만) |
 | `limits` | `length_tolerance` 0.1, `max_length_ratio` 2.0, `sentence_max_chars` 50. 진짜 음성 영상이면 `real_edit_max_chars`(한 번에 새로 부를 음성 글자, 기본 600), `real_edit_max_count`(작업당 수정 횟수, 기본 5)가 더해진다 |
 | `real` | 진짜 음성으로 만든 영상이면 `true` (없으면 mock 영상). 있으면 화면이 "고친 씬만 음성을 다시 만들고 그만큼 하루 사용량이 줄어요"를 알린다 |
