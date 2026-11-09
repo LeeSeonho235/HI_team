@@ -593,6 +593,7 @@ class TTSProvider(Protocol):
 - 안전장치: `PROVIDER_MODE=real`에서만 factory가 ElevenLabsTTS를 줌 / 한 번 호출 상한 `TTS_MAX_CHARS`(기본 500, 초과 시 호출 없이 `TTSLimitError`) / 디스크 캐시 `tmp/tts_cache/`(키 = 텍스트+보이스+모델+설정+출력형식) / 호출마다 `tmp/cost_log.jsonl` 한 줄 (`ts, provider, chars, cached, status, cost_usd_estimate, estimated=true`; 텍스트·키는 기록 안 함)
 - 수동 확인: `server/.venv/bin/python server/scripts/try_tts.py "텍스트"` (실제 1회 호출)
 - **쉼과 속도 (확인 2026-10-24, `best-practices/prompting/controls`, `convert-with-timestamps`)**: `<break time="x.xs" />`는 3초까지, eleven_v3·v4는 지원하지 않고, 너무 많으면 불안정할 수 있다. 대신 줄표(-, --)는 짧은 쉼, 줄임표(...)는 머뭇거림(덜 일정함). 표준 구두점이 자연스러운 리듬을 준다. 쉼표, 마침표, 문장 길이에 대한 구체적 지침은 없다. `previous_text`·`next_text`는 "여러 생성을 이어 붙일 때 이어짐을 좋게" 하는 필드(과금 여부는 문서에 없음). speed는 기본 1.0, 0.7~1.2, "끝값은 품질에 영향을 줄 수 있다". stability 기본 0.5(높으면 단조로울 수 있음), similarity_boost 0.75, style 0(0이 아니면 지연 증가). 쉼 실험은 5-2 끝에 기록.
+- **대본 수정 미리듣기와 앞뒤 글 (다시 확인 2026-11-09, `convert-with-timestamps`)**: `previous_text`·`next_text`(선택, 문자열)와 `previous_request_ids`·`next_request_ids`(각각 최대 3개, 함께 보내면 `*_text`는 무시)가 있다. 과금 여부는 여전히 문서에 없다. 문장 미리듣기(`POST …/scenes/{n}/speak`, `docs/scene_edit/README.md`)는 앞뒤 글을 넘기지 않는다: 과금을 키 관리자가 확인하고, 앞뒤 글이 캐시 키에 들어가는 문제(이웃이 바뀌면 같은 문장도 다시 부름)를 정한 뒤에 설정으로 넣는다. 위 5-2 끝의 문장 나눠 잇기 실험(10/24)처럼 문장 조각은 끝 여운이 제각각이라, 미리듣기를 이어 들으면 영상과 쉼이 다르게 들릴 수 있다
 
 ---
 

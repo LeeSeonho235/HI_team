@@ -15,10 +15,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 from core.config import get_settings, resolve_voice
-from media.cues import compute_cues, parse_markers
+from media.cues import ParsedScript, compute_cues, parse_markers
 from media.explainer import check_explainer, describe_warning, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
-from media.speech import Lexicon, timing_record, to_speech
+from media.speech import Lexicon, Speech, timing_record, to_speech
 from media.speech import clean_char_times
 from media.subtitles import scene_subtitles
 from media.subtitles import SubtitleStyleError, scene_subtitle, subtitle_max_line, subtitle_render_style
@@ -215,6 +215,17 @@ def diagnose_mismatch(clean_text: str, stamps: list[CharTimestamp]) -> str | Non
     )
 
 
+def speech_request(
+    script: str, tts_mode: str, lexicon: Lexicon | None = None, context: tuple[str | None, str | None] = (None, None)
+) -> tuple[ParsedScript, Speech, dict]:
+    """음성으로 보낼 것: (마커를 뺀 대본, 발음 사전·용어집을 거친 음성 글자, TTS 옵션).
+    영상 씬 음성(run_scene)과 대본 수정 미리듣기(api.scene_speak)가 함께 쓴다: 두 음성의 목소리 설정과 읽는 법이 같아야 비교할 수 있다.
+    옵션은 real 에서만 (목소리 설정, ELEVENLABS_CONTEXT_CHARS>0 이면 앞뒤 글). mock 은 {}."""
+    parsed = parse_markers(script)
+    speech = to_speech(parsed, lexicon=lexicon)  # 발음 사전(+용어집)으로 바꾼 음성 글자 (걸리는 단어가 없으면 clean_text 그대로)
+    return parsed, speech, tts_settings(get_settings(), *context) if tts_mode == "real" else {}
+
+
 def run_scene(
     input_path: Path,
     out_dir: Path,
@@ -259,10 +270,8 @@ def run_scene(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    parsed = parse_markers(data["script"])
-    speech = to_speech(parsed, lexicon=lexicon)  # 발음 사전(+용어집)으로 바꾼 음성 글자 (걸리는 단어가 없으면 clean_text 그대로)
     # 목소리 설정·앞뒤 글: real 에서 설정을 바꿨을 때만 값이 있다 (기본은 {} 라 요청이 예전과 같다)
-    tts_opts = tts_settings(get_settings(), *context) if tts_mode == "real" else {}
+    parsed, speech, tts_opts = speech_request(data["script"], tts_mode, lexicon, context)
     tts_result = tts.synthesize(speech.text, voice, tts_opts)  # 마커 제거본만
     cue_result = compute_cues(speech.parsed, tts_result.char_timestamps)  # 마커는 음성 글자 위치로 옮긴 것
 

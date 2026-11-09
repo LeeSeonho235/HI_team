@@ -210,6 +210,7 @@ def test_upload_records_owner_and_other_users_cannot_see_it(tmp_path):
             r = c.get(path)
             assert r.status_code == 404 and r.json()["error"] == "job_not_found"
         assert c.post(f"/api/jobs/{job_id}/scenes/1/check", json={"script": "x"}).status_code == 404
+        assert c.post(f"/api/jobs/{job_id}/scenes/1/speak", json={"text": "x"}).status_code == 404
         assert c.get("/api/jobs").json()["jobs"] == []
     with e.client(ALICE) as c:
         assert c.get(f"/api/jobs/{job_id}").status_code == 200

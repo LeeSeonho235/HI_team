@@ -16,7 +16,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
@@ -30,6 +30,7 @@ from api import pronunciation
 from api.glossary_store import GlossaryStore
 from api import real_run
 from api import scene_edit
+from api import scene_speak
 from api import subtitles
 from api import subtitle_size
 from api.jobs import (
@@ -168,6 +169,7 @@ def create_app(
     limiter = RateLimiter(settings.upload_rate_per_min, clock)
     # 추천 분량: 파일을 넣고 뺄 때마다 부르므로 업로드 한도와 따로 센다 (업로드 한도를 먹으면 정작 만들기가 막힌다)
     recommend_limiter = RateLimiter(settings.upload_rate_per_min * RECOMMEND_RATE_FACTOR, clock)
+    speak_limiter = RateLimiter(settings.speak_rate_per_min, clock)  # 대본 수정의 문장 미리듣기 (누를 때마다 음성을 부를 수 있어 따로 센다)
     max_upload = settings.max_upload_mb * 1024 * 1024
     approve_lock = threading.Lock()  # 같은 작업의 승인을 두 번 시작하지 않게
     usage = real_run.Usage(settings.resolved_real_dir())  # 진짜 실행의 하루 누적 글자 (작업 폴더 밖)
@@ -425,6 +427,17 @@ def create_app(
         if res["state"] == "done":  # 바뀐 게 없어 다시 만들지 않았다 (202 대신 200)
             return JSONResponse(res, status_code=200)
         return res
+
+    @app.post("/api/jobs/{job_id}/scenes/{n}/speak")
+    async def speak_sentence(request: Request, job_id: str, n: str):
+        """고친 문장 하나 미리듣기: 음성 바이트 (mp3, mock 은 무음 wav). 영상은 바꾸지 않는다. 진짜 음성은 하루 사용량에서 차감한다."""
+        ip = request.client.host if request.client else "unknown"
+        if not speak_limiter.allow(ip):  # 본문을 읽기 전에
+            raise ApiError("rate_limited")
+        text = await read_script(request, scene_speak.parse_text)
+        res = await run_in_threadpool(scene_speak.speak, job_id, n, text, manager, usage)
+        return Response(content=res.audio, media_type=res.media_type,
+                        headers={"Cache-Control": "no-store", "X-Speak-Mode": res.mode, "X-Speak-Cached": "1" if res.cached else "0"})
 
     # ------------------------------------------------------------ 읽는 법(발음) 수정: 용어집과 음성 글자 미리보기는 GET .../pronunciation 에서만 나간다
     @app.get("/api/jobs/{job_id}/pronunciation")

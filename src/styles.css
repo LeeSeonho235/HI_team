@@ -1594,16 +1594,6 @@ a.pptx-download:hover {
   gap: var(--space-2);
 }
 
-.scene-edit-head .scene-edit-back {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 42px;
-  padding: 0 16px 0 12px;
-  font-size: 15px;
-}
-
 /* 돌아가기 확인 상자: 화면 가운데 흰 카드, 뒤는 어둡게. 버튼은 오른쪽 아래 ([계속 수정하기]가 맨 오른쪽) */
 .leave-confirm {
   width: min(460px, calc(100vw - 32px)); /* 설명이 한 줄에 들어가는 폭 */
@@ -2133,7 +2123,7 @@ button.ghost.pron-remove {
   color: var(--color-success);
 }
 
-/* 좁은 화면: 씬 목록이 위로 올라가 가로로 넘긴다 */
+/* 좁은 화면: 씬 목록이 위로 올라가 카드가 줄바꿈된다 (가로 스크롤 없음) */
 @media (max-width: 767px) {
   .scene-edit-body {
     grid-template-columns: minmax(0, 1fr);
@@ -2146,11 +2136,11 @@ button.ghost.pron-remove {
   }
   .scene-edit-list {
     flex-direction: row;
-    overflow-x: auto;
-    padding-bottom: var(--space-2);
+    flex-wrap: wrap;
   }
   .scene-edit-list li {
-    flex: 0 0 200px;
+    flex: 1 1 160px;
+    min-width: 0;
   }
 }
 
@@ -2273,6 +2263,26 @@ button.ghost.pron-remove {
   background: var(--color-body);
 }
 
+/* 고친 문장 스피커 (연필 앞): 재생 중(일시정지 아이콘)은 흰색 */
+.scene-edit-speaker.is-playing {
+  color: var(--color-on-dark);
+}
+
+.scene-edit-speaker-spin {
+  transform-origin: 12px 12px;
+  animation: scene-edit-speaker-spin 0.8s linear infinite;
+}
+
+@keyframes scene-edit-speaker-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scene-edit-speaker-spin {
+    animation: none;
+  }
+}
+
 .scene-edit-follow-field {
   display: flex;
   flex: 1;
@@ -2294,22 +2304,25 @@ button.ghost.pron-remove {
   box-shadow: inset 0 0 0 1px #6c4ab6;
 }
 
-.scene-edit-follow-field input {
+.scene-edit-follow-field textarea {
   flex: 1;
   min-width: 0;
   font: inherit;
   font-size: var(--font-size-base);
   line-height: 1.5; /* 고치는 줄은 지금 대사처럼 흰 굵은 글자 + 보라 테두리 */
   min-height: var(--chip-height);
-  padding: 0 var(--space-3);
+  padding: calc((var(--chip-height) - var(--font-size-base) * 1.5) / 2) var(--space-3);
   border: 0;
   background: transparent;
   color: var(--color-on-dark);
   font-weight: 600;
   caret-color: var(--color-on-dark);
+  resize: none; /* 높이는 글에 맞춰 코드가 늘린다 (긴 문장은 줄바꿈) */
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
-.scene-edit-follow-field input:focus-visible {
+.scene-edit-follow-field textarea:focus-visible {
   outline: none;
 }
 
@@ -2321,6 +2334,17 @@ button.ghost.pron-remove {
 .scene-edit-follow-field .error-text {
   color: var(--color-warn-bg);
   font-size: var(--font-size-caption);
+}
+
+/* 긴 문장·띄어쓰기 없는 긴 낱말도 줄 안에서 줄바꿈 (가로로 넘치지 않게) */
+.scene-edit-follow-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 대본 수정 영상은 불러오기 전에도 16:9 자리를 차지한다 (비율이 다른 영상은 가운데 맞춤) */
+.scene-edit-main .video {
+  aspect-ratio: 16 / 9;
 }
 
 /* ---- 로그인, 마이페이지 (서버의 AUTH_REQUIRED 가 켜졌을 때만 보인다) ---- */
