@@ -162,46 +162,6 @@ def test_no_secrets_or_sentence_in_responses_or_records(real, caplog):
         assert s not in records
 
 
-# ---------------------------------------------------------------- 씬 음성 파일 (원래 음성 듣기)
-
-
-def scene_audio_file(env_dir, n):
-    """작업 폴더에서 씬 n 의 음성 파일 (lectures.json 의 dir + result.json 의 audio_file)."""
-    lec_json = next(env_dir.rglob("lectures.json"))
-    entry = next(e for lec in json.loads(lec_json.read_text())["lectures"] for e in lec["scenes"] if e["scene"] == n)
-    scene_dir = lec_json.parent / entry["dir"]
-    return scene_dir / "public" / json.loads((scene_dir / "result.json").read_text())["audio_file"]
-
-
-def test_scene_audio_is_the_file_the_video_was_made_with(env):
-    r = env.c.get(env.url(SCENE, "audio"))
-    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav" and r.headers["cache-control"] == "no-store"
-    assert r.content == scene_audio_file(env.dir, SCENE).read_bytes()
-    assert env.post(SCENE, "edit", env.new_script()).status_code == 202  # 다시 만들면 새 음성
-    assert env.wait_edit()["edit"]["state"] == "done"
-    after = env.c.get(env.url(SCENE, "audio")).content
-    assert after != r.content and after == scene_audio_file(env.dir, SCENE).read_bytes()
-
-
-def test_scene_audio_errors(env):
-    for n in (0, 99, "x"):
-        r = env.c.get(env.url(n, "audio"))
-        assert (r.status_code, r.json()["error"]) == (404, "scene_out_of_range")
-    assert env.c.get(env.url(SCENE, "audio") + "?v=1").json()["error"] == "unsupported_param"
-    scene_audio_file(env.dir, SCENE).unlink()
-    r = env.c.get(env.url(SCENE, "audio"))
-    assert (r.status_code, r.json()["error"]) == (404, "scene_audio_not_found")
-
-
-def test_scene_audio_follows_the_editable_rule(tmp_path, flow):
-    r = Real(tmp_path, flow, web_real_auto=False).open()
-    try:
-        res = r.c.get(r.url("audio"))
-        assert (res.status_code, res.json()["error"]) == (409, "real_edit_not_supported")
-    finally:
-        r.close()
-
-
 # ---------------------------------------------------------------- 영상 음성과 미리듣기가 같은 설정으로 부르는지
 
 

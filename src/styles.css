@@ -1590,39 +1590,8 @@ a.pptx-download:hover {
 /* [이대로 만들기] 옆 [← 돌아가기]: 버튼과 같은 높이·글자 크기 */
 .scene-edit-actions {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-
-/* [이대로 만들기]와 그 아래 "고친 문장 N개 · 아직 안 들어본 음성 N개" */
-.scene-edit-make-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.scene-edit-voice-sum {
-  margin: 0;
-  color: var(--color-mute);
-  font-size: var(--font-size-caption);
-  text-align: right;
-}
-
-.scene-edit-voice-sum.is-unheard {
-  color: var(--color-primary);
-  font-weight: 600;
-}
-
-.scene-edit-head .scene-edit-back {
-  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 42px;
-  padding: 0 16px 0 12px;
-  font-size: 15px;
+  gap: var(--space-2);
 }
 
 /* 돌아가기 확인 상자: 화면 가운데 흰 카드, 뒤는 어둡게. 버튼은 오른쪽 아래 ([계속 수정하기]가 맨 오른쪽) */
@@ -2200,71 +2169,13 @@ button.ghost.pron-remove {
   height: calc((var(--font-size-base) * 1.5 + var(--space-2) * 2) * 2 + var(--space-2) * 2);
 }
 
-/* 줄 한 칸: 위는 시각·문장·아이콘 한 줄(문장이 남는 폭을 다 쓴다), 고친 문장은 그 아래 줄에 단계 배지 (좁은 화면에서도 배지가 찌그러지지 않게) */
 .scene-edit-follow li {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  padding-right: var(--space-1);
   border-radius: var(--radius);
   background: var(--color-body);
-}
-
-.scene-edit-follow-main {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  padding-right: var(--space-1);
-}
-
-/* 배지 줄: 문장 글 시작에 맞춘다 (시각 칸 3em + 간격) */
-.scene-edit-follow-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-3) var(--space-2) calc(var(--space-3) * 2 + 3em);
-}
-
-.scene-edit-follow-meta .mark-tag {
-  margin-left: 0;
-  white-space: nowrap;
-}
-
-/* [미리 듣기]: 누르는 배지 (안 들어 본 빨강) / 들어봄: 초록 / 수정됨: 기본 회색 배지 */
-.scene-edit-follow-meta .mark-tag.is-preview {
-  min-height: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--speaker-unheard);
-  color: var(--speaker-unheard);
-  cursor: pointer;
-}
-
-.scene-edit-follow-meta .mark-tag.is-heard {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--speaker-heard);
-  color: var(--speaker-heard);
-}
-
-/* [반영]: 작은 버건디 알약 버튼 */
-.scene-edit-apply {
-  min-height: 0;
-  height: 26px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-pill);
-  background: var(--color-primary);
-  color: var(--color-on-dark);
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-}
-
-.scene-edit-apply:disabled {
-  opacity: 0.5;
-}
-
-@media (max-width: 479px) {
-  .scene-edit-follow-meta {
-    padding-left: var(--space-3);
-  }
 }
 
 .scene-edit-follow li + li {
@@ -2318,6 +2229,14 @@ button.ghost.pron-remove {
 
 /* 자동으로 올라가는 움직임은 코드가 그린다 (FollowLines, FOLLOW_SCROLL_MS) */
 
+.scene-edit-follow-line .mark-tag {
+  flex: none;
+  align-self: center; /* 줄 가운데에, 글자 위아래 여백도 같게 */
+  margin-left: auto;
+  padding: 4px var(--space-2);
+  line-height: 1;
+}
+
 /* 줄 오른쪽 연필: 동그란 아이콘 버튼 */
 .scene-edit-follow-edit {
   flex: none;
@@ -2344,27 +2263,9 @@ button.ghost.pron-remove {
   background: var(--color-body);
 }
 
-/* 문장 스피커 (연필 앞): 고쳤는데 안 들어 봤으면 빨강, 재생 중은 흰색 물결이 깜빡이고, 확인 완료는 초록 체크.
-   어두운 줄 위에서 보이도록 밝은 빨강·초록을 이 상자 안에서만 쓴다 (.pron 처럼 지역 색) */
-.scene-edit-follow {
-  --speaker-unheard: #ff6b81;
-  --speaker-heard: #7fd6a0;
-}
-
-.scene-edit-speaker.is-unheard {
-  color: var(--speaker-unheard);
-}
-
+/* 고친 문장 스피커 (연필 앞): 재생 중(일시정지 아이콘)은 흰색 */
 .scene-edit-speaker.is-playing {
   color: var(--color-on-dark);
-}
-
-.scene-edit-speaker.is-heard {
-  color: var(--speaker-heard);
-}
-
-.scene-edit-speaker-waves {
-  animation: scene-edit-speaker-pulse 0.9s ease-in-out infinite;
 }
 
 .scene-edit-speaker-spin {
@@ -2372,16 +2273,11 @@ button.ghost.pron-remove {
   animation: scene-edit-speaker-spin 0.8s linear infinite;
 }
 
-@keyframes scene-edit-speaker-pulse {
-  50% { opacity: 0.25; }
-}
-
 @keyframes scene-edit-speaker-spin {
   to { transform: rotate(360deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .scene-edit-speaker-waves,
   .scene-edit-speaker-spin {
     animation: none;
   }

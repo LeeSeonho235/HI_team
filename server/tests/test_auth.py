@@ -210,14 +210,12 @@ def test_upload_records_owner_and_other_users_cannot_see_it(tmp_path):
             r = c.get(path)
             assert r.status_code == 404 and r.json()["error"] == "job_not_found"
         assert c.post(f"/api/jobs/{job_id}/scenes/1/check", json={"script": "x"}).status_code == 404
-        assert c.get(f"/api/jobs/{job_id}/scenes/1/audio").status_code == 404  # 씬 음성도 대본처럼
         assert c.post(f"/api/jobs/{job_id}/scenes/1/speak", json={"text": "x"}).status_code == 404
         assert c.get("/api/jobs").json()["jobs"] == []
     with e.client(ALICE) as c:
         assert c.get(f"/api/jobs/{job_id}").status_code == 200
         assert [j["scope"] for j in c.get("/api/jobs").json()["jobs"]] == ["mine"]
         assert c.get(f"/api/jobs/{job_id}/scenes").status_code == 200
-        assert c.get(f"/api/jobs/{job_id}/scenes/1/audio").status_code == 200
     with e.client(ADMIN) as c:
         assert c.get(f"/api/jobs/{job_id}").status_code == 200
         assert [j["scope"] for j in c.get("/api/jobs").json()["jobs"]] == ["other"]
@@ -238,7 +236,6 @@ def test_unowned_jobs_are_admin_only_and_public_jobs_hide_the_script(tmp_path):
         assert body["state"] == "done" and [j["scope"] for j in c.get("/api/jobs").json()["jobs"]] == ["public"]
         assert c.get(body["result"]["lectures"][0]["video_url"]).status_code == 200  # 영상은 본다
         assert c.get(f"/api/jobs/{job_id}/scenes").status_code == 404  # 대본은 소유자와 관리자만
-        assert c.get(f"/api/jobs/{job_id}/scenes/1/audio").status_code == 404  # 씬 음성도
         assert c.get(f"/api/jobs/{job_id}/deck.pptx").status_code == 404
         assert c.post(f"/api/jobs/{job_id}/approve").status_code == 404
 

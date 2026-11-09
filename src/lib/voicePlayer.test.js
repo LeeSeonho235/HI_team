@@ -1,7 +1,7 @@
 // 실행: npm test  (Node 내장 테스트 러너. WebAudio·브라우저 음성은 가짜로 바꿔 끼운다)
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createVoicePlayer, spanClip, speechClip, wholeClip } from './voicePlayer.js'
+import { createVoicePlayer, speechClip, wholeClip } from './voicePlayer.js'
 
 // 가짜 브라우저: 조각을 시작한 기록을 남기고, finish() 를 부르면 재생 중인 조각이 끝난다
 function fakeEnv({ speech = true, suspended = false } = {}) {
@@ -12,6 +12,7 @@ function fakeEnv({ speech = true, suspended = false } = {}) {
     state: suspended ? 'suspended' : 'running',
     destination: {},
     resume() { log.push('resume'); this.state = 'running' },
+    suspend() { log.push('suspend'); this.state = 'suspended' },
     createBufferSource() {
       const src = {
         connect() {},
@@ -28,6 +29,8 @@ function fakeEnv({ speech = true, suspended = false } = {}) {
   const synth = {
     speak(u) { log.push(['speak', u.text, u.lang]); playing = () => u.onend() },
     cancel() { log.push('cancel'); playing = null },
+    pause() { log.push('speech-pause') },
+    resume() { log.push('speech-resume') },
   }
   return {
     log,
@@ -45,14 +48,14 @@ function fakeEnv({ speech = true, suspended = false } = {}) {
 
 const buf = (name, duration = 10) => ({ name, duration })
 
-test('play: 조각을 차례로, 구간은 offset·duration 으로 정확히, 끝까지 들으면 onDone(true)', () => {
+test('play: 조각을 차례로, offset·duration 대로, 끝까지 들으면 onDone(true)', () => {
   const f = fakeEnv()
   const p = createVoicePlayer(f.env)
-  const clips = [spanClip(buf('scene'), 2.5, 4), wholeClip(buf('new', 3)), speechClip('브라우저 문장')]
+  const clips = [{ kind: 'buffer', buffer: buf('part'), offset: 2.5, duration: 1.5 }, wholeClip(buf('new', 3)), speechClip('브라우저 문장')]
   const seen = []
   let done = null
   p.play(clips, { onClip: (k) => seen.push(k), onDone: (ok) => { done = ok } })
-  assert.deepEqual(f.log, [['start', 'scene', 2.5, 1.5]])
+  assert.deepEqual(f.log, [['start', 'part', 2.5, 1.5]])
   f.finish()
   assert.deepEqual(f.log.at(-1), ['start', 'new', 0, 3])
   f.finish()
@@ -114,11 +117,43 @@ test('브라우저 음성이 없으면 speech 조각은 바로 끝난 것으로,
   assert.equal(done, false) // 오디오가 없는 브라우저
 })
 
-test('prime·재생: 잠든 오디오를 깨운다 / decode / spanClip 은 버퍼 끝을 넘지 않는다', async () => {
+test('prime: 잠든 오디오를 깨운다 / decode', async () => {
   const f = fakeEnv({ suspended: true })
   const p = createVoicePlayer(f.env)
   p.prime()
   assert.deepEqual(f.log, ['resume'])
   assert.deepEqual(await p.decode('bytes'), { name: 'decoded:bytes', duration: 9 })
-  assert.deepEqual(spanClip(buf('s', 5), 4, 9), { kind: 'buffer', buffer: buf('s', 5), offset: 4, duration: 1 })
+})
+
+test('pause·resume: 음성 파일은 오디오를 멈췄다 깨우고, 끝나면 onDone(true)', () => {
+  const f = fakeEnv()
+  const p = createVoicePlayer(f.env)
+  let done = null
+  assert.equal(p.pause(), false) // 재생 중인 것이 없다
+  p.play([wholeClip(buf('a'))], { onDone: (ok) => { done = ok } })
+  assert.equal(p.pause(), true)
+  assert.equal(p.pause(), false) // 이미 멈춤
+  assert.equal(f.log.at(-1), 'suspend')
+  assert.equal(p.resume(), true)
+  assert.equal(f.log.at(-1), 'resume')
+  assert.equal(p.resume(), false)
+  f.finish()
+  assert.equal(done, true)
+  assert.equal(p.pause(), false) // 끝난 뒤
+})
+
+test('pause·resume: 브라우저 음성은 pause/resume, 멈춘 채 stop 하면 위치를 버리고 다음 음성을 막지 않는다', () => {
+  const f = fakeEnv()
+  const p = createVoicePlayer(f.env)
+  p.play([speechClip('하나')])
+  assert.equal(p.pause(), true)
+  assert.equal(f.log.at(-1), 'speech-pause')
+  assert.equal(p.resume(), true)
+  assert.equal(f.log.at(-1), 'speech-resume')
+  p.pause()
+  p.stop()
+  assert.deepEqual(f.log.slice(-2), ['cancel', 'speech-resume'])
+  assert.equal(p.resume(), false) // 멈춘 위치는 버렸다
+  p.play([speechClip('둘')])
+  assert.deepEqual(f.log.at(-1), ['speak', '둘', 'ko-KR'])
 })

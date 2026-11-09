@@ -23,8 +23,7 @@ from api.jobs import EDIT_PENDING_NAME, FLOW_DOC, KIND_EXAMPLE, JobManager, JobS
 from api.settings import ApiSettings
 from api.uploads import ApiError
 from core.config import get_settings
-from media.cues import CueMarkerError, parse_markers
-from media.subtitles import SubtitleStyleError, check_subtitle, scene_subtitle, sentence_spans
+from media.subtitles import SubtitleStyleError, check_subtitle, scene_subtitle
 from pipeline import edit_scene as es
 from pipeline.outline_to_video import PPTX_NAME
 from pipeline.scenes_to_pptx import build_pptx
@@ -161,55 +160,6 @@ def _cues(rd: es.ResultDir, entry: dict) -> list[dict]:
     return out
 
 
-def _sentences(rd: es.ResultDir, entry: dict, script: str) -> list[dict]:
-    """지금 영상 속 문장별 음성 구간 (씬 기준 초): 씬 폴더의 timing.json(글자별 시각)으로. 없거나 모양이 틀리면 []."""
-    folder = entry.get("dir")
-    if not isinstance(folder, str) or "/" not in folder or ".." in folder:
-        return []
-    scene_dir = rd.lecture_dir / folder
-    timing_path, result_path = scene_dir / "timing.json", scene_dir / "result.json"
-    if not es._inside(timing_path, rd.out, is_dir=False):
-        return []
-    timing = read_json(timing_path) or {}
-    clean = timing.get("clean_text")
-    if not isinstance(clean, str):
-        return []
-    try:
-        parsed = parse_markers(script)
-    except CueMarkerError:
-        parsed = None
-    marks = [m.char_index for m in parsed.markers] if parsed and parsed.clean_text == clean else []  # 대본과 음성이 다르면 마커 공백만 포기
-    chars = timing.get("chars")
-    ok = isinstance(chars, list) and all(isinstance(c, list) and len(c) == 2 and all(isinstance(x, int | float) for x in c) for c in chars)
-    audio = (read_json(result_path) or {}).get("audio_duration_sec") if es._inside(result_path, rd.out, is_dir=False) else None
-    return sentence_spans(clean, marks, chars if ok else None, audio if isinstance(audio, int | float) else None)
-
-
-AUDIO_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav"}
-
-
-def scene_audio(job_id: str, n: str, store: JobStore, settings: ApiSettings | None = None) -> tuple[Path, str]:
-    """지금 영상의 씬 음성 파일과 형식 (대본 수정 화면에서 고치지 않은 문장·수정 전 문장의 원래 음성을 sentences 구간만큼 듣는다).
-    영상을 만들 때 쓴 TTS 바이트 그대로다 (영상 속 소리는 이것을 AAC 로 인코딩하고 씬 끝을 페이드한 것). 없으면 scene_audio_not_found."""
-    job_dir = store.job_dir(job_id)
-    require_editable(store, job_dir, bool(settings and settings.real_auto_enabled()))
-    rd, cur, cur_in = _scene_files(store, job_dir)
-    pick(n, cur, cur_in)
-    entry = next((e for lec in (read_json(rd.lectures) or {}).get("lectures", []) for e in lec.get("scenes", [])
-                  if e.get("scene") == int(n)), {})  # fmt: skip
-    folder = entry.get("dir")
-    if not isinstance(folder, str) or "/" not in folder or ".." in folder:
-        raise ApiError("scene_audio_not_found")
-    scene_dir = rd.lecture_dir / folder
-    rel = (read_json(scene_dir / "result.json") or {}).get("audio_file")
-    if not isinstance(rel, str) or ".." in rel or rel.startswith("/"):
-        raise ApiError("scene_audio_not_found")
-    path = scene_dir / "public" / rel
-    if path.suffix not in AUDIO_TYPES or not es._inside(path, rd.out, is_dir=False):
-        raise ApiError("scene_audio_not_found")
-    return path, AUDIO_TYPES[path.suffix]
-
-
 def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> dict:
     """편집 화면을 여는 응답 (docs/scene_edit/sample_scenes.json 모양). 대본 본문이 나가는 유일한 곳이다."""
     job_dir = store.job_dir(job_id)
@@ -237,7 +187,7 @@ def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> d
             "n": i, "lecture": n_lec, "title": scene.get("title", ""), "template": scene.get("template"), "items": items_of(scene),
             "script": script, "original_script": first, "edited": script != first, "chars": es._clean_chars(script),
             "target_chars": scene_in.get("target_chars"), "start_sec": start, "duration_sec": entry.get("duration_sec"),
-            "cues": _cues(rd, entry), "sentences": _sentences(rd, entry, script),
+            "cues": _cues(rd, entry),
         })  # fmt: skip
     history = [{**{k: e.get(k) for k in ("n", "scene", "before_chars", "after_chars", "rendered_scenes", "state", "finished_at")},
                 **({"kind": "glossary", "scenes": e.get("scenes")} if e.get("kind") == "glossary" else {})}  # 읽는 법 수정 (씬 대신 scenes)

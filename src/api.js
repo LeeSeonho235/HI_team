@@ -75,7 +75,7 @@ export const saveOutline = (jobId, body) => request(`/api/jobs/${encodeURICompon
 
 // 대본 수정 화면 (SceneEditor): 대본 본문은 이 편집용 주소에서만 받는다 (작업 목록·상태 응답에는 없다). 계약: docs/scene_edit/README.md
 // VITE_SCENE_EDIT_FAKE=1 일 때만 가짜 응답(lib/sceneEditFake.js)을 쓰고, 기본값은 진짜 API다.
-export const SCENE_EDIT_FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'
+const SCENE_EDIT_FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'
 const fake = () => import('./lib/sceneEditFake.js')
 const sceneUrl = (jobId, n, action) => `/api/jobs/${encodeURIComponent(jobId)}/scenes/${encodeURIComponent(n)}/${action}`
 const postScript = (url, script) => request(url, {
@@ -125,13 +125,6 @@ export async function speakSentence(jobId, n, text) {
     method: 'POST', body: JSON.stringify({ text }), headers: { 'Content-Type': 'application/json' },
   })
   return { bytes: await res.arrayBuffer(), mode: res.headers.get('X-Speak-Mode') || 'real', cached: res.headers.get('X-Speak-Cached') === '1' }
-}
-
-// 지금 영상의 씬 음성 파일 (원래 음성 듣기): ArrayBuffer. 가짜 모드는 음성 파일이 없어 null (화면이 원래 문장을 브라우저 음성으로 읽는다)
-export async function getSceneAudio(jobId, n) {
-  if (SCENE_EDIT_FAKE) return null
-  const res = await requestRaw(`/api/jobs/${encodeURIComponent(jobId)}/scenes/${encodeURIComponent(n)}/audio`)
-  return res.arrayBuffer()
 }
 
 // 다시 만드는 진행: GET /api/jobs/{id} 의 edit 필드 {state, scene, error} (없으면 null)
