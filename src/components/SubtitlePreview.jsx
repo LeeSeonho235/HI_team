@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  TWEEN_MS, bandRect, bandStyle, canvasSize, coverArea, easeOut, fillArea, frameSchedule, lerpStyle, liftLabel, previewText, sizeLabel, subtitleLines, videoBox,
+  TWEEN_MS, bandRect, canvasSize, easeOut, fillArea, frameSchedule, lerpStyle, liftLabel, previewText, sizeLabel, videoBox,
 } from '../lib/subtitleSize'
 import './SubtitleSize.css'
 
 // 대본 수정 화면의 자막 크기·위치 미리보기. <video> 는 children 그대로 두고 감싸기만 한다 (팀의 <video> 줄은 바꾸지 않는다).
-// 영상은 늘 같은 상자로 감싼다 (미리보기를 켤 때 감싸면 <video> 가 새로 만들어져 재생 위치를 잃는다).
-// enabled 가 아니면(자막을 화면에 넣지 않은 영상) 크기 미리보기는 없다.
-// live: 대본 문장을 고치는 동안 {text} (입력하는 대로). 슬라이더와 상관없이 그동안 계속 덮어 그리고, 왼쪽 위에 "입력하는 대로 반영 중".
-//   자막은 최대 2줄 (lib subtitleLines). canvas 로 그릴 수 없으면(enabled 아님, 다른 출처 영상) 화면 아래쪽을 어두운 띠로 덮고 그 위에 쓴다.
+// enabled 가 아니면(자막을 화면에 넣지 않은 영상) 감싸지도 않아 화면이 지금과 같다.
 // 슬라이더를 만지기 시작하면 영상 요소 전체를 덮는 canvas 를 띄운다 (부분 덮기 없음, 영상과 같은 모서리로 잘린다):
 //   - 영상의 지금 프레임을 통째로 그리고, 자막이 오는 아래쪽(lib fillArea)은 바로 위 8px 줄을 늘려 채운 뒤 새 크기·위치의 띠 하나를 그린다
 //   - 재생 중이면 영상 프레임마다(requestVideoFrameCallback, 없으면 rAF) 다시 그려 영상이 계속 움직인다. 소리·재생·시각은 영상 그대로
@@ -40,7 +37,7 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath()
 }
 
-export default function SubtitlePreview({ enabled, videoKey, scale, saved, text, live = null, children }) {
+export default function SubtitlePreview({ enabled, videoKey, scale, saved, text, children }) {
   const ref = useRef(null)
   const canvasRef = useRef(null)
   const lingerRef = useRef(null)
@@ -58,14 +55,7 @@ export default function SubtitlePreview({ enabled, videoKey, scale, saved, text,
   const cur = asStyle(scale)
   const sav = asStyle(saved)
   const box = size && videoBox(size.w, size.h)
-  const liveOn = Boolean(live)
-  const liveLines = liveOn ? subtitleLines(live.text, cur ? cur.scale : 100).lines : []
-  const canvasLive = liveOn && enabled && !failed && Boolean(cur) // 입력 중 자막을 canvas 로 (아니면 아래쪽 띠)
-  const active = showing || canvasLive // canvas 를 그리는 중
-  latest.current = {
-    cur, sav, size, box, live: canvasLive,
-    lines: canvasLive ? (liveLines.length ? liveLines : ['']) : [cur ? previewText(text, cur.scale) || '자막 미리보기' : ''],
-  }
+  latest.current = { cur, sav, size, box, text: cur ? previewText(text, cur.scale) || '자막 미리보기' : '' }
 
   const video = () => (ref.current ? ref.current.querySelector('video') : null)
   const restoreControls = () => {
@@ -75,13 +65,11 @@ export default function SubtitlePreview({ enabled, videoKey, scale, saved, text,
       controlsRef.current = null
     }
   }
-  // 슬라이더 미리보기만 끝낸다. 입력 중 자막(live)은 그리던 것을 그대로 둔다 (live 가 끝나면 아래 효과가 정리한다)
   const hide = () => {
     clearTimeout(lingerRef.current)
     draggingRef.current = false
-    setShowing(false)
-    if (latest.current.live) return
     restoreControls()
+    setShowing(false)
     setDrawn(false)
   }
   const start = () => {
@@ -101,22 +89,9 @@ export default function SubtitlePreview({ enabled, videoKey, scale, saved, text,
     restoreControls()
   }, [])
 
-  // 그리기가 모두 끝나면(슬라이더도 입력도 아님) 재생바를 되돌리고 다음에는 첫 장부터 다시 보인다
-  useEffect(() => {
-    if (active) return
-    restoreControls()
-    setDrawn(false)
-  }, [active])
-
-  // 입력하는 대로: 글이 바뀌면 멈춘 화면에도 다시 그린다
-  const liveKey = canvasLive ? liveLines.join('\n') : null
-  useEffect(() => {
-    if (liveKey !== null) kickRef.current()
-  }, [liveKey])
-
   // 영상 요소 크기·모서리
   useEffect(() => {
-    const v = video()
+    const v = enabled ? video() : null
     if (!v) return undefined
     const measure = () => {
       const next = { w: v.clientWidth, h: v.clientHeight, x: v.offsetLeft, y: v.offsetTop }
@@ -128,7 +103,7 @@ export default function SubtitlePreview({ enabled, videoKey, scale, saved, text,
     const ro = new ResizeObserver(measure)
     ro.observe(v)
     return () => ro.disconnect()
-  }, [videoKey])
+  }, [enabled, videoKey])
 
   // 영상이 바뀌거나 장면을 옮기면(저장된 모양이 바뀌거나 영상 위치를 옮기면) 끝내고 되돌린다
   const savScale = sav ? sav.scale : null
@@ -159,16 +134,16 @@ export default function SubtitlePreview({ enabled, videoKey, scale, saved, text,
     kickRef.current()
   }, [curScale, curLift])
 
-  // 그리기: 조절하는 동안과 입력하는 동안만. 옮겨 가는 중이면 rAF, 재생 중이면 영상 프레임마다, 멈춤이면 한 장 (seek·재생 때 다시)
+  // 그리기: 조절하는 동안만. 옮겨 가는 중이면 rAF, 재생 중이면 영상 프레임마다, 멈춤이면 한 장 (seek·재생 때 다시)
   useEffect(() => {
     const v = video()
     const canvas = canvasRef.current
-    if (!active || !v || !canvas) return undefined
+    if (!showing || !v || !canvas) return undefined
     let raf = null
     let vfc = null
     let checked = false
     const draw = () => {
-      const { sav: from, size: s, box: b, lines } = latest.current
+      const { sav: from, size: s, box: b, text: label } = latest.current
       const now = shownRef.current
       if (!from || !s || !b || !now || v.readyState < 2 || !v.videoWidth) return
       const dpr = window.devicePixelRatio || 1
@@ -198,22 +173,17 @@ export default function SubtitlePreview({ enabled, videoKey, scale, saved, text,
       const f = fillArea(from, now)
       const ky = v.videoHeight / 1080
       ctx.drawImage(v, 0, f.srcY * ky, v.videoWidth, f.srcH * ky, 0, f.y * b.r, b.width, (1080 - f.y) * b.r)
-      // 3) 새 띠 하나 (렌더러 Subtitle.tsx 와 같은 모양). 입력 중이면 최대 2줄, 글이 비면 띠 없이 지운 화면만
+      // 3) 새 띠 하나 (렌더러 Subtitle.tsx 와 같은 모양)
       const family = getComputedStyle(document.documentElement).getPropertyValue('--font-family').trim() || FALLBACK_FONT
       ctx.font = `700 ${(48 * now.scale / 100) * b.r}px ${family}`
-      if (lines.some(Boolean)) {
-        const width = Math.max(...lines.map((l) => ctx.measureText(l).width))
-        const r = bandRect(now.scale, now.lift, width, b, lines.length)
-        const lineH = bandStyle(now.scale, b).lineHeight
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)'
-        roundRect(ctx, r.x, r.y, r.w, r.h, r.radius)
-        ctx.fill()
-        ctx.fillStyle = '#ffffff'
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        const top = r.y + (r.h - lineH * lines.length) / 2
-        lines.forEach((l, k) => ctx.fillText(l, b.width / 2, top + lineH * (k + 0.5)))
-      }
+      const r = bandRect(now.scale, now.lift, ctx.measureText(label).width, b)
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.6)'
+      roundRect(ctx, r.x, r.y, r.w, r.h, r.radius)
+      ctx.fill()
+      ctx.fillStyle = '#ffffff'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(label, b.width / 2, r.y + r.h / 2)
       // 첫 장을 그린 뒤에 재생바를 끈다 (덮기 전에 끄면 깜빡인다)
       if (!controlsRef.current) {
         controlsRef.current = { el: v, orig: v.controls }
@@ -254,7 +224,7 @@ export default function SubtitlePreview({ enabled, videoKey, scale, saved, text,
       kickRef.current = () => {}
       events.forEach((e) => v.removeEventListener(e, kick))
     }
-  }, [active, videoKey])
+  }, [showing, videoKey])
 
   // 슬라이더를 만지면 시작, 손을 떼면 약 1초 뒤 끝. 영상을 누르거나 다른 키를 누르면 즉시 끝
   useEffect(() => {
@@ -292,26 +262,18 @@ export default function SubtitlePreview({ enabled, videoKey, scale, saved, text,
     }
   }, [enabled, failed])
 
-  const visible = active && drawn
-  const cover = liveOn && !canvasLive && box ? coverArea(box) : null // canvas 를 못 쓰는 입력 중 자막
+  if (!enabled) return children
+
+  const visible = showing && drawn
   return (
-    <div className={`subtitle-preview${enabled ? ' has-bar' : ''}`} ref={ref} onMouseEnter={() => hideRef.current()}>
+    <div className="subtitle-preview" ref={ref} onMouseEnter={() => hideRef.current()}>
       {children}
-      {enabled && size && !failed && (
+      {size && !failed && (
         <div className={`subtitle-preview-layer${visible ? '' : ' is-hidden'}`} aria-hidden="true"
           style={{ left: size.x, top: size.y, width: size.w, height: size.h, borderRadius: radius }}>
           <canvas ref={canvasRef} className="subtitle-preview-canvas" style={{ width: size.w, height: size.h }} />
-          {cur && !liveOn && <span className="subtitle-preview-tag">미리보기 {sizeLabel(cur.scale)}{cur.lift > 0 ? ` · ${liftLabel(cur.lift)}` : ''}</span>}
+          {cur && <span className="subtitle-preview-tag">미리보기 {sizeLabel(cur.scale)}{cur.lift > 0 ? ` · ${liftLabel(cur.lift)}` : ''}</span>}
         </div>
-      )}
-      {cover && (
-        <div className="subtitle-live-cover" aria-hidden="true"
-          style={{ left: size.x + cover.x, top: size.y + cover.y, width: cover.w, height: cover.h, '--live-r': cover.r }}>
-          {liveLines.map((l, k) => <span key={k}>{l}</span>)}
-        </div>
-      )}
-      {liveOn && size && (
-        <span className="subtitle-live-badge" role="status" style={{ left: size.x, top: size.y }}>입력하는 대로 반영 중</span>
       )}
     </div>
   )

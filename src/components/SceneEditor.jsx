@@ -3,11 +3,11 @@ import { checkPronunciation, checkScene, editScene, getEditState, getPronunciati
 import { editLimitText, errorText, realEditNotice, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
-  liveSentence, reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
+  reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from '../lib/sceneScript'
 import { unsureByScene } from '../lib/pronunciation'
 import PronunciationPanel from './PronunciationPanel'
-import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange, subtitleLines } from '../lib/subtitleSize'
+import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange } from '../lib/subtitleSize'
 import { originalSpan, speakerState, voiceKey, voiceSummary } from '../lib/sentenceVoice'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
@@ -120,10 +120,10 @@ function LeaveConfirm({ onStay, onLeave }) {
 // 오른쪽 체크(또는 Enter)로 끝내기, Esc 취소. 고치는 중에 다른 줄이나 연필을 누르면 먼저 완료한다. 한글 조합 중의 Enter 는 건드리지 않는다 (마지막 글자가 두 번 들어가거나 빠진다).
 // 조합 중인지는 isComposing 만 믿지 않고 compositionstart/end 와 keyCode 229 도 본다 (브라우저마다 조합을 끝내는 Enter 가 조합 밖 keydown 으로 한 번 더 온다).
 // 완료하면 그 줄에 머문다: 초점을 그 줄로 돌리고, 따라 읽기가 지금 대사로 다시 올라가는 것은 FOLLOW_HOLD_MS 동안 미룬다 (줄이 갑자기 위로 밀려 아래 줄로 넘어간 것처럼 보였다).
-// 입력하는 동안 onLive(i, 글)로 화면(영상 자막·전체 대본·씬 카드)에 바로 알린다. 끝내거나 취소하면 onLive(-1). liveNote: 입력 칸 아래 안내 (자막이 2줄을 넘을 때)
+// 입력하는 동안 onLive(i, 글)로 화면(전체 대본·씬 카드)에 바로 알린다. 끝내거나 취소하면 onLive(-1). 영상 자막은 바꾸지 않는다
 // 줄마다 연필 앞 스피커: speakerOf(line, i, edited) 가 상태를, onSpeak(line, i, edited) 가 듣기를 맡는다 (고친 줄은 고친 음성, 아니면 원래 음성).
 // 고쳤는데 아직 안 들어 본 줄은 "수정됨" 대신 "수정됨 · 음성 아직 안 들어봄"
-function FollowLines({ timeline, offset, current, editedSet, origins, disabled, onPick, onEdit, onStartEdit, onReset, onRemove, onLive, liveNote, speakerOf, onSpeak, finishRef }) {
+function FollowLines({ timeline, offset, current, editedSet, origins, disabled, onPick, onEdit, onStartEdit, onReset, onRemove, onLive, speakerOf, onSpeak, finishRef }) {
   const boxRef = useRef(null)
   const fieldRef = useRef(null)
   const composing = useRef(false)
@@ -266,7 +266,7 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
               <div className="scene-edit-follow-row">
                 <textarea
                   ref={fieldRef} rows={1} autoFocus spellCheck={false} value={value} aria-label={`${i + 1}번째 문장 고치기`}
-                  aria-invalid={Boolean(error)} aria-describedby={error ? 'scene-follow-error' : liveNote ? 'scene-follow-note' : undefined}
+                  aria-invalid={Boolean(error)} aria-describedby={error ? 'scene-follow-error' : undefined}
                   onChange={(e) => change(e.target.value)}
                   onCompositionStart={() => { composing.current = true }}
                   onCompositionEnd={() => { composing.current = false }}
@@ -289,7 +289,6 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
                 </button>
               </div>
               {error && <span id="scene-follow-error" className="error-text" role="alert">{error}</span>}
-              {!error && liveNote && <span id="scene-follow-note" className="scene-edit-follow-note" role="status">{liveNote}</span>}
             </div>
           ) : (
             <>
@@ -603,10 +602,6 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const sizeEnabled = scenes.some((s) => sizeRange(s))
   const sceneRange = sizeRange(scene)
   const sceneSize = draftSize(scene, sizeDrafts)
-  // 영상 위 자막: 고치는 중이면 입력 중인 문장 (최대 2줄, 넘치면 입력 칸 아래 안내)
-  const liveSub = liveLine ? { text: liveSentence(live.value) } : null
-  const liveNote = liveSub && subtitleLines(liveSub.text, sceneSize ? sceneSize.scale : 100).overflow
-    ? '자막이 2줄을 넘어요 · 문장을 나눠 보세요' : ''
 
   // 줄에서 바로 고치기: 그 문장만 바꿔 칸에도 반영한다. 강조 표시가 깨지면 오류 문구
   function editLine(line, value) {
@@ -951,7 +946,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           {lecture && (
             <SubtitlePreview
               enabled={sizeEnabled} videoKey={`${lecture.video_url}#${version}`} scale={sceneSize} saved={savedSize(scene)}
-              text={(timeline[Math.max(0, current)] || {}).text} live={liveSub}
+              text={(timeline[Math.max(0, current)] || {}).text}
             >
             <video
               key={`${lecture.video_url}#${version}`} ref={videoRef} className="video" controls preload="metadata"
@@ -1008,7 +1003,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
           <FollowLines key={scene.n}
             timeline={timeline} offset={scene.start_sec} current={current} editedSet={editedSet} disabled={busy} onPick={pickLine} onEdit={editLine}
-            origins={origins} onStartEdit={startLineEdit} onReset={resetLine} onRemove={removeLine} onLive={onLive} liveNote={liveNote}
+            origins={origins} onStartEdit={startLineEdit} onReset={resetLine} onRemove={removeLine} onLive={onLive}
             speakerOf={speakerOf} onSpeak={speakLine} finishRef={finishRef}
           />
 

@@ -273,8 +273,6 @@ export function liveScript(script, line, edited) {
   const res = replaceSentence(script, line, edited)
   return res.error ? script : res.script
 }
-// 입력 중인 글을 자막으로 (①② 강조 표시를 뺀 문장)
-export const liveSentence = (edited) => cleanScript(circledToMarkers(edited || '')).replace(/\s+/g, ' ').trim()
 
 // 줄 지우기: 새로 생긴 문장(저장된 대본에 짝이 없는 문장)을 대본에서 뺀다. 강조 표시가 든 문장은 지울 수 없다
 export function removeSentence(script, line) {

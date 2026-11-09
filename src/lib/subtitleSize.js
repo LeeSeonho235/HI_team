@@ -87,35 +87,6 @@ export function previewText(sentence, scale) {
   return (cut > 0 ? text.slice(0, cut) : text.slice(0, n)).trim()
 }
 
-// 입력하는 대로 반영하는 자막 (대본 수정 중): 문장을 한 줄 글자 수로 나눠 최대 LIVE_MAX_LINES 줄.
-// 공백에서 나누고, 한 줄보다 긴 낱말은 글자 수에서 자른다. 줄이 넘치면 overflow (앞 두 줄만 lines 에)
-export const LIVE_MAX_LINES = 2
-export function subtitleLines(sentence, scale = 100) {
-  const text = String(sentence || '').replace(/\s+/g, ' ').trim()
-  const n = maxLineChars(scale)
-  const all = []
-  let line = ''
-  for (let word of text ? text.split(' ') : []) {
-    while (word.length > n) {
-      if (line) {
-        all.push(line)
-        line = ''
-      }
-      all.push(word.slice(0, n))
-      word = word.slice(n)
-    }
-    if (!word) continue
-    if (!line) line = word
-    else if (line.length + 1 + word.length <= n) line += ` ${word}`
-    else {
-      all.push(line)
-      line = word
-    }
-  }
-  if (line) all.push(line)
-  return { lines: all.slice(0, LIVE_MAX_LINES), overflow: all.length > LIVE_MAX_LINES }
-}
-
 // 장면의 저장된 모양 {scale, lift} (서버 값), 고르는 중인 모양 (drafts 에 없으면 저장된 값). drafts 값은 {scale, lift} 또는 크기 숫자
 export const savedSize = (scene) => {
   const range = sizeRange(scene)
@@ -188,20 +159,12 @@ export function fillArea(saved, now) {
   return { y, srcY: y - SOURCE_STRIP, srcH: SOURCE_STRIP }
 }
 
-// 새 띠 사각형 (표시 px): 글 폭 textWidth(표시 px, 그 글자 크기로 잰 값, 여러 줄이면 가장 긴 줄)에 양옆 안쪽 여백을 더하고 가운데 정렬,
-// 아래 끝은 28 + lift. lines: 줄 수 (줄마다 줄 높이만큼 위로 커진다)
-export function bandRect(scale, lift, textWidth, box, lines = 1) {
+// 새 띠 사각형 (표시 px): 글 폭 textWidth(표시 px, 그 글자 크기로 잰 값)에 양옆 안쪽 여백을 더하고 가운데 정렬, 아래 끝은 28 + lift
+export function bandRect(scale, lift, textWidth, box) {
   const b = bandStyle(scale, box, lift || 0)
   const w = textWidth + b.padX * 2
-  const h = b.lineHeight * Math.max(1, lines) + b.padY * 2
+  const h = b.lineHeight + b.padY * 2
   return { x: (box.width - w) / 2, y: box.height - b.bottom - h, w, h, radius: b.radius, fontSize: b.fontSize }
-}
-
-// 원래 띠를 덮는 영역 (표시 상자 기준 px): 자막 미리보기를 canvas 로 그릴 수 없을 때(자막 크기 정보가 없거나 다른 출처 영상)
-// 화면 아래쪽(SAFE_TOP - FILL_MARGIN 부터 끝까지)을 통째로 덮고 그 위에 글을 쓴다. 내용은 SAFE_TOP 위에서 끝나므로 가리지 않는다
-export function coverArea(box) {
-  const y = (SAFE_TOP - FILL_MARGIN) * box.r
-  return { x: box.left, y: box.top + y, w: box.width, h: box.height - y, r: box.r }
 }
 
 // canvas 실제 픽셀 크기 (표시 크기 x devicePixelRatio, 반올림)

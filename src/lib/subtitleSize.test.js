@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  FILL_MARGIN, LIVE_MAX_LINES, SAFE_TOP, TWEEN_MS, applyToAll, coverArea, frameSchedule, bandEdges, bandRect, bandStyle, canvasSize, changedSizes, clampLift, clampSize, clampStyle, draftSize, easeOut,
-  fillArea, lerpStyle, liftLabel, liftMaxFor, maxLineChars, mergeEdits, previewText, sameStyle, savedSize, sizeEdited, sizeLabel, sizeRange, subtitleLines, videoBox,
+  FILL_MARGIN, SAFE_TOP, TWEEN_MS, applyToAll, frameSchedule, bandEdges, bandRect, bandStyle, canvasSize, changedSizes, clampLift, clampSize, clampStyle, draftSize, easeOut,
+  fillArea, lerpStyle, liftLabel, liftMaxFor, maxLineChars, mergeEdits, previewText, sameStyle, savedSize, sizeEdited, sizeLabel, sizeRange, videoBox,
 } from './subtitleSize.js'
 
 // 서버 GET /scenes 와 같은 표: 크기별 위치 최대 floor(138 - 84 x 배율)를 5 단위로 내림. 그림 화면은 모두 0
@@ -164,33 +164,4 @@ test('frameSchedule: 옮겨 가는 중이면 rAF, 재생 중이면 영상 프레
   assert.equal(frameSchedule({ tweening: false, paused: false, hasVideoFrameCallback: true }), 'vfc')
   assert.equal(frameSchedule({ tweening: false, paused: false, hasVideoFrameCallback: false }), 'raf')
   assert.equal(frameSchedule({ tweening: false, paused: true, hasVideoFrameCallback: true }), null)
-})
-
-test('subtitleLines: 한 줄 글자 수로 나눠 최대 2줄, 넘치면 overflow', () => {
-  const s = '머신러닝은 데이터에서 규칙을 스스로 찾아내는 방법이에요'
-  assert.deepEqual(subtitleLines(s, 100), { lines: [s], overflow: false }) // 30자: 한 줄
-  const two = subtitleLines(`${s} 그래서 사람이 규칙을 일일이 적지 않아도 돼요`, 100)
-  assert.equal(two.lines.length, 2)
-  assert.equal(two.overflow, false)
-  assert.ok(two.lines.every((l) => l.length <= 34))
-  assert.equal(two.lines.join(' '), `${s} 그래서 사람이 규칙을 일일이 적지 않아도 돼요`) // 공백에서만 나눈다
-  const long = subtitleLines(`${s} ${s} ${s}`, 100)
-  assert.equal(long.lines.length, LIVE_MAX_LINES)
-  assert.equal(long.overflow, true)
-  assert.deepEqual(subtitleLines('가'.repeat(40), 100).lines, ['가'.repeat(34), '가'.repeat(6)]) // 한 줄보다 긴 낱말은 글자 수에서
-  assert.equal(subtitleLines('가'.repeat(30), 140).lines.length, 2) // 크게 하면 한 줄 24자
-  assert.deepEqual(subtitleLines('', 100), { lines: [], overflow: false })
-  assert.deepEqual(subtitleLines(undefined), { lines: [], overflow: false })
-})
-
-test('bandRect: 줄 수만큼 위로 커진다 / coverArea: 화면 아래쪽을 덮는다', () => {
-  const box = videoBox(1920, 1080)
-  const one = bandRect(100, 0, 500, box)
-  const two = bandRect(100, 0, 500, box, 2)
-  assert.equal(two.h - one.h, 60) // 줄 높이 60
-  assert.equal(two.y + two.h, one.y + one.h) // 아래 끝은 같다
-  const c = coverArea(videoBox(960, 600))
-  assert.equal(c.y, 30 + (SAFE_TOP - FILL_MARGIN) * 0.5) // 위 검은 띠 30 + 910 x 0.5
-  assert.equal(c.y + c.h, 30 + 540) // 화면 아래 끝까지
-  assert.equal(c.w, 960)
 })

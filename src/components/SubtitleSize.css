@@ -5,8 +5,8 @@
   max-width: var(--video-max-width);
 }
 
-/* 막대가 붙는 영상(자막 크기를 고를 수 있는 영상)은 아래 모서리만 각지게 */
-.subtitle-preview.has-bar > .video {
+/* 막대가 붙는 영상(미리보기로 감싼 영상)은 아래 모서리만 각지게 */
+.subtitle-preview > .video {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
@@ -237,45 +237,6 @@
   background: rgba(0, 0, 0, 0.55);
   color: var(--color-on-dark);
   font-size: var(--font-size-caption);
-  pointer-events: none;
-}
-
-/* ---------------- 입력하는 대로 반영 (대본 문장을 고치는 동안). canvas 를 못 쓰면 화면 아래쪽을 덮고 자막을 최대 2줄로 쓴다.
-   글자 크기는 1080p 의 48px 에 표시 배율(--live-r, 컴포넌트가 넣는다)을 곱한다 */
-.subtitle-live-cover {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  padding-bottom: calc(28px * var(--live-r, 0.5));
-  background: var(--color-surface-dark);
-  color: var(--color-on-dark);
-  font-size: calc(48px * var(--live-r, 0.5));
-  font-weight: 700;
-  line-height: 1.25;
-  text-align: center;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.subtitle-live-cover span {
-  max-width: 100%;
-  padding: 0 var(--space-2);
-  overflow-wrap: anywhere;
-}
-
-/* 왼쪽 위 배지: 슬라이더 미리보기 태그와 같은 자리·모양, 색은 버건디 */
-.subtitle-live-badge {
-  position: absolute;
-  margin: var(--space-2);
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--color-primary);
-  color: var(--color-on-dark);
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-  white-space: nowrap;
   pointer-events: none;
 }
 

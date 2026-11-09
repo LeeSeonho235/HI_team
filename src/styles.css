@@ -2393,8 +2393,7 @@ button.ghost.pron-remove {
   color: var(--color-on-dark);
 }
 
-.scene-edit-follow-field .error-text,
-.scene-edit-follow-note {
+.scene-edit-follow-field .error-text {
   color: var(--color-warn-bg);
   font-size: var(--font-size-caption);
 }
