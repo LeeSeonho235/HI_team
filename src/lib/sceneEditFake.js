@@ -39,6 +39,14 @@ export async function checkScene(_jobId, n, script) {
   return { ...res, tts: { mode: 'real', new_chars: newChars, exceeded: newChars > 600 ? ['edit_chars_exceeded'] : [] } }
 }
 
+// 문장 미리듣기: 잠깐 "만드는 중"을 보여 준 뒤 브라우저 음성으로 읽을 문장을 돌려준다. #scene-edit-speak-error 면 실패
+export async function speakSentence(_jobId, n, text) {
+  await delay(800)
+  if (!sceneOf(n)) throw fail('scene_out_of_range', 404)
+  if (window.location.hash === '#scene-edit-speak-error') throw fail('speak_failed', 502)
+  return { speech: text, mode: 'fake' }
+}
+
 export async function editScene(jobId, n, script) {
   await delay(300)
   const scene = sceneOf(n)

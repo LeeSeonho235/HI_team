@@ -97,6 +97,32 @@ const postEdit = (url, script, subtitle) => request(url, {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ ...(script !== undefined ? { script } : {}), subtitle }),
 })
+// 고친 문장 하나 미리듣기 (스피커): {blob, mode: real|mock, cached}. 음성 바이트라 request() 대신 직접 받는다.
+// 가짜 모드는 {speech: 문장, mode: 'fake'} (화면이 브라우저 음성으로 읽는다)
+export async function speakSentence(jobId, n, text) {
+  if (SCENE_EDIT_FAKE) return fake().then((f) => f.speakSentence(jobId, n, text)).catch(rethrow)
+  let res
+  try {
+    const token = await getAccessToken()
+    res = await fetch(sceneUrl(jobId, n, 'speak'), {
+      method: 'POST', body: JSON.stringify({ text }),
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Auth-Token': token } : {}) },
+    })
+  } catch {
+    throw new ApiError('network_error', 0)
+  }
+  if (!res.ok) {
+    let body = null
+    try {
+      body = await res.json()
+    } catch {
+      // JSON이 아닌 오류 응답은 상태 코드로만
+    }
+    if (res.status === 401 && body && (body.error === 'login_required' || body.error === 'invalid_token')) notifyUnauthorized()
+    throw new ApiError((body && body.error) || 'bad_response', res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
+  }
+  return { blob: await res.blob(), mode: res.headers.get('X-Speak-Mode') || 'real', cached: res.headers.get('X-Speak-Cached') === '1' }
+}
 // 다시 만드는 진행: GET /api/jobs/{id} 의 edit 필드 {state, scene, error} (없으면 null)
 export const getEditState = (jobId) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.getEditState(jobId))

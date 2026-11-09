@@ -231,21 +231,40 @@ export function baseLines(lines, baseLines) {
   return out
 }
 
-// 씬 카드의 "문장 N개 고침": 서버에 저장된 대본 saved 와 비교해 아직 만들지 않은 수정만 센다.
-// 같은 문장을 순서대로 짝지은 뒤(LCS) 남은 문장 수: 고친 문장은 양쪽에 하나씩, 새 문장·지운 문장은 한쪽에만 남으므로 둘 중 큰 쪽
-export function editedCount(script, saved) {
-  if (script === undefined || script === null || script === saved) return 0
-  const raws = (s) => sentenceTimeline(s, 0).map((l) => l.raw)
-  const a = raws(script)
-  const b = raws(saved)
+// 고쳐 둔 대본 script 와 서버에 저장된 대본 saved 를 문장 단위로 비교한다: 같은 문장을 순서대로 짝지은 뒤(LCS)
+// script 쪽에만 남은 문장(고친 문장·새 문장, [{text, raw}])과 saved 쪽에만 남은 문장 수(고치기 전 문장·지운 문장)
+export function changedLines(script, saved) {
+  if (script === undefined || script === null || script === saved) return { added: [], removed: 0 }
+  const a = sentenceTimeline(script, 0)
+  const b = sentenceTimeline(saved, 0).map((l) => l.raw)
   const lcs = Array.from({ length: a.length + 1 }, () => Array.from({ length: b.length + 1 }, () => 0))
   for (let i = a.length - 1; i >= 0; i--) {
     for (let j = b.length - 1; j >= 0; j--) {
-      lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1])
+      lcs[i][j] = a[i].raw === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1])
     }
   }
-  const same = lcs[0][0]
-  return Math.max(a.length - same, b.length - same)
+  const added = []
+  let i = 0
+  let j = 0
+  while (i < a.length) {
+    if (j < b.length && a[i].raw === b[j]) {
+      i++
+      j++
+    } else if (j < b.length && lcs[i][j + 1] >= lcs[i + 1][j]) {
+      j++
+    } else {
+      added.push({ text: a[i].text, raw: a[i].raw })
+      i++
+    }
+  }
+  return { added, removed: b.length - lcs[0][0] }
+}
+
+// 씬 카드의 "문장 N개 고침": 서버에 저장된 대본과 비교해 아직 만들지 않은 수정만 센다.
+// 고친 문장은 양쪽에 하나씩, 새 문장·지운 문장은 한쪽에만 남으므로 둘 중 큰 쪽
+export function editedCount(script, saved) {
+  const { added, removed } = changedLines(script, saved)
+  return Math.max(added.length, removed)
 }
 
 // 줄을 고치는 동안(완료 전) 화면에 미리 보일 대본: 그 문장만 입력 중인 글로 바꾼다. 강조 표시가 깨진 입력이면 지금 대본 그대로

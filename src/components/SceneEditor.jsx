@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, saveGlossary, savePronunciation } from '../api'
+import { checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, saveGlossary, savePronunciation, speakSentence } from '../api'
 import { editLimitText, errorText, realEditNotice, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
@@ -8,6 +8,7 @@ import {
 import { unsureByScene } from '../lib/pronunciation'
 import PronunciationPanel from './PronunciationPanel'
 import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange, subtitleLines } from '../lib/subtitleSize'
+import { originalSpan, speakerState, voiceKey, voiceSummary } from '../lib/sentenceVoice'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
 
@@ -51,6 +52,28 @@ const RESET = 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5'
 const REMOVE = 'M6 6l12 12M18 6L6 18'
 const BACK = 'M19 12H5M11 18l-6-6 6-6'
 const WARN = 'M12 3L2 20h20L12 3zM12 10v4M12 17h.01'
+const SPEAKER = 'M11 5L6 9H3v6h3l5 4V5z'
+const WAVES = 'M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13'
+const HEARD = 'M14.5 12.5l2.5 2.5 5-5'
+const SPIN = 'M12 3a9 9 0 1 0 9 9'
+
+// 문장 스피커 (상태: lib/sentenceVoice speakerState). 기본·안 들어 봄(빨강)·재생 중은 스피커와 소리 물결, 만드는 중은 도는 원, 확인 완료는 스피커와 체크
+const SPEAKER_LABEL = {
+  idle: '원래 음성 듣기', unheard: '고친 음성 듣기 (아직 안 들어봄)', heard: '고친 음성 다시 듣기', loading: '음성 만드는 중', playing: '듣기 멈추기',
+}
+function SpeakerIcon({ state }) {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+      fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      {state === 'loading' ? <path className="scene-edit-speaker-spin" d={SPIN} /> : (
+        <>
+          <path d={SPEAKER} />
+          <path className={state === 'playing' ? 'scene-edit-speaker-waves' : undefined} d={state === 'heard' ? HEARD : WAVES} />
+        </>
+      )}
+    </svg>
+  )
+}
 
 // 대본 아래 안내 한 줄: 앞에 경고 아이콘, sub 는 다음 줄 (글자 수처럼 따로 보여 줄 것)
 function Meter({ children, sub }) {
@@ -98,7 +121,9 @@ function LeaveConfirm({ onStay, onLeave }) {
 // 조합 중인지는 isComposing 만 믿지 않고 compositionstart/end 와 keyCode 229 도 본다 (브라우저마다 조합을 끝내는 Enter 가 조합 밖 keydown 으로 한 번 더 온다).
 // 완료하면 그 줄에 머문다: 초점을 그 줄로 돌리고, 따라 읽기가 지금 대사로 다시 올라가는 것은 FOLLOW_HOLD_MS 동안 미룬다 (줄이 갑자기 위로 밀려 아래 줄로 넘어간 것처럼 보였다).
 // 입력하는 동안 onLive(i, 글)로 화면(영상 자막·전체 대본·씬 카드)에 바로 알린다. 끝내거나 취소하면 onLive(-1). liveNote: 입력 칸 아래 안내 (자막이 2줄을 넘을 때)
-function FollowLines({ timeline, offset, current, editedSet, origins, disabled, onPick, onEdit, onStartEdit, onReset, onRemove, onLive, liveNote, finishRef }) {
+// 줄마다 연필 앞 스피커: speakerOf(line, i, edited) 가 상태를, onSpeak(line, i, edited) 가 듣기를 맡는다 (고친 줄은 고친 음성, 아니면 원래 음성).
+// 고쳤는데 아직 안 들어 본 줄은 "수정됨" 대신 "수정됨 · 음성 아직 안 들어봄"
+function FollowLines({ timeline, offset, current, editedSet, origins, disabled, onPick, onEdit, onStartEdit, onReset, onRemove, onLive, liveNote, speakerOf, onSpeak, finishRef }) {
   const boxRef = useRef(null)
   const fieldRef = useRef(null)
   const composing = useRef(false)
@@ -231,7 +256,10 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
   finishRef.current = finish // 씬을 옮기거나 [이대로 만들기]를 누를 때 고치던 줄을 먼저 완료한다
   return (
     <ol ref={boxRef} className="scene-edit-follow" aria-label="따라 읽기 (누르면 그 문장부터 들어요)">
-      {timeline.map((line, i) => (
+      {timeline.map((line, i) => {
+        const edited = Boolean(editedSet && !editedSet.has(line.raw))
+        const speaker = speakerOf(line, i, edited)
+        return (
         <li key={`${i}-${line.from}`} className={editing === i ? 'is-editing' : undefined}>
           {editing === i ? (
             <div className="scene-edit-follow-field">
@@ -273,7 +301,16 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
               >
                 <span className="scene-edit-follow-time">{formatClock(offset + line.start)}</span>
                 <span className="scene-edit-follow-text">{line.text}</span>
-                {editedSet && !editedSet.has(line.raw) && <span className="mark-tag">수정됨</span>}
+                {edited && (speaker === 'unheard'
+                  ? <span className="mark-tag is-unheard">수정됨 · 음성 아직 안 들어봄</span>
+                  : <span className="mark-tag">수정됨</span>)}
+              </button>
+              <button
+                type="button" className={`scene-edit-follow-edit scene-edit-speaker is-${speaker}`} disabled={disabled}
+                aria-label={`${i + 1}번째 문장 ${SPEAKER_LABEL[speaker]}`} title={SPEAKER_LABEL[speaker]} aria-busy={speaker === 'loading'}
+                onClick={() => finish() && onSpeak(line, i, edited)}
+              >
+                <SpeakerIcon state={speaker} />
               </button>
               <button
                 type="button" className="scene-edit-follow-edit" disabled={disabled}
@@ -308,7 +345,8 @@ function FollowLines({ timeline, offset, current, editedSet, origins, disabled, 
             </>
           )}
         </li>
-      ))}
+        )
+      })}
     </ol>
   )
 }
@@ -351,6 +389,37 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const finishRef = useRef(() => true) // 따라 읽기에서 고치던 줄 완료
   const lineScript = useRef(null) // 줄 완료로 바뀐 대본 (setParts 가 반영되기 전에 바로 쓰려고)
 
+  // 문장 스피커: 고친 문장은 그 문장 음성만 서버에서 받아(가짜 모드는 브라우저 음성) 재생하고, 고치지 않은 문장은 영상의 그 구간만 재생한다.
+  // 받은 음성과 "들어 봄"은 문장 글 기준(voiceKey)이라 같은 글이면 다시 받지 않는다. 끝까지 들어야 확인 완료 (중간에 멈추면 아니다)
+  const [heard, setHeard] = useState(() => new Set()) // 끝까지 들어 본 고친 문장 (글 키)
+  const [voiceLoading, setVoiceLoading] = useState(null) // 음성을 받는 중인 줄 (say:글)
+  const [voicePlaying, setVoicePlaying] = useState(null) // 재생 중인 줄 (고친 음성 say:글, 원래 음성 orig:씬:줄)
+  const voiceCache = useRef(new Map()) // 글 키 → {url, mock} | {speech} (가짜 모드)
+  const audioRef = useRef(null)
+  const stopAtRef = useRef(null) // 원래 음성: {t} 강의 기준 이 시각에 영상을 멈춘다
+  const voiceToken = useRef(0) // 누를 때마다 바뀐다: 받는 사이 다른 걸 누르거나 멈추면 앞의 음성은 재생하지 않는다
+  const mockNoted = useRef(false)
+  const stopVoice = useCallback(() => {
+    voiceToken.current += 1
+    const a = audioRef.current
+    if (a) {
+      a.onended = null
+      a.pause()
+    }
+    if (window.speechSynthesis) window.speechSynthesis.cancel()
+    if (stopAtRef.current) {
+      stopAtRef.current = null
+      if (videoRef.current) videoRef.current.pause()
+    }
+    setVoicePlaying(null)
+    setVoiceLoading(null)
+  }, [])
+  useEffect(() => () => { // 화면을 떠나면 소리를 끄고 받은 음성을 놓아 준다
+    if (audioRef.current) audioRef.current.pause()
+    if (window.speechSynthesis) window.speechSynthesis.cancel()
+    voiceCache.current.forEach((v) => v.url && URL.revokeObjectURL(v.url))
+  }, [])
+
   useEffect(() => {
     alive.current = true
     return () => { alive.current = false }
@@ -362,6 +431,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const items = scene ? scene.items : []
 
   const showScene = useCallback((s) => {
+    stopVoice()
     setSel(s.n)
     setParts(splitScript(draftsRef.current[s.n] ?? s.script, s.items.length))
     setCheck(null)
@@ -369,7 +439,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     setWholeError('')
     setPicked(null)
     setLive(null)
-  }, [])
+  }, [stopVoice])
 
   // 처음 열 때와 다시 만들기가 끝났을 때: 대본·영상·기록을 새로 읽는다 (keepScene: 보던 씬을 유지)
   const load = useCallback((keepScene) => Promise.all([getScenes(jobId), getEditState(jobId), getPronunciation(jobId).catch(() => null)])
@@ -548,8 +618,92 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     setActionError('')
     return null
   }
+  // 스피커 상태와 듣기 (줄 id: 고친 줄은 글, 고치지 않은 줄은 씬·줄 번호)
+  const voiceId = (line, i, edited) => (edited ? `say:${voiceKey(line.text)}` : `orig:${scene.n}:${i}`)
+  const speakerOf = (line, i, edited) => speakerState({
+    edited, id: voiceId(line, i, edited), key: voiceKey(line.text), loading: voiceLoading, playing: voicePlaying, heard,
+  })
+  async function speakLine(line, i, edited) {
+    const id = voiceId(line, i, edited)
+    if (voicePlaying === id) { // 재생 중에 다시 누르면 멈춘다
+      stopVoice()
+      return
+    }
+    if (voiceLoading === id) return
+    stopVoice()
+    const token = voiceToken.current
+    setActionError('')
+    if (!edited) { // 원래 음성: 영상의 그 문장 구간만 재생하고 멈춘다 (새로 만들지 않는다)
+      const span = originalSpan(timeline, i, baseTimeline, scene.sentences)
+      if (!span) {
+        setActionError('이 문장의 원래 음성 위치를 찾지 못했어요')
+        return
+      }
+      const t = scene.start_sec + span.start
+      stopAtRef.current = { t: scene.start_sec + span.end }
+      setSlot(line.slot)
+      setPicked({ i, t })
+      setPlayT(t)
+      seek(t)
+      setVoicePlaying(id)
+      const v = videoRef.current
+      if (v) v.play().catch(() => { stopAtRef.current = null; setVoicePlaying(null) })
+      return
+    }
+    const key = voiceKey(line.text)
+    let got = voiceCache.current.get(key)
+    if (!got) {
+      setVoiceLoading(id)
+      try {
+        const res = await speakSentence(jobId, scene.n, key)
+        got = res.speech !== undefined ? { speech: res.speech } : { url: URL.createObjectURL(res.blob), mock: res.mode === 'mock' }
+        voiceCache.current.set(key, got) // 다른 걸 눌러 재생하지 않게 되어도 받은 음성은 남겨 둔다
+      } catch (e) {
+        if (alive.current && voiceToken.current === token) {
+          setVoiceLoading(null)
+          setActionError(errorText(e.code, e.exceeded))
+        }
+        return
+      }
+      if (!alive.current || voiceToken.current !== token) return
+      setVoiceLoading(null)
+    }
+    if (got.mock && !mockNoted.current) {
+      mockNoted.current = true
+      setNotice('mock 영상이라 미리듣기 음성은 소리 없이 길이만 재생돼요')
+    }
+    if (videoRef.current) videoRef.current.pause()
+    const done = () => { // 끝까지 들었다: 확인 완료
+      if (voiceToken.current !== token) return
+      setVoicePlaying(null)
+      setHeard((h) => new Set(h).add(key))
+    }
+    setVoicePlaying(id)
+    if (got.speech !== undefined) { // 가짜 모드: 브라우저 음성 (없으면 바로 끝낸다)
+      if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
+        done()
+        return
+      }
+      const u = new SpeechSynthesisUtterance(got.speech)
+      u.lang = 'ko-KR'
+      u.onend = done
+      u.onerror = done
+      window.speechSynthesis.speak(u)
+      return
+    }
+    const a = audioRef.current || (audioRef.current = new Audio())
+    a.onended = done
+    a.src = got.url
+    a.play().catch(() => {
+      if (voiceToken.current !== token) return
+      setVoicePlaying(null)
+      setActionError('음성을 재생하지 못했어요')
+    })
+  }
+
   // 줄을 고치기 시작하면: 그 문장을 누른 것처럼 영상을 그 문장으로 옮기되 멈춰 둔다 (따라 읽기 줄도 같이 멈춘다)
   function startLineEdit(line, i) {
+    stopVoice()
     setSlot(line.slot)
     setPicked({ i, t: scene.start_sec + line.start })
     setPlayT(scene.start_sec + line.start) // 강조를 바로 이 줄로 옮긴다 (영상 seeked 를 기다리지 않는다)
@@ -559,6 +713,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   }
   // 따라 읽기에서 문장을 누르면: 그 문장부터 재생하고, 그 문장이 든 칸을 표시한다 (페이지는 움직이지 않는다)
   function pickLine(line, i) {
+    stopVoice()
     setSlot(line.slot)
     setPicked({ i, t: scene.start_sec + line.start })
     setPlayT(scene.start_sec + line.start)
@@ -606,6 +761,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   // [이대로 만들기]: 고친 씬이 없으면 바로 최종 영상 화면으로 가고, 있으면 모두 검사해서 다 통과할 때만 차례로 다시 만든다 (진행은 폴링이 이어 간다)
   async function makeAsIs() {
     if (busy || checking) return
+    stopVoice()
     const all = saveDrafts()
     if (!all) return
     const pending = Object.entries(all).map(([n, script]) => ({ n: Number(n), script })).sort((a, b) => a.n - b.n)
@@ -703,6 +859,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       return errorText(e.code, e.exceeded)
     }
   }
+  // [이대로 만들기] 아래: 고친 문장 수(씬 카드 숫자의 합)와 아직 안 들어 본 음성 수 (아직 만들지 않은 수정만)
+  const voiceNums = voiceSummary(scenes.map((s) => ({ script: allDrafts[s.n], saved: s.script })), heard)
   const unsureCount = pron ? unsureByScene(pron.unsure) : {}
   const rebuildingScene = (n) => Boolean(rebuilding && (rebuilding.scene === n || (rebuilding.scenes || []).includes(n)))
 
@@ -744,9 +902,16 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             </svg>
             돌아가기
           </button>
-          <button type="button" className="primary scene-edit-make" disabled={busy || checking} onClick={makeAsIs}>
-            {checking ? '수정한 곳이 있는지 확인 중…' : busy ? '다시 만드는 중…' : '이대로 만들기'}
-          </button>
+          <div className="scene-edit-make-wrap">
+            <button type="button" className="primary scene-edit-make" disabled={busy || checking} onClick={makeAsIs}>
+              {checking ? '수정한 곳이 있는지 확인 중…' : busy ? '다시 만드는 중…' : '이대로 만들기'}
+            </button>
+            {voiceNums.edited > 0 && (
+              <p className={`scene-edit-voice-sum${voiceNums.unheard > 0 ? ' is-unheard' : ''}`} role="status">
+                고친 문장 {voiceNums.edited}개 · 아직 안 들어본 음성 {voiceNums.unheard}개
+              </p>
+            )}
+          </div>
         </div>
       </div>
 
@@ -793,6 +958,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               src={versionedUrl(lecture.video_url, version)}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget
+                if (stopAtRef.current && v.currentTime >= stopAtRef.current.t) { // 스피커로 들은 원래 음성 구간 끝
+                  stopAtRef.current = null
+                  v.pause()
+                  setVoicePlaying(null)
+                }
                 const end = scene.start_sec + scene.duration_sec - SCENE_END_EARLY
                 // 재생하다 이 씬 끝을 지나가면 다음 씬으로 넘어가 이어서 재생한다 (마지막 씬이거나 넘어갈 수 없으면 멈춘다. 직접 옮긴 위치는 건드리지 않는다)
                 if (!v.paused && lastT.current < end && v.currentTime >= end) {
@@ -810,7 +980,14 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                 lastT.current = e.currentTarget.currentTime
                 setPlayT(e.currentTarget.currentTime)
               }}
+              onPause={(e) => { // 원래 음성 구간을 듣다가 직접 멈추면 스피커도 멈춤
+                // 다른 문장으로 바꿔 들을 때 앞 재생을 멈춘 pause 는 새 재생(play)보다 늦게 온다: 그때 영상은 이미 재생 중이다
+                if (!stopAtRef.current || !e.currentTarget.paused) return
+                stopAtRef.current = null
+                setVoicePlaying(null)
+              }}
               onPlay={(e) => {
+                if (voicePlaying && voicePlaying.startsWith('say:')) stopVoice() // 고친 음성을 듣다가 영상을 재생하면 음성은 멈춘다
                 // 씬 끝에 멈춘 뒤 다시 재생하면 그 씬 처음부터
                 const v = e.currentTarget
                 if (v.currentTime >= scene.start_sec + scene.duration_sec - SCENE_END_EARLY) seek(scene.start_sec)
@@ -831,7 +1008,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
           <FollowLines key={scene.n}
             timeline={timeline} offset={scene.start_sec} current={current} editedSet={editedSet} disabled={busy} onPick={pickLine} onEdit={editLine}
-            origins={origins} onStartEdit={startLineEdit} onReset={resetLine} onRemove={removeLine} onLive={onLive} liveNote={liveNote} finishRef={finishRef}
+            origins={origins} onStartEdit={startLineEdit} onReset={resetLine} onRemove={removeLine} onLive={onLive} liveNote={liveNote}
+            speakerOf={speakerOf} onSpeak={speakLine} finishRef={finishRef}
           />
 
           <div className="scene-edit-slots">
