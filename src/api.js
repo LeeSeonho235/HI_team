@@ -75,7 +75,7 @@ export const saveOutline = (jobId, body) => request(`/api/jobs/${encodeURICompon
 
 // 대본 수정 화면 (SceneEditor): 대본 본문은 이 편집용 주소에서만 받는다 (작업 목록·상태 응답에는 없다). 계약: docs/scene_edit/README.md
 // VITE_SCENE_EDIT_FAKE=1 일 때만 가짜 응답(lib/sceneEditFake.js)을 쓰고, 기본값은 진짜 API다.
-const SCENE_EDIT_FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'
+export const SCENE_EDIT_FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'
 const fake = () => import('./lib/sceneEditFake.js')
 const sceneUrl = (jobId, n, action) => `/api/jobs/${encodeURIComponent(jobId)}/scenes/${encodeURIComponent(n)}/${action}`
 const postScript = (url, script) => request(url, {
@@ -97,32 +97,43 @@ const postEdit = (url, script, subtitle) => request(url, {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ ...(script !== undefined ? { script } : {}), subtitle }),
 })
-// 고친 문장 하나 미리듣기 (스피커): {blob, mode: real|mock, cached}. 음성 바이트라 request() 대신 직접 받는다.
-// 가짜 모드는 {speech: 문장, mode: 'fake'} (화면이 브라우저 음성으로 읽는다)
-export async function speakSentence(jobId, n, text) {
-  if (SCENE_EDIT_FAKE) return fake().then((f) => f.speakSentence(jobId, n, text)).catch(rethrow)
+// 음성처럼 JSON 이 아닌 응답: 성공하면 Response, 실패하면 request() 와 같은 ApiError
+async function requestRaw(path, options = {}) {
   let res
   try {
     const token = await getAccessToken()
-    res = await fetch(sceneUrl(jobId, n, 'speak'), {
-      method: 'POST', body: JSON.stringify({ text }),
-      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Auth-Token': token } : {}) },
-    })
+    res = await fetch(path, { ...options, headers: { ...options.headers, ...(token ? { 'X-Auth-Token': token } : {}) } })
   } catch {
     throw new ApiError('network_error', 0)
   }
-  if (!res.ok) {
-    let body = null
-    try {
-      body = await res.json()
-    } catch {
-      // JSON이 아닌 오류 응답은 상태 코드로만
-    }
-    if (res.status === 401 && body && (body.error === 'login_required' || body.error === 'invalid_token')) notifyUnauthorized()
-    throw new ApiError((body && body.error) || 'bad_response', res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
+  if (res.ok) return res
+  let body = null
+  try {
+    body = await res.json()
+  } catch {
+    // JSON이 아닌 오류 응답은 상태 코드로만
   }
-  return { blob: await res.blob(), mode: res.headers.get('X-Speak-Mode') || 'real', cached: res.headers.get('X-Speak-Cached') === '1' }
+  if (res.status === 401 && body && (body.error === 'login_required' || body.error === 'invalid_token')) notifyUnauthorized()
+  throw new ApiError((body && body.error) || 'bad_response', res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
 }
+
+// 고친 문장 하나 미리듣기 (스피커): {bytes: ArrayBuffer, mode: real|mock, cached}.
+// 가짜 모드는 {speech: 문장, mode: 'fake'} (화면이 브라우저 음성으로 읽는다)
+export async function speakSentence(jobId, n, text) {
+  if (SCENE_EDIT_FAKE) return fake().then((f) => f.speakSentence(jobId, n, text)).catch(rethrow)
+  const res = await requestRaw(sceneUrl(jobId, n, 'speak'), {
+    method: 'POST', body: JSON.stringify({ text }), headers: { 'Content-Type': 'application/json' },
+  })
+  return { bytes: await res.arrayBuffer(), mode: res.headers.get('X-Speak-Mode') || 'real', cached: res.headers.get('X-Speak-Cached') === '1' }
+}
+
+// 지금 영상의 씬 음성 파일 (원래 음성 듣기): ArrayBuffer. 가짜 모드는 음성 파일이 없어 null (화면이 원래 문장을 브라우저 음성으로 읽는다)
+export async function getSceneAudio(jobId, n) {
+  if (SCENE_EDIT_FAKE) return null
+  const res = await requestRaw(`/api/jobs/${encodeURIComponent(jobId)}/scenes/${encodeURIComponent(n)}/audio`)
+  return res.arrayBuffer()
+}
+
 // 다시 만드는 진행: GET /api/jobs/{id} 의 edit 필드 {state, scene, error} (없으면 null)
 export const getEditState = (jobId) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.getEditState(jobId))

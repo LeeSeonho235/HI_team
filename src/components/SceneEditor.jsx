@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, saveGlossary, savePronunciation, speakSentence } from '../api'
+import {
+  SCENE_EDIT_FAKE, checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getSceneAudio, getScenes, saveGlossary, savePronunciation, speakSentence,
+} from '../api'
 import { editLimitText, errorText, realEditNotice, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
@@ -9,6 +11,7 @@ import { unsureByScene } from '../lib/pronunciation'
 import PronunciationPanel from './PronunciationPanel'
 import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange } from '../lib/subtitleSize'
 import { originalSpan, speakerState, voiceKey, voiceSummary } from '../lib/sentenceVoice'
+import { createVoicePlayer, spanClip, speechClip, wholeClip } from '../lib/voicePlayer'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
 
@@ -388,35 +391,27 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const finishRef = useRef(() => true) // 따라 읽기에서 고치던 줄 완료
   const lineScript = useRef(null) // 줄 완료로 바뀐 대본 (setParts 가 반영되기 전에 바로 쓰려고)
 
-  // 문장 스피커: 고친 문장은 그 문장 음성만 서버에서 받아(가짜 모드는 브라우저 음성) 재생하고, 고치지 않은 문장은 영상의 그 구간만 재생한다.
-  // 받은 음성과 "들어 봄"은 문장 글 기준(voiceKey)이라 같은 글이면 다시 받지 않는다. 끝까지 들어야 확인 완료 (중간에 멈추면 아니다)
+  // 문장 음성 (따라 읽기 스피커와 "수정 부분 들어보기"가 함께 쓴다): 플레이어 하나(lib/voicePlayer)로 음성 조각을 차례로 재생한다.
+  //   고친 문장: 그 문장 음성만 서버(/speak)에서 받는다 (가짜 모드는 브라우저 음성). 글 키(voiceKey) 기준으로 남겨 같은 글이면 다시 받지 않는다
+  //   원래 음성(고치지 않은 문장·수정 전): 씬 음성 파일(GET …/audio)에서 sentences 구간만 잘라 정확히 멈춘다 (가짜 모드는 원래 문장을 브라우저 음성으로)
+  // 고친 문장은 끝까지 들어야 확인 완료 (중간에 멈추면 아니다). 영상은 음성을 재생하는 동안 멈춰 두고, 영상을 재생하면 음성을 멈춘다
   const [heard, setHeard] = useState(() => new Set()) // 끝까지 들어 본 고친 문장 (글 키)
-  const [voiceLoading, setVoiceLoading] = useState(null) // 음성을 받는 중인 줄 (say:글)
-  const [voicePlaying, setVoicePlaying] = useState(null) // 재생 중인 줄 (고친 음성 say:글, 원래 음성 orig:씬:줄)
-  const voiceCache = useRef(new Map()) // 글 키 → {url, mock} | {speech} (가짜 모드)
-  const audioRef = useRef(null)
-  const stopAtRef = useRef(null) // 원래 음성: {t} 강의 기준 이 시각에 영상을 멈춘다
+  const [voiceLoading, setVoiceLoading] = useState(null) // 음성을 받는 중인 재생 id
+  const [voicePlaying, setVoicePlaying] = useState(null) // 재생 중인 id (고친 음성 say:글, 원래 음성 orig:씬:줄)
+  const playerRef = useRef(null)
+  const newVoices = useRef(new Map()) // 글 키 → Promise<조각> (받는 중인 것도 다시 요청하지 않는다. 실패하면 지운다)
+  const sceneAudios = useRef(new Map()) // `${씬}#${다시 만든 횟수}` → Promise<씬 음성 버퍼>
   const voiceToken = useRef(0) // 누를 때마다 바뀐다: 받는 사이 다른 걸 누르거나 멈추면 앞의 음성은 재생하지 않는다
   const mockNoted = useRef(false)
+  const player = () => playerRef.current || (playerRef.current = createVoicePlayer())
   const stopVoice = useCallback(() => {
     voiceToken.current += 1
-    const a = audioRef.current
-    if (a) {
-      a.onended = null
-      a.pause()
-    }
-    if (window.speechSynthesis) window.speechSynthesis.cancel()
-    if (stopAtRef.current) {
-      stopAtRef.current = null
-      if (videoRef.current) videoRef.current.pause()
-    }
+    if (playerRef.current) playerRef.current.stop()
     setVoicePlaying(null)
     setVoiceLoading(null)
   }, [])
-  useEffect(() => () => { // 화면을 떠나면 소리를 끄고 받은 음성을 놓아 준다
-    if (audioRef.current) audioRef.current.pause()
-    if (window.speechSynthesis) window.speechSynthesis.cancel()
-    voiceCache.current.forEach((v) => v.url && URL.revokeObjectURL(v.url))
+  useEffect(() => () => { // 화면을 떠나면 소리를 끈다
+    if (playerRef.current) playerRef.current.stop()
   }, [])
 
   useEffect(() => {
@@ -618,82 +613,76 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const speakerOf = (line, i, edited) => speakerState({
     edited, id: voiceId(line, i, edited), key: voiceKey(line.text), loading: voiceLoading, playing: voicePlaying, heard,
   })
-  async function speakLine(line, i, edited) {
+  // 고친 문장의 새 음성 조각 (씬 n 의 문장 글)
+  function newVoiceClip(n, text) {
+    const key = voiceKey(text)
+    let p = newVoices.current.get(key)
+    if (!p) {
+      p = speakSentence(jobId, n, key)
+        .then(async (res) => (res.speech !== undefined ? speechClip(res.speech) : wholeClip(await player().decode(res.bytes))))
+      p.catch(() => newVoices.current.delete(key)) // 실패하면 다음에 다시 받는다
+      newVoices.current.set(key, p)
+    }
+    return p
+  }
+  // 원래 음성 조각: 씬 s 의 lines[i] (base: 그 씬 저장된 대본의 문장들, 서버 sentences 가 없을 때의 어림 시각)
+  function originalClip(s, lines, i, base) {
+    if (SCENE_EDIT_FAKE) return Promise.resolve(speechClip(lines[i].text))
+    const span = originalSpan(lines, i, base, s.sentences)
+    if (!span) return Promise.reject(Object.assign(new Error('no_span'), { code: 'no_span' }))
+    const k = `${s.n}#${version}`
+    let p = sceneAudios.current.get(k)
+    if (!p) {
+      p = getSceneAudio(jobId, s.n).then((bytes) => player().decode(bytes))
+      p.catch(() => sceneAudios.current.delete(k))
+      sceneAudios.current.set(k, p)
+    }
+    return p.then((buffer) => spanClip(buffer, span.start, span.end))
+  }
+  // 음성 조각들을 받아(build) 차례로 재생한다. heardKeys: 끝까지 들으면 확인 완료로 칠 고친 문장 글 키들
+  async function playVoice(id, build, heardKeys = [], opts = {}) {
+    stopVoice()
+    const token = voiceToken.current
+    player().prime() // 누른 순간에 오디오를 깨워 둔다 (받은 뒤 재생하면 브라우저가 막을 수 있다)
+    setActionError('')
+    setVoiceLoading(id)
+    let clips
+    try {
+      clips = await build()
+    } catch (e) {
+      if (alive.current && voiceToken.current === token) {
+        setVoiceLoading(null)
+        setActionError(e.code === 'no_span' ? '이 문장의 원래 음성 위치를 찾지 못했어요' : errorText(e.code, e.exceeded))
+      }
+      return
+    }
+    if (!alive.current || voiceToken.current !== token) return
+    setVoiceLoading(null)
+    if (!data.real && !SCENE_EDIT_FAKE && !mockNoted.current) {
+      mockNoted.current = true
+      setNotice('mock 영상이라 음성은 소리 없이 길이만 재생돼요')
+    }
+    if (videoRef.current) videoRef.current.pause()
+    setVoicePlaying(id)
+    player().play(clips, {
+      ...opts,
+      onDone: (ok) => {
+        if (voiceToken.current !== token) return
+        setVoicePlaying(null)
+        if (!ok) setActionError('음성을 재생하지 못했어요')
+        else if (heardKeys.length) setHeard((h) => new Set([...h, ...heardKeys]))
+      },
+    })
+  }
+  // 따라 읽기 스피커: 고친 줄은 새 음성, 아니면 원래 음성. 받는 중이나 재생 중에 다시 누르면 멈춘다
+  function speakLine(line, i, edited) {
     const id = voiceId(line, i, edited)
-    if (voicePlaying === id) { // 재생 중에 다시 누르면 멈춘다
+    if (voicePlaying === id || voiceLoading === id) {
       stopVoice()
       return
     }
-    if (voiceLoading === id) return
-    stopVoice()
-    const token = voiceToken.current
-    setActionError('')
-    if (!edited) { // 원래 음성: 영상의 그 문장 구간만 재생하고 멈춘다 (새로 만들지 않는다)
-      const span = originalSpan(timeline, i, baseTimeline, scene.sentences)
-      if (!span) {
-        setActionError('이 문장의 원래 음성 위치를 찾지 못했어요')
-        return
-      }
-      const t = scene.start_sec + span.start
-      stopAtRef.current = { t: scene.start_sec + span.end }
-      setSlot(line.slot)
-      setPicked({ i, t })
-      setPlayT(t)
-      seek(t)
-      setVoicePlaying(id)
-      const v = videoRef.current
-      if (v) v.play().catch(() => { stopAtRef.current = null; setVoicePlaying(null) })
-      return
-    }
-    const key = voiceKey(line.text)
-    let got = voiceCache.current.get(key)
-    if (!got) {
-      setVoiceLoading(id)
-      try {
-        const res = await speakSentence(jobId, scene.n, key)
-        got = res.speech !== undefined ? { speech: res.speech } : { url: URL.createObjectURL(res.blob), mock: res.mode === 'mock' }
-        voiceCache.current.set(key, got) // 다른 걸 눌러 재생하지 않게 되어도 받은 음성은 남겨 둔다
-      } catch (e) {
-        if (alive.current && voiceToken.current === token) {
-          setVoiceLoading(null)
-          setActionError(errorText(e.code, e.exceeded))
-        }
-        return
-      }
-      if (!alive.current || voiceToken.current !== token) return
-      setVoiceLoading(null)
-    }
-    if (got.mock && !mockNoted.current) {
-      mockNoted.current = true
-      setNotice('mock 영상이라 미리듣기 음성은 소리 없이 길이만 재생돼요')
-    }
-    if (videoRef.current) videoRef.current.pause()
-    const done = () => { // 끝까지 들었다: 확인 완료
-      if (voiceToken.current !== token) return
-      setVoicePlaying(null)
-      setHeard((h) => new Set(h).add(key))
-    }
-    setVoicePlaying(id)
-    if (got.speech !== undefined) { // 가짜 모드: 브라우저 음성 (없으면 바로 끝낸다)
-      if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
-        done()
-        return
-      }
-      const u = new SpeechSynthesisUtterance(got.speech)
-      u.lang = 'ko-KR'
-      u.onend = done
-      u.onerror = done
-      window.speechSynthesis.speak(u)
-      return
-    }
-    const a = audioRef.current || (audioRef.current = new Audio())
-    a.onended = done
-    a.src = got.url
-    a.play().catch(() => {
-      if (voiceToken.current !== token) return
-      setVoicePlaying(null)
-      setActionError('음성을 재생하지 못했어요')
-    })
+    if (edited) playVoice(id, async () => [await newVoiceClip(scene.n, line.text)], [voiceKey(line.text)])
+    else playVoice(id, async () => [await originalClip(scene, timeline, i, baseTimeline)])
   }
 
   // 줄을 고치기 시작하면: 그 문장을 누른 것처럼 영상을 그 문장으로 옮기되 멈춰 둔다 (따라 읽기 줄도 같이 멈춘다)
@@ -953,11 +942,6 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               src={versionedUrl(lecture.video_url, version)}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget
-                if (stopAtRef.current && v.currentTime >= stopAtRef.current.t) { // 스피커로 들은 원래 음성 구간 끝
-                  stopAtRef.current = null
-                  v.pause()
-                  setVoicePlaying(null)
-                }
                 const end = scene.start_sec + scene.duration_sec - SCENE_END_EARLY
                 // 재생하다 이 씬 끝을 지나가면 다음 씬으로 넘어가 이어서 재생한다 (마지막 씬이거나 넘어갈 수 없으면 멈춘다. 직접 옮긴 위치는 건드리지 않는다)
                 if (!v.paused && lastT.current < end && v.currentTime >= end) {
@@ -975,14 +959,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                 lastT.current = e.currentTarget.currentTime
                 setPlayT(e.currentTarget.currentTime)
               }}
-              onPause={(e) => { // 원래 음성 구간을 듣다가 직접 멈추면 스피커도 멈춤
-                // 다른 문장으로 바꿔 들을 때 앞 재생을 멈춘 pause 는 새 재생(play)보다 늦게 온다: 그때 영상은 이미 재생 중이다
-                if (!stopAtRef.current || !e.currentTarget.paused) return
-                stopAtRef.current = null
-                setVoicePlaying(null)
-              }}
               onPlay={(e) => {
-                if (voicePlaying && voicePlaying.startsWith('say:')) stopVoice() // 고친 음성을 듣다가 영상을 재생하면 음성은 멈춘다
+                if (voicePlaying || voiceLoading) stopVoice() // 음성을 듣다가 영상을 재생하면 음성은 멈춘다
                 // 씬 끝에 멈춘 뒤 다시 재생하면 그 씬 처음부터
                 const v = e.currentTarget
                 if (v.currentTime >= scene.start_sec + scene.duration_sec - SCENE_END_EARLY) seek(scene.start_sec)
