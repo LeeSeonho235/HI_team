@@ -65,6 +65,7 @@ ERROR_MESSAGES = {
     "speak_too_long": "미리듣기 문장이 너무 깁니다",
     "speak_limit_exceeded": "이 영상에서 미리듣기로 만들 수 있는 음성 글자를 다 썼습니다",
     "speak_failed": "미리듣기 음성을 만들지 못했습니다. 잠시 뒤 다시 시도하세요",
+    "scene_audio_not_found": "씬 음성 파일을 찾을 수 없습니다",
     # 읽는 법(발음) 수정 (api/pronunciation.py)
     "glossary_invalid": "읽는 법 형식이 올바르지 않습니다. 영어 낱말은 영어로 시작하고, 읽는 법은 비워 둘 수 없습니다",
     "glossary_too_large": "한 번에 보낸 낱말이 너무 많거나 큽니다",
@@ -97,7 +98,7 @@ STATUS_CODES = {
     "outline_too_large": 413, "scene_out_of_range": 404, "script_invalid": 422, "script_too_large": 413, "edit_busy": 409,
     "not_done": 409, "real_edit_not_supported": 409, "flow_not_supported": 409,
     "edit_chars_exceeded": 400, "edit_count_exceeded": 400,
-    "speak_too_long": 413, "speak_limit_exceeded": 400, "speak_failed": 502,
+    "speak_too_long": 413, "speak_limit_exceeded": 400, "speak_failed": 502, "scene_audio_not_found": 404,
     "glossary_invalid": 422, "glossary_too_large": 413,
     "real_disabled": 403, "admin_required": 401, "estimate_changed": 409, "estimate_exceeded": 400, "real_not_configured": 503,
     "real_source_invalid": 409, "estimate_timeout": 504, "scenes_gen_failed": 422,

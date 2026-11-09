@@ -160,3 +160,80 @@ def test_no_secrets_or_sentence_in_responses_or_records(real, caplog):
         assert s not in out and s not in caplog.text
     for s in (*SECRETS, SENTENCE, speech_of(SENTENCE)):
         assert s not in records
+
+
+# ---------------------------------------------------------------- 씬 음성 파일 (원래 음성 듣기)
+
+
+def scene_audio_file(env_dir, n):
+    """작업 폴더에서 씬 n 의 음성 파일 (lectures.json 의 dir + result.json 의 audio_file)."""
+    lec_json = next(env_dir.rglob("lectures.json"))
+    entry = next(e for lec in json.loads(lec_json.read_text())["lectures"] for e in lec["scenes"] if e["scene"] == n)
+    scene_dir = lec_json.parent / entry["dir"]
+    return scene_dir / "public" / json.loads((scene_dir / "result.json").read_text())["audio_file"]
+
+
+def test_scene_audio_is_the_file_the_video_was_made_with(env):
+    r = env.c.get(env.url(SCENE, "audio"))
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav" and r.headers["cache-control"] == "no-store"
+    assert r.content == scene_audio_file(env.dir, SCENE).read_bytes()
+    assert env.post(SCENE, "edit", env.new_script()).status_code == 202  # 다시 만들면 새 음성
+    assert env.wait_edit()["edit"]["state"] == "done"
+    after = env.c.get(env.url(SCENE, "audio")).content
+    assert after != r.content and after == scene_audio_file(env.dir, SCENE).read_bytes()
+
+
+def test_scene_audio_errors(env):
+    for n in (0, 99, "x"):
+        r = env.c.get(env.url(n, "audio"))
+        assert (r.status_code, r.json()["error"]) == (404, "scene_out_of_range")
+    assert env.c.get(env.url(SCENE, "audio") + "?v=1").json()["error"] == "unsupported_param"
+    scene_audio_file(env.dir, SCENE).unlink()
+    r = env.c.get(env.url(SCENE, "audio"))
+    assert (r.status_code, r.json()["error"]) == (404, "scene_audio_not_found")
+
+
+def test_scene_audio_follows_the_editable_rule(tmp_path, flow):
+    r = Real(tmp_path, flow, web_real_auto=False).open()
+    try:
+        res = r.c.get(r.url("audio"))
+        assert (res.status_code, res.json()["error"]) == (409, "real_edit_not_supported")
+    finally:
+        r.close()
+
+
+# ---------------------------------------------------------------- 영상 음성과 미리듣기가 같은 설정으로 부르는지
+
+
+class RecordingHttp:
+    """가짜 ElevenLabs: FakeHttp 와 같은 응답을 주고 보낸 주소와 본문 전체를 기록한다."""
+
+    def __init__(self, inner):
+        self.inner, self.calls = inner, []
+
+    def __call__(self, url, headers, body):
+        self.calls.append((url, json.loads(body)))
+        return self.inner(url, headers, body)
+
+
+def test_preview_request_matches_the_video_request_except_the_text(tmp_path, flow, monkeypatch):
+    """[이대로 만들기]의 씬 음성 요청과 미리듣기 요청: 목소리·형식(주소), 모델, 목소리 설정이 같고 글만 다르다.
+    목소리 설정을 기본이 아닌 값으로 바꿔 두어 설정이 두 경로 모두에 실리는지도 본다 (pipeline.scene.speech_request 를 함께 쓴다)."""
+    monkeypatch.setenv("ELEVENLABS_STABILITY", "0.7")
+    monkeypatch.setenv("ELEVENLABS_SPEED", "1.05")
+    r = Real(tmp_path, flow).open()  # 씬 음성 캐시도 이 설정으로 미리 만든다
+    try:
+        rec = RecordingHttp(r.http)
+        r.manager.tts_fn = lambda deck: make_tts(r.tmp, rec)
+        assert r.post("edit", r.new_script()).status_code == 202
+        assert r.wait_edit()["edit"]["state"] == "done"
+        assert len(rec.calls) == 1  # 고친 씬 하나만 새로
+        assert speak(r.c, r.job_id, n=r.scene).status_code == 200
+        (video_url, video_body), (speak_url, speak_body) = rec.calls
+        assert speak_url == video_url  # /text-to-speech/<보이스>/with-timestamps?output_format=...
+        assert speak_body["text"] == speech_of(SENTENCE) and video_body["text"] != speak_body["text"]
+        strip = lambda b: {k: v for k, v in b.items() if k != "text"}  # noqa: E731
+        assert strip(speak_body) == strip(video_body)
+        assert video_body["voice_settings"]["stability"] == 0.7 and video_body["voice_settings"]["speed"] == 1.05
+    finally:
+        r.close()

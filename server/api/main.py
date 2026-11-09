@@ -428,6 +428,14 @@ def create_app(
             return JSONResponse(res, status_code=200)
         return res
 
+    @app.get("/api/jobs/{job_id}/scenes/{n}/audio")
+    def get_scene_audio(request: Request, job_id: str, n: str):
+        """지금 영상의 씬 음성 파일 (대본 수정 화면의 원래 음성 듣기). 대본과 같이 고칠 수 있는 사람만 받는다 (서명 주소 없음)."""
+        if request.url.query:
+            raise ApiError("unsupported_param")
+        path, media_type = scene_edit.scene_audio(job_id, n, store, settings)
+        return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-store"})
+
     @app.post("/api/jobs/{job_id}/scenes/{n}/speak")
     async def speak_sentence(request: Request, job_id: str, n: str):
         """고친 문장 하나 미리듣기: 음성 바이트 (mp3, mock 은 무음 wav). 영상은 바꾸지 않는다. 진짜 음성은 하루 사용량에서 차감한다."""

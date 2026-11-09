@@ -2,7 +2,8 @@
 
 - 문장 하나만 음성으로 만들어 바이트로 돌려준다 (mp3, mock 작업은 무음 wav). 영상·작업 폴더의 음성은 바꾸지 않는다.
   미리듣기 음성은 영상에 쓰지 않는 임시 음성이라 "음성은 씬 단위" 규칙(docs/CLAUDE.md 2번)의 예외다. 영상용 음성은 [이대로 만들기]에서 씬 단위로 다시 만든다.
-- 목소리·설정·발음 사전(용어집 포함)은 영상과 같다 (run_scene 과 같은 글자로 바꿔 보낸다). 앞뒤 글은 넘기지 않는다.
+- 목소리·설정·발음 사전(용어집 포함)은 영상과 같다: 음성 글자와 TTS 옵션을 영상 씬 음성과 같은 함수(pipeline.scene.speech_request)로 만든다.
+  앞뒤 문장(previous_text/next_text)은 넘기지 않는다 (과금·캐시를 확인한 뒤 정한다, docs/scene_edit/README.md).
 - mock 작업: MockTTS (외부 호출 없음, 사용량 차감 없음).
 - 진짜 음성 작업 (WEB_REAL_AUTO 가 켜진 서버만, 대본 수정과 같은 조건): 같은 글이 TTS 캐시에 있으면 호출 없이 돌려주고 차감하지 않는다.
   없으면 작업당 미리듣기 글자 상한(SPEAK_MAX_CHARS_PER_JOB, 0 이면 제한 없음)을 확인하고 하루 카운터에 "<작업>:say:<무작위>" 로 예약한 뒤 부른다.
@@ -20,13 +21,11 @@ from api import real_run
 from api import scene_edit as se
 from api.jobs import JobManager, read_json, write_json_atomic
 from api.uploads import ApiError
-from core.config import get_settings
-from media.cues import CueMarkerError, parse_markers
-from media.speech import PronunciationError, job_lexicon, to_speech
-from pipeline.scene import audio_ext
+from media.cues import CueMarkerError
+from media.speech import PronunciationError, job_lexicon
+from pipeline.scene import audio_ext, speech_request
 from providers.tts.elevenlabs import DEFAULT_MODEL, DEFAULT_OUTPUT_FORMAT, is_cached
 from providers.tts.mock import MockTTS
-from providers.tts.voice_config import tts_settings
 
 MAX_TEXT_CHARS = 200  # 문장 하나 (대본 규칙은 50자 권장. 붙여 넣은 긴 글을 막는 상한)
 MAX_BODY_BYTES = MAX_TEXT_CHARS * 4 + 256
@@ -53,7 +52,7 @@ def parse_text(raw: bytes) -> str:
         raise ApiError("bad_request") from None
     if not isinstance(body, dict) or set(body) != {"text"} or not isinstance(body["text"], str):
         raise ApiError("bad_request")
-    text = " ".join(body["text"].split())
+    text = body["text"].strip()  # 안쪽 공백은 그대로 (영상 음성과 같은 글이면 같은 요청이 되게. 정리는 화면이 한다)
     if not text or "{{" in text or "}}" in text:
         raise ApiError("bad_request")
     if len(text) > MAX_TEXT_CHARS:
@@ -77,19 +76,18 @@ def speak(job_id: str, n: str, text: str, manager: JobManager, usage: real_run.U
     se.require_editable(store, job_dir, settings.real_auto_enabled())
     rd, cur, cur_in = se._scene_files(store, job_dir)
     se.pick(n, cur, cur_in)  # 없는 씬 번호는 scene_out_of_range
+    voice = se.real_voice(store, job_dir)
     try:
-        speech = to_speech(parse_markers(text), lexicon=job_lexicon(rd.out)).text
+        _, sp, opts = speech_request(text, "real" if voice else "mock", job_lexicon(rd.out))
     except (CueMarkerError, PronunciationError):
         raise ApiError("bad_request") from None
-
-    voice = se.real_voice(store, job_dir)
+    speech = sp.text
     if not voice:
         res = MockTTS().synthesize(speech, "mock", {})
         return Spoken(res.audio_bytes, MEDIA_TYPES[audio_ext(res.audio_bytes)], "mock", False)
 
     deck, _ = real_run.load_real_settings()  # 키·보이스가 없으면 real_not_configured (호출 0회)
     provider = (manager.tts_fn or real_run.make_real_tts)(deck)
-    opts = tts_settings(get_settings())
     cached = is_cached(speech, voice, model_id=getattr(provider, "model_id", DEFAULT_MODEL),
                        output_format=getattr(provider, "output_format", DEFAULT_OUTPUT_FORMAT), settings=opts,
                        cache_dir=getattr(provider, "cache_dir", None))  # fmt: skip

@@ -185,6 +185,31 @@ def _sentences(rd: es.ResultDir, entry: dict, script: str) -> list[dict]:
     return sentence_spans(clean, marks, chars if ok else None, audio if isinstance(audio, int | float) else None)
 
 
+AUDIO_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav"}
+
+
+def scene_audio(job_id: str, n: str, store: JobStore, settings: ApiSettings | None = None) -> tuple[Path, str]:
+    """지금 영상의 씬 음성 파일과 형식 (대본 수정 화면에서 고치지 않은 문장·수정 전 문장의 원래 음성을 sentences 구간만큼 듣는다).
+    영상을 만들 때 쓴 TTS 바이트 그대로다 (영상 속 소리는 이것을 AAC 로 인코딩하고 씬 끝을 페이드한 것). 없으면 scene_audio_not_found."""
+    job_dir = store.job_dir(job_id)
+    require_editable(store, job_dir, bool(settings and settings.real_auto_enabled()))
+    rd, cur, cur_in = _scene_files(store, job_dir)
+    pick(n, cur, cur_in)
+    entry = next((e for lec in (read_json(rd.lectures) or {}).get("lectures", []) for e in lec.get("scenes", [])
+                  if e.get("scene") == int(n)), {})  # fmt: skip
+    folder = entry.get("dir")
+    if not isinstance(folder, str) or "/" not in folder or ".." in folder:
+        raise ApiError("scene_audio_not_found")
+    scene_dir = rd.lecture_dir / folder
+    rel = (read_json(scene_dir / "result.json") or {}).get("audio_file")
+    if not isinstance(rel, str) or ".." in rel or rel.startswith("/"):
+        raise ApiError("scene_audio_not_found")
+    path = scene_dir / "public" / rel
+    if path.suffix not in AUDIO_TYPES or not es._inside(path, rd.out, is_dir=False):
+        raise ApiError("scene_audio_not_found")
+    return path, AUDIO_TYPES[path.suffix]
+
+
 def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> dict:
     """편집 화면을 여는 응답 (docs/scene_edit/sample_scenes.json 모양). 대본 본문이 나가는 유일한 곳이다."""
     job_dir = store.job_dir(job_id)
