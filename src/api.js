@@ -146,15 +146,30 @@ export const getPronunciation = (jobId) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.getPronunciation(jobId))
   : request(pronUrl(jobId)))
 // [검사]: 저장하지 않는다. {ok, scenes(바뀌는 씬), errors, tts?}
-export const checkPronunciation = (jobId, entries) => (SCENE_EDIT_FAKE
-  ? fake().then((f) => f.checkPronunciation(jobId, entries)).catch(rethrow)
-  : postEntries(pronUrl(jobId, '/check'), entries))
+// detail: true 면 낱말별 이유(reasons)도 받는다 (안 켜면 예전과 같은 요청)
+export const checkPronunciation = (jobId, entries, detail = false) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.checkPronunciation(jobId, entries, detail)).catch(rethrow)
+  : detail ? request(pronUrl(jobId, '/check'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entries, detail: true }),
+  }) : postEntries(pronUrl(jobId, '/check'), entries))
 // [저장]: 바뀌는 씬이 있으면 {state: running, scenes} (진행은 getEditState), 없으면 {state: done, changed: false}
 // account: true 면 계정(회사) 용어집에도 저장 (다음에 올리는 영상부터 자동)
-export const savePronunciation = (jobId, entries, account = false) => (SCENE_EDIT_FAKE
-  ? fake().then((f) => f.savePronunciation(jobId, entries, account)).catch(rethrow)
+// rebuild: false 면 고친 대본이 있을 때처럼 저장만 한다 (그 씬들은 stale 로 남고 [이대로 만들기]와 함께 다시 만든다). 안 보내면 예전과 같다
+export const savePronunciation = (jobId, entries, account = false, rebuild = true) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.savePronunciation(jobId, entries, account, rebuild)).catch(rethrow)
   : request(pronUrl(jobId), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entries, account }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entries, account, ...(rebuild ? {} : { rebuild: false }) }),
+  }))
+// 저장만 해 둔 읽는 법이 아직 안 만들어진 씬: {stale: [씬 번호], tts?: {new_chars, batches: [{scenes, new_chars}], edits_used, edits_max, exceeded}}
+// extraChars·extraEdits: 같이 만들 고친 씬들이 쓸 글자·횟수 (한도를 합쳐서 본다)
+export const getStalePronunciation = (jobId, extraChars = 0, extraEdits = 0) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.getStalePronunciation(jobId, extraChars, extraEdits))
+  : request(`${pronUrl(jobId, '/stale')}?extra_chars=${extraChars}&extra_edits=${extraEdits}`))
+// 낡은 씬 중 고른 씬만 다시 만든다 ({state: running}, 진행은 getEditState)
+export const rebuildStalePronunciation = (jobId, scenes) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.rebuildStalePronunciation(jobId, scenes)).catch(rethrow)
+  : request(pronUrl(jobId, '/rebuild'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scenes }),
   }))
 // 계정(회사) 용어집: {glossary: {낱말: 읽는 법}, max_entries}. 로그인이 꺼진 서버는 공용 하나
 export const getGlossary = () => (SCENE_EDIT_FAKE

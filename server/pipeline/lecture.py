@@ -389,9 +389,10 @@ def validate_lecture_input(data: dict) -> list[dict]:
     return scenes
 
 
-def neighbor_speech(scenes: list[dict], lexicon: Lexicon | None = None) -> list[tuple[str | None, str | None]]:
-    """씬마다 (앞 씬 음성 글자, 뒤 씬 음성 글자). 앞뒤 글 전달(ELEVENLABS_CONTEXT_CHARS>0)에만 쓴다."""
-    texts = [to_speech(parse_markers(s["script"]), lexicon=lexicon).text for s in scenes]
+def neighbor_speech(scenes: list[dict], lexicon: Lexicon | None = None,
+                    lexicon_for: Callable[[int], Lexicon | None] | None = None) -> list[tuple[str | None, str | None]]:  # fmt: skip
+    """씬마다 (앞 씬 음성 글자, 뒤 씬 음성 글자). 앞뒤 글 전달(ELEVENLABS_CONTEXT_CHARS>0)에만 쓴다. lexicon_for: 씬 번호(1부터)마다 다른 표 (없으면 lexicon 하나)."""
+    texts = [to_speech(parse_markers(s["script"]), lexicon=lexicon_for(n) if lexicon_for else lexicon).text for n, s in enumerate(scenes, 1)]
     return [(texts[i - 1] if i > 0 else None, texts[i + 1] if i + 1 < len(texts) else None) for i in range(len(texts))]
 
 
@@ -408,6 +409,7 @@ def run_lecture(
     concat: Concat = ffmpeg_concat,
     subtitles: str = "off",  # off | file(강의 SRT·VTT) | burn(파일 + 화면). off 면 결과가 예전과 같다
     lexicon: Lexicon | None = None,  # 공통 사전 + 용어집 (media.speech.build_lexicon). None 이면 공통 사전만
+    lexicon_for: Callable[[int], Lexicon | None] | None = None,  # 읽는 법을 일부 씬에만 새로 적용할 때 (읽는 법 수정). 없으면 lexicon 하나 (예전과 같다)
 ) -> dict:
     check_params(max_seconds, min_seconds)  # 렌더 전에
     if subtitles not in SUBTITLE_MODES:
@@ -433,7 +435,7 @@ def run_lecture(
 
     # 1) 씬별 렌더 (캐시: TTS 는 provider 캐시, 클립은 지문)
     flags = slide_flags([s.get("template", DEFAULT_TEMPLATE) for s in scenes])
-    neighbors = neighbor_speech(scenes, lexicon) if tts_mode == "real" and get_settings().elevenlabs_context_chars > 0 else None
+    neighbors = neighbor_speech(scenes, lexicon, lexicon_for) if tts_mode == "real" and get_settings().elevenlabs_context_chars > 0 else None
     scene_infos: list[dict] = []
     for n, s in enumerate(scenes, 1):
         if flags[n - 1]:  # 설명형: 입력에 있던 값은 덱 순서로 정한 값으로 덮어쓴다
@@ -446,9 +448,10 @@ def run_lecture(
         if subtitles == "burn":  # 화면 자막: 씬 렌더에 전달 (slideIn·slideOut 처럼 in.json 에 넣는다)
             s = {**s, "burnSubtitles": True}
         in_path.write_text(json.dumps(s, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        scene_lex = lexicon_for(n) if lexicon_for else lexicon
         res = run_scene(in_path, sdir, tts=tts, render=cached_render, tts_mode=tts_mode, voice_id=voice_id,
                         **({"context": neighbors[n - 1]} if neighbors else {}),
-                        **({"lexicon": lexicon} if lexicon is not None else {}))
+                        **({"lexicon": scene_lex} if scene_lex is not None else {}))
         clip = sdir / "clip.mp4"
         info = probe(clip)
         vdur = round((info.get("video") or {}).get("duration") or res["duration_sec"], 3)
@@ -530,17 +533,18 @@ def run_lecture(
 # ---------------------------------------------------------------- 실행 전 음성 글자 수 (dry-run, real 확인)
 
 
-def speech_plan(scenes: list[dict], tts_mode: str, voice_id: str | None, lexicon: Lexicon | None = None) -> dict:
+def speech_plan(scenes: list[dict], tts_mode: str, voice_id: str | None, lexicon: Lexicon | None = None,
+                lexicon_for: Callable[[int], Lexicon | None] | None = None) -> dict:  # fmt: skip
     """씬별 음성 글자 수(ElevenLabs 가 세는 글자)와 캐시 적중. 호출하지 않는다 (키도 필요 없다)."""
     settings = get_settings()
     rows = []
-    neighbors = neighbor_speech(scenes, lexicon) if tts_mode == "real" and settings.elevenlabs_context_chars > 0 else None
+    neighbors = neighbor_speech(scenes, lexicon, lexicon_for) if tts_mode == "real" and settings.elevenlabs_context_chars > 0 else None
     for n, s in enumerate(scenes, 1):
         try:
             parsed = parse_markers(s["script"])
         except CueMarkerError as e:
             raise SceneInputError(f"씬 {n}: {e}") from None
-        speech = to_speech(parsed, lexicon=lexicon)
+        speech = to_speech(parsed, lexicon=lexicon_for(n) if lexicon_for else lexicon)
         voice = voice_id or s.get("voice_id", "mock")  # run_scene 과 같은 우선순위
         cached = None
         if tts_mode == "real":

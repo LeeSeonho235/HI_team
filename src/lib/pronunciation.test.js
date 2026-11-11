@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readingError, rowsToEntries, scenesText, speechSegments, unsureByScene } from './pronunciation.js'
+import {
+  editsNeeded, editsShortText, readingError, reasonLines, rowsToEntries, scenesText, speechSegments, splitConfirmText, stalePlan, staleLabel, unsureByScene,
+} from './pronunciation.js'
 
 test('음성 글자를 바뀐 낱말, 확인 필요 낱말, 일반 글로 나눈다', () => {
   const scene = {
@@ -55,4 +57,43 @@ test('여러 줄을 한 번에: 빈 줄은 건너뛰고, 문제가 있는 줄이
   assert.match(bad.errors[3], /낱말/)
   assert.match(bad.errors[4], /같은 낱말/)
   assert.equal(rowsToEntries([{ id: 1, word: '', say: '' }]).entries, null)
+})
+
+const REAL = { stale: [1, 3, 4], tts: { new_chars: 900, batches: [{ scenes: [1, 3], new_chars: 550 }, { scenes: [4], new_chars: 350 }], edits_used: 2, edits_max: 5, exceeded: [] } }
+
+test('낱말별 이유 문구: 모르는 코드는 건너뛴다', () => {
+  const lines = reasonLines({ OSI: 'not_found', 가나: 'same_reading', 다라: 'not_registered', x: 'unknown' })
+  assert.equal(lines.length, 3)
+  assert.match(lines[0], /OSI.*저장된 대본에 없어요/)
+  assert.match(lines[1], /이미 같은 읽는 법/)
+  assert.match(lines[2], /지울 게 없어요/)
+  assert.deepEqual(reasonLines(undefined), [])
+})
+
+test('낡은 씬 계획과 체크박스 문구 (진짜 음성은 글자와 나눔, mock 은 씬 수만)', () => {
+  const plan = stalePlan(REAL)
+  assert.deepEqual([plan.scenes, plan.chars, plan.batches], [[1, 3, 4], 900, [[1, 3], [4]]])
+  assert.equal(staleLabel(plan), '읽는 법이 바뀌는 씬 3개도 함께 다시 만들기(약 900자) · 2번에 나눠 만들어요')
+  const mock = stalePlan({ stale: [2, 5] })
+  assert.deepEqual([mock.chars, mock.batches], [null, [[2, 5]]])
+  assert.equal(staleLabel(mock), '읽는 법이 바뀌는 씬 2개도 함께 다시 만들기')
+  assert.equal(staleLabel(stalePlan({ stale: [] })), null)
+  assert.equal(staleLabel(stalePlan(null)), null)
+})
+
+test('필요한 수정 횟수 = 고친 씬 수 + 낡은 씬 묶음 수, 남은 횟수와 비교한다', () => {
+  const plan = stalePlan(REAL) // 남은 횟수 3
+  assert.deepEqual(editsNeeded(1, plan, true), { need: 3, left: 3, over: false })
+  assert.deepEqual(editsNeeded(2, plan, true), { need: 4, left: 3, over: true })
+  assert.deepEqual(editsNeeded(2, plan, false), { need: 2, left: 3, over: false }) // 체크를 빼면 묶음은 세지 않는다
+  assert.match(editsShortText(2, plan, true), /4번 필요한데 남은 횟수는 3번/)
+  assert.equal(editsShortText(1, plan, true), null)
+  assert.deepEqual(editsNeeded(2, stalePlan({ stale: [2] }), true), { need: 3, left: null, over: false }) // mock: 횟수 한도 없음
+})
+
+test('나눠 만들 때만 확정 문구를 보여 준다', () => {
+  const plan = stalePlan(REAL)
+  assert.match(splitConfirmText(1, plan, true, 120), /2번에 나눠.*수정 3회.*1,020자/)
+  assert.equal(splitConfirmText(1, plan, false), null)
+  assert.equal(splitConfirmText(1, stalePlan({ stale: [2] }), true), null)
 })
