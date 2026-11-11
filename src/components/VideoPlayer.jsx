@@ -9,14 +9,17 @@ import './VideoPlayer.css'
 //   ▶  ⟲  ⟳  🔊━  1:04 / 2:57              ⏲ 1.5배  ⛶
 // - ⟲ ⟳: 10초 뒤로·앞으로. ⏲: 누르면 배속 메뉴. ⛶: 전체 화면 (재생바째로)
 // - 단축키: K 재생·멈춤, J / L 10초, ← / → 5초, < / > 배속, M 소리, F 전체 화면 (글 쓰는 칸에서는 안 먹는다. lib/videoControls.shortcutFor)
+//   유튜브처럼 영상·재생바를 마지막으로 눌렀을 때만 먹는다 (멈춘 상태에서도). 다른 곳을 누르거나 초점이 나가면 꺼진다. 확인 창(<dialog>)이 떠 있으면 안 먹는다.
 // - 재생 중 마우스를 2.5초 움직이지 않으면 재생바가 숨는다. 멈춤·메뉴를 연 동안·키보드로 고르는 동안은 보인다.
-// - 영상을 누르면 재생·멈춤, 두 번 누르면 전체 화면.
+// - 마우스로 영상을 누르면 0.25초 기다렸다 재생·멈춤, 그 안에 한 번 더 누르면 재생·멈춤 없이 전체 화면만 (소리가 끊기지 않게).
+// - 손가락으로 누르면 재생·멈춤 없이 재생바만 보이기·숨기기 (재생·멈춤은 ▶/⏸ 버튼으로).
 // props: videoRef (부모가 영상 위치를 직접 옮길 때도 쓴다), videoKey (<video key>, 바뀌면 새 영상), className (<video> 의 class),
 //        min·max (⟲ ⟳·J·L·←→ 가 옮길 수 있는 범위: 대본 수정 화면은 지금 씬 안. 진행바는 영상 전체), 나머지는 <video> 에 그대로 (src, onTimeUpdate …)
 // 고른 배속은 이 브라우저의 localStorage(video:rate)에 남겨 결과 화면 ↔ 대본 수정 화면, 새로고침에도 그대로.
 const readRate = () => { try { return parseRate(window.localStorage.getItem(RATE_KEY)) } catch { return 1 } }
 const writeRate = (r) => { try { window.localStorage.setItem(RATE_KEY, String(r)) } catch { /* 저장 못 해도 재생은 그대로 */ } }
 const IDLE_MS = 2500
+const DOUBLE_MS = 250 // 이 안에 한 번 더 누르면 두 번 누름 (전체 화면)
 const VIDEO_EVENTS = ['play', 'pause', 'timeupdate', 'durationchange', 'loadedmetadata', 'volumechange', 'seeked', 'emptied', 'ended']
 
 function Icon({ children, fill = false }) {
@@ -59,7 +62,11 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
   const [menu, setMenu] = useState(false) // 배속 메뉴
   const [dragT, setDragT] = useState(null) // 진행바를 끄는 중이면 그 시각
   const [full, setFull] = useState(false)
+  const [tapHidden, setTapHidden] = useState(false) // 손가락으로 눌러 재생바를 숨겼다 (멈춤이어도 숨긴다)
   const idleTimer = useRef(null)
+  const clickTimer = useRef(null) // 한 번 누름을 0.25초 미루는 타이머
+  const armed = useRef(false) // 단축키가 먹는가: 영상·재생바를 마지막으로 눌렀다
+  const touch = useRef(false) // 방금 누른 것이 손가락인가
 
   // 영상 상태를 화면에 (재생·시간·소리). 새 영상이 붙으면 다시 건다
   useEffect(() => {
@@ -101,10 +108,27 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
     }
   }, [menu])
 
-  useEffect(() => () => clearTimeout(idleTimer.current), [])
+  useEffect(() => () => {
+    clearTimeout(idleTimer.current)
+    clearTimeout(clickTimer.current)
+  }, [])
+
+  // 단축키 켜고 끄기: 영상·재생바 안을 누르거나 초점이 들어오면 켜고, 바깥을 누르거나 초점이 나가면 끈다
+  useEffect(() => {
+    const inside = (t) => Boolean(wrapRef.current && t && wrapRef.current.contains(t))
+    const onDown = (e) => { armed.current = inside(e.target) }
+    const onFocusIn = (e) => { armed.current = inside(e.target) }
+    document.addEventListener('pointerdown', onDown, true)
+    document.addEventListener('focusin', onFocusIn)
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true)
+      document.removeEventListener('focusin', onFocusIn)
+    }
+  }, [])
 
   const video = () => videoRef.current
   function wake() {
+    setTapHidden(false)
     setActive(true)
     clearTimeout(idleTimer.current)
     idleTimer.current = setTimeout(() => setActive(false), IDLE_MS)
@@ -138,6 +162,29 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
     if (!v) return
     v.volume = value
     v.muted = value === 0
+  }
+  function hideBar() {
+    clearTimeout(idleTimer.current)
+    setActive(false)
+    setTapHidden(true)
+  }
+  // 영상을 눌렀을 때. 손가락: 재생바만 보이기·숨기기. 마우스: 0.25초 안에 또 누르면 전체 화면만, 아니면 재생·멈춤
+  function onVideoClick() {
+    if (touch.current) {
+      if (shown) hideBar()
+      else wake()
+      return
+    }
+    if (clickTimer.current) {
+      clearTimeout(clickTimer.current)
+      clickTimer.current = null
+      toggleFull()
+      return
+    }
+    clickTimer.current = setTimeout(() => {
+      clickTimer.current = null
+      togglePlay()
+    }, DOUBLE_MS)
   }
   function toggleFull() {
     const wrap = wrapRef.current
@@ -179,6 +226,7 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
   actions.current = { skip, togglePlay, toggleMute, toggleFull, rate, pickRate, wake }
   useEffect(() => {
     const onKey = (e) => {
+      if (!armed.current || document.querySelector('dialog[open]')) return
       const act = shortcutFor(e)
       if (!act || !videoRef.current) return
       e.preventDefault() // ← / → 가 페이지를 옆으로 밀지 않게
@@ -195,23 +243,26 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
   }, [videoRef])
 
   const shownT = dragT ?? st.t
-  const shown = st.paused || active || menu || dragT !== null
+  const shown = (st.paused && !tapHidden) || active || menu || dragT !== null
   return (
     <div
       ref={wrapRef}
       className={`player${shown ? '' : ' is-idle'}${full ? ' is-full' : ''}`}
-      onPointerMove={wake}
-      onPointerLeave={() => { clearTimeout(idleTimer.current); setActive(false) }}
+      onPointerDown={(e) => { touch.current = e.pointerType === 'touch' }}
+      // 손가락은 누를 때도 move·leave 가 와서 재생바가 바로 다시 나오거나 숨으므로 마우스에서만
+      onPointerMove={(e) => { if (e.pointerType !== 'touch') wake() }}
+      onPointerLeave={(e) => { if (e.pointerType !== 'touch') { clearTimeout(idleTimer.current); setActive(false) } }}
       onFocus={wake}
     >
       <video
         key={videoKey} ref={videoRef} className={className} preload="metadata" playsInline {...videoProps}
-        onClick={togglePlay} onDoubleClick={toggleFull}
+        onClick={onVideoClick}
       >
         {children}
       </video>
 
-      <div className="player-bar">
+      {/* 재생바 버튼을 손가락으로 누르는 동안에는 숨지 않게 다시 센다 */}
+      <div className="player-bar" onPointerDown={(e) => { if (e.pointerType === 'touch') wake() }}>
         <div
           ref={barRef} className={`player-progress${dragT !== null ? ' is-dragging' : ''}`}
           role="slider" tabIndex={0} aria-label="재생 위치"

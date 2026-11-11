@@ -865,6 +865,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             type="button" className="ghost scene-edit-back" disabled={busy || checking}
             title="이전 화면으로 돌아가기"
             onClick={() => {
+              if (videoRef.current) videoRef.current.pause() // 돌아가기를 누르면 영상은 멈춘다 (확인 창이 떠 있는 동안 뒤에서 재생되지 않게)
               if (pendingDrafts || Object.keys(sizeChanges).length > 0) setLeaving(true)
               else onClose()
             }}
