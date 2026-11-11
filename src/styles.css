@@ -898,10 +898,10 @@ a.result-final svg {
 
 /* 최종 영상 화면: 영상 아래 작은 제목 + 연필 (대본 수정 화면의 줄 연필과 같은 모양) */
 /* 영상 아래: 제목·안내, 그 다음 줄 오른쪽에 [최종 영상] (안내와 16px, 박스 아래 여백은 24px) */
+/* 최종 영상 화면 영상 아래: 오른쪽 끝 버튼 줄만 (제목·안내는 위 .result-head 왼쪽으로 옮김) */
 .final-foot {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
   margin-top: var(--space-4);
 }
 
@@ -909,12 +909,45 @@ a.result-final svg {
   padding-bottom: var(--space-5);
 }
 
-.final-foot-text {
+/* 위 줄 왼쪽: 고칠 수 있는 제목 + 안내. 고치는 칸이 넓게 펴지도록 남는 폭을 차지한다 (오른쪽 PPT 버튼은 그대로) */
+.final-head-title {
+  flex: 1;
   min-width: 0;
 }
 
-.final-foot .result-final {
+/* 제목 아래 안내가 있어 줄이 두 칸: [PPT]는 가운데가 아니라 제목 줄(40px) 높이에 맞춘다 */
+.result-panel.is-final .result-head {
+  align-items: flex-start;
+}
+
+.result-panel.is-final .result-head > .row {
+  height: 40px;
+}
+
+/* 오른쪽 끝에 [대본 수정하기] [최종 영상] (사이 8px) */
+.final-foot .final-actions {
   align-self: flex-end;
+  gap: var(--space-2);
+}
+
+/* 최종 영상 화면의 [대본 수정하기]: 연분홍 바탕 + 버건디 글자 ([최종 영상]과 같은 크기). 마우스를 올리면 살짝 진하게 */
+button.final-edit {
+  min-height: 42px;
+  padding: 0 18px;
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+  font-size: 15px;
+  transition: background-color 0.2s var(--ease-out-soft);
+}
+
+@media (hover: hover) {
+  button.final-edit:hover {
+    background: #efd2dd;
+  }
+}
+
+button.final-edit:active {
+  background: #e8c3d1;
 }
 
 .final-title {
