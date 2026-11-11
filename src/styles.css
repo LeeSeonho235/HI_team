@@ -2012,6 +2012,18 @@ button.pron-word:disabled {
   font-size: var(--font-size-small);
 }
 
+.pron-note.is-warn {
+  color: var(--color-warning, inherit);
+}
+
+/* [이대로 만들기] 옆: 읽는 법이 바뀌는 낡은 씬도 함께 다시 만들지 */
+.scene-edit-stale {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-small);
+}
+
 .pron-actions {
   margin-top: var(--space-3);
   justify-content: flex-end;

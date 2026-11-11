@@ -97,7 +97,8 @@ def real_edit_count(rd: es.ResultDir) -> int:
 def real_preview(rd: es.ResultDir, cur: list[dict], n: int, script: str, voice: str, settings: ApiSettings,
                  usage: real_run.Usage | None) -> dict:  # fmt: skip
     """진짜 음성 수정의 예상 (호출 0회, 키 불필요): 새로 부를 글자와 넘은 상한 코드. 하루 사용량 숫자는 담지 않는다."""
-    return plan_preview(rd, es.real_speech_plan(cur, n, script, voice, rd.out), settings, usage)
+    after = [*cur[: n - 1], {**cur[n - 1], "script": script}, *cur[n:]]
+    return plan_preview(rd, es.real_speech_plan(cur, n, script, voice, rd.out, es.scene_lexicon_for(rd, after, {n})), settings, usage)
 
 
 def plan_preview(rd: es.ResultDir, plan: dict, settings: ApiSettings, usage: real_run.Usage | None) -> dict:

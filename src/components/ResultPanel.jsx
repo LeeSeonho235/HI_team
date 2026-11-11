@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatDuration, versionedUrl } from '../lib/format'
 import SceneEditor from './SceneEditor'
+import VideoPlayer from './VideoPlayer'
 
 const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
 const CHECK = 'M5 12l5 5L20 7'
@@ -28,6 +29,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
   const [title, setTitle] = useState(() => readTitle(job.job_id) || job.name || '')
   const [titleDraft, setTitleDraft] = useState(null) // 제목을 고치는 중이면 입력 값
   const titleInput = useRef(null)
+  const videoRef = useRef(null) // 우리 재생바(10초 이동·배속)가 조절할 영상
   const titleOpen = titleDraft !== null
   // 연필로 열면 커서는 제목 맨 끝에
   useEffect(() => {
@@ -146,9 +148,9 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
               </button>
             ))}
           </div>
-          <video key={videoUrl} className="video" controls preload="metadata" src={videoUrl}>
+          <VideoPlayer videoRef={videoRef} videoKey={videoUrl} src={videoUrl}>
             이 브라우저는 영상 재생을 지원하지 않습니다.
-          </video>
+          </VideoPlayer>
           {/* 최종 영상 화면: 영상 아래 오른쪽에 [대본 수정하기] [최종 영상] (제목·안내는 위로 옮김) */}
           {final && (
             <div className="final-foot">

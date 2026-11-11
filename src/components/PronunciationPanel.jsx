@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getGlossary } from '../api'
 import { editLimitText } from '../lib/format'
-import { MAX_ROWS, rowsToEntries, scenesText, speechSegments } from '../lib/pronunciation'
+import { MAX_ROWS, reasonLines, rowsToEntries, scenesText, speechSegments } from '../lib/pronunciation'
 
 // 발음 교정 (대본 수정 화면의 씬 아래, 기본 접힘): 목소리가 실제로 읽는 글을 보여 주고, 낱말의 읽는 법을 정한다.
 // 등록하는 곳은 하나: 낱말 + 읽는 법 줄을 여러 개 적고(+ 낱말 추가) [적용하기] 한 번에 모두 이 영상에 적용한다 (다시 만들기도 한 번).
@@ -15,7 +15,9 @@ let nextId = 1
 const newRow = (word = '', say = '', all = false) => ({ id: nextId++, word, say, all }) // all: 모든 영상에도 저장
 const focusSay = (id) => setTimeout(() => { const el = document.getElementById(`pron-say-${id}`); if (el) el.focus() }, 0)
 
-export default function PronunciationPanel({ pron, sceneN, disabled, blocked, onCheck, onSave }) {
+// draftsPending: 고친 대본이 있다 (적용하기는 저장만 하고 [이대로 만들기]가 고친 씬에 함께 적용한다). onRows: 아직 저장 안 한 입력줄(entries, accountEntries)을 부모에 알린다
+// (부모가 [이대로 만들기] 때 먼저 저장). resetToken 이 바뀌면 입력줄을 비운다. staleScenes: 저장만 해 두고 아직 안 만든 씬 (onRebuildStale: 지금 만들기)
+export default function PronunciationPanel({ pron, sceneN, disabled, draftsPending, onCheck, onSave, onRows, resetToken, staleScenes = [], staleLabel, onRebuildStale }) {
   const [shown, setShown] = useState(readOpen) // 펼침 (기본 접힘: 대본 수정 화면을 간단하게)
   const [rows, setRows] = useState(() => [newRow()]) // 낱말·읽는 법 줄들 (한 번에 적용)
   const [account, setAccount] = useState({}) // 계정 용어집 (목록의 "모든 영상" 표시)
@@ -28,6 +30,14 @@ export default function PronunciationPanel({ pron, sceneN, disabled, blocked, on
   const scene = pron ? pron.scenes.find((s) => s.n === sceneN) : null
   const { entries, errors, count } = rowsToEntries(rows)
   const key = entries ? JSON.stringify(entries) : ''
+  const accountKey = JSON.stringify(rows.filter((r) => r.all && entries && entries[r.word.trim()] !== undefined).map((r) => r.word.trim()))
+
+  useEffect(() => { setRows([newRow()]) }, [resetToken])
+  useEffect(() => { // 아직 저장 안 한 입력줄 (문제가 있거나 비었으면 null)
+    if (!onRows) return
+    const acc = entries ? Object.fromEntries(rows.filter((r) => r.all && entries[r.word.trim()] !== undefined).map((r) => [r.word.trim(), r.say.trim()])) : null
+    onRows(entries, acc)
+  }, [key, accountKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!shown) return undefined
@@ -112,7 +122,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, blocked, on
 
   const fresh = check && check.key === key ? check.result : null
   const limit = fresh && fresh.tts ? editLimitText(fresh.tts.exceeded) : null
-  const canApply = entries && !saving && !disabled && !blocked && !limit && !(fresh && !fresh.ok)
+  const canApply = entries && !saving && !disabled && !limit && !(fresh && !fresh.ok)
   const segments = speechSegments(scene, unsure.map((u) => u.word))
   const accountEntries = entries ? Object.fromEntries(rows.filter((r) => r.all && entries[r.word.trim()] !== undefined).map((r) => [r.word.trim(), r.say.trim()])) : null
   const allChecked = rows.every((r) => r.all)
@@ -191,7 +201,8 @@ export default function PronunciationPanel({ pron, sceneN, disabled, blocked, on
         {fresh && !fresh.ok && <p className="error-text">읽는 법을 확인해 주세요 (영어 낱말은 영어로 시작, 읽는 법은 비워 둘 수 없어요)</p>}
         {limit && <p className="error-text">{limit}</p>}
         <p className="muted pron-note">"모든 영상에 적용"을 체크한 낱말은 다음에 올리는 영상부터 자동으로 이렇게 읽어요.</p>
-        {blocked && <p className="error-text">{blocked}</p>}
+        {draftsPending && <p className="muted pron-note">고친 대본이 있어서 읽는 법은 저장만 해요. [이대로 만들기]를 누르면 고친 씬이 새 읽는 법으로 만들어져요.</p>}
+        {fresh && fresh.ok && reasonLines(fresh.reasons).map((t) => <p key={t} className="pron-note is-warn">{t}</p>)}
         {error && <p className="error-text" role="alert">{error}</p>}
         <p className="actions pron-actions">
           <button type="button" className="primary" disabled={!canApply} onClick={() => apply(entries, accountEntries)}>
@@ -200,6 +211,15 @@ export default function PronunciationPanel({ pron, sceneN, disabled, blocked, on
         </p>
       </div>
 
+      {staleScenes.length > 0 && (
+        <p className="pron-note is-warn" role="status">
+          읽는 법이 아직 반영되지 않은 씬: {staleScenes.join(', ')}.
+          {onRebuildStale && (
+            <> <button type="button" className="chip" disabled={disabled || saving} onClick={onRebuildStale}>{staleLabel || '지금 다시 만들기'}</button></>
+          )}
+        </p>
+      )}
+
       {registered.length > 0 && (
         <ul className="pron-list pron-registered" aria-label="등록한 읽는 법">
           {registered.map(([w, s]) => (
@@ -207,7 +227,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, blocked, on
               <button type="button" className="pron-word is-replaced" disabled={disabled} onClick={() => pick(w, s)}>{w}</button>
               <span className="muted"> → {s}</span>
               {account[w] !== undefined && <span className="mark-tag">모든 영상</span>}
-              <button type="button" className="ghost pron-remove" aria-label={`${w} 읽는 법 지우기`} disabled={saving || disabled || Boolean(blocked)}
+              <button type="button" className="ghost pron-remove" aria-label={`${w} 읽는 법 지우기`} disabled={saving || disabled}
                 onClick={() => remove(w)}>✕</button>
             </li>
           ))}

@@ -445,7 +445,7 @@ def create_app(
         return pronunciation.view(job_id, store, settings)
 
     async def read_entries(request: Request, *, allow_account: bool = False, max_entries: int = pronunciation.MAX_ENTRIES,
-                           max_bytes: int = pronunciation.MAX_BODY_BYTES):  # fmt: skip
+                           max_bytes: int = pronunciation.MAX_BODY_BYTES, extras: dict | None = None):  # fmt: skip
         """본문 {"entries": {...}} (allow_account 면 선택 키 "account": bool 도). allow_account 면 (entries, account) 를 돌려준다."""
         if request.url.query:
             raise ApiError("unsupported_param")
@@ -456,23 +456,46 @@ def create_app(
             raw += part
             if len(raw) > max_bytes:
                 raise ApiError("glossary_too_large")
-        return pronunciation.parse_entries(bytes(raw), allow_account=allow_account, max_entries=max_entries, max_bytes=max_bytes)
+        return pronunciation.parse_entries(bytes(raw), allow_account=allow_account, max_entries=max_entries, max_bytes=max_bytes, extras=extras)
 
     @app.post("/api/jobs/{job_id}/pronunciation/check")
     async def check_pronunciation(request: Request, job_id: str):
-        """[검사]: 저장하지 않는다. 읽는 법이 바뀌는 씬 번호와 코드만."""
-        entries = await read_entries(request)
-        return await run_in_threadpool(pronunciation.check, job_id, entries, store, settings, usage)
+        """[검사]: 저장하지 않는다. 읽는 법이 바뀌는 씬 번호와 코드만. 선택 키 detail: true 면 낱말별 이유(reasons)도."""
+        opts = {"detail": False}
+        entries = await read_entries(request, extras=opts)
+        return await run_in_threadpool(pronunciation.check, job_id, entries, store, settings, usage, opts["detail"])
+
+    @app.get("/api/jobs/{job_id}/pronunciation/stale")
+    def get_stale_pronunciation(job_id: str, extra_chars: int = 0, extra_edits: int = 0):
+        """저장만 해 둔 읽는 법이 아직 안 만들어진 씬과 (진짜 음성이면) 글자·횟수·한도 계산. extra_*: 같이 만들 고친 씬들이 쓸 몫."""
+        if not 0 <= extra_chars <= 100_000 or not 0 <= extra_edits <= 100:
+            raise ApiError("bad_request")
+        return pronunciation.stale_view(job_id, store, settings, usage, extra_chars, extra_edits)
+
+    @app.post("/api/jobs/{job_id}/pronunciation/rebuild", status_code=202)
+    async def rebuild_pronunciation(request: Request, job_id: str):
+        """[낡은 씬 다시 만들기]: 저장만 해 둔 읽는 법을 고른 씬에 반영한다 (뒤에서 만들고 202, 진행은 GET /api/jobs/{id} 의 edit)."""
+        if request.url.query or not request.headers.get("content-type", "").lower().startswith("application/json"):
+            raise ApiError("bad_request")
+        raw = await request.body()
+        targets = pronunciation.parse_scenes(raw)
+
+        def work() -> dict:
+            with approve_lock:
+                return pronunciation.start_rebuild(job_id, targets, manager, usage)
+
+        return await run_in_threadpool(work)
 
     @app.post("/api/jobs/{job_id}/pronunciation", status_code=202)
     async def edit_pronunciation(request: Request, job_id: str):
         """[저장]: 바뀌는 씬이 있으면 202 와 함께 뒤에서 그 씬만 다시 만든다 (진행은 GET /api/jobs/{id} 의 edit). 없으면 저장만 하고 200."""
-        entries, account = await read_entries(request, allow_account=True)
+        opts = {"rebuild": True}  # false: 고친 대본이 있을 때 저장만 (만들 때 함께 적용). 안 보내면 예전과 같다
+        entries, account = await read_entries(request, allow_account=True, extras=opts)
         p = who(request)
 
         def work() -> dict:
             with approve_lock:  # 대본 수정, 목차 저장과 겹치지 않게
-                res = pronunciation.start(job_id, entries, manager, usage)
+                res = pronunciation.start(job_id, entries, manager, usage, opts["rebuild"])
             if account:  # "내 모든 영상에도 저장": 이 영상 저장이 받아들여진 뒤 계정 용어집에도 (다음 영상부터 자동)
                 glossaries.update(p.email if p else None, entries)
             return res

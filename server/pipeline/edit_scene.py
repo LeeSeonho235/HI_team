@@ -47,6 +47,7 @@ from pipeline.script_gen import (
 
 EDITS_DIR = "edits"
 HISTORY_VERSION = 1
+APPLIED_FILE = "glossary_applied.json"  # 읽는 법을 저장만 했을 때(rebuild 안 함) 아직 안 만든 씬들이 만들어진 때의 용어집 (없으면 모든 씬이 지금 용어집)
 MAX_SCRIPT_BYTES = 8192  # --script-file 크기 상한
 MAX_LENGTH_RATIO = 2.0  # 마커를 뺀 글자 수가 목표의 이 배수를 넘으면 거절 (그 아래 분량 위반은 경고만)
 CHANGE_KINDS = ("script", "subtitle")  # 지금 고칠 수 있는 것 (subtitle: 자막 크기). 화면 글·템플릿은 기업 답변 뒤에 kind 를 늘린다
@@ -259,12 +260,13 @@ def _subtitle_record(style: tuple[tuple[int, int], tuple[int, int]]) -> dict:
     return {"before": s0, "after": s1, **({"lift": {"before": l0, "after": l1}} if l0 or l1 else {})}
 
 
-def real_speech_plan(scenes: list[dict], scene: int, script: str, voice: str, folder: Path | None = None) -> dict:
+def real_speech_plan(scenes: list[dict], scene: int, script: str, voice: str, folder: Path | None = None,
+                     lexicon_for: Callable[[int], Lexicon | None] | None = None) -> dict:  # fmt: skip
     """고친 대본을 넣은 씬 목록의 음성 글자 계획 (lecture.speech_plan, real). 호출하지 않는다. new_chars = 캐시에 없어 새로 부를 글자.
 
     folder: 결과 폴더. glossary.json(이 영상 용어집)이 있으면 영상을 만들 때와 같은 읽는 법으로 센다."""
     new_scenes = [*scenes[: scene - 1], {**scenes[scene - 1], "script": script}, *scenes[scene:]]
-    return speech_plan(new_scenes, "real", voice, job_lexicon(folder) if folder is not None else None)
+    return speech_plan(new_scenes, "real", voice, job_lexicon(folder) if folder is not None else None, lexicon_for)
 
 
 def describe(v: Violation) -> str:
@@ -388,7 +390,9 @@ def apply_scene_edit(
         say(f"씬 {scene}: 대본이 그대로라 다시 만들지 않습니다")
         return {**entry, "changed": False}
     if real and script != cur["script"]:  # 숫자만 남긴다 (새로 부를 음성 글자 = 캐시에 없는 씬의 음성 글자 합계). 자막 크기만이면 음성 수정이 아니다
-        entry = {**entry, "tts_mode": "real", "speech_chars_new": real_speech_plan(scenes, scene, script, voice, rd.out)["new_chars"]}
+        after = [*scenes[: scene - 1], {**scenes[scene - 1], "script": script}, *scenes[scene:]]
+        entry = {**entry, "tts_mode": "real",
+                 "speech_chars_new": real_speech_plan(scenes, scene, script, voice, rd.out, scene_lexicon_for(rd, after, {scene}))["new_chars"]}  # fmt: skip
     if dry_run:
         say(f"[dry-run] 씬 {scene}: 검사 통과 (경고 {len(checked['warnings'])}개). 파일을 쓰지 않았습니다")
         return {**entry, "changed": True, "dry_run": True}
@@ -426,10 +430,10 @@ def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, 
         _write_bytes_atomic(rd.scenes, scenes_bytes)
 
     return _relecture(rd, entry, history, new_scenes, restore, {"scene": scene}, f"씬 {scene}",
-                      tts, render, probe, concat, voice, job_lexicon(rd.out))  # fmt: skip
+                      tts, render, probe, concat, voice, job_lexicon(rd.out), scene_lexicon_for(rd, new_scenes, {scene}))  # fmt: skip
 
 
-def _relecture(rd, entry, history, scenes, restore, edit_info, label, tts, render, probe, concat, voice, lexicon) -> dict:  # noqa: ANN001
+def _relecture(rd, entry, history, scenes, restore, edit_info, label, tts, render, probe, concat, voice, lexicon, lexicon_for=None) -> dict:  # noqa: ANN001
     """강의 단계를 다시 돌리고 기록한다 (대본 수정·용어집 수정 공통). 캐시 덕에 음성 글자가 바뀐 씬만 새로 만든다.
 
     실패하면 restore() 로 고친 것을 되돌리고 history·status 에 실패를 남긴 뒤 EditError. edit_info 는 status.edit 에 들어갈 값."""
@@ -448,7 +452,8 @@ def _relecture(rd, entry, history, scenes, restore, edit_info, label, tts, rende
     try:
         res = run_lecture(rd.scenes, rd.lecture_dir, **tts_kw, tts=tts, render=counting_render, probe=probe, concat=concat,
                           **({"subtitles": mode} if mode != "off" else {}),
-                          **({"lexicon": lexicon} if lexicon is not None else {}))  # fmt: skip
+                          **({"lexicon": lexicon} if lexicon is not None else {}),
+                          **({"lexicon_for": lexicon_for} if lexicon_for is not None else {}))  # fmt: skip
     except BaseException as e:
         code = next((c for t, c in ERROR_IDS.items() if isinstance(e, t)), "unexpected_error")
         restore()
@@ -485,6 +490,7 @@ def _relecture(rd, entry, history, scenes, restore, edit_info, label, tts, rende
     _update_status(rd, {"state": "done", "finished_at": _now(), "error": None, "scene_count": len(scenes),
                         "warning_count": summary["warning_count"]},
                    {"state": "done", "finished_at": _now(), "error": None, "count": len(done) + 1})  # fmt: skip
+    _tidy_applied(rd)  # 저장만 해 둔 읽는 법이 모두 반영됐으면 표시 파일을 지운다 (없으면 아무것도 안 한다)
     return {**entry, "changed": True}
 
 
@@ -523,6 +529,100 @@ def glossary_plan(rd: ResultDir, entries: dict) -> tuple[dict, list[int], Lexico
     return new, changed, new_lex
 
 
+# ---------------------------------------------------------------- 읽는 법을 저장만 한 뒤 아직 안 만든 씬 (낡은 씬)
+
+
+def _recorded_speech(rd: ResultDir, n: int) -> str | None:
+    """씬 n 이 마지막으로 만들어질 때의 음성 글자 (씬 폴더의 timing.json). 없거나 읽을 수 없으면 None (예전 결과)."""
+    path = rd.lecture_dir / "scenes" / f"{n:02d}" / "timing.json"
+    if not _inside(path, rd.out, is_dir=False):
+        return None
+    try:
+        text = json.loads(path.read_text(encoding="utf-8")).get("speech_text")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return text if isinstance(text, str) else None
+
+
+def stale_scenes(rd: ResultDir, scenes: list[dict] | None = None, voice: str | None = None) -> list[int]:
+    """지금 용어집이면 음성 글자가 달라지는데 아직 그렇게 만들지 않은 씬 번호 (1부터). 읽기만 한다.
+
+    기준은 씬 폴더의 timing.json 에 적힌 음성 글자다. 그게 없는 예전 결과는 voice(진짜 음성)가 있을 때만 음성 캐시에 없는 씬을 낡은 것으로 보고,
+    그것도 안 되면(mock) 낡은 씬 없이 둔다 (알 수 없을 때는 안내를 생략한다)."""
+    if scenes is None:
+        scenes = json.loads(rd.scenes.read_text(encoding="utf-8")).get("scenes") or []
+    lex = job_lexicon(rd.out)
+    plan = None
+    out = []
+    for n, s in enumerate(scenes, 1):
+        now = to_speech(parse_markers(s["script"]), lexicon=lex).text
+        rec = _recorded_speech(rd, n)
+        if rec is not None:
+            if rec != now:
+                out.append(n)
+        elif voice:
+            plan = plan or speech_plan(scenes, "real", voice, lex)
+            if not plan["scenes"][n - 1]["cached"]:
+                out.append(n)
+    return out
+
+
+def scene_lexicon_for(rd: ResultDir, scenes: list[dict], targets: set[int]) -> Callable[[int], Lexicon | None] | None:
+    """읽는 법을 저장만 해 둔 작업(glossary_applied.json 이 있음)에서, targets 의 씬만 지금 용어집으로 만들고
+    나머지 씬은 만들어진 그대로(옛 용어집)로 두는 씬별 표. 표시 파일이 없으면 None (모든 씬이 지금 용어집, 예전과 같다).
+    targets 가 아닌 씬은 기록된 음성 글자와 같게 만드는 쪽(지금 / 옛 용어집)을 고르고, 둘 다 아니면 지금 용어집(안전하게 새로)."""
+    path = rd.out / APPLIED_FILE
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        old = build_lexicon(load_glossary(path))
+    except PronunciationError:
+        return None  # 깨진 표시 파일은 없는 것으로 (모든 씬이 지금 용어집)
+    new = job_lexicon(rd.out)
+
+    def pick(n: int) -> Lexicon | None:
+        if n in targets or not 1 <= n <= len(scenes):
+            return new
+        rec = _recorded_speech(rd, n)
+        if rec is None:
+            return new
+        parsed = parse_markers(scenes[n - 1]["script"])
+        if to_speech(parsed, lexicon=new).text == rec:
+            return new
+        return old if to_speech(parsed, lexicon=old).text == rec else new
+
+    return pick
+
+
+def _tidy_applied(rd: ResultDir) -> None:
+    """낡은 씬이 하나도 없으면 glossary_applied.json 을 지운다 (없으면 아무것도 안 한다)."""
+    path = rd.out / APPLIED_FILE
+    if path.is_file() and not path.is_symlink() and not stale_scenes(rd):
+        path.unlink(missing_ok=True)
+
+
+def glossary_reasons(rd: ResultDir, entries: dict, changed: list[int]) -> dict[str, str]:
+    """[검사]의 낱말별 이유 (문제가 있는 낱말만): not_found(저장된 대본에 그 낱말이 없다: 철자·띄어쓰기·조사 위치·다른 글자),
+    same_reading(이미 같은 읽는 법으로 읽는다), not_registered(지우려는 낱말이 이 영상에 등록돼 있지 않다)."""
+    path = rd.out / GLOSSARY_FILE
+    registered = load_glossary(path) if path.is_file() else Lexicon({}, {})
+    scenes = json.loads(rd.scenes.read_text(encoding="utf-8")).get("scenes") or []
+    cleans = [parse_markers(s["script"]).clean_text for s in scenes]
+    reasons: dict[str, str] = {}
+    for word, say in entries.items():
+        if say is None:
+            if word not in registered.words and word not in registered.phrases:
+                reasons[word] = "not_registered"
+            continue
+        if changed:
+            continue  # 어느 씬이든 바뀌면 그 낱말이 일하는 중
+        part = split_entries({word: say})
+        only = build_lexicon(check_glossary({"words": part["words"], "phrases": part["phrases"]}))
+        found = any(to_speech(parse_markers(s["script"]), lexicon=only).replacements for s in scenes) if cleans else False
+        reasons[word] = "same_reading" if found else "not_found"
+    return reasons
+
+
 def apply_glossary_edit(
     out_dir: Path,
     entries: dict,
@@ -535,13 +635,19 @@ def apply_glossary_edit(
     say: Callable[[str], None] = print,
     layout: Layout = LAYOUT_DECK,
     allow_real: bool = False,
+    rebuild: bool = True,
+    stale_targets: list[int] | None = None,
 ) -> dict:
     """이 영상 용어집(glossary.json)의 읽는 법을 바꾸고, 음성 글자가 바뀐 씬만 다시 만든다. 대본·자막 글자는 그대로다.
 
     entries: {"ElevenLabs": "일레븐랩스", "옛낱말": None(지우기)}. 영어로 시작하면 words, 아니면 phrases.
     바뀌는 씬이 없으면 용어집만 저장하고 다시 만들지 않는다 (changed False, 다음에 그 낱말이 들어오면 적용).
+    rebuild=False: 바뀌는 씬이 있어도 저장만 한다 (고친 대본을 만들 때 함께 적용). 그 씬들은 glossary_applied.json 으로 낡은 씬이 된다 (stale_scenes).
     기록(history.json)에는 낱말 수와 씬 번호만 남기고 낱말은 edits/glossary/NNNN.json 에 둔다.
     """
+    if stale_targets is not None:  # 용어집은 그대로, 저장만 해 둔 읽는 법을 아직 안 만든 씬 중 이 씬들만 다시 만든다
+        return apply_stale_rebuild(out_dir, stale_targets, dry_run=dry_run, tts=tts, render=render, probe=probe, concat=concat, say=say,
+                                   layout=layout, allow_real=allow_real)
     rd = load_result_dir(out_dir, layout, allow_real)
     models = _read_json(rd.result).get("models") or {}
     real = models.get("tts") == "real"
@@ -560,7 +666,7 @@ def apply_glossary_edit(
     sha = _sha256(scenes_bytes)
     entry = {"kind": "glossary", "scenes": changed, "set_count": sum(v is not None for v in entries.values()),
              "removed_count": sum(v is None for v in entries.values()), "scenes_sha_before": sha, "scenes_sha_after": sha}  # fmt: skip
-    if real and changed:
+    if real and changed and rebuild:
         entry["tts_mode"] = "real"
         entry["speech_chars_new"] = speech_plan(scenes, "real", voice, new_lex)["new_chars"]
     say(f"읽는 법이 바뀌는 씬: {', '.join(map(str, changed)) or '없음'}")
@@ -577,7 +683,12 @@ def apply_glossary_edit(
         path = rd.out / GLOSSARY_FILE
         old_bytes = path.read_bytes() if path.is_file() else None
         _write_bytes_atomic(path, (json.dumps(new, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-        if not changed:  # 지금 대본에는 그 낱말이 없다: 저장만 (다시 만들 씬 없음)
+        if not changed or not rebuild:  # 지금 대본에는 그 낱말이 없다 / 저장만 하기로 했다: 다시 만들 씬 없음
+            if changed:
+                applied = rd.out / APPLIED_FILE
+                if not applied.exists():  # 낡은 씬이 만들어진 때의 용어집(저장 전 것)을 남긴다. 이미 있으면 가장 오래된 것을 그대로 둔다
+                    _write_bytes_atomic(applied, old_bytes if old_bytes is not None else b'{"words": {}, "phrases": {}}\n')
+                _tidy_applied(rd)
             return {**entry, "changed": False}
         if history is None:
             history = {"version": HISTORY_VERSION, "original_sha256": sha, "edits": []}
@@ -597,6 +708,72 @@ def apply_glossary_edit(
 
         return _relecture(rd, entry, history, scenes, restore, {"kind": "glossary", "scenes": changed}, "읽는 법 바꾼 씬",
                           tts, render, probe, concat, voice, new_lex)  # fmt: skip
+    finally:
+        rd.lock.unlink(missing_ok=True)
+
+
+def apply_stale_rebuild(
+    out_dir: Path,
+    targets: list[int],
+    *,
+    dry_run: bool = False,
+    tts: TTSProvider | None = None,
+    render: Renderer = remotion_render,
+    probe: Callable[[Path], dict] = probe_media,
+    concat: Callable = ffmpeg_concat,
+    say: Callable[[str], None] = print,
+    layout: Layout = LAYOUT_DECK,
+    allow_real: bool = False,
+) -> dict:
+    """저장만 해 둔 읽는 법을 아직 안 만든 씬(stale_scenes) 중 targets 만 지금 용어집으로 다시 만든다. 용어집·대본·자막은 그대로다.
+
+    표시 파일(glossary_applied.json)이 없으면 씬을 골라 만들 수 없으므로 낡은 씬 전부를 골라야 한다 (아니면 EditError stale_selection)."""
+    rd = load_result_dir(out_dir, layout, allow_real)
+    models = _read_json(rd.result).get("models") or {}
+    real = models.get("tts") == "real"
+    voice = models.get("voice_id") if real else None
+    if real and tts is None:
+        raise EditError("tts_required", "진짜 음성 결과를 고치려면 호출하는 쪽이 만든 TTS provider 가 필요합니다")
+    if real and (not isinstance(voice, str) or voice.strip() in ("", "mock")):
+        raise EditError("result_invalid", "결과에 진짜 보이스 ID 가 없습니다")
+    scenes_bytes = rd.scenes.read_bytes()
+    history = _load_history(rd)
+    if history is not None and _sha256(scenes_bytes) != _expected_sha(history):
+        raise EditError("edits_out_of_sync", "3_script/scenes.json 이 마지막 수정 뒤에 바뀌었습니다. 새 결과 폴더에서 고치세요")
+    scenes = json.loads(scenes_bytes.decode("utf-8"))["scenes"]
+    stale = stale_scenes(rd, scenes, voice)
+    chosen = sorted(set(targets))
+    keep_for = scene_lexicon_for(rd, scenes, set(chosen))
+    if not chosen or not set(chosen) <= set(stale) or (keep_for is None and chosen != stale):
+        raise EditError("stale_selection", "다시 만들 씬이 낡은 씬이 아니거나, 낡은 씬 전부를 골라야 합니다")
+    new_lex = job_lexicon(rd.out)
+    sha = _sha256(scenes_bytes)
+    entry = {"kind": "glossary", "scenes": chosen, "set_count": 0, "removed_count": 0, "scenes_sha_before": sha, "scenes_sha_after": sha}
+    if real:
+        entry["tts_mode"] = "real"
+        entry["speech_chars_new"] = speech_plan(scenes, "real", voice, new_lex, keep_for)["new_chars"]
+    say(f"읽는 법을 다시 만들 씬: {', '.join(map(str, chosen))}")
+    if dry_run:
+        return {**entry, "changed": True, "dry_run": True}
+
+    rd.edits.mkdir(exist_ok=True)
+    try:
+        fd = os.open(rd.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        raise EditError("edit_busy", "다른 수정이 진행 중입니다 (edits/.lock). 끝난 뒤 다시 하세요") from None
+    os.close(fd)
+    try:
+        if history is None:
+            history = {"version": HISTORY_VERSION, "original_sha256": sha, "edits": []}
+            if not rd.original.exists():
+                _write_bytes_atomic(rd.original, scenes_bytes)
+        n = len(history["edits"]) + 1
+        entry = {"n": n, **entry, "at": _now(), "finished_at": None, "state": "running", "error": None}
+        gdir = rd.edits / "glossary"
+        gdir.mkdir(exist_ok=True)
+        _write_json_atomic(gdir / f"{n:04d}.json", {"entries": {}, "scenes": chosen})
+        return _relecture(rd, entry, history, scenes, lambda: None, {"kind": "glossary", "scenes": chosen}, "읽는 법 바꾼 씬",
+                          tts, render, probe, concat, voice, new_lex, keep_for)  # fmt: skip
     finally:
         rd.lock.unlink(missing_ok=True)
 
