@@ -2,14 +2,34 @@
 
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from core.config import REPO_ROOT
 
 
+# 비용·사용량 한도 환경변수: 0 또는 off(none, unlimited) = 제한 없음. 안 주면 아래 기본값 그대로다
+LIMIT_FIELDS = ("real_daily_jobs", "real_max_scenes", "real_max_chars", "real_daily_chars", "real_edit_max_chars", "real_edit_max_count",
+                "speak_max_chars_per_job", "user_daily_chars", "user_daily_jobs")
+OFF_WORDS = {"off", "none", "unlimited", "no"}
+
+
 class ApiSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore")
+
+    @field_validator(*LIMIT_FIELDS, mode="before")
+    @classmethod
+    def _limit_off_words(cls, v):  # noqa: ANN001, ANN206
+        if isinstance(v, str) and v.strip().lower() in OFF_WORDS:
+            return 0
+        return v
+
+    @field_validator(*LIMIT_FIELDS)
+    @classmethod
+    def _limit_not_negative(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("한도는 0(제한 없음) 이상이어야 합니다")
+        return v
 
     api_host: str = "127.0.0.1"  # 외부에 열려면 프록시와 토큰을 먼저 (Architecture 11-6 참고)
     api_port: int = 8000

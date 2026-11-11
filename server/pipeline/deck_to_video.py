@@ -322,13 +322,20 @@ def build_estimate(
         est["llm"]["min_calls"] += extra
         est["llm"]["max_calls"] += extra
     real = llm_mode == "real" or tts_mode == "real"
-    if real and n > max_scenes:
+    if real and max_scenes > 0 and n > max_scenes:  # 0 = 제한 없음
         est["exceeded"].append("max_scenes_exceeded")
-    if tts_mode == "real" and chars > max_chars:
+    if tts_mode == "real" and max_chars > 0 and chars > max_chars:
         est["exceeded"].append("max_chars_exceeded")
     if real and max_lectures is not None and len(plan["lectures"]) > max_lectures:
         est["exceeded"].append("max_lectures_exceeded")
     return est
+
+
+def limit_text(lim: dict) -> str:
+    """예상 출력의 상한 문구. 0 = 제한 없음. 둘 다 켜져 있으면 예전 문구와 같다."""
+    scenes = f"씬 {lim['max_scenes']}개" if lim["max_scenes"] > 0 else "씬 제한 없음"
+    chars = f"글자 {lim['max_chars']:,}자(real TTS)" if lim["max_chars"] > 0 else "글자 제한 없음"
+    return f"{scenes}, {chars}"
 
 
 def format_estimate(est: dict, *, for_confirm: bool) -> list[str]:
@@ -350,7 +357,7 @@ def format_estimate(est: dict, *, for_confirm: bool) -> list[str]:
         lines.append("  ElevenLabs: mock (호출 0회)")
     lines.append(f"  강의 약 {est['lectures_predicted']}개 예상 (글자 수 기준 근사)")
     lines.append(
-        f"  상한: 씬 {lim['max_scenes']}개, 글자 {lim['max_chars']:,}자(real TTS)"
+        f"  상한: {limit_text(lim)}"
         + (f", 강의 {lim['max_lectures']}개" if lim["max_lectures"] is not None else "")
     )
     if est["exceeded"] and not for_confirm:
@@ -421,8 +428,8 @@ def run_deck_to_video(
     explainer = style == "explainer"
     if tts_mode == "real" and (voice is None or voice.strip() in ("", "mock")):
         raise DeckParamError("voice_required", "--tts real 에는 실제 보이스 ID(--voice)가 필요합니다. 아무 단계도 시작하지 않았습니다")
-    if max_scenes <= 0 or max_chars <= 0 or (max_lectures is not None and max_lectures <= 0):
-        raise DeckParamError("bad_limit", "--max-scenes, --max-chars, --max-lectures 는 0보다 커야 합니다")
+    if max_scenes < 0 or max_chars < 0 or (max_lectures is not None and max_lectures <= 0):  # max_scenes, max_chars 는 0 = 제한 없음
+        raise DeckParamError("bad_limit", "--max-scenes, --max-chars 는 0(제한 없음) 이상, --max-lectures 는 0보다 커야 합니다")
     if subtitles not in SUBTITLE_MODES:
         raise DeckParamError("bad_subtitles", f"--subtitles 는 {'|'.join(SUBTITLE_MODES)} 중 하나여야 합니다")
     if not pptx_path.is_file():
@@ -620,7 +627,7 @@ def run_deck_to_video(
         res = run_script_gen(
             dirs["scenes"] / "scenes_input.json", dirs["script"],
             llm=llm_proxy if llm_mode == "real" else None, model_label=model if llm_mode == "real" else "mock",
-            max_scenes=max_scenes if llm_mode == "real" else None, say=say, allow_length_warning=allow_length_warning,
+            max_scenes=(max_scenes or None) if llm_mode == "real" else None, say=say, allow_length_warning=allow_length_warning,
         )  # fmt: skip
         return {**summarize_script(res), "warning_count": len(res.get("length_warning_scenes", []))}
 

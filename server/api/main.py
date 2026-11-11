@@ -178,7 +178,7 @@ def create_app(
     meta_reader = auth.job_meta_reader(store.root)
     if settings.auth_enabled():  # 로그인 (기본 꺼짐). 꺼져 있으면 gate 는 None 이고 아래 모든 분기가 예전 동작 그대로다
         gate = gate or auth.make_gate(settings, meta_reader)  # 설정이 빠졌으면 여기서 시작을 거절한다
-        usage.user_chars, usage.user_jobs = settings.user_daily_chars, settings.user_daily_jobs
+        usage.user_chars, usage.user_jobs = settings.user_daily_chars or None, settings.user_daily_jobs or None  # 0 = 제한 없음
         usage.owner_of = lambda job_id: auth.owner_of(meta_reader(job_id) or {})
     else:
         gate = None
@@ -189,7 +189,7 @@ def create_app(
     # ---- 자동 진짜 실행 (WEB_REAL_AUTO, 기본 꺼짐). 꺼져 있으면 아래 함수는 어디서도 불리지 않는다
     def jobs_cap() -> int | None:
         """하루 시작 횟수 상한. 자동 모드가 꺼져 있으면 None (카운터 파일에 시작 횟수를 쓰지 않는다)."""
-        return settings.real_daily_jobs if settings.real_auto_enabled() else None
+        return settings.real_daily_jobs if settings.real_auto_enabled() and settings.real_daily_jobs > 0 else None  # 0 = 제한 없음(시작 횟수를 세지 않는다)
 
     def public_exceeded(e: ApiError) -> ApiError:
         """공개 사용자용 estimate_exceeded: estimate.daily(하루 사용량과 상한)는 뺀다."""
@@ -203,14 +203,14 @@ def create_app(
         owner(로그인한 사용자)가 있으면 그 사용자의 하루 글자와 시작 횟수도 본다."""
         real_run.load_real_settings()
         day, exceeded = usage.day(), []
-        if usage.used(day) >= settings.real_daily_chars:
+        if settings.real_daily_chars > 0 and usage.used(day) >= settings.real_daily_chars:
             exceeded.append("daily_chars_exceeded")
-        if usage.starts(day) >= settings.real_daily_jobs:
+        if settings.real_daily_jobs > 0 and usage.starts(day) >= settings.real_daily_jobs:
             exceeded.append("daily_jobs_exceeded")
         if owner:
-            if usage.user_used(owner, day) >= settings.user_daily_chars:
+            if settings.user_daily_chars > 0 and usage.user_used(owner, day) >= settings.user_daily_chars:
                 exceeded.append("user_chars_exceeded")
-            if usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
+            if settings.user_daily_jobs > 0 and usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
                 exceeded.append("user_jobs_exceeded")
         if exceeded:
             raise ApiError("estimate_exceeded", {"exceeded": exceeded})
@@ -637,7 +637,8 @@ def create_app(
                 if ext == ".pdf":
                     validate_pdf(path)
                 paths.append(path)
-            return doc_flow.recommend_from_files(paths, root)
+            auto = settings.real_auto_enabled()  # 자동 진짜 실행 서버만: 실제로 통과하는 분량 안에서 추천한다 (상한이 0 이면 10분까지)
+            return doc_flow.recommend_from_files(paths, root, settings.real_max_scenes if auto else 0, settings.real_max_chars if auto else 0)
 
     def _accept_doc(files: list[UploadFile], exts: list[str], meta: dict, owner: str | None = None) -> dict:
         job_id = uuid.uuid4().hex

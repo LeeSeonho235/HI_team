@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { computeStages, failureCode, formatDuration, knownErrorText, lectureElapsedMs } from '../lib/format'
+import { computeStages, failureCode, formatDuration, knownErrorText, lectureElapsedMs, stageElapsedMs } from '../lib/format'
 
 const DOING = {
   import: 'PPT 읽는', sources: '문서 읽는', outline: '목차 만드는', review: '목차 확인 기다리는',
@@ -40,7 +40,10 @@ export default function ProgressPanel({ job, nowMs, onRetry, retryError }) {
     }
     remaining = Math.max(0, finishAt.current.ms - elapsed) / 1000
   }
-  const timeText = now.key !== 'lecture' || now.state !== 'running' ? ''
+  // 대본·씬 단계는 씬 진행을 알려 주지 않는다 (분량이 길면 몇 분 걸린다): 경과 시간을 같이 보여 화면이 멈춘 것처럼 보이지 않게 한다
+  const stageElapsed = now.state === 'running' && (now.key === 'script' || now.key === 'scenes') ? stageElapsedMs(job, now.key, nowMs) : null
+  const timeText = stageElapsed !== null ? ` · ${formatDuration(Math.floor(stageElapsed / 1000))} 지났어요`
+    : now.key !== 'lecture' || now.state !== 'running' ? ''
     : remaining === null ? ' · 남은 시간 계산 중…'
       : remaining < 5 ? ' · 곧 끝나요'
         : ` · 남은 시간 약 ${formatDuration(Math.ceil(remaining / 5) * 5)}`

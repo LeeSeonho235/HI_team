@@ -156,7 +156,7 @@ const ERROR_TEXT = {
   real_disabled: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
   estimate_changed: '그사이 예상 사용량이 바뀌었어요. 예상을 다시 확인한 뒤 눌러 주세요',
   real_source_invalid: '이 작업으로는 소리 있는 영상을 만들 수 없어요. 새로고침해서 작업 상태를 확인해 주세요',
-  max_scenes_exceeded: '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요',
+  max_scenes_exceeded: '한 번에 만들 수 있는 씬 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요',
   max_chars_exceeded: '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요',
   // 만들기 단계가 실패한 경우 (진행 화면의 실패 코드)
   script_gen_failed: '대본을 만들지 못했어요. 잠시 뒤 다시 만들어 주세요',
@@ -196,11 +196,13 @@ const ERROR_TEXT = {
 // 소리 있는 영상 한도: 하루 한도(글자, 작업 횟수)를 다 쓴 경우와 자료가 너무 긴 경우(씬 수, 글자 수)를 나눠 안내한다
 const DAILY_LIMIT_TEXT = '오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
 const TOO_LONG_TEXT = '자료가 너무 길어요. 씬 12개, 2,500자 이내로 줄여 주세요'
+const TOO_MANY_SCENES_TEXT = '한 번에 만들 수 있는 씬 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요'
 const USER_LIMIT_TEXT = '내 계정으로 오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
 const limitText = (exceeded) => {
   const codes = Array.isArray(exceeded) ? exceeded.map(String) : []
   if (codes.some((c) => c.startsWith('user_'))) return USER_LIMIT_TEXT // 로그인이 켜진 서버의 사용자별 하루 한도
-  return codes.some((c) => c.startsWith('daily_')) ? DAILY_LIMIT_TEXT : TOO_LONG_TEXT
+  if (codes.some((c) => c.startsWith('daily_'))) return DAILY_LIMIT_TEXT
+  return codes.includes('max_scenes_exceeded') && !codes.includes('max_chars_exceeded') ? TOO_MANY_SCENES_TEXT : TOO_LONG_TEXT
 }
 // 끝내 모르는 코드: 코드 문자열 대신 문장을 먼저 보여 주고, 알려 줄 수 있게 코드는 괄호에 남긴다
 export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `알 수 없는 오류가 났어요. 새로고침하거나 잠시 뒤 다시 시도해 주세요 (코드: ${code})`)
@@ -216,7 +218,9 @@ export const editLimitText = (exceeded) => {
 }
 // 진짜 음성 영상의 대본 수정 화면에 보이는 안내 한 줄 (data.real 일 때만, 아니면 null)
 export const realEditNotice = (data) => (data && data.real
-  ? '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들고, 그만큼 하루 사용량이 줄어요'
+  ? (data.limits && data.limits.real_daily_unlimited
+    ? '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들어요'
+    : '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들고, 그만큼 하루 사용량이 줄어요')
   : null)
 // 자동으로 소리 있는 영상을 만드는 서버(config.real_auto)일 때만 업로드 화면에 보이는 안내 (없으면 null)
 // 문서 화면의 추천 분량 안내 한 줄. rec: 'loading' | { minutes, points, over } | { minutes: null, reason } | null
@@ -227,8 +231,11 @@ export const recommendText = (rec) => {
   return `이 자료는 ${rec.minutes}분을 추천해요. 핵심 내용 ${rec.points}개가 모두 담겨요`
 }
 
+// max_chars 가 0(서버가 한도를 끈 경우)이면 한도 문구를 숨긴다
 export const realAutoNotice = (config) => (config && config.real_auto
-  ? `소리 있는 영상으로 만들어져요 (한 번에 최대 ${Number(config.real_auto.max_chars).toLocaleString('en-US')}자 사용)`
+  ? (Number(config.real_auto.max_chars) > 0
+    ? `소리 있는 영상으로 만들어져요 (한 번에 최대 ${Number(config.real_auto.max_chars).toLocaleString('en-US')}자 사용)`
+    : '소리 있는 영상으로 만들어져요')
   : null)
 
 // 작업 응답 → 단계 표시용 목록 (deck 4개, doc 6개). 서버가 단계를 주지 않아도 흐름의 단계를 모두 돌려준다.
@@ -248,8 +255,11 @@ export function computeStages(job) {
 }
 
 // 영상 만들기 단계의 경과 ms. 끝났으면 started→finished, 진행 중이면 started→now. 시작 전이면 null.
-export function lectureElapsedMs(job, nowMs) {
-  const s = job && job.stages && job.stages.lecture
+export const lectureElapsedMs = (job, nowMs) => stageElapsedMs(job, 'lecture', nowMs)
+
+// 단계(key) 하나의 경과 ms (lectureElapsedMs 와 같은 규칙). 대본 단계처럼 씬 진행을 알려 주지 않는 긴 단계가 멈춘 것처럼 보이지 않게 경과 시간을 보여 줄 때도 쓴다
+export function stageElapsedMs(job, key, nowMs) {
+  const s = job && job.stages && job.stages[key]
   if (!s || !s.started_at) return null
   const start = Date.parse(s.started_at)
   const end = s.finished_at ? Date.parse(s.finished_at) : nowMs
