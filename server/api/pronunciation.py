@@ -203,7 +203,7 @@ def parse_scenes(raw: bytes) -> list[int]:
     return sorted(nums)
 
 
-def _batches(stale: list[int], chars: dict[int, int], limit: int, splittable: bool) -> list[dict]:
+def _batches(stale: list[int], chars: dict[int, int], limit: float, splittable: bool) -> list[dict]:
     """낡은 씬을 한 번에 limit 글자 이하로 묶는다 (씬 번호 순서). 못 나누는 작업(표시 파일 없음)은 한 묶음. 글자가 0 인 씬(음성 캐시 적중)은 앞 묶음에 붙인다."""
     if not splittable:
         return [{"scenes": stale, "new_chars": sum(chars.values())}] if stale else []
@@ -238,17 +238,17 @@ def stale_view(job_id: str, store: JobStore, settings: ApiSettings | None = None
     rows = {r["scene"]: r for r in plan["scenes"]}
     chars = {n: (0 if rows[n]["cached"] else rows[n]["speech_chars"]) for n in stale}
     splittable = es.scene_lexicon_for(rd, cur, set()) is not None
-    batches = _batches(stale, chars, settings.real_edit_max_chars, splittable)
+    batches = _batches(stale, chars, settings.real_edit_max_chars or float("inf"), splittable)  # 0 = 제한 없음: 한 묶음
     total, used = sum(chars.values()), se.real_edit_count(rd)
     exceeded = []
     scene_limit = get_settings().tts_max_chars
-    if used + extra_edits + len(batches) > settings.real_edit_max_count:
+    if settings.real_edit_max_count > 0 and used + extra_edits + len(batches) > settings.real_edit_max_count:
         exceeded.append("edit_count_exceeded")
-    if any(b["new_chars"] > settings.real_edit_max_chars for b in batches) or any(chars[n] > scene_limit for n in stale):
+    if (settings.real_edit_max_chars > 0 and any(b["new_chars"] > settings.real_edit_max_chars for b in batches)) or any(chars[n] > scene_limit for n in stale):
         exceeded.append("edit_chars_exceeded")
-    if usage is not None and usage.used() + extra_chars + total > settings.real_daily_chars:
+    if usage is not None and settings.real_daily_chars > 0 and usage.used() + extra_chars + total > settings.real_daily_chars:
         exceeded.append("daily_chars_exceeded")
-    body["tts"] = {"mode": "real", "new_chars": total, "batches": batches, "edits_used": used, "edits_max": settings.real_edit_max_count,
+    body["tts"] = {"mode": "real", "new_chars": total, "batches": batches, "edits_used": used, "edits_max": settings.real_edit_max_count or None,  # 0 = 제한 없음(None)
                    "exceeded": exceeded}  # fmt: skip
     return body
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   computeStages, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
-  jobHash, lectureElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
+  jobHash, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
 } from './format.js'
 
 const ID = 'a'.repeat(32)
@@ -45,6 +45,12 @@ test('scene progress shows only for the running lecture stage', () => {
   const other = { stages: { script: { state: 'running' } }, progress: { stage: 'script', scene: 1, scene_count: 7 } }
   assert.equal(computeStages(other)[3].sceneText, undefined)
   assert.equal(computeStages({ stages: { lecture: { state: 'done' } }, progress: running.progress })[3].sceneText, undefined)
+})
+
+test('stageElapsedMs: 대본 단계도 경과 시간을 잰다', () => {
+  const now = Date.parse('2026-01-01T00:02:00Z')
+  assert.equal(stageElapsedMs({ stages: { script: { started_at: '2026-01-01T00:00:00Z', finished_at: null } } }, 'script', now), 120000)
+  assert.equal(stageElapsedMs({ stages: {} }, 'script', now), null)
 })
 
 test('lectureElapsedMs and failureCode', () => {
@@ -122,7 +128,8 @@ test('estimate_exceeded: 하루 한도 소진과 자료가 너무 긴 경우를 
   const long = '자료가 너무 길어요. 씬 12개, 2,500자 이내로 줄여 주세요'
   assert.equal(errorText('estimate_exceeded', ['daily_chars_exceeded']), daily)
   assert.equal(errorText('estimate_exceeded', ['daily_jobs_exceeded']), daily)
-  assert.equal(errorText('estimate_exceeded', ['max_scenes_exceeded']), long)
+  assert.match(errorText('estimate_exceeded', ['max_scenes_exceeded']), /씬 수.*분량/) // 씬 수 초과는 "자료가 너무 길어요"가 아니라 씬 수·분량으로 안내
+  assert.equal(errorText('estimate_exceeded', ['max_chars_exceeded']), long)
   assert.equal(errorText('estimate_exceeded', ['max_chars_exceeded', 'daily_chars_exceeded']), daily) // 하루 한도가 하나라도 있으면 내일 안내
   assert.equal(errorText('estimate_exceeded'), long)
   assert.equal(knownErrorText('estimate_exceeded', ['daily_jobs_exceeded']), daily)
@@ -134,11 +141,13 @@ test('realAutoNotice: 켜진 서버에서만 안내한다', () => {
   assert.equal(realAutoNotice(null), null)
   assert.equal(realAutoNotice({ mode: 'mock' }), null)
   assert.equal(realAutoNotice({ real_auto: { max_chars: 2500, max_scenes: 12 } }), '소리 있는 영상으로 만들어져요 (한 번에 최대 2,500자 사용)')
+  assert.equal(realAutoNotice({ real_auto: { max_chars: 0, max_scenes: 0 } }), '소리 있는 영상으로 만들어져요') // 한도가 꺼진 서버는 한도 문구를 숨긴다
 })
 
 test('진짜 음성 영상의 대본 수정 안내와 한도 문구', () => {
   assert.equal(realEditNotice({ real: true }) !== null, true)
   assert.equal(realEditNotice({ editable: true }), null)
+  assert.doesNotMatch(realEditNotice({ real: true, limits: { real_daily_unlimited: true } }), /하루 사용량/) // 하루 한도가 꺼진 서버는 사용량 안내를 숨긴다
   assert.equal(realEditNotice(null), null)
   assert.match(errorText('edit_chars_exceeded'), /음성 글자 수/)
   assert.match(errorText('edit_count_exceeded'), /횟수/)

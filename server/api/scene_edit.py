@@ -105,12 +105,12 @@ def plan_preview(rd: es.ResultDir, plan: dict, settings: ApiSettings, usage: rea
     """음성 글자 계획(lecture.speech_plan, real) -> 새로 부를 글자와 넘은 상한 코드 (대본 수정·읽는 법 수정 공통)."""
     new = plan["new_chars"]
     exceeded = []
-    if real_edit_count(rd) >= settings.real_edit_max_count:
+    if settings.real_edit_max_count > 0 and real_edit_count(rd) >= settings.real_edit_max_count:  # 0 = 제한 없음
         exceeded.append("edit_count_exceeded")
     scene_limit = get_settings().tts_max_chars  # 씬 하나의 음성 글자 상한 (provider 가 넘으면 보내지 않는다)
-    if new > settings.real_edit_max_chars or any(r["speech_chars"] > scene_limit for r in plan["scenes"] if not r["cached"]):
+    if (settings.real_edit_max_chars > 0 and new > settings.real_edit_max_chars) or any(r["speech_chars"] > scene_limit for r in plan["scenes"] if not r["cached"]):
         exceeded.append("edit_chars_exceeded")
-    if usage is not None and usage.used() + new > settings.real_daily_chars:
+    if usage is not None and settings.real_daily_chars > 0 and usage.used() + new > settings.real_daily_chars:
         exceeded.append("daily_chars_exceeded")
     return {"new_chars": new, "speech_chars": plan["speech_chars"], "cached_scenes": sum(1 for r in plan["scenes"] if r["cached"]),
             "exceeded": exceeded}  # fmt: skip
@@ -196,7 +196,9 @@ def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> d
     limits = LIMITS
     extra = {}
     if settings and real_voice(store, job_dir):  # 진짜 음성 결과만 (mock 응답은 예전과 같다)
-        limits = {**LIMITS, "real_edit_max_chars": settings.real_edit_max_chars, "real_edit_max_count": settings.real_edit_max_count}
+        limits = {**LIMITS, "real_edit_max_chars": settings.real_edit_max_chars, "real_edit_max_count": settings.real_edit_max_count}  # 0 = 제한 없음
+        if settings.real_daily_chars <= 0:
+            limits["real_daily_unlimited"] = True  # 하루 한도가 꺼진 서버만 (화면이 "하루 사용량이 줄어요" 안내를 숨긴다)
         extra = {"real": True}
     return {"job_id": job_id, "editable": True, "reason": None, "lectures": lectures, "scenes": scenes,
             "edits": {"count": len(history), "history": history}, "limits": limits, **extra}  # fmt: skip

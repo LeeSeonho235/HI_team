@@ -44,7 +44,7 @@ SCANNED_CODE = "pdf_no_text"  # pipeline.sources 의 경고 코드: 쪽당 글�
 ProgressFn = Callable[[str, str, dict], None]
 
 
-def recommend_from_files(paths: list[Path], root: Path) -> dict:
+def recommend_from_files(paths: list[Path], root: Path, max_scenes: int = 0, max_chars: int = 0) -> dict:
     """문서 화면의 추천 분량. 작업을 만들지 않고 root 아래 임시 폴더에서 자료를 읽어 계산만 한다 (외부 호출 0회).
 
     {"minutes": 추천 분량, "points": 핵심 내용 개수, "over": 10분으로도 다 못 담는가} 또는 읽을 글이 없으면
@@ -56,7 +56,7 @@ def recommend_from_files(paths: list[Path], root: Path) -> dict:
     if not data.get("sources"):
         scanned = any(w.get("code") == SCANNED_CODE for w in data.get("warnings", []))
         return {"minutes": None, "reason": "pdf_scanned" if scanned else "sources_empty"}
-    return recommend(load_sources(sources_dir / "sources.json"))
+    return recommend(load_sources(sources_dir / "sources.json"), max_scenes, max_chars)
 
 
 def initial_status() -> dict:

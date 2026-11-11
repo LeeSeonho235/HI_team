@@ -181,7 +181,7 @@ class Usage:
         who = self._owner(job_id, owner)
         with self._locked():
             data = self._read(day)
-            if data["reserved_chars"] - data["jobs"].get(job_id, 0) + chars > limit:
+            if limit > 0 and data["reserved_chars"] - data["jobs"].get(job_id, 0) + chars > limit:  # limit 0 = 제한 없음
                 raise ApiError("estimate_exceeded", {"exceeded": ["daily_chars_exceeded"]})
             counts_start = job_id not in data["jobs"] and ":" not in job_id
             if who:
@@ -219,7 +219,7 @@ class Usage:
         day = self.day()
         data = self._peek(day)
         return {"date": day, "limit": limit, "reserved_chars": data["reserved_chars"],
-                "remaining": max(0, limit - data["reserved_chars"]), "jobs": len(data["jobs"])}  # fmt: skip
+                "remaining": max(0, limit - data["reserved_chars"]) if limit > 0 else None, "jobs": len(data["jobs"])}  # fmt: skip  (limit 0 = 제한 없음)
 
 
 # ---------------------------------------------------------------- 예상과 해시
@@ -246,11 +246,12 @@ def make_quote(
         "scenes": int(est["scenes"]),
         "claude": {"model": llm["model"], "min_calls": int(llm["min_calls"]), "max_calls": int(llm["max_calls"])},
         "tts": {"chars": chars, "chars_reserved": reserve},
-        "limits": {"max_scenes": api.real_max_scenes, "max_chars": api.real_max_chars},
-        "daily": {"limit": api.real_daily_chars, "used": used, "remaining_after": api.real_daily_chars - used - reserve},
+        "limits": {"max_scenes": api.real_max_scenes, "max_chars": api.real_max_chars},  # 0 = 제한 없음
+        "daily": {"limit": api.real_daily_chars, "used": used,
+                  "remaining_after": api.real_daily_chars - used - reserve if api.real_daily_chars > 0 else None},  # 한도가 꺼졌으면 남은 글자 없음(None)
     }  # fmt: skip
     exceeded = list(est.get("exceeded", []))
-    if used + reserve > api.real_daily_chars:
+    if api.real_daily_chars > 0 and used + reserve > api.real_daily_chars:
         exceeded.append("daily_chars_exceeded")
     if exceeded:
         raise ApiError("estimate_exceeded", {"exceeded": exceeded, "estimate": shown})
@@ -292,10 +293,14 @@ def main(argv: list[str] | None = None) -> int:
     s = ApiSettings()
     info = Usage(s.resolved_real_dir()).show(s.real_daily_chars)
     print(f"날짜 {info['date']} (Asia/Seoul)")
-    print(f"하루 상한 {info['limit']:,}자, 예약 {info['reserved_chars']:,}자, 남음 {info['remaining']:,}자, 작업 {info['jobs']}개")
+    if info["limit"] > 0:
+        print(f"하루 상한 {info['limit']:,}자, 예약 {info['reserved_chars']:,}자, 남음 {info['remaining']:,}자, 작업 {info['jobs']}개")
+    else:
+        print(f"하루 상한 제한 없음, 예약 {info['reserved_chars']:,}자, 작업 {info['jobs']}개")
     print(f"진짜 실행: {'켜짐' if s.real_enabled() else '꺼짐'}")
     if s.real_auto_enabled():
-        print(f"자동 진짜 실행: 켜짐, 오늘 시작 {Usage(s.resolved_real_dir()).starts()}회 / 상한 {s.real_daily_jobs}회")
+        cap = f"{s.real_daily_jobs}회" if s.real_daily_jobs > 0 else "제한 없음"
+        print(f"자동 진짜 실행: 켜짐, 오늘 시작 {Usage(s.resolved_real_dir()).starts()}회 / 상한 {cap}")
     return 0
 
 

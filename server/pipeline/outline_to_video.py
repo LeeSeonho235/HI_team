@@ -42,6 +42,7 @@ from pipeline.deck_to_video import (
     _write_json_atomic,
     build_estimate,
     cli_confirm,
+    limit_text,
     summarize_lecture,
     summarize_script,
 )
@@ -131,6 +132,9 @@ def build_video_estimate(ctx, scenes: list[dict], *, llm_mode: str, tts_mode: st
     est["llm"]["scene_calls"] = 1 if real_llm else 0
     est["llm"]["min_calls"] += 1 if real_llm else 0
     est["llm"]["max_calls"] += 2 if real_llm else 0
+    if real_llm and ctx.outline.get("minutes"):  # 고른 분량을 넘으면 길이 맞춤(length_fit)이 긴 장면을 한 번씩 다시 부른다: 장면당 최대 1회 (호출 횟수 계획에 포함)
+        est["llm"]["fit_calls"] = est["scenes"]
+        est["llm"]["max_calls"] += est["scenes"]
     est["scenes_prompt"] = {k: sc_est[k] for k in ("input_chars", "max_input_chars", "exceeded", "input_tokens", "output_tokens", "max_tokens")}
     if real_llm and sc_est["exceeded"]:
         est["exceeded"].append("scenes_prompt_exceeded")
@@ -142,7 +146,8 @@ def format_video_estimate(est: dict, *, for_confirm: bool) -> list[str]:
     lines = ["예상 호출 (실행 전 근사, 씬 수·글자 수는 mock 장면 기준)"]
     if llm["mode"] == "real":
         lines.append(f"  Claude: 장면 구성 1회(최대 2회) + 대본 {est['scenes']}씬 {est['scenes']}회(최대 {2 * est['scenes']}회)"
-                     f" = 호출 {llm['min_calls']}회 (재요청 포함 최대 {llm['max_calls']}회), 모델 {llm['model']}")  # fmt: skip
+                     f" = 호출 {llm['min_calls']}회 (재요청 포함 최대 {llm['max_calls']}회"
+                     + (f", 분량 맞춤 다시 쓰기 최대 {llm['fit_calls']}회 포함" if llm.get("fit_calls") else "") + f"), 모델 {llm['model']}")  # fmt: skip
         lines.append(f"    장면 구성 프롬프트 {sp['input_chars']:,}자 / 상한 {sp['max_input_chars']:,}자, 출력 약 "
                      f"{sp['output_tokens'][0]:,}~{sp['output_tokens'][1]:,}토큰 (max_tokens {sp['max_tokens']:,})")  # fmt: skip
     else:
@@ -153,7 +158,7 @@ def format_video_estimate(est: dict, *, for_confirm: bool) -> list[str]:
     else:
         lines.append("  ElevenLabs: mock (호출 0회)")
     lines.append(f"  강의 약 {est['lectures_predicted']}개 예상 (글자 수 기준 근사)")
-    lines.append(f"  상한: 씬 {lim['max_scenes']}개, 글자 {lim['max_chars']:,}자(real TTS)")
+    lines.append(f"  상한: {limit_text(lim)}")
     if est["exceeded"] and not for_confirm:
         lines.append("  ⚠ 상한 초과: " + ", ".join(est["exceeded"]) + " (실제 실행이면 호출 전에 종료)")
     return lines
@@ -204,8 +209,8 @@ def run_outline_to_video(
         raise DeckParamError("bad_mode", "--llm, --tts 는 mock 또는 real 이어야 합니다")
     if tts_mode == "real" and (voice is None or voice.strip() in ("", "mock")):
         raise DeckParamError("voice_required", "--tts real 에는 실제 보이스 ID(--voice)가 필요합니다. 아무 단계도 시작하지 않았습니다")
-    if max_scenes <= 0 or max_chars <= 0:
-        raise DeckParamError("bad_limit", "--max-scenes, --max-chars 는 0보다 커야 합니다")
+    if max_scenes < 0 or max_chars < 0:  # 0 = 제한 없음
+        raise DeckParamError("bad_limit", "--max-scenes, --max-chars 는 0(제한 없음) 이상이어야 합니다")
     if subtitles not in SUBTITLE_MODES:
         raise DeckParamError("bad_subtitles", f"--subtitles 는 {'|'.join(SUBTITLE_MODES)} 중 하나여야 합니다")
     try:
@@ -349,7 +354,7 @@ def run_outline_to_video(
         return summarize_plan(plan)
 
     summaries = {"scenes": run_stage("scenes", do_scenes, lambda: summarize_plan(_read_json(dirs["scenes"] / "plan.json")))}
-    if (llm_mode == "real" or tts_mode == "real") and summaries["scenes"]["scene_count"] > max_scenes:
+    if (llm_mode == "real" or tts_mode == "real") and max_scenes > 0 and summaries["scenes"]["scene_count"] > max_scenes:
         raise DeckError("max_scenes_exceeded", f"만든 씬 {summaries['scenes']['scene_count']}개가 상한 {max_scenes}개를 넘어 대본을 만들지 않았습니다 (--max-scenes)")
 
     # --- 8) 2단계: 대본
@@ -372,7 +377,7 @@ def run_outline_to_video(
                 res = run_script_gen(
                     dirs["scenes"] / "scenes_input.json", dirs["script"],
                     llm=llm_proxy if llm_mode == "real" else None, model_label=model if llm_mode == "real" else "mock",
-                    max_scenes=max_scenes if llm_mode == "real" else None, say=say, allow_length_warning=allow_length_warning,
+                    max_scenes=(max_scenes or None) if llm_mode == "real" else None, say=say, allow_length_warning=allow_length_warning,
                 )  # fmt: skip
                 break
             except ScriptGenError as e:
@@ -409,7 +414,7 @@ def run_outline_to_video(
     script_scenes = _read_json(dirs["script"] / "scenes.json")["scenes"]
     if tts_mode == "real":  # 대본이 나온 뒤 실제 글자 수로 한 번 더 (예상보다 길면 음성 전에 종료)
         chars = sum(len(sc.get("script", "")) for sc in script_scenes)
-        if chars > max_chars:
+        if max_chars > 0 and chars > max_chars:
             raise DeckError("max_chars_exceeded", f"대본 {chars:,}자가 상한 {max_chars:,}자를 넘어 음성을 만들지 않았습니다 (--max-chars)")
     pptx_info = None
     if pptx:  # 대본 단계 결과로 매번 다시 만든다 (외부 호출 없음, 몇 초)
