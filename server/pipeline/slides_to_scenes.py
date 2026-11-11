@@ -76,6 +76,7 @@ HEADING_BOX_FONT_RATIO = 1.15  # 소제목 글자가 상자의 가장 큰 글자
 # 카드(열) 배치: 왼쪽 x 가 달라도 가로로 이만큼(좁은 쪽 폭 대비) 겹치면 같은 열이다 (가운데 정렬 제목 + 왼쪽 정렬 내용)
 COLUMN_OVERLAP_RATIO = 0.5
 COLUMN_MAX_GAP = 100  # px, 같은 카드로 볼 위아래 요소의 세로 간격
+CARD_TITLE_FONT_RATIO = 1.05  # 2열 카드 격자: 제목 글자가 설명 글자보다 이 배 이상 (_two_column_cards)
 # 제목 바로 아래의 부제 한 줄은 화면 항목이 아니라 대본 근거다 (subtitle_to_source)
 SUBTITLE_MAX_CHARS = 40
 SUBTITLE_MAX_GAP = 40  # px, 제목 아래 끝과 부제 위 끝의 간격
@@ -807,6 +808,9 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
             if head and (head[1] or all_labels):
                 (it.kw_source, it.num_label), it.label_head = head, True
         return items, [e.text for e in wide], False, len(wide)
+    grid = _two_column_cards(narrow, xs)
+    if grid:  # 2열 카드 격자: 칸마다 항목 하나, 제목 글이 키워드 (아니면 아래 행 배치 그대로)
+        return grid, [e.text for e in wide], False, len(wide)
     ys = _cluster([el.y for el in narrow], 25)  # 행 배치: 행마다 항목 하나, 왼쪽 요소가 제목
     rows: dict[int, list[_El]] = {}
     for el, r in zip(narrow, ys, strict=True):
@@ -833,6 +837,45 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
                           label_head=bool(label)))
         i += 1
     return items, [e.text for e in wide], False, len(wide)
+
+
+def _two_column_cards(narrow: list[_El], xs: list[int]) -> list[Item] | None:
+    """2열 카드 격자(2x2, Nx2)이면 읽는 순서(왼쪽 카드, 오른쪽 카드, 다음 줄...)의 카드 항목, 아니면 None.
+
+    카드 = 제목 한 문단 + 바로 아래 설명 상자. 아래 조건을 모두 지킬 때만 카드로 읽고, 하나라도 어긋나면 None (행 배치로 읽는다):
+    열은 정확히 2개, 행(y 군집)은 짝수 4개 이상이고 행마다 칸이 열마다 하나씩 (2열 표·좌우 비교는 이 줄에서 빠진다),
+    위 행(제목)과 아래 행(설명)이 짝으로 이어지며 모든 칸이 한 열 안에서 같은 x 로 정렬,
+    제목은 한 문단·글머리 아님·라벨 아님, 제목 글자가 같은 칸의 설명 글자보다 CARD_TITLE_FONT_RATIO 배 이상,
+    제목 아래 끝과 설명 위 끝의 간격이 HEADING_BOX_MAX_GAP 이내. 글자 크기나 높이를 모르면 카드로 보지 않는다.
+    """
+    if len(narrow) < 8 or len(set(xs)) != 2:
+        return None
+    ys = _cluster([el.y for el in narrow], 25)
+    rows: dict[int, list[_El]] = {}
+    for el, r in zip(narrow, ys, strict=True):
+        rows.setdefault(r, []).append(el)
+    ordered = [sorted(rows[r], key=lambda e: e.x) for r in sorted(rows, key=lambda r: min(e.y for e in rows[r]))]
+    if len(ordered) < 4 or len(ordered) % 2 or any(len(r) != 2 for r in ordered):
+        return None
+    items: list[Item] = []
+    for upper, lower in zip(ordered[0::2], ordered[1::2], strict=True):
+        for head, box in zip(upper, lower, strict=True):
+            if (len(head.paras) != 1 or head.paras[0].bullet or any(p.bullet for p in box.paras)
+                    or label_kind(head.text) or head.h <= 0 or head.w <= 0 or box.w <= 0):
+                return None
+            h_pt, b_pts = head.paras[0].font_pt, [p.font_pt for p in box.paras]
+            if h_pt is None or not b_pts or any(pt is None for pt in b_pts) or h_pt < max(b_pts) * CARD_TITLE_FONT_RATIO:
+                return None
+            if abs(head.x - box.x) > 30 or not 0 <= box.y - (head.y + head.h) <= HEADING_BOX_MAX_GAP:
+                return None
+    for col in range(2):  # 한 열의 칸은 모두 같은 x
+        xs_col = [r[col].x for r in ordered]
+        if max(xs_col) - min(xs_col) > 30:
+            return None
+    for upper, lower in zip(ordered[0::2], ordered[1::2], strict=True):
+        for head, box in zip(upper, lower, strict=True):
+            items.append(Item(head.text, [head.text, *(p.text for p in box.paras)], "column"))
+    return items
 
 
 def _subtitle(title_el: dict, title_para: _Para, body: list[_El]) -> _El | None:
