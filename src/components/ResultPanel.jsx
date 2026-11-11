@@ -66,8 +66,47 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
 
   return (
     <section className={final ? 'panel result-panel is-final' : 'panel result-panel'} aria-labelledby="result-title">
-      {(!final || (isDoc && result && result.pptx)) && <div className="result-head">
+      {/* 결과 화면과 같은 틀: 왼쪽 위 제목, 오른쪽 위 받기 버튼. 최종 영상 화면은 제목을 연필로 고칠 수 있다 */}
+      <div className="result-head">
         {!final && <h2 id="result-title" className="panel-title">{job.name || '결과'}</h2>}
+        {final && (
+          <div className="final-head-title">
+            <div className="final-title">
+              {titleDraft === null ? (
+                <>
+                  <h2 id="result-title" className="panel-title">{title || '결과'}</h2>
+                  <button type="button" className="final-title-edit" aria-label="제목 고치기" title="제목 고치기"
+                    onClick={() => setTitleDraft(title)}>
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                      fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d={PENCIL} />
+                    </svg>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <input
+                    ref={titleInput} id="result-title" type="text" autoFocus value={titleDraft} aria-label="영상 제목"
+                    onChange={(e) => setTitleDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return
+                      if (e.key === 'Enter') { e.preventDefault(); finishTitle() }
+                      if (e.key === 'Escape') { e.preventDefault(); setTitleDraft(null) }
+                    }}
+                  />
+                  <button type="button" className="final-title-edit" aria-label="제목 고치기 완료" title="고치기 완료"
+                    onClick={finishTitle}>
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                      fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d={CHECK} />
+                    </svg>
+                  </button>
+                </>
+              )}
+            </div>
+            <p className="final-title-hint">영상을 받기 전에 제목을 정해 주세요</p>
+          </div>
+        )}
         {/* 고르지 않고도 받을 수 있게: 선택한 강의의 영상 받기 (파일 이름은 최종 영상과 같은 규칙) */}
         <div className="row">
           {!final && !isExample && lecture && (
@@ -91,7 +130,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
             </a>
           )}
         </div>
-      </div>}
+      </div>
       {isExample && (
         <p>
           <span className="badge">예시 결과 · 웹이 만든 것이 아님 (진짜 음성, 미리 만든 영상)</span>
@@ -112,46 +151,13 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
           <VideoPlayer videoRef={videoRef} videoKey={videoUrl} src={videoUrl}>
             이 브라우저는 영상 재생을 지원하지 않습니다.
           </VideoPlayer>
-          {/* 최종 영상 화면: 영상 아래 제목·안내, 다음 줄 오른쪽에 [최종 영상] */}
+          {/* 최종 영상 화면: 영상 아래 오른쪽에 [대본 수정하기] [최종 영상] (제목·안내는 위로 옮김) */}
           {final && (
             <div className="final-foot">
-              <div className="final-foot-text">
-                <div className="final-title">
-                  {titleDraft === null ? (
-                    <>
-                      <h2 id="result-title" className="panel-title">{title || '결과'}</h2>
-                      <button type="button" className="final-title-edit" aria-label="제목 고치기" title="제목 고치기"
-                        onClick={() => setTitleDraft(title)}>
-                        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
-                          fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d={PENCIL} />
-                        </svg>
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <input
-                        ref={titleInput} id="result-title" type="text" autoFocus value={titleDraft} aria-label="영상 제목"
-                        onChange={(e) => setTitleDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.nativeEvent.isComposing) return
-                          if (e.key === 'Enter') { e.preventDefault(); finishTitle() }
-                          if (e.key === 'Escape') { e.preventDefault(); setTitleDraft(null) }
-                        }}
-                      />
-                      <button type="button" className="final-title-edit" aria-label="제목 고치기 완료" title="고치기 완료"
-                        onClick={finishTitle}>
-                        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
-                          fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d={CHECK} />
-                        </svg>
-                      </button>
-                    </>
-                  )}
-                </div>
-                <p className="final-title-hint">영상을 받기 전에 제목을 정해 주세요</p>
-              </div>
               {!isExample && (
+                <div className="row final-actions">
+                {/* 최종 영상 화면에서도 대본 수정 화면으로 돌아갈 수 있게: [최종 영상] 왼쪽, 연분홍 */}
+                <button type="button" className="final-edit" onClick={() => setShown('edit')}>대본 수정하기</button>
                 <a className="button-link result-final" href={videoUrl} download={`${title.trim() || '강의'}_${lecture.n}강.mp4`}
                   aria-label={`최종 영상 받기 (${lecture.n}강)`}
                   onClick={() => setTimeout(onNew, 100)}>
@@ -161,6 +167,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
                     <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
                   </svg>
                 </a>
+                </div>
               )}
             </div>
           )}

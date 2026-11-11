@@ -225,29 +225,7 @@ button.chip[aria-pressed='true'] {
   color: var(--color-on-dark);
 }
 
-/* 갤러리 정렬 칩: 눌린 색으로 천천히 바뀐다 */
-.gallery-head button.chip {
-  transition: background-color 0.4s var(--ease-out-soft), color 0.4s var(--ease-out-soft);
-}
-
-.gallery-head .is-month button.chip {
-  transition: none;
-}
-
-/* 날짜별(달 고르기)에서 다른 정렬로 바꾸면 다시 나타난 날짜별 칩이 검정에서 천천히 꺼진다 (다른 칩끼리 바꿀 때와 같은 0.4초) */
-.gallery-head button.chip.is-leaving {
-  overflow: hidden;
-  white-space: nowrap; /* 폭이 줄어드는 동안 글자가 줄바꿈되지 않게 */
-  animation: gallery-chip-leave 0.4s var(--ease-out-soft);
-}
-
-@keyframes gallery-chip-leave {
-  from { background: var(--color-ink); color: var(--color-on-dark); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .gallery-head button.chip.is-leaving { animation: none; }
-}
+/* 갤러리 정렬 칩: 눌린 색은 바로 바뀐다 (0.4초 동안 천천히 바뀌면 두 칩이 함께 어중간한 회색이 되어 깜빡이는 느낌이었다) */
 
 /* 고르지 않은 정렬 칩에 마우스를 올리면 바탕이 조금 어두워진다 (고른 칩은 그대로) */
 @media (hover: hover) {
@@ -898,10 +876,10 @@ a.result-final svg {
 
 /* 최종 영상 화면: 영상 아래 작은 제목 + 연필 (대본 수정 화면의 줄 연필과 같은 모양) */
 /* 영상 아래: 제목·안내, 그 다음 줄 오른쪽에 [최종 영상] (안내와 16px, 박스 아래 여백은 24px) */
+/* 최종 영상 화면 영상 아래: 오른쪽 끝 버튼 줄만 (제목·안내는 위 .result-head 왼쪽으로 옮김) */
 .final-foot {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
   margin-top: var(--space-4);
 }
 
@@ -909,12 +887,45 @@ a.result-final svg {
   padding-bottom: var(--space-5);
 }
 
-.final-foot-text {
+/* 위 줄 왼쪽: 고칠 수 있는 제목 + 안내. 고치는 칸이 넓게 펴지도록 남는 폭을 차지한다 (오른쪽 PPT 버튼은 그대로) */
+.final-head-title {
+  flex: 1;
   min-width: 0;
 }
 
-.final-foot .result-final {
+/* 제목 아래 안내가 있어 줄이 두 칸: [PPT]는 가운데가 아니라 제목 줄(40px) 높이에 맞춘다 */
+.result-panel.is-final .result-head {
+  align-items: flex-start;
+}
+
+.result-panel.is-final .result-head > .row {
+  height: 40px;
+}
+
+/* 오른쪽 끝에 [대본 수정하기] [최종 영상] (사이 8px) */
+.final-foot .final-actions {
   align-self: flex-end;
+  gap: var(--space-2);
+}
+
+/* 최종 영상 화면의 [대본 수정하기]: 연분홍 바탕 + 버건디 글자 ([최종 영상]과 같은 크기). 마우스를 올리면 살짝 진하게 */
+button.final-edit {
+  min-height: 42px;
+  padding: 0 18px;
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+  font-size: 15px;
+  transition: background-color 0.2s var(--ease-out-soft);
+}
+
+@media (hover: hover) {
+  button.final-edit:hover {
+    background: #efd2dd;
+  }
+}
+
+button.final-edit:active {
+  background: #e8c3d1;
 }
 
 .final-title {
@@ -1135,36 +1146,154 @@ a.pptx-download:hover {
   margin-bottom: var(--space-5);
 }
 
-/* 날짜별: 누르면 그 칩 자리가 달 고르기가 된다 (눌린 칩과 같은 모양, 오른쪽에 ▾) */
-.gallery-month {
-  font: inherit;
-  font-size: var(--font-size-small);
-  font-weight: 600;
-  min-height: var(--chip-height);
-  padding: 0 calc(var(--space-4) + 14px) 0 var(--space-4);
-  border: none;
-  border-radius: var(--radius-pill);
-  background: var(--color-ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23fff' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right var(--space-4) center;
-  color: var(--color-on-dark);
-  appearance: none;
-  cursor: pointer;
+/* [시간순] 칩 + 아래로 열리는 메뉴 (최신순·오래된 순·날짜별) */
+.gallery-time {
+  position: relative;
+}
+
+.gallery-time-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden; /* 폭이 줄어드는 동안(Gallery.jsx, 0.4초) 글자가 넘치지 않게 */
+  white-space: nowrap;
+}
+
+/* 지금 고른 시간 정렬: [시간순 · 최신순] 의 뒷부분은 조금 흐리게.
+   가나다순이면 폭 0 으로 접고(칩 안 틈 6px 도 같이) 흐리게: 칩이 커지고 작아지는 동안 글자·화살표도 0.4초 동안 함께 움직인다 */
+.gallery-time-sub {
+  max-width: 0;
+  margin-left: -6px;
   overflow: hidden;
-  white-space: nowrap; /* 폭이 넓어지는 동안(Gallery.jsx, 0.4초) 글자가 줄바꿈되지 않게 */
+  opacity: 0;
+  transition: max-width 0.4s var(--ease-out-soft), margin-left 0.4s var(--ease-out-soft), opacity 0.3s var(--ease-out-soft);
+}
+
+.gallery-time-sub.is-shown {
+  max-width: 9em; /* 가장 긴 "· 2025년 11월"(다른 해) 보다 조금 넉넉히 */
+  margin-left: 0;
+  opacity: 0.7;
+}
+
+.gallery-time-chip svg {
+  transition: transform 0.2s var(--ease-out-soft);
+}
+
+.gallery-time-chip[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.gallery-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 6px;
+  border: 1px solid var(--color-hairline);
+  border-radius: 12px;
+  background: var(--color-canvas);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+  /* 닫힘: 살짝 위에서 흐리게. 열면 0.2초 동안 내려오며 나타난다 */
+  opacity: 0;
+  transform: translateY(-4px);
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s var(--ease-out-soft), transform 0.2s var(--ease-out-soft), visibility 0s linear 0.2s;
+}
+
+.gallery-menu.is-open {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 0.2s var(--ease-out-soft), transform 0.2s var(--ease-out-soft), visibility 0s;
+}
+
+/* 메뉴 항목의 눌림 바탕도 천천히 */
+.gallery-menu-item {
+  transition: background-color 0.2s var(--ease-out-soft);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gallery-head button.chip { transition: none; }
+  .gallery-menu,
+  .gallery-menu.is-open,
+  .gallery-menu-item,
+  .gallery-time-sub,
+  .gallery-time-chip svg {
+    transition: none;
+  }
 }
 
-.gallery-month option {
-  background: var(--color-canvas);
+.gallery-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: var(--font-size-small);
+  text-align: left;
+}
+
+.gallery-menu-item[aria-checked='true'] {
+  font-weight: 700;
+}
+
+@media (hover: hover) {
+  .gallery-menu-item:hover:not(:disabled) {
+    background: var(--color-surface-card);
+  }
+}
+
+.gallery-menu-item:active:not(:disabled) {
+  background: var(--color-surface-pressed);
+}
+
+/* 메뉴 안 날짜별: 누르면 바로 아래로 달 목록이 펴진다 (높이 0 ↔ 제 높이, 0.25초). 달은 한 칸 들여 쓴다 */
+.gallery-menu-caret {
+  transition: transform 0.25s var(--ease-out-soft);
+}
+
+.gallery-menu-group.is-open .gallery-menu-caret {
+  transform: rotate(180deg);
+}
+
+.gallery-menu-months {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.25s var(--ease-out-soft);
+}
+
+.gallery-menu-group.is-open .gallery-menu-months {
+  grid-template-rows: 1fr;
+}
+
+.gallery-menu-months > div {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.gallery-menu-month {
+  width: 100%;
+  padding-left: calc(var(--space-3) + 12px);
+  color: var(--color-body);
+}
+
+.gallery-menu-month[aria-checked='true'] {
   color: var(--color-ink);
 }
 
-/* 날짜별을 누르면 달 고르기에 바로 포커스가 가서 파란 테두리가 떴다: 테두리 없이 둔다 */
-.gallery-month:focus,
-.gallery-month:focus-visible {
-  outline: none;
+@media (prefers-reduced-motion: reduce) {
+  .gallery-menu-caret,
+  .gallery-menu-months {
+    transition: none;
+  }
 }
 
 .section-title {
