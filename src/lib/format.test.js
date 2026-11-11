@@ -60,7 +60,7 @@ test('lectureElapsedMs and failureCode', () => {
 
 test('errorText, formatCounts, job hash', () => {
   assert.match(errorText('busy'), /다른 작업이 실행 중/)
-  assert.equal(errorText('weird_code'), '오류: weird_code')
+  assert.equal(errorText('weird_code'), '알 수 없는 오류가 났어요. 새로고침하거나 잠시 뒤 다시 시도해 주세요 (코드: weird_code)')
   assert.equal(errorText('script_too_large'), '대본이 너무 길어요')
   assert.equal(errorText('flow_not_supported'), '문서로 만든 영상의 대본 수정은 곧 지원돼요')
   assert.match(errorText('real_edit_not_supported'), /진짜 음성/)

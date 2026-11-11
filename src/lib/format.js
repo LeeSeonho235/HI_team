@@ -80,7 +80,7 @@ export function validateDocFiles(files, docConfig) {
   return null
 }
 
-// 서버 오류 코드 → 사용자 문구 (모르는 코드는 식별자를 그대로 보여 준다)
+// 서버 오류 코드 → 사용자 문구 (모르는 코드는 안내 문장 뒤에 코드를 붙인다)
 const ERROR_TEXT = {
   busy: '다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요',
   login_required: '로그인이 필요해요',
@@ -135,6 +135,62 @@ const ERROR_TEXT = {
   scenes_failed: '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.', // 일반 승인의 백그라운드 장면 구성 실패 (상태 폴링 코드)
   estimate_timeout: '계산하는 데 시간이 너무 오래 걸렸어요. 잠시 뒤에 다시 시도해 주세요',
   too_long_for_minutes: '대본이 고른 분량보다 너무 길게 나왔어요. 다시 만들어 주세요',
+  // 요청·응답이 어긋난 경우: 원인을 단정하지 않고 다음 행동을 알려 준다
+  bad_request: '화면과 서버 버전이 맞지 않을 수 있어요. 새로고침해 주세요',
+  bad_response: '화면과 서버 버전이 맞지 않을 수 있어요. 새로고침해 주세요',
+  internal_error: '서버에서 문제가 생겼어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
+  unexpected_error: '예상하지 못한 문제가 생겼어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
+  interrupted: '서버가 다시 시작되어 작업이 멈췄어요. 다시 만들어 주세요',
+  auth_not_configured: '로그인 설정을 불러오지 못했어요. 관리자에게 알려 주세요',
+  bad_form: '보낸 내용을 서버가 읽지 못했어요. 새로고침한 뒤 다시 올려 주세요',
+  unsupported_param: '화면과 서버 버전이 맞지 않을 수 있어요. 새로고침해 주세요',
+  missing_file: '파일이 함께 가지 않았어요. 파일을 다시 골라 올려 주세요',
+  lecture_not_found: '영상을 찾을 수 없어요. 새로고침해 주세요',
+  pptx_not_found: 'PPT 파일을 찾을 수 없어요. 새로고침해 주세요',
+  subtitles_not_found: '자막 파일을 찾을 수 없어요. 새로고침해 주세요',
+  approve_body_too_large: '보낸 내용이 너무 커요. 새로고침한 뒤 다시 시도해 주세요',
+  bad_subtitles: '자막 설정을 서버가 받지 않았어요. 새로고침한 뒤 다시 시도해 주세요',
+  bad_subtitle: '자막 크기나 위치를 적용하지 못했어요. 새로고침한 뒤 다시 골라 주세요',
+  // 진짜 실행 (관리자만)
+  admin_required: '관리자만 할 수 있어요. 필요하면 관리자에게 알려 주세요',
+  real_disabled: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
+  estimate_changed: '그사이 예상 사용량이 바뀌었어요. 예상을 다시 확인한 뒤 눌러 주세요',
+  real_source_invalid: '이 작업으로는 소리 있는 영상을 만들 수 없어요. 새로고침해서 작업 상태를 확인해 주세요',
+  max_scenes_exceeded: '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요',
+  max_chars_exceeded: '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요',
+  // 만들기 단계가 실패한 경우 (진행 화면의 실패 코드)
+  script_gen_failed: '대본을 만들지 못했어요. 잠시 뒤 다시 만들어 주세요',
+  script_input_invalid: '대본을 만들 자료를 읽지 못했어요. 자료를 확인한 뒤 다시 올려 주세요',
+  script_limit_exceeded: '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요',
+  slides_input_invalid: 'PPT 내용을 읽지 못했어요. 파일을 확인한 뒤 다시 올려 주세요',
+  slides_limit_exceeded: '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요',
+  scene_input_invalid: '화면 구성을 읽지 못했어요. 다시 만들고, 계속되면 관리자에게 알려 주세요',
+  scenes_input_invalid: '화면 구성을 읽지 못했어요. 다시 만들고, 계속되면 관리자에게 알려 주세요',
+  scene_failed: '화면 구성을 만들지 못했어요. 잠시 뒤 다시 만들어 주세요',
+  outline_not_approved: '목차를 확인하기 전이라 영상을 만들지 않았어요. 새로고침한 뒤 목차를 확인해 주세요',
+  pptx_failed: 'PPT 파일을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요',
+  render_failed: '영상을 그리지 못했어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
+  concat_failed: '영상을 하나로 합치지 못했어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
+  lecture_param_invalid: '영상 설정을 서버가 받지 않았어요. 관리자에게 알려 주세요',
+  tts_failed: '음성을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요',
+  llm_failed: '글을 만드는 AI가 답하지 않았어요. 잠시 뒤 다시 시도해 주세요',
+  llm_error: '글을 만드는 AI가 답하지 않았어요. 잠시 뒤 다시 시도해 주세요',
+  invalid_json: 'AI가 알아볼 수 없는 답을 줬어요. 잠시 뒤 다시 만들어 주세요',
+  // 대본 수정·읽는 법 수정이 실패한 경우
+  edits_out_of_sync: '그사이 영상이 바뀌어 고친 내용을 적용하지 못했어요. 새로고침한 뒤 다시 고쳐 주세요',
+  result_invalid: '영상 결과를 읽지 못해 고치지 못했어요. 새로고침하고, 계속되면 관리자에게 알려 주세요',
+  result_missing: '영상 결과를 찾지 못해 고치지 못했어요. 새로고침해 주세요',
+  result_unreadable: '영상 결과를 읽지 못해 고치지 못했어요. 새로고침하고, 계속되면 관리자에게 알려 주세요',
+  status_unreadable: '작업 상태를 읽지 못했어요. 새로고침해 주세요',
+  input_missing: '원본 자료를 찾지 못했어요. 새로 만들어 주세요',
+  input_mismatch: '원본 자료가 바뀌어 고치지 못했어요. 새로고침해 주세요',
+  stale_selection: '그사이 화면이 바뀌었어요. 새로고침한 뒤 다시 골라 주세요',
+  unsupported_change: '이 영상에서는 그렇게 고칠 수 없어요. 새로고침한 뒤 다시 시도해 주세요',
+  script_empty: '대본이 비어 있어요. 한 문장 이상 써 주세요',
+  script_file_invalid: '대본을 읽지 못했어요. 새로고침한 뒤 다시 고쳐 주세요',
+  subtitle_not_burned: '자막을 화면에 넣은 영상만 자막 크기를 바꿀 수 있어요',
+  glossary_empty: '읽는 법이 비어 있어요. 낱말과 읽는 법을 써 주세요',
+  bad_glossary: '읽는 법을 읽지 못했어요. 새로고침한 뒤 다시 저장해 주세요',
   ...REASON_TEXT, // not_done, real_edit_not_supported, flow_not_supported
 }
 // 소리 있는 영상 한도: 하루 한도(글자, 작업 횟수)를 다 쓴 경우와 자료가 너무 긴 경우(씬 수, 글자 수)를 나눠 안내한다
@@ -146,7 +202,8 @@ const limitText = (exceeded) => {
   if (codes.some((c) => c.startsWith('user_'))) return USER_LIMIT_TEXT // 로그인이 켜진 서버의 사용자별 하루 한도
   return codes.some((c) => c.startsWith('daily_')) ? DAILY_LIMIT_TEXT : TOO_LONG_TEXT
 }
-export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `오류: ${code}`)
+// 끝내 모르는 코드: 코드 문자열 대신 문장을 먼저 보여 주고, 알려 줄 수 있게 코드는 괄호에 남긴다
+export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `알 수 없는 오류가 났어요. 새로고침하거나 잠시 뒤 다시 시도해 주세요 (코드: ${code})`)
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
 export const knownErrorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || null)
 // 진짜 음성 영상의 대본 수정 검사(check.tts.exceeded)에서 막힌 이유 → 문구 (없으면 null). 하루 한도는 영상 만들기와 같은 문구
