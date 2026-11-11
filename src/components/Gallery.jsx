@@ -1,16 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-const ORDERS = [
+// 위에는 [가나다순] [시간순] 두 칩만. [시간순]을 누르면 아래로 작은 메뉴가 열려 최신순·오래된 순·날짜별을 고른다
+const TIME_ORDERS = [
   { key: 'new', label: '최신순' },
   { key: 'old', label: '오래된 순' },
   { key: 'month', label: '날짜별' },
 ]
+const isTime = (order) => TIME_ORDERS.some((o) => o.key === order)
 // 썸네일은 모두 영상 비율(16:9), 색만 카드마다 돌려 쓴다 (실행마다 같은 결과)
 const TONES = ['tone-1', 'tone-2', 'tone-3', 'tone-4']
 const PLACEHOLDERS = 8
 const FLOW_LABELS = { doc: '문서', deck: 'PPT' } // 무엇으로 만든 영상인지
-const FADE_MS = 600 // 정렬을 바꿀 때 목록이 새 순서로 다시 떠오르는 시간
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
+const SLIDE_MS = 400 // 칩 폭이 바뀌는 시간 (다른 칩 색 바뀜과 같은 0.4초)
 
 const time = (j) => Date.parse(j.created_at) || 0
 // 만든 날의 "연-월" (내 컴퓨터 시간대 기준)
@@ -18,94 +21,136 @@ const monthOf = (j) => {
   const d = new Date(time(j))
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 }
+// 칩에 붙는 짧은 달: 올해면 "11월", 다른 해면 "2025년 11월"
+const monthShort = (key) => {
+  if (!key) return '날짜별'
+  const [y, m] = key.split('-')
+  return Number(y) === new Date().getFullYear() ? `${Number(m)}월` : `${y}년 ${Number(m)}월`
+}
+const Check = () => (
+  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
+    fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 12l5 5L20 7" />
+  </svg>
+)
 const monthLabel = (key) => {
   const [y, m] = key.split('-')
   return `${y}년 ${Number(m)}월`
 }
 
 // 이 웹에서 만든 영상(직접 올린 작업 중 다 만든 것)만 카드 그리드로 보여 준다. 예시·실패·만드는 중인 작업은 뺀다.
-// 최신순: 최근에 만든 영상이 위, 오래된 순: 그 반대, 날짜별: 고른 달의 영상을 위로 올리고 나머지는 최신순으로 그 아래.
-// 날짜별을 누르면 그 버튼 자리가 달 고르기로 바뀌고 바로 목록이 열린다.
-// 정렬을 바꾸면 목록 전체가 새 순서로 살짝 떠오르며 다시 나타난다 (카드마다 따로 움직이면 정신없어서 한 덩어리로).
+// 가나다순: 영상 이름 순 (ko 비교).
+// [시간순]을 누르면 메뉴: 최신순(최근에 만든 영상이 위), 오래된 순(그 반대), 날짜별(고른 달의 영상을 위로, 나머지는 최신순으로 그 아래).
+// 날짜별은 메뉴 안에서 바로 아래로 달 목록이 펴지고, 달을 고르면 메뉴가 닫히며 칩에 그 달이 보인다 (시간순 · 11월). 따로 뜨는 상자는 없다.
+// 정렬을 바꾸면 목록은 바로 새 순서로 (예전엔 목록 전체가 투명해졌다 다시 떠올랐는데 깜빡이는 느낌이라 뺐다).
 // 카드는 왼쪽→오른쪽, 줄 단위로 놓는다 (눈이 읽는 순서 = 정렬 순서). 썸네일 색은 최신순 순서로 카드마다 정해 두어 자리를 옮겨도 같은 카드로 보인다.
 export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보기', emptyText = '아직 만든 영상이 없어요' }) {
-  const [order, setOrder] = useState('new')
-  const [leftMonth, setLeftMonth] = useState(false) // 날짜별에서 다른 정렬로 막 바꿨다: 날짜별 칩이 다른 칩처럼 천천히 꺼진다
+  const [order, setOrder] = useState('new') // name | new | old | month
+  const [menu, setMenu] = useState(false) // [시간순] 메뉴가 열렸다
   const [month, setMonth] = useState('')
-  const monthRef = useRef(null)
-  const monthChipRef = useRef(null)
-  const fromWidth = useRef(0) // 바꾸기 직전 날짜별 자리의 폭 (칩 ↔ 달 고르기 칸): 새 폭까지 천천히 바뀌게
-  const pick = (key) => {
-    const leaving = order === 'month' && key !== 'month'
-    const entering = order !== 'month' && key === 'month'
-    const before = leaving ? monthRef.current : entering ? monthChipRef.current : null
-    fromWidth.current = before ? before.offsetWidth : 0
-    setLeftMonth(leaving)
+  const timeRef = useRef(null) // [시간순] 칩과 메뉴를 감싼 자리 (바깥을 누르면 메뉴를 닫는다)
+  const timeChipRef = useRef(null)
+  const lastTime = useRef('new') // 마지막으로 고른 시간 정렬 (가나다순일 때 접히는 글자에 그대로 쓴다)
+  if (isTime(order)) lastTime.current = order
+  const timeChipW = useRef(0) // [시간순] 칩의 지난 폭 (글자가 바뀌면 이 폭에서 새 폭까지 천천히)
+  const [monthsOpen, setMonthsOpen] = useState(false) // 메뉴 안에서 날짜별 아래 달 목록이 펴졌다
+  const pick = (key, m) => {
+    timeChipW.current = timeChipRef.current ? timeChipRef.current.offsetWidth : 0 // 바꾸기 직전 실제 폭 (움직이는 중이면 그 순간 폭)
+    if (m) setMonth(m)
     setOrder(key)
+    setMenu(false)
   }
-  // 날짜별 자리가 칩 ↔ 달 고르기 칸으로 바뀌면 폭이 툭 바뀌어 옆 칩들이 한 번에 튀었다:
-  // 그 자리의 폭을 0.4초 동안 이전 폭에서 새 폭으로 바꿔 옆 칩들도 함께 천천히 옮긴다 (들어갈 때·나올 때 같다)
+  const toggleMenu = () => {
+    if (!menu) setMonthsOpen(order === 'month') // 날짜별로 보고 있으면 달 목록을 펴 둔 채로 연다
+    setMenu(!menu)
+  }
+  // [시간순 · 최신순] → [시간순 · 날짜별] 처럼 뒤 글자만 바뀌면 칩 폭과 옆 칩 자리가 툭 바뀌었다: 0.4초 동안 천천히
   useLayoutEffect(() => {
-    const el = order === 'month' ? monthRef.current : monthChipRef.current
-    const from = fromWidth.current
-    fromWidth.current = 0
-    if (!el || !from || reducedMotion()) return
-    const to = el.offsetWidth
-    if (from === to) return
-    el.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: 400, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
-  }, [order])
-  // 달 고르기 칸이 넓어지는 동안 목록을 열면 목록이 칸을 따라 떨린다: 다 넓어진 뒤에 연다
+    const el = timeChipRef.current
+    if (!el) return
+    const from = timeChipW.current
+    timeChipW.current = 0
+    const to = el.offsetWidth // 가나다순 ↔ 시간순은 뒤 글자가 CSS 로 천천히 펴지고 접혀서 여기서는 폭이 그대로다 (from === to)
+    if (!from || Math.abs(from - to) < 1 || reducedMotion()) return
+    el.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration: SLIDE_MS, easing: EASE })
+  }, [order, month])
+  // 메뉴: 바깥을 누르거나 Esc 면 닫는다
   useEffect(() => {
-    const el = monthRef.current
-    if (order !== 'month' || !el) return undefined
-    el.focus()
-    let stopped = false
-    const open = () => {
-      if (stopped) return
-      try {
-        el.showPicker() // 지원하는 브라우저에서만 목록을 연다
-      } catch {
-        // 지원하지 않으면 포커스만
-      }
+    if (!menu) return undefined
+    const onDown = (e) => { if (timeRef.current && !timeRef.current.contains(e.target)) setMenu(false) }
+    const onKey = (e) => { if (e.key === 'Escape') setMenu(false) }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
     }
-    Promise.all(el.getAnimations().map((a) => a.finished)).then(open, open)
-    return () => { stopped = true }
-  }, [order])
+  }, [menu])
   const made = jobs.filter((j) => j.kind !== 'example' && j.state === 'done').sort((a, b) => time(b) - time(a))
   const months = [...new Set(made.map(monthOf))] // 최신 달부터
   const picked = months.includes(month) ? month : months[0] || ''
   let items = made
   const look = new Map(made.map((j, i) => [j.job_id, i])) // 카드마다 고정된 썸네일 색 번호
-  if (order === 'old') items = [...made].reverse()
+  const nameOf = (j) => j.name || j.job_id.slice(0, 8)
+  if (order === 'name') items = [...made].sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'ko', { numeric: true }))
+  else if (order === 'old') items = [...made].reverse()
   else if (order === 'month') items = [...made.filter((j) => monthOf(j) === picked), ...made.filter((j) => monthOf(j) !== picked)]
 
-  const listRef = useRef(null)
-  const lastOrder = useRef('')
-  const orderKey = items.map((j) => j.job_id).join(',')
-  useLayoutEffect(() => {
-    const list = listRef.current
-    const before = lastOrder.current
-    lastOrder.current = orderKey
-    if (!list || !before || before === orderKey || reducedMotion()) return
-    list.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
-      { duration: FADE_MS, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
-  }, [orderKey])
 
   return (
     <section className="gallery" aria-labelledby="gallery-title">
       <div className="gallery-head">
         <h2 id="gallery-title" className="section-title">{title}</h2>
-        {/* 날짜별로 바꿀 때는 앞서 눌린 칩이 천천히 꺼지는 잔상 없이 바로 바뀐다 */}
-        <div className={order === 'month' ? 'row is-month' : 'row'} role="group" aria-label="정렬">
-          {ORDERS.map((o) => (o.key === 'month' && order === 'month' && months.length > 0 ? (
-            <select key={o.key} ref={monthRef} className="gallery-month" aria-label="만든 달" value={picked} onChange={(e) => setMonth(e.target.value)}>
-              {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
-            </select>
-          ) : (
-            <button key={o.key} ref={o.key === 'month' ? monthChipRef : undefined} type="button" className={o.key === 'month' && leftMonth ? 'chip is-leaving' : 'chip'} aria-pressed={order === o.key} onClick={() => pick(o.key)}>
-              {o.label}
+        <div className="row" role="group" aria-label="정렬">
+          <button type="button" className="chip" aria-pressed={order === 'name'} onClick={() => pick('name')}>
+            가나다순
+          </button>
+          {/* [시간순]: 지금 고른 시간 정렬을 옆에 작게 (예: 시간순 · 최신순), 누르면 아래로 메뉴 */}
+          <div className="gallery-time" ref={timeRef}>
+            <button ref={timeChipRef} type="button" className="chip gallery-time-chip" aria-pressed={isTime(order)} aria-haspopup="menu" aria-expanded={menu}
+              onClick={toggleMenu}>
+              시간순
+              {/* 뒤 글자는 늘 두고 폭·흐림만 바꾼다: 가나다순으로 가면 접히며 사라지고, 시간순으로 오면 펴지며 나타난다 (화살표도 같이 천천히 움직인다) */}
+              <span className={isTime(order) ? 'gallery-time-sub is-shown' : 'gallery-time-sub'} aria-hidden={!isTime(order)}>
+                · {lastTime.current === 'month' ? monthShort(picked) : TIME_ORDERS.find((o) => o.key === lastTime.current).label}
+              </span>
+              <svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" focusable="false">
+                <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
             </button>
-          )))}
+            {/* 메뉴는 늘 그려 두고 열고 닫을 때 살짝 내려오며 나타나고 올라가며 사라진다 (닫히면 화면 읽기에서도 빠진다) */}
+            <div className={menu ? 'gallery-menu is-open' : 'gallery-menu'} role="menu" aria-label="시간순">
+                {TIME_ORDERS.map((o) => (o.key === 'month' ? (
+                  <div key={o.key} className={monthsOpen ? 'gallery-menu-group is-open' : 'gallery-menu-group'}>
+                    {/* 날짜별: 누르면 바로 아래로 달 목록이 펴지고 접힌다 (메뉴는 그대로) */}
+                    <button type="button" className="gallery-menu-item" aria-expanded={monthsOpen} tabIndex={menu ? 0 : -1}
+                      disabled={months.length === 0} onClick={() => setMonthsOpen((v) => !v)}>
+                      {o.label}
+                      <svg className="gallery-menu-caret" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" focusable="false">
+                        <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                      </svg>
+                    </button>
+                    <div className="gallery-menu-months">
+                      <div>
+                        {months.map((m) => (
+                          <button key={m} type="button" role="menuitemradio" aria-checked={order === 'month' && picked === m}
+                            className="gallery-menu-item gallery-menu-month" tabIndex={menu && monthsOpen ? 0 : -1} onClick={() => pick('month', m)}>
+                            {monthLabel(m)}
+                            {order === 'month' && picked === m && <Check />}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <button key={o.key} type="button" role="menuitemradio" aria-checked={order === o.key} className="gallery-menu-item"
+                    tabIndex={menu ? 0 : -1} onClick={() => pick(o.key)}>
+                    {o.label}
+                    {order === o.key && <Check />}
+                  </button>
+                )))}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -121,7 +166,7 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
           </div>
         </>
       ) : (
-        <ul ref={listRef} className="gallery-grid">
+        <ul className="gallery-grid">
           {items.map((j) => {
             const i = look.get(j.job_id)
             const name = j.name || j.job_id.slice(0, 8)
