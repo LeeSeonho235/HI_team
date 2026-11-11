@@ -391,6 +391,7 @@ class Slot:
     origin: str = "rule"  # rule | rule_fill | llm | llm_retry | fallback
     violations: list[dict] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
+    split_from: int | None = None  # 핵심 내용이 너무 많은 장면을 나눈 칸: 원래 핵심 내용 수 (재요청에 "둘로 나눌 것" 을 넣는다)
     repeat: dict | None = None  # 이웃과 같은 템플릿 {"template", "neighbors"} -> 재요청에 함께 넣는다 (violations 와 달리 장면은 버리지 않음)
 
 
@@ -565,6 +566,8 @@ def build_prompts(ctx: Context, invalid_json: bool = False) -> tuple[str, str]:
 
 
 def _describe(sec: dict[str, str], v: dict) -> str:
+    if v["code"] == "too_many_points":
+        return _fill(sec["violation:too_many_points"], {"TOTAL": str(v["total"]), "MAX": str(MAX_POINTS_PER_SCENE)})
     if v["code"] == "contract":
         return _fill(sec["violation:contract"], {"DETAIL": v["detail"]})
     return _fill(sec["violation:ungrounded"], {"WORDS": ", ".join(f"'{w}'" for w in v["words"])})
@@ -608,8 +611,9 @@ def _raw(sc: SceneOut) -> dict:
 def arrange(ctx: Context, out: ScenesOut) -> tuple[list[Slot], list[dict]]:
     """응답을 도입 / 본문(목차 순서, 핵심 내용마다 정확히 한 번) / 정리 칸으로 맞춘다.
 
-    순서가 틀리거나 겹치거나 섹션을 넘거나 3개를 넘는 장면은 버리고, 빠진 핵심 내용은 규칙 장면으로 채운다 (경고).
-    재요청하지 않는다 (목차 전체를 다시 부르지 않고 덱 구조는 코드가 지킨다).
+    순서가 틀리거나 겹치거나 섹션을 넘는 장면은 버리고, 빠진 핵심 내용은 규칙 장면으로 채운다 (경고).
+    핵심 내용이 3개를 넘는 장면(순서·섹션은 맞음)은 버리지 않고 ≤3개씩 균등하게 나눈 칸들로 만든다 (scene_split 경고).
+    나눈 칸은 원래 응답(raw)을 그대로 갖고 generate 가 too_many_points 위반으로 재요청한다 (목차 전체를 다시 부르지 않는다).
     """
     warnings: list[dict] = []
     items = list(out.scenes)
@@ -627,7 +631,7 @@ def arrange(ctx: Context, out: ScenesOut) -> tuple[list[Slot], list[dict]]:
     for k, sc in enumerate(items):
         ids = list(sc.points)
         ok = (sc.role == "body" and ids and all(i in pos for i in ids) and pos[ids[0]] >= nxt
-              and ids == order[pos[ids[0]] : pos[ids[0]] + len(ids)] and len(ids) <= MAX_POINTS_PER_SCENE
+              and ids == order[pos[ids[0]] : pos[ids[0]] + len(ids)]
               and len({by_id[i].section for i in ids}) == 1)  # fmt: skip
         if not ok:
             warnings.append({"code": "scene_dropped", "index": k + 1, "points": [i for i in ids if isinstance(i, str)]})
@@ -636,7 +640,17 @@ def arrange(ctx: Context, out: ScenesOut) -> tuple[list[Slot], list[dict]]:
             warnings.append({"code": "point_missing", "point": order[nxt]})
             slots.append(Slot("body", [by_id[order[nxt]]], origin="rule_fill"))
             nxt += 1
-        slots.append(Slot("body", [by_id[i] for i in ids], _raw(sc), origin="llm"))
+        if len(ids) > MAX_POINTS_PER_SCENE:
+            parts = -(-len(ids) // MAX_POINTS_PER_SCENE)  # 올림: 균등하게 (4개 -> 2+2, 7개 -> 3+2+2)
+            warnings.append({"code": "scene_split", "index": k + 1, "points": ids, "parts": parts})
+            at = 0
+            for j in range(parts):
+                size = len(ids) // parts + (1 if j < len(ids) % parts else 0)
+                chunk = ids[at : at + size]
+                slots.append(Slot("body", [by_id[i] for i in chunk], _raw(sc), origin="llm", split_from=len(ids)))
+                at += size
+        else:
+            slots.append(Slot("body", [by_id[i] for i in ids], _raw(sc), origin="llm"))
         nxt = pos[ids[0]] + len(ids)
     while nxt < len(order):
         warnings.append({"code": "point_missing", "point": order[nxt]})
@@ -711,6 +725,9 @@ def generate(llm: LLMProvider, ctx: Context) -> GenResult:
             s.scene, s.origin = rule_scene(ctx, s), "rule_fill"
         else:
             validate_slot(ctx, s)
+            if s.split_from:  # 나눈 칸의 글은 원래 장면 전체 글이라 그대로 쓰지 않고 재요청한다
+                s.violations = [{"code": "too_many_points", "total": s.split_from}, *s.violations]
+                s.scene = None
     mark_adjacent(slots)
     problems = [(i + 1, s) for i, s in enumerate(slots) if s.raw is not None and (s.violations or s.repeat)]
     if problems and calls < 2:

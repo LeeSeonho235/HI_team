@@ -1465,7 +1465,7 @@ cd server
 #### real: 호출과 검증
 
 - 덱 하나에 한 번 호출(목차, 인용된 조각만, 아이콘 허용 목록 271개). 응답은 `{"scenes": [{role, points, template, title, bullets, <추가 필드>}]}`(Pydantic). 상한은 이 단계에서만 `llm_scenes_max_input_chars`(2만)·`llm_scenes_max_tokens`(8,000, 6,000 은 예상 출력 상한 5.9천 토큰과 가까워 올림). 전체 `LLM_MAX_INPUT_CHARS`(4000)는 그대로.
-- 덱 구조는 코드가 지킨다(재요청 없음): 핵심 내용은 목차 순서로 정확히 한 번, 한 장면에 1~3개, 섹션을 넘지 않음. 어긋난 장면은 버리고(`scene_dropped`) 빠진 핵심 내용·도입·정리는 규칙 장면으로 채운다(`point_missing`, `intro_missing`, `outro_missing`).
+- 덱 구조는 코드가 지킨다(재요청 없음): 핵심 내용은 목차 순서로 정확히 한 번, 한 장면에 1~3개, 섹션을 넘지 않음. 핵심 내용이 3개를 넘는 장면은 버리지 않고 ≤3개씩 균등하게 나눈 칸들로 만들어(`scene_split`, 칸마다 원래 응답을 유지) 위반 `too_many_points` 로 문제 장면 재요청에 함께 넣는다(재요청이 없거나 실패하면 칸마다 `fallback_too_many_points`, 대신 쓰는 장면). 순서·섹션이 어긋난 장면은 버리고(`scene_dropped`) 빠진 핵심 내용·도입·정리는 규칙 장면으로 채운다(`point_missing`, `intro_missing`, `outro_missing`).
 
 | 검사 | 재요청 | 남으면 |
 |------|--------|--------|
