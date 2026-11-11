@@ -1,0 +1,76 @@
+// 우리가 만든 영상 재생바(VideoPlayer)의 계산: 몇 초 옮길지, 배속 목록, 시간 글자, 진행바 위치, 유튜브와 같은 단축키.
+// 화면(React)과 떼어 두어 node --test 로 확인한다 (src/lib/videoControls.test.js).
+
+export const SKIP_SEC = 10 // ⟲ ⟳ 버튼, J / L 키
+export const ARROW_SEC = 5 // ← / → 키 (유튜브와 같다)
+export const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2]
+export const RATE_KEY = 'video:rate' // 이 브라우저에 고른 배속을 기억한다 (결과 화면 ↔ 대본 수정 화면, 새로고침해도 그대로)
+
+// 영상을 옮길 위치: 0 ~ 영상 길이 사이. min·max 를 주면 그 안에서만 (대본 수정 화면은 지금 씬 안에서만 옮긴다)
+export function skipTo(now, delta, { duration = Infinity, min = 0, max = Infinity } = {}) {
+  const lo = Math.max(0, Number.isFinite(min) ? min : 0)
+  let hi = Math.min(Number.isFinite(duration) && duration > 0 ? duration : Infinity, max)
+  if (hi < lo) hi = lo
+  const t = (Number.isFinite(now) ? now : 0) + delta
+  return Math.min(hi, Math.max(lo, t))
+}
+
+// 배속 목록에서 한 칸 빠르게(+1)·느리게(-1). 목록 끝이면 그대로. 목록에 없는 값이면 가장 가까운 칸부터
+export function stepRate(rate, dir) {
+  let i = RATES.indexOf(rate)
+  if (i < 0) {
+    i = RATES.reduce((best, r, k) => (Math.abs(r - rate) < Math.abs(RATES[best] - rate) ? k : best), 0)
+  }
+  return RATES[Math.min(RATES.length - 1, Math.max(0, i + dir))]
+}
+
+// 저장된 배속 글자를 숫자로. 목록에 없거나 틀리면 1배
+export function parseRate(saved) {
+  const n = Number(saved)
+  return RATES.includes(n) ? n : 1
+}
+
+export const rateLabel = (rate) => (rate === 1 ? '보통' : `${rate}배`)
+
+// 재생 시간 글자: 1:04, 12:30, 1:02:03 (모르는 값은 0:00)
+export function formatTime(sec) {
+  const s = Number.isFinite(sec) && sec > 0 ? Math.floor(sec) : 0
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const ss = String(s % 60).padStart(2, '0')
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
+}
+
+// 진행바에서 누른 x 위치(px) → 영상 시각(초). 막대 밖이면 처음·끝
+export function timeAtX(x, left, width, duration) {
+  if (!(width > 0) || !(duration > 0)) return 0
+  const ratio = Math.min(1, Math.max(0, (x - left) / width))
+  return ratio * duration
+}
+
+// 진행바 채우기 비율(0 ~ 100 %)
+export const percent = (t, duration) => (duration > 0 ? Math.min(100, Math.max(0, (t / duration) * 100)) : 0)
+
+// 키보드 단축키 → 할 일. 할 일이 없으면 null
+// { type: 'skip', delta }, { type: 'rate', dir }, { type: 'play' } (K), { type: 'mute' } (M), { type: 'fullscreen' } (F)
+// 글을 쓰는 칸(input, textarea, select, 직접 고치는 글)에서는 아무것도 하지 않는다 (대본을 고치다 J·L 이 영상을 옮기면 안 된다).
+// Ctrl·Cmd·Alt 를 같이 누르면 브라우저 단축키이므로 건드리지 않는다.
+export function shortcutFor(e) {
+  if (!e || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return null
+  const t = e.target || {}
+  const tag = String(t.tagName || '').toUpperCase()
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return null
+  // J·L 은 키 자리(code)로도 본다: 한글 자판이면 e.key 가 'ㅓ'·'ㅣ'·'Process' 로 올 수 있다
+  if (e.code === 'KeyJ' || e.key === 'j' || e.key === 'J' || e.key === 'ㅓ') return { type: 'skip', delta: -SKIP_SEC }
+  if (e.code === 'KeyL' || e.key === 'l' || e.key === 'L' || e.key === 'ㅣ') return { type: 'skip', delta: SKIP_SEC }
+  if (e.code === 'KeyK' || e.key === 'k' || e.key === 'K' || e.key === 'ㅏ') return { type: 'play' }
+  if (e.code === 'KeyM' || e.key === 'm' || e.key === 'M' || e.key === 'ㅡ') return { type: 'mute' }
+  if (e.code === 'KeyF' || e.key === 'f' || e.key === 'F' || e.key === 'ㄹ') return { type: 'fullscreen' }
+  switch (e.key) {
+    case 'ArrowLeft': return { type: 'skip', delta: -ARROW_SEC }
+    case 'ArrowRight': return { type: 'skip', delta: ARROW_SEC }
+    case '<': return { type: 'rate', dir: -1 }
+    case '>': return { type: 'rate', dir: 1 }
+    default: return null
+  }
+}

@@ -12,6 +12,7 @@ import { speakerState, voiceKey } from '../lib/sentenceVoice'
 import { createVoicePlayer, speechClip, wholeClip } from '../lib/voicePlayer'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
+import VideoPlayer from './VideoPlayer'
 
 // 대본 수정 화면 (결과 화면의 [대본 수정하기]): 여러 씬의 대본을 고쳐 두었다가 [이대로 만들기]로 한꺼번에 다시 만든다. 명세: docs/scene_edit/README.md
 // 대본 본문은 여기서만 불러온다 (GET /scenes). 작업 목록·상태(App)에는 넣지 않는다.
@@ -918,8 +919,10 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               enabled={sizeEnabled} videoKey={`${lecture.video_url}#${version}`} scale={sceneSize} saved={savedSize(scene)}
               text={(timeline[Math.max(0, current)] || {}).text}
             >
-            <video
-              key={`${lecture.video_url}#${version}`} ref={videoRef} className="video" controls preload="metadata"
+            {/* 우리 재생바: 10초 이동은 지금 씬 안에서만 (씬 끝 조금 앞까지: 재생 중이면 그대로 다음 씬으로 넘어간다) */}
+            <VideoPlayer
+              videoKey={`${lecture.video_url}#${version}`} videoRef={videoRef}
+              min={scene.start_sec} max={scene.start_sec + scene.duration_sec - SCENE_END_EARLY - 0.1}
               src={versionedUrl(lecture.video_url, version)}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget
@@ -948,7 +951,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               }}
             >
               이 브라우저는 영상 재생을 지원하지 않습니다.
-            </video>
+            </VideoPlayer>
             </SubtitlePreview>
           )}
           {sceneRange && (

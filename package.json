@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node --test src/lib/format.test.js src/lib/sceneScript.test.js src/lib/pronunciation.test.js src/lib/subtitleSize.test.js src/lib/sentenceVoice.test.js src/lib/voicePlayer.test.js"
+    "test": "node --test src/lib/format.test.js src/lib/sceneScript.test.js src/lib/pronunciation.test.js src/lib/subtitleSize.test.js src/lib/sentenceVoice.test.js src/lib/voicePlayer.test.js src/lib/videoControls.test.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
