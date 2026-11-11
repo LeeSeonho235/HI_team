@@ -76,15 +76,18 @@ export default function App() {
     listJobs().then((j) => { setJobs(j); setForbidden(false) }).catch((e) => { if (e.code === 'forbidden') setForbidden(true) })
   }, [])
 
-  // push: 방문 기록을 남긴다 (마이페이지에서 고른 작업 → 뒤로가기로 마이페이지)
-  const select = useCallback((id, push = false) => {
+  // 화면을 바꿀 때는 방문 기록을 남겨 브라우저 뒤로가기·트랙패드 밀기로 이전 화면에 오게 한다
+  // (첫 화면 카드 → 결과, 만들기 → 진행, [새로 만들기]·[최종 영상] 받기 → 첫 화면, 목차 [돌아가기] → 입력 화면, 마이페이지 → 작업).
+  // push=false 는 기록을 덮어쓴다: 작업이 없어져 첫 화면으로 돌려보낼 때 (뒤로가기로 없는 작업에 다시 가지 않게).
+  // 이미 그 주소면 기록을 또 쌓지 않는다 (뒤로가기를 두 번 눌러야 하는 일이 없게)
+  const select = useCallback((id, push = true) => {
     setJob(null)
     setJobError('')
     setSubmitError('')
     setJobId(id)
     setJobView(null)
     const url = id ? jobHash(id) : window.location.pathname + window.location.search
-    if (push) window.history.pushState({ pushed: true }, '', url)
+    if (push && (id ? jobHash(id) : '') !== window.location.hash) window.history.pushState({ pushed: true }, '', url)
     else window.history.replaceState(null, '', url)
   }, [])
 
@@ -203,7 +206,7 @@ export default function App() {
         .catch((e) => {
           if (cancelled) return
           if (e.status === 404) {
-            select(null)
+            select(null, false)
             setJobError(errorText('job_not_found'))
           } else {
             setJobError(errorText(e.code))
@@ -309,7 +312,7 @@ export default function App() {
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
   } else if (mypage) {
-    main = <MyPage jobs={myJobs} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id, true) }} />
+    main = <MyPage jobs={myJobs} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id) }} />
   } else if (jobId && !job) {
     main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
   } else if (job && job.state === 'review') {
