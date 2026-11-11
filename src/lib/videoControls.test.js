@@ -1,0 +1,102 @@
+// 실행: node --test src/lib/videoControls.test.js  (Node 내장 테스트 러너, 의존성 없음)
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { RATES, formatTime, parseRate, percent, rateLabel, shortcutFor, skipTo, stepRate, timeAtX } from './videoControls.js'
+
+test('skipTo: 0 ~ 영상 길이 안에서 옮긴다', () => {
+  assert.equal(skipTo(30, -10, { duration: 100 }), 20)
+  assert.equal(skipTo(30, 10, { duration: 100 }), 40)
+  assert.equal(skipTo(4, -10, { duration: 100 }), 0)
+  assert.equal(skipTo(95, 10, { duration: 100 }), 100)
+})
+
+test('skipTo: 길이를 아직 모르면(NaN) 앞으로는 막지 않는다', () => {
+  assert.equal(skipTo(5, 10, { duration: NaN }), 15)
+  assert.equal(skipTo(NaN, 10), 10)
+})
+
+test('skipTo: min·max 를 주면 그 안에서만 (대본 수정 화면의 지금 씬)', () => {
+  assert.equal(skipTo(25, -10, { duration: 100, min: 20, max: 40 }), 20)
+  assert.equal(skipTo(35, 10, { duration: 100, min: 20, max: 40 }), 40)
+  assert.equal(skipTo(30, 5, { duration: 100, min: 20, max: 40 }), 35)
+  assert.equal(skipTo(30, 5, { duration: 100, min: 50, max: 40 }), 50) // 씬이 너무 짧아 max < min 이면 씬 처음
+})
+
+test('stepRate: 한 칸씩, 끝에서는 그대로', () => {
+  assert.equal(stepRate(1, 1), 1.25)
+  assert.equal(stepRate(1, -1), 0.75)
+  assert.equal(stepRate(2, 1), 2)
+  assert.equal(stepRate(0.5, -1), 0.5)
+  assert.equal(stepRate(1.1, 1), 1.25) // 목록에 없는 값(브라우저 메뉴로 바꾼 값)은 가까운 1배부터
+})
+
+test('parseRate: 목록에 있는 값만, 아니면 1배', () => {
+  assert.equal(parseRate('1.5'), 1.5)
+  assert.equal(parseRate(null), 1)
+  assert.equal(parseRate('3'), 1)
+  assert.equal(parseRate('abc'), 1)
+  for (const r of RATES) assert.equal(parseRate(String(r)), r)
+})
+
+test('rateLabel', () => {
+  assert.equal(rateLabel(1), '보통')
+  assert.equal(rateLabel(1.5), '1.5배')
+})
+
+const key = (k, target = { tagName: 'DIV' }, extra = {}) => ({ key: k, target, ...extra })
+
+test('shortcutFor: 유튜브와 같은 키', () => {
+  assert.deepEqual(shortcutFor(key('ArrowLeft')), { type: 'skip', delta: -5 })
+  assert.deepEqual(shortcutFor(key('ArrowRight')), { type: 'skip', delta: 5 })
+  assert.deepEqual(shortcutFor(key('j')), { type: 'skip', delta: -10 })
+  assert.deepEqual(shortcutFor(key('L')), { type: 'skip', delta: 10 })
+  assert.deepEqual(shortcutFor(key('ㅓ')), { type: 'skip', delta: -10 })
+  assert.deepEqual(shortcutFor(key('ㅣ')), { type: 'skip', delta: 10 })
+  assert.deepEqual(shortcutFor(key('Process', undefined, { code: 'KeyJ' })), { type: 'skip', delta: -10 }) // 한글 자판
+  assert.deepEqual(shortcutFor(key('<')), { type: 'rate', dir: -1 })
+  assert.deepEqual(shortcutFor(key('>')), { type: 'rate', dir: 1 })
+  assert.deepEqual(shortcutFor(key('k')), { type: 'play' })
+  assert.deepEqual(shortcutFor(key('m')), { type: 'mute' })
+  assert.deepEqual(shortcutFor(key('f')), { type: 'fullscreen' })
+  assert.deepEqual(shortcutFor(key('Process', undefined, { code: 'KeyK' })), { type: 'play' })
+  assert.equal(shortcutFor(key('x')), null)
+  assert.equal(shortcutFor(key(' ')), null)
+})
+
+test('shortcutFor: 글 쓰는 칸·브라우저 단축키에서는 아무것도 안 한다', () => {
+  assert.equal(shortcutFor(key('j', { tagName: 'TEXTAREA' })), null)
+  assert.equal(shortcutFor(key('l', { tagName: 'INPUT' })), null)
+  assert.equal(shortcutFor(key('ArrowLeft', { tagName: 'SELECT' })), null)
+  assert.equal(shortcutFor(key('j', { tagName: 'DIV', isContentEditable: true })), null)
+  assert.equal(shortcutFor(key('l', undefined, { ctrlKey: true })), null)
+  assert.equal(shortcutFor(key('ArrowLeft', undefined, { metaKey: true })), null)
+  assert.equal(shortcutFor(key('j', undefined, { isComposing: true })), null)
+})
+
+test('shortcutFor: 영상·버튼에 포커스가 있어도 동작한다 (브라우저 재생바를 껐으므로)', () => {
+  assert.deepEqual(shortcutFor(key('ArrowLeft', { tagName: 'VIDEO' })), { type: 'skip', delta: -5 })
+  assert.deepEqual(shortcutFor(key('j', { tagName: 'BUTTON' })), { type: 'skip', delta: -10 })
+})
+
+test('formatTime: 유튜브 같은 시간 글자', () => {
+  assert.equal(formatTime(0), '0:00')
+  assert.equal(formatTime(64.9), '1:04')
+  assert.equal(formatTime(177), '2:57')
+  assert.equal(formatTime(3723), '1:02:03')
+  assert.equal(formatTime(NaN), '0:00')
+  assert.equal(formatTime(-3), '0:00')
+})
+
+test('timeAtX: 진행바 누른 자리 → 시각', () => {
+  assert.equal(timeAtX(150, 100, 200, 60), 15)
+  assert.equal(timeAtX(50, 100, 200, 60), 0) // 막대 왼쪽 밖
+  assert.equal(timeAtX(400, 100, 200, 60), 60) // 막대 오른쪽 밖
+  assert.equal(timeAtX(150, 100, 0, 60), 0)
+  assert.equal(timeAtX(150, 100, 200, NaN), 0)
+})
+
+test('percent', () => {
+  assert.equal(percent(30, 120), 25)
+  assert.equal(percent(200, 120), 100)
+  assert.equal(percent(5, 0), 0)
+})

@@ -1,0 +1,282 @@
+/* 우리가 만든 영상 재생바 (VideoPlayer.jsx). 색·간격은 styles.css 의 토큰만 쓴다.
+   유튜브처럼 영상 아래쪽에 겹친 어두운 띠: 위에 진행바, 아래 줄에 버튼. */
+
+.player {
+  position: relative;
+  max-width: var(--video-max-width);
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--color-surface-dark);
+  isolation: isolate; /* 재생바가 자막 미리보기(SubtitlePreview) 위로 올라가지 않게 */
+  color: var(--color-on-dark);
+}
+
+.player > .video {
+  cursor: pointer;
+}
+
+/* 자막 크기 막대가 아래에 붙는 대본 수정 화면: 아래 모서리는 각지게 (SubtitleSize.css 의 .subtitle-preview > .video 와 같은 뜻) */
+.subtitle-preview > .player,
+.subtitle-preview > .player > .video {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+/* ---------------- 아래 띠 */
+.player-bar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: var(--space-6) var(--space-3) var(--space-1);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--color-surface-dark) 85%, transparent));
+  opacity: 1;
+  transition: opacity 0.25s;
+}
+
+.player.is-idle .player-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.player.is-idle,
+.player.is-idle > .video {
+  cursor: none; /* 재생 중 가만히 있으면 마우스도 숨긴다 (유튜브처럼) */
+}
+
+/* ---------------- 진행바: 평소 3px, 마우스를 올리면 5px + 동그라미 */
+.player-progress {
+  --played: 0%;
+  position: relative;
+  height: 16px;
+  margin: 0 var(--space-1);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.player-progress-track {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-on-dark) 30%, transparent);
+  transform: translateY(-50%);
+  transition: height 0.1s;
+}
+
+.player-progress-fill {
+  width: var(--played);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-primary);
+}
+
+.player-progress-thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--played);
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 0.1s;
+}
+
+.player-progress:hover .player-progress-track,
+.player-progress.is-dragging .player-progress-track,
+.player-progress:focus-visible .player-progress-track {
+  height: 5px;
+}
+
+.player-progress:hover .player-progress-thumb,
+.player-progress.is-dragging .player-progress-thumb,
+.player-progress:focus-visible .player-progress-thumb {
+  transform: translate(-50%, -50%) scale(1);
+}
+
+/* ---------------- 버튼 줄 */
+.player-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
+}
+
+.player-spacer {
+  flex: 1;
+}
+
+.player-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 40px;
+  height: 40px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.player-btn:active {
+  background: color-mix(in srgb, var(--color-on-dark) 20%, transparent);
+}
+
+@media (hover: hover) {
+  .player-btn:hover {
+    background: color-mix(in srgb, var(--color-on-dark) 14%, transparent);
+  }
+}
+
+.player :focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.player-time {
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 배속이 보통이 아니면 아이콘 옆에 "1.5배" */
+.player-speed-value {
+  font-size: var(--font-size-small);
+  font-weight: 700;
+}
+
+/* ---------------- 소리: 마우스를 올리면 막대가 펼쳐진다 */
+.player-volume {
+  display: flex;
+  align-items: center;
+}
+
+.player-volume-range {
+  --fill: 100%;
+  width: 0;
+  height: 4px;
+  margin: 0;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--color-on-dark) var(--fill), color-mix(in srgb, var(--color-on-dark) 30%, transparent) var(--fill));
+  opacity: 0;
+  appearance: none;
+  cursor: pointer;
+  transition: width 0.2s, opacity 0.2s, margin 0.2s;
+}
+
+.player-volume:hover .player-volume-range,
+.player-volume:focus-within .player-volume-range {
+  width: 64px;
+  margin: 0 var(--space-2) 0 var(--space-1);
+  opacity: 1;
+}
+
+.player-volume-range::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--color-on-dark);
+  appearance: none;
+}
+
+.player-volume-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--color-on-dark);
+}
+
+/* ---------------- 배속 메뉴: 버튼 위로 펼쳐진다 */
+.player-speed {
+  position: relative;
+}
+
+.player-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-2));
+  min-width: 132px;
+  padding: var(--space-2) 0;
+  border-radius: var(--space-3);
+  background: color-mix(in srgb, var(--color-surface-dark) 92%, transparent);
+  font-size: var(--font-size-small);
+}
+
+.player-menu-title {
+  padding: var(--space-1) var(--space-4) var(--space-2);
+  color: var(--color-ash);
+  font-size: var(--font-size-caption);
+}
+
+.player-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: 0 var(--space-4) 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.player-menu-check {
+  width: 16px;
+  text-align: center;
+}
+
+@media (hover: hover) {
+  .player-menu-item:hover {
+    background: color-mix(in srgb, var(--color-on-dark) 14%, transparent);
+  }
+}
+
+/* ---------------- 전체 화면: 영상은 화면 가득 (비율 유지), 모서리 없음 */
+.player.is-full {
+  max-width: none;
+  border-radius: 0;
+}
+
+.player.is-full > .video {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  border-radius: 0;
+  aspect-ratio: auto;
+  object-fit: contain;
+}
+
+/* ---------------- 좁은 화면: 시간 글자만 작게 */
+@media (max-width: 480px) {
+  .player-time {
+    padding: 0 var(--space-1);
+    font-size: var(--font-size-caption);
+  }
+  .player-btn {
+    min-width: 36px;
+    padding: 0 var(--space-1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .player-bar,
+  .player-btn,
+  .player-progress-track,
+  .player-progress-thumb,
+  .player-volume-range {
+    transition: none;
+  }
+}

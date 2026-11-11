@@ -1,0 +1,331 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  RATES, RATE_KEY, SKIP_SEC, formatTime, parseRate, percent, rateLabel, shortcutFor, skipTo, stepRate, timeAtX,
+} from '../lib/videoControls'
+import './VideoPlayer.css'
+
+// 우리가 만든 영상 재생바 (브라우저 기본 재생바 대신, 유튜브처럼 영상 위 아래쪽에 겹친다)
+//   ━━━━━━━━━━●───────────────────────
+//   ▶  ⟲  ⟳  🔊━  1:04 / 2:57              ⏲ 1.5배  ⛶
+// - ⟲ ⟳: 10초 뒤로·앞으로. ⏲: 누르면 배속 메뉴. ⛶: 전체 화면 (재생바째로)
+// - 단축키: K 재생·멈춤, J / L 10초, ← / → 5초, < / > 배속, M 소리, F 전체 화면 (글 쓰는 칸에서는 안 먹는다. lib/videoControls.shortcutFor)
+//   유튜브처럼 영상·재생바를 마지막으로 눌렀을 때만 먹는다 (멈춘 상태에서도). 다른 곳을 누르거나 초점이 나가면 꺼진다. 확인 창(<dialog>)이 떠 있으면 안 먹는다.
+// - 재생 중 마우스를 2.5초 움직이지 않으면 재생바가 숨는다. 멈춤·메뉴를 연 동안·키보드로 고르는 동안은 보인다.
+// - 마우스로 영상을 누르면 0.25초 기다렸다 재생·멈춤, 그 안에 한 번 더 누르면 재생·멈춤 없이 전체 화면만 (소리가 끊기지 않게).
+// - 손가락으로 누르면 재생·멈춤 없이 재생바만 보이기·숨기기 (재생·멈춤은 ▶/⏸ 버튼으로).
+// props: videoRef (부모가 영상 위치를 직접 옮길 때도 쓴다), videoKey (<video key>, 바뀌면 새 영상), className (<video> 의 class),
+//        min·max (⟲ ⟳·J·L·←→ 가 옮길 수 있는 범위: 대본 수정 화면은 지금 씬 안. 진행바는 영상 전체), 나머지는 <video> 에 그대로 (src, onTimeUpdate …)
+// 고른 배속은 이 브라우저의 localStorage(video:rate)에 남겨 결과 화면 ↔ 대본 수정 화면, 새로고침에도 그대로.
+const readRate = () => { try { return parseRate(window.localStorage.getItem(RATE_KEY)) } catch { return 1 } }
+const writeRate = (r) => { try { window.localStorage.setItem(RATE_KEY, String(r)) } catch { /* 저장 못 해도 재생은 그대로 */ } }
+const IDLE_MS = 2500
+const DOUBLE_MS = 250 // 이 안에 한 번 더 누르면 두 번 누름 (전체 화면)
+const VIDEO_EVENTS = ['play', 'pause', 'timeupdate', 'durationchange', 'loadedmetadata', 'volumechange', 'seeked', 'emptied', 'ended']
+
+function Icon({ children, fill = false }) {
+  return (
+    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"
+      fill={fill ? 'currentColor' : 'none'} stroke={fill ? 'none' : 'currentColor'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      {children}
+    </svg>
+  )
+}
+const PlayIcon = () => <Icon fill><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" /></Icon>
+const PauseIcon = () => <Icon fill><rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" /></Icon>
+const SkipIcon = ({ forward }) => (
+  <Icon>
+    <path d={forward ? 'M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4' : 'M4 12a8 8 0 1 0 2.34-5.66M4 4v4h4'} />
+    <text x="12" y="15.5" textAnchor="middle" fontSize="8" fontWeight="700" fill="currentColor" stroke="none">{SKIP_SEC}</text>
+  </Icon>
+)
+const VolumeIcon = ({ muted }) => (
+  <Icon>
+    <path d="M11 5 6 9H3v6h3l5 4V5z" fill="currentColor" />
+    {muted ? <path d="m16 9 5 6M21 9l-5 6" /> : <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />}
+  </Icon>
+)
+const SpeedIcon = () => <Icon><path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></Icon>
+const FullIcon = ({ exit }) => (
+  <Icon>
+    <path d={exit
+      ? 'M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3'
+      : 'M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3'} />
+  </Icon>
+)
+
+export default function VideoPlayer({ videoRef, videoKey, className = 'video', min, max, children, ...videoProps }) {
+  const wrapRef = useRef(null)
+  const barRef = useRef(null)
+  const [rate, setRate] = useState(readRate)
+  const [st, setSt] = useState({ paused: true, t: 0, dur: 0, muted: false, volume: 1 })
+  const [active, setActive] = useState(false) // 마우스를 움직인 지 얼마 안 됐다 (재생바 보이기)
+  const [menu, setMenu] = useState(false) // 배속 메뉴
+  const [dragT, setDragT] = useState(null) // 진행바를 끄는 중이면 그 시각
+  const [full, setFull] = useState(false)
+  const [tapHidden, setTapHidden] = useState(false) // 손가락으로 눌러 재생바를 숨겼다 (멈춤이어도 숨긴다)
+  const idleTimer = useRef(null)
+  const clickTimer = useRef(null) // 한 번 누름을 0.25초 미루는 타이머
+  const armed = useRef(false) // 단축키가 먹는가: 영상·재생바를 마지막으로 눌렀다
+  const touch = useRef(false) // 방금 누른 것이 손가락인가
+
+  // 영상 상태를 화면에 (재생·시간·소리). 새 영상이 붙으면 다시 건다
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return undefined
+    const sync = () => setSt({
+      paused: v.paused, t: v.currentTime, dur: Number.isFinite(v.duration) ? v.duration : 0, muted: v.muted || v.volume === 0, volume: v.volume,
+    })
+    sync()
+    VIDEO_EVENTS.forEach((e) => v.addEventListener(e, sync))
+    return () => VIDEO_EVENTS.forEach((e) => v.removeEventListener(e, sync))
+  }, [videoRef, videoKey])
+
+  // 배속: 새 영상(다시 만든 영상 포함)에도 다시 건다. defaultPlaybackRate 도 같이 (다시 불러오면 브라우저가 이 값으로 되돌린다)
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    v.defaultPlaybackRate = rate
+    v.playbackRate = rate
+  }, [videoRef, videoKey, rate])
+
+  // 전체 화면이 바뀌면 (Esc 로 나와도) 아이콘을 맞춘다
+  useEffect(() => {
+    const onFs = () => setFull(document.fullscreenElement === wrapRef.current)
+    document.addEventListener('fullscreenchange', onFs)
+    return () => document.removeEventListener('fullscreenchange', onFs)
+  }, [])
+
+  // 배속 메뉴: 바깥을 누르거나 Esc 면 닫는다
+  useEffect(() => {
+    if (!menu) return undefined
+    const onDown = (e) => { if (!e.target.closest('.player-speed')) setMenu(false) }
+    const onKey = (e) => { if (e.key === 'Escape') setMenu(false) }
+    document.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menu])
+
+  useEffect(() => () => {
+    clearTimeout(idleTimer.current)
+    clearTimeout(clickTimer.current)
+  }, [])
+
+  // 단축키 켜고 끄기: 영상·재생바 안을 누르거나 초점이 들어오면 켜고, 바깥을 누르거나 초점이 나가면 끈다
+  useEffect(() => {
+    const inside = (t) => Boolean(wrapRef.current && t && wrapRef.current.contains(t))
+    const onDown = (e) => { armed.current = inside(e.target) }
+    const onFocusIn = (e) => { armed.current = inside(e.target) }
+    document.addEventListener('pointerdown', onDown, true)
+    document.addEventListener('focusin', onFocusIn)
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true)
+      document.removeEventListener('focusin', onFocusIn)
+    }
+  }, [])
+
+  const video = () => videoRef.current
+  function wake() {
+    setTapHidden(false)
+    setActive(true)
+    clearTimeout(idleTimer.current)
+    idleTimer.current = setTimeout(() => setActive(false), IDLE_MS)
+  }
+  function togglePlay() {
+    const v = video()
+    if (!v) return
+    if (v.paused || v.ended) v.play().catch(() => {})
+    else v.pause()
+  }
+  function skip(delta) {
+    const v = video()
+    if (!v || v.readyState < 1) return // 길이를 읽기 전에는 옮기지 않는다
+    v.currentTime = skipTo(v.currentTime, delta, { duration: v.duration, min, max })
+    wake()
+  }
+  function pickRate(r) {
+    setRate(r)
+    writeRate(r)
+  }
+  function toggleMute() {
+    const v = video()
+    if (!v) return
+    if (v.muted || v.volume === 0) {
+      v.muted = false
+      if (v.volume === 0) v.volume = 0.5
+    } else v.muted = true
+  }
+  function setVolume(value) {
+    const v = video()
+    if (!v) return
+    v.volume = value
+    v.muted = value === 0
+  }
+  function hideBar() {
+    clearTimeout(idleTimer.current)
+    setActive(false)
+    setTapHidden(true)
+  }
+  // 영상을 눌렀을 때. 손가락: 재생바만 보이기·숨기기. 마우스: 0.25초 안에 또 누르면 전체 화면만, 아니면 재생·멈춤
+  function onVideoClick() {
+    if (touch.current) {
+      if (shown) hideBar()
+      else wake()
+      return
+    }
+    if (clickTimer.current) {
+      clearTimeout(clickTimer.current)
+      clickTimer.current = null
+      toggleFull()
+      return
+    }
+    clickTimer.current = setTimeout(() => {
+      clickTimer.current = null
+      togglePlay()
+    }, DOUBLE_MS)
+  }
+  function toggleFull() {
+    const wrap = wrapRef.current
+    const v = video()
+    if (!wrap) return
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    else if (wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {})
+    else if (v && v.webkitEnterFullscreen) v.webkitEnterFullscreen() // 아이폰 사파리는 영상만 전체 화면
+  }
+
+  // 진행바: 누른 자리로 옮기고, 끄는 동안 따라간다 (손을 떼면 그 자리)
+  function seekAt(e) {
+    const bar = barRef.current
+    const v = video()
+    if (!bar || !v || !(st.dur > 0)) return null
+    const r = bar.getBoundingClientRect()
+    return timeAtX(e.clientX, r.left, r.width, v.duration)
+  }
+  function onBarDown(e) {
+    const t = seekAt(e)
+    if (t === null) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    setDragT(t)
+    video().currentTime = t
+  }
+  function onBarMove(e) {
+    if (dragT === null) return
+    const t = seekAt(e)
+    if (t === null) return
+    setDragT(t)
+    video().currentTime = t
+  }
+  function onBarUp() {
+    setDragT(null)
+  }
+
+  // 단축키는 페이지 어디서나 (최신 함수를 쓰도록 ref 로)
+  const actions = useRef(null)
+  actions.current = { skip, togglePlay, toggleMute, toggleFull, rate, pickRate, wake }
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!armed.current || document.querySelector('dialog[open]')) return
+      const act = shortcutFor(e)
+      if (!act || !videoRef.current) return
+      e.preventDefault() // ← / → 가 페이지를 옆으로 밀지 않게
+      const a = actions.current
+      if (act.type === 'skip') a.skip(act.delta)
+      else if (act.type === 'rate') a.pickRate(stepRate(a.rate, act.dir))
+      else if (act.type === 'play') a.togglePlay()
+      else if (act.type === 'mute') a.toggleMute()
+      else if (act.type === 'fullscreen') a.toggleFull()
+      a.wake()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [videoRef])
+
+  const shownT = dragT ?? st.t
+  const shown = (st.paused && !tapHidden) || active || menu || dragT !== null
+  return (
+    <div
+      ref={wrapRef}
+      className={`player${shown ? '' : ' is-idle'}${full ? ' is-full' : ''}`}
+      onPointerDown={(e) => { touch.current = e.pointerType === 'touch' }}
+      // 손가락은 누를 때도 move·leave 가 와서 재생바가 바로 다시 나오거나 숨으므로 마우스에서만
+      onPointerMove={(e) => { if (e.pointerType !== 'touch') wake() }}
+      onPointerLeave={(e) => { if (e.pointerType !== 'touch') { clearTimeout(idleTimer.current); setActive(false) } }}
+      onFocus={wake}
+    >
+      <video
+        key={videoKey} ref={videoRef} className={className} preload="metadata" playsInline {...videoProps}
+        onClick={onVideoClick}
+      >
+        {children}
+      </video>
+
+      {/* 재생바 버튼을 손가락으로 누르는 동안에는 숨지 않게 다시 센다 */}
+      <div className="player-bar" onPointerDown={(e) => { if (e.pointerType === 'touch') wake() }}>
+        <div
+          ref={barRef} className={`player-progress${dragT !== null ? ' is-dragging' : ''}`}
+          role="slider" tabIndex={0} aria-label="재생 위치"
+          aria-valuemin={0} aria-valuemax={Math.round(st.dur)} aria-valuenow={Math.round(shownT)}
+          aria-valuetext={`${formatTime(shownT)} / ${formatTime(st.dur)}`}
+          style={{ '--played': `${percent(shownT, st.dur)}%` }}
+          onPointerDown={onBarDown} onPointerMove={onBarMove} onPointerUp={onBarUp} onPointerCancel={onBarUp}
+        >
+          <div className="player-progress-track"><div className="player-progress-fill" /></div>
+          <div className="player-progress-thumb" />
+        </div>
+
+        <div className="player-row">
+          <button type="button" className="player-btn" aria-label={st.paused ? '재생' : '일시정지'} title={st.paused ? '재생 (K)' : '일시정지 (K)'}
+            onClick={togglePlay}>
+            {st.paused ? <PlayIcon /> : <PauseIcon />}
+          </button>
+          <button type="button" className="player-btn" aria-label={`${SKIP_SEC}초 뒤로`} title={`${SKIP_SEC}초 뒤로 (J)`} onClick={() => skip(-SKIP_SEC)}>
+            <SkipIcon />
+          </button>
+          <button type="button" className="player-btn" aria-label={`${SKIP_SEC}초 앞으로`} title={`${SKIP_SEC}초 앞으로 (L)`} onClick={() => skip(SKIP_SEC)}>
+            <SkipIcon forward />
+          </button>
+          <div className="player-volume">
+            <button type="button" className="player-btn" aria-label={st.muted ? '소리 켜기' : '소리 끄기'} title={st.muted ? '소리 켜기 (M)' : '소리 끄기 (M)'}
+              onClick={toggleMute}>
+              <VolumeIcon muted={st.muted} />
+            </button>
+            <input
+              type="range" className="player-volume-range" aria-label="소리 크기" min={0} max={1} step={0.05}
+              value={st.muted ? 0 : st.volume} style={{ '--fill': `${(st.muted ? 0 : st.volume) * 100}%` }}
+              onChange={(e) => setVolume(Number(e.target.value))}
+            />
+          </div>
+          <span className="player-time">{formatTime(shownT)} / {formatTime(st.dur)}</span>
+
+          <span className="player-spacer" />
+
+          <div className="player-speed">
+            <button type="button" className={`player-btn${rate !== 1 ? ' has-label' : ''}`} aria-label={`재생 속도 ${rateLabel(rate)}`} title="재생 속도 (< >)"
+              aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
+              <SpeedIcon />
+              {rate !== 1 && <span className="player-speed-value">{rateLabel(rate)}</span>}
+            </button>
+            {menu && (
+              <div className="player-menu" role="menu" aria-label="재생 속도">
+                <div className="player-menu-title">재생 속도</div>
+                {RATES.map((r) => (
+                  <button key={r} type="button" role="menuitemradio" aria-checked={r === rate} className="player-menu-item"
+                    onClick={() => { pickRate(r); setMenu(false) }}>
+                    <span className="player-menu-check" aria-hidden="true">{r === rate ? '✓' : ''}</span>
+                    {rateLabel(r)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <button type="button" className="player-btn" aria-label={full ? '전체 화면 끄기' : '전체 화면'} title={full ? '전체 화면 끄기 (F)' : '전체 화면 (F)'}
+            onClick={toggleFull}>
+            <FullIcon exit={full} />
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
