@@ -21,7 +21,7 @@ from api.uploads import ApiError
 from media.speech import GLOSSARY_FILE
 from pipeline import deck_to_video as d2v
 from pipeline import outline_to_video as o2v
-from pipeline.outline import load_sources, loc_label, run_outline
+from pipeline.outline import MARKDOWN_SUFFIXES, Sources, _heading_groups_with_items, load_sources, loc_label, run_outline
 from pipeline.outline_md import ApplyError, apply_md
 from pipeline.outline_to_scenes import ScenesGenError, ScenesInputError, load_context, make_scenes
 from pipeline.recommend_minutes import recommend
@@ -313,6 +313,53 @@ def tts_started(job_dir: Path) -> bool:
 # ---------------------------------------------------------------- 화면에 보낼 것
 
 
+# sources.json 경고 중 화면에 알릴 것 (스캔본 pdf_no_text 는 scanned_files 로 따로 알린다)
+NOTICE_WARNING_CODES = ("total_chars_truncated", "source_skipped_limit", "empty_source", "file_too_large")
+TABLE_MIN_LINES = 2  # '|' 가 두 개 이상 있는 줄이 이만큼 있으면 표가 있는 파일로 본다
+TABLE_SUFFIXES = (*MARKDOWN_SUFFIXES, ".txt")
+
+
+def input_notices(data: dict, original: Callable[[str], str], chunks: dict) -> list[dict]:
+    """목차 화면의 "알아 두세요": 문서를 읽을 때 조용히 일어난 일. [{code, files, n?}], 해당 없으면 [].
+
+    files 는 올린 이름 (저장 이름 아님). 원문 조각·경로는 담지 않는다.
+    duplicate_source 만 한 쌍씩: files = [제외한 파일, 대신 읽은 파일].
+    """
+    warnings = data.get("warnings", [])
+    kept = {s.get("id"): s.get("file", "") for s in data.get("sources", [])}
+    out: list[dict] = []
+    for code in NOTICE_WARNING_CODES:
+        files = list(dict.fromkeys(original(w.get("file", "")) for w in warnings if w.get("code") == code))
+        if files:
+            out.append({"code": code, "files": files})
+    for w in warnings:
+        if w.get("code") == "duplicate_source":
+            out.append({"code": "duplicate_source", "files": [original(w.get("file", "")), original(kept.get(w.get("source"), ""))]})
+    if chunks:
+        out += _outline_notices(Sources(None, None, chunks), original)
+    return out
+
+
+def _outline_notices(sources: Sources, original: Callable[[str], str]) -> list[dict]:
+    """목차를 만드는 쪽(outline._heading_groups_with_items)과 같은 함수로 판정한다 (규칙을 복사하지 않는다)."""
+    out: list[dict] = []
+    files = list(dict.fromkeys(c.file for c in sources.chunks.values()))
+    if _heading_groups_with_items(sources) is None:  # 제목 순서 목차를 못 만들어 문장을 순서대로 나누는 길(mock_outline)로 간다
+        for f in files:
+            if Path(f).suffix.lower() not in MARKDOWN_SUFFIXES:
+                continue
+            own = {i: c for i, c in sources.chunks.items() if c.file == f}
+            if _heading_groups_with_items(replace(sources, chunks=own)) is not None:
+                continue  # 이 파일만 보면 제목 순서로 나뉜다 (다른 자료가 섞여 길이 바뀐 경우는 알리지 않는다)
+            has_heading = any(c.heading for c in own.values())
+            out.append({"code": "outline_single_heading" if has_heading else "outline_no_heading", "files": [original(f)]})
+    table = [original(f) for f in files if Path(f).suffix.lower() in TABLE_SUFFIXES
+             and sum(ln.count("|") >= 2 for c in sources.chunks.values() if c.file == f for ln in c.text.splitlines()) >= TABLE_MIN_LINES]  # fmt: skip
+    if table:
+        out.append({"code": "table_pipes", "files": table})
+    return out
+
+
 def outline_view(job_dir: Path) -> dict:
     """확인 화면용 목차: 제목, 대상, 분량, 학습 목표, 섹션별 핵심 내용과 출처 이름(파일 + 쪽/줄). 원문 조각은 보내지 않는다."""
     outline = read_json(job_dir / OUTLINE_DIR / "outline.json")
@@ -333,6 +380,7 @@ def outline_view(job_dir: Path) -> dict:
     warnings = (read_json(sources_path) or {}).get("warnings", []) if sources_path.is_file() else []
     scanned = [original(w.get("file", "")) for w in warnings if w.get("code") == SCANNED_CODE]
 
+    notices = input_notices(read_json(sources_path) or {}, original, chunks)
     sections = [{
         "title": sec.get("title", ""),
         "points": [{"text": p.get("text", ""), "sources": [label(i) for i in p.get("sources", []) if i in chunks]}
@@ -343,6 +391,7 @@ def outline_view(job_dir: Path) -> dict:
         "grounding": outline.get("grounding"), "objectives": outline.get("objectives", []), "sections": sections,
         "warning_count": len(outline.get("warnings", [])), "approved": (outline.get("review") or {}).get("status") == "approved",
         "scanned_files": scanned,  # 스캔본으로 보여 목차에 쓰지 못한 PDF (화면이 OCR 안내를 띄운다)
+        "notices": notices,  # 입력 처리 중 조용히 일어난 일 [{code, files, n?}] (문구는 화면이 만든다). 해당 없으면 빈 배열
     }  # fmt: skip
 
 

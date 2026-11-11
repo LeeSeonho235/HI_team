@@ -3,6 +3,23 @@ import { getOutline, getOutlineEdit } from '../api'
 import { errorText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
 import OutlineEditor from './OutlineEditor'
 
+// 입력 처리 중 조용히 일어난 일의 안내 문구 (서버는 {code, files}만 보낸다)
+const names = (files) => files.map((f) => `'${f}'`).join(', ')
+const NOTICE_TEXT = {
+  total_chars_truncated: () => '글이 너무 길어서 앞쪽 약 5만 자까지만 썼어요. 뒤쪽 내용은 이 목차에 없어요.',
+  source_skipped_limit: (f) => `${names(f)}은(는) 글자 수 한도에 걸려 읽지 못했어요.`,
+  duplicate_source: (f) => `'${f[0]}'은(는) '${f[1]}'와 내용이 같아서 한 번만 읽었어요.`,
+  empty_source: (f) => `${names(f)}은(는) 읽을 글이 없어서 쓰지 않았어요.`,
+  file_too_large: (f) => `${names(f)}은(는) 파일이 너무 커서(글 파일 2MB, PDF 30MB 이하) 쓰지 않았어요.`,
+  outline_single_heading: (f) => `${names(f)}은(는) 큰 제목(##)이 하나뿐이라 내용을 순서대로 나눠서 섹션을 만들었어요. 섹션 이름이 어색하면 고쳐 주세요.`,
+  outline_no_heading: (f) => `${names(f)}은(는) 제목이 없어서 내용을 순서대로 나눠서 섹션을 만들었어요. 섹션 이름이 어색하면 고쳐 주세요.`,
+  table_pipes: (f) => `${names(f)}에 표가 있어요. 표의 칸 구분선(|)이 글에 그대로 보일 수 있으니 확인해 주세요.`,
+}
+function noticeText(n) {
+  const make = NOTICE_TEXT[n.code]
+  return make ? make(n.files || []) : null
+}
+
 // 목차 확인 (흐름 B): 문서로 만든 목차를 보여 주고, 사람이 승인해야 영상과 PPT를 만든다.
 // 승인하거나, 박스(학습 목표·섹션) 오른쪽 위 연필로 화면에서 고친 뒤 다시 확인한다 (연필을 누른 박스로 바로 간다). 사람이 고친 핵심 내용에는 표시(수정됨·직접 추가)를 붙인다.
 export default function OutlinePanel({ job, onApprove, approving, approveError, onRestart }) {
@@ -88,6 +105,14 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
                 <br />
                 <strong>돌아가기</strong>를 눌러 Acrobat 같은 프로그램에서 <strong>텍스트 인식(OCR)</strong>을 한 뒤 다시 만들어 주세요.
               </p>
+            </div>
+          )}
+          {outline.notices && outline.notices.length > 0 && (
+            <div className="guide" role="note">
+              <p className="guide-title">알아 두세요</p>
+              <ul>
+                {outline.notices.map((n, i) => noticeText(n) && <li key={i}>{noticeText(n)}</li>)}
+              </ul>
             </div>
           )}
           {outline.grounding !== 'sources' && (
