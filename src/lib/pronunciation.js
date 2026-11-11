@@ -75,3 +75,52 @@ export function rowsToEntries(rows) {
   const ok = Object.keys(entries).length > 0 && Object.keys(errors).length === 0
   return { entries: ok ? entries : null, errors, count: Object.keys(entries).length }
 }
+
+// ---- 고친 대본이 있어도 읽는 법을 저장해 두고(rebuild=false), 아직 안 만든 씬(낡은 씬)을 [이대로 만들기]와 함께 다시 만드는 계산
+// 서버 계약: GET .../pronunciation/stale → {stale: [씬 번호], tts?: {new_chars, batches: [{scenes, new_chars}], edits_used, edits_max, exceeded}} (tts 는 진짜 음성만)
+//            POST .../pronunciation/check (detail: true) → reasons: {낱말: not_found | same_reading | not_registered}
+
+const REASON_TEXT = {
+  not_found: (w) => `"${w}"은(는) 지금 저장된 대본에 없어요. 철자·띄어쓰기를 확인해 주세요 (고치는 중인 문장은 [이대로 만들기]로 만든 뒤에 적용돼요)`,
+  same_reading: (w) => `"${w}"은(는) 이미 같은 읽는 법이에요`,
+  not_registered: (w) => `"${w}"은(는) 등록돼 있지 않아 지울 게 없어요`,
+}
+// 낱말별 이유(reasons) → 안내 문장들 (모르는 코드는 건너뛴다)
+export const reasonLines = (reasons) => Object.entries(reasons || {}).filter(([, c]) => REASON_TEXT[c]).map(([w, c]) => REASON_TEXT[c](w))
+
+// 낡은 씬 계획: stale 응답 → {scenes, chars(진짜 음성만, 아니면 null), batches(씬 번호 묶음들), exceeded}
+export function stalePlan(res) {
+  const scenes = res && Array.isArray(res.stale) ? res.stale : []
+  const tts = res && res.tts ? res.tts : null
+  const batches = tts ? tts.batches.map((b) => b.scenes) : (scenes.length ? [scenes] : [])
+  return { scenes, chars: tts ? tts.new_chars : null, batches, exceeded: tts ? tts.exceeded : [], used: tts ? tts.edits_used : null, max: tts ? tts.edits_max : null }
+}
+
+// 체크박스 문구 ("읽는 법이 바뀌는 씬 N개도 함께 다시 만들기(약 M자)"). 낡은 씬이 없으면 null
+export function staleLabel(plan) {
+  if (!plan.scenes.length) return null
+  const chars = plan.chars ? `(약 ${plan.chars.toLocaleString('ko-KR')}자)` : ''
+  const split = plan.batches.length > 1 ? ` · ${plan.batches.length}번에 나눠 만들어요` : ''
+  return `읽는 법이 바뀌는 씬 ${plan.scenes.length}개도 함께 다시 만들기${chars}${split}`
+}
+
+// 필요한 수정 횟수 = 고친 씬 수 + (낡은 씬을 함께 만들면) 묶음 수. 남은 횟수는 진짜 음성 영상일 때만 안다 (없으면 left=null, 막지 않는다)
+export function editsNeeded(draftCount, plan, include) {
+  const need = draftCount + (include ? plan.batches.length : 0)
+  const left = plan.max === null ? null : plan.max - plan.used
+  return { need, left, over: left !== null && need > left }
+}
+
+// 시작 전에 사용자가 확정할 문구: 나눠 만들 때(묶음이 둘 이상)만 필요 (아니면 null)
+export const splitConfirmText = (draftCount, plan, include, newChars = 0) => {
+  if (!include || plan.batches.length < 2) return null
+  const { need } = editsNeeded(draftCount, plan, true)
+  const chars = plan.chars === null ? '' : `, 새 음성 약 ${(plan.chars + newChars).toLocaleString('ko-KR')}자`
+  return `읽는 법이 바뀌는 씬을 ${plan.batches.length}번에 나눠 만들어요. 수정 ${need}회${chars}를 써요. 시작할까요?`
+}
+
+// 횟수가 모자랄 때의 안내 (모자라지 않으면 null)
+export const editsShortText = (draftCount, plan, include) => {
+  const { need, left, over } = editsNeeded(draftCount, plan, include)
+  return over ? `수정이 ${need}번 필요한데 남은 횟수는 ${Math.max(0, left)}번이에요. 고친 씬을 줄이거나 낡은 씬 다시 만들기를 빼 주세요` : null
+}

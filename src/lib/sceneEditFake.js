@@ -71,12 +71,14 @@ function finish(scene, script) {
     state: 'done', finished_at: new Date().toISOString(),
   })
   data.edits.count = n
+  stale = stale.filter((x) => x !== scene.n) // 고친 씬은 지금 읽는 법으로 만들어진다
   edit = { state: 'done', scene: scene.n, error: null }
 }
 
 // ---- 읽는 법(발음) 수정의 가짜 응답: 공통 사전은 흉내 내지 않고 이 영상 용어집(glossary)만 영어 낱말에 적용한다
 const glossary = {}
 const accountGlossary = {} // 계정(회사) 용어집 흉내
+let stale = [] // 저장만 해 둔 읽는 법이 아직 안 만들어진 씬 번호 (서버의 낡은 씬)
 const TOKEN = /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*(?![A-Za-z0-9])/g
 const LETTERS = { A: '에이', B: '비', C: '씨', D: '디', E: '이', F: '에프', G: '지', H: '에이치', I: '아이', J: '제이', K: '케이', L: '엘', M: '엠', N: '엔', O: '오', P: '피', Q: '큐', R: '알', S: '에스', T: '티', U: '유', V: '브이', W: '더블유', X: '엑스', Y: '와이', Z: '지' }
 const DIGITS = { 0: '제로', 1: '원', 2: '투', 3: '쓰리', 4: '포', 5: '파이브', 6: '식스', 7: '세븐', 8: '에잇', 9: '나인' }
@@ -131,17 +133,28 @@ export async function getPronunciation() {
   return pronView()
 }
 
-export async function checkPronunciation(_jobId, entries) {
+// detail: 낱말별 이유 (서버 glossary_reasons 와 같은 코드)
+function reasonsOf(entries, changed) {
+  const out = {}
+  if (changed.length) return out
+  for (const [w, say] of Object.entries(entries)) {
+    if (say === null) { if (glossary[w] === undefined) out[w] = 'not_registered' } else out[w] = data.scenes.some((s) => s.script.includes(w)) ? 'same_reading' : 'not_found'
+  }
+  return out
+}
+
+export async function checkPronunciation(_jobId, entries, detail = false) {
   await delay(200)
   try {
     const { changed } = applyEntries(entries)
-    return { ok: true, scenes: changed, errors: [] }
+    return { ok: true, scenes: changed, errors: [], ...(detail ? { reasons: reasonsOf(entries, changed) } : {}) }
   } catch {
     return { ok: false, scenes: [], errors: [{ kind: 'glossary_invalid' }] }
   }
 }
 
-export async function savePronunciation(jobId, entries, account = false) {
+// rebuild=false: 바뀌는 씬이 있어도 저장만 하고 그 씬들은 stale (고친 대본이 있을 때)
+export async function savePronunciation(jobId, entries, account = false, rebuild = true) {
   await delay(300)
   if (edit && edit.state === 'running') throw fail('edit_busy', 409)
   const { next, changed } = applyEntries(entries)
@@ -149,9 +162,39 @@ export async function savePronunciation(jobId, entries, account = false) {
   Object.assign(glossary, next)
   if (account) Object.entries(entries).forEach(([k, v]) => { if (v === null) delete accountGlossary[k]; else accountGlossary[k] = v })
   if (!changed.length) return { job_id: jobId, state: 'done', changed: false, scenes: [] }
+  if (!rebuild) {
+    stale = [...new Set([...stale, ...changed])].sort((a, b) => a - b)
+    return { job_id: jobId, state: 'done', changed: false, scenes: [] }
+  }
+  stale = []
   edit = { state: 'running', scene: null, error: null }
   setTimeout(() => { edit = { state: 'done', scene: null, error: null } }, EDIT_MS)
   return { job_id: jobId, state: 'running', changed: true, scenes: changed }
+}
+
+// #scene-edit-real 이면 진짜 음성처럼 글자·나눔·횟수도 돌려준다 (씬마다 250자, 한 번에 600자 이하로 나눈다. 횟수는 이미 2번 썼다고 친다)
+export async function getStalePronunciation(jobId, _extraChars = 0, extraEdits = 0) {
+  await delay(150)
+  const body = { job_id: jobId, stale: [...stale] }
+  if (window.location.hash !== '#scene-edit-real') return body
+  const batches = []
+  for (const n of stale) {
+    const last = batches[batches.length - 1]
+    if (last && last.new_chars + 250 <= 600) { last.scenes.push(n); last.new_chars += 250 } else batches.push({ scenes: [n], new_chars: 250 })
+  }
+  const used = 2 + data.edits.history.filter((h) => h.kind === 'glossary').length
+  const exceeded = used + extraEdits + batches.length > 5 ? ['edit_count_exceeded'] : []
+  return { ...body, tts: { mode: 'real', new_chars: stale.length * 250, batches, edits_used: used, edits_max: 5, exceeded } }
+}
+
+export async function rebuildStalePronunciation(jobId, scenes) {
+  await delay(300)
+  if (edit && edit.state === 'running') throw fail('edit_busy', 409)
+  if (!scenes.length || !scenes.every((n) => stale.includes(n))) throw fail('bad_request', 400)
+  data.edits.history.push({ n: data.edits.history.length + 1, kind: 'glossary', scenes, state: 'done', finished_at: new Date().toISOString() })
+  edit = { state: 'running', scene: null, error: null }
+  setTimeout(() => { stale = stale.filter((n) => !scenes.includes(n)); edit = { state: 'done', scene: null, error: null } }, EDIT_MS)
+  return { job_id: jobId, state: 'running', changed: true, scenes }
 }
 
 export async function getGlossary() {
