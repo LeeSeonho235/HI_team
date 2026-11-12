@@ -160,7 +160,7 @@ class AuthMiddleware:
 
 def create_app(
     settings: ApiSettings | None = None, *, manager: JobManager | None = None, clock: Callable[[], float] = time.monotonic,
-    gate: auth.AuthGate | None = None,
+    gate: auth.AuthGate | None = None, read_llm_factory: Callable[[], object] | None = None,
 ) -> FastAPI:
     settings = settings or ApiSettings()
     origins = settings.origins()  # 와일드카드면 여기서 예외 (시작 거절)
@@ -245,6 +245,22 @@ def create_app(
             if not deck_real.tts_started(job_dir):
                 usage.release(job_id, day)  # 음성 전에 실패하면 글자는 환불한다. 시작 횟수는 돌려주지 않는다
             raise
+
+    def read_llm() -> object:
+        """글자 없는 PDF 를 읽는 Claude. 키는 기존 load_real_settings 경로로만 읽고, 없으면 ApiError (읽지 않고 예전 오류로 멈춘다). read_llm_factory 는 테스트용 주입."""
+        if read_llm_factory is not None:
+            return read_llm_factory()
+        deck, _ = real_run.load_real_settings()
+        return real_run.make_read_llm(deck)
+
+    def read_daily_left() -> int | None:
+        return settings.real_daily_read_pages - usage.read_pages() if settings.real_daily_read_pages > 0 else None
+
+    def doc_work(job_dir: Path, on_progress) -> None:  # noqa: ANN001
+        """문서 작업의 자료·목차 단계. 자동 모드(WEB_ALLOW_REAL·WEB_REAL_AUTO)이고 WEB_READ_PDF 가 꺼지지 않았을 때만 글자 없는 PDF 를 AI 로 읽는다. 아니면 예전 그대로."""
+        reader = (doc_flow.PdfReader(read_llm, read_daily_left, usage.add_read_pages)
+                  if settings.real_auto_enabled() and settings.web_read_pdf else None)  # fmt: skip
+        doc_flow.run_until_review(job_dir, on_progress, reader)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -702,7 +718,7 @@ def create_app(
                                                      **meta, "files": names, **({"owner": owner} if owner else {}), **cont})  # fmt: skip
             write_json_atomic(job_dir / "status.json", doc_flow.initial_status())
             glossaries.snapshot_into(owner, job_dir)  # 승인 뒤 영상을 만들 때 video/glossary.json 으로 넘긴다 (doc_flow.approve_and_render)
-            manager.start(job_id, doc_flow.run_until_review)
+            manager.start(job_id, doc_work)
         except BaseException:
             safe_rmtree(job_dir, store.root)
             raise

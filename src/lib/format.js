@@ -104,6 +104,8 @@ const ERROR_TEXT = {
   pptx_in_doc: 'PPT 파일은 문서로 올릴 수 없어요. PPT로 만들기에서 올려 주세요',
   not_a_pdf: '올바른 PDF 파일이 아니에요',
   sources_empty: '올린 문서에서 읽을 글을 찾지 못했어요',
+  read_failed: '글자를 읽는 중 문제가 생겼어요. 잠시 뒤 다시 올려 주세요',
+  read_limit_exceeded: '오늘 읽을 수 있는 쪽 수를 넘었어요. 내일 다시 올려 주세요',
   pdf_scanned: "이 PDF는 글자가 그림으로만 들어 있어 읽지 못했어요. PPT 파일을 그대로 올리거나 'PDF 내보내기'로 다시 만들어 올려 주세요.",
   not_in_review: '이미 승인했거나 목차 확인을 기다리는 작업이 아니에요',
   outline_not_found: '목차를 찾을 수 없어요',
@@ -277,6 +279,13 @@ export function stageElapsedMs(job, key, nowMs) {
   const start = Date.parse(s.started_at)
   const end = s.finished_at ? Date.parse(s.finished_at) : nowMs
   return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null
+}
+
+// 글자 없는 PDF를 AI가 읽는 동안의 안내 (서버는 숫자 pages_done/pages_total 만 준다). 읽는 중이 아니면 ''
+export function readProgressText(job) {
+  const p = job && job.progress
+  if (!p || p.stage !== 'read' || !Number.isInteger(p.pages_total) || p.pages_total <= 0 || !Number.isInteger(p.pages_done)) return ''
+  return `글자를 읽는 중이에요 (${Math.min(p.pages_done, p.pages_total)}/${p.pages_total}쪽)`
 }
 
 // 실패한 단계의 오류 식별자 (없으면 null)

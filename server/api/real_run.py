@@ -27,8 +27,10 @@ from zoneinfo import ZoneInfo
 from api.settings import ApiSettings
 from api.uploads import ApiError
 from pipeline.deck_to_video import DeckSettings
+from media.page_reader import READ_MAX_TOKENS, READ_MODEL
 from providers.base import TTSProvider
 from providers.factory import get_tts
+from providers.llm.claude import ClaudeLLM
 from providers.tts.elevenlabs import DEFAULT_MODEL, DEFAULT_OUTPUT_FORMAT, TTSLimitError, is_cached
 
 TZ = ZoneInfo("Asia/Seoul")
@@ -68,6 +70,11 @@ def load_real_settings() -> tuple[DeckSettings, str]:
 def make_real_tts(deck: DeckSettings) -> TTSProvider:
     """진짜 ElevenLabs provider (모든 검사를 통과한 뒤에만 부른다. 호출은 synthesize 때 일어난다)."""
     return get_tts(deck.model_copy(update={"provider_mode": "real"}))
+
+
+def make_read_llm(deck: DeckSettings) -> ClaudeLLM:
+    """글자 없는 PDF 를 읽는 Claude (load_real_settings 를 통과한 설정으로만 만든다). max_tokens 는 읽기 상한(READ_MAX_TOKENS)이다."""
+    return ClaudeLLM(deck.anthropic_api_key, model=READ_MODEL, max_tokens=READ_MAX_TOKENS)
 
 
 class BudgetedTTS:
@@ -214,6 +221,25 @@ class Usage:
                 if uncount and who and ":" not in job_id and data["user_starts"].get(who, 0) > 0:
                     data["user_starts"][who] -= 1
                 self._write(day, data)
+
+    # 읽은 쪽 수: 사용량 기록만 (예약·환불 없음). 글자 카운터 파일과 따로 reads-YYYY-MM-DD.json 에 둔다 (읽기를 안 쓰는 서버의 파일은 예전과 같다)
+    def read_pages(self, day: str | None = None) -> int:
+        try:
+            data = json.loads((self.root / f"reads-{day or self.day()}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return 0
+        n = data.get("pages") if isinstance(data, dict) else 0
+        return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+
+    def add_read_pages(self, n: int, day: str | None = None) -> None:
+        if n <= 0:
+            return
+        day = day or self.day()
+        with self._locked():
+            path = self.root / f"reads-{day}.json"
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps({"date": day, "pages": self.read_pages(day) + n}, indent=2) + "\n", encoding="utf-8")
+            os.replace(tmp, path)
 
     def show(self, limit: int) -> dict:
         day = self.day()

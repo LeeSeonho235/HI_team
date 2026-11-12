@@ -90,7 +90,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
         />
         {doc && <p className="muted">최대 {doc.max_files}개 · 합계 {doc.max_upload_mb}MB</p>}
         {/* 스캔본인지는 서버가 문서를 읽을 때에야 알 수 있어 미리 알려만 준다 */}
-        <p className="muted">스캔한 PDF는 글자를 읽지 못해요. 텍스트 인식(OCR)을 한 뒤 올려 주세요.</p>
+        <p className="muted">글자가 그림으로만 들어 있는 PDF는 읽지 못할 수 있어요. 그럴 땐 PPT 파일을 그대로 올리거나 'PDF 내보내기'로 다시 만들어 올려 주세요.</p>
       </div>
 
       {rejected && (

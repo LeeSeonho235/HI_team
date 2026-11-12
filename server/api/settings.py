@@ -10,7 +10,7 @@ from core.config import REPO_ROOT
 
 # 비용·사용량 한도 환경변수: 0 또는 off(none, unlimited) = 제한 없음. 안 주면 아래 기본값 그대로다
 LIMIT_FIELDS = ("real_daily_jobs", "real_max_scenes", "real_max_chars", "real_daily_chars", "real_edit_max_chars", "real_edit_max_count",
-                "speak_max_chars_per_job", "user_daily_chars", "user_daily_jobs")
+                "speak_max_chars_per_job", "user_daily_chars", "user_daily_jobs", "real_daily_read_pages")
 OFF_WORDS = {"off", "none", "unlimited", "no"}
 
 
@@ -56,6 +56,9 @@ class ApiSettings(BaseSettings):
     real_max_scenes: int = 12  # 파이프라인 기본값(DEFAULT_MAX_SCENES)과 같다. 요청에서는 못 바꾼다
     real_max_chars: int = 2500  # 한 작업의 ElevenLabs 예상 글자 상한 (DEFAULT_MAX_CHARS)
     real_daily_chars: int = 6000  # 서버 하루(Asia/Seoul) 누적 글자 상한 (예상 글자의 110% 를 예약으로 센다)
+    # 글자 없는 PDF 를 AI 로 읽기 (자동 모드가 켜진 서버만, api/doc_flow.py). WEB_READ_PDF=0 이면 예전처럼 pdf_scanned 오류로 멈춘다
+    web_read_pdf: bool = True
+    real_daily_read_pages: int = 0  # 서버 하루(Asia/Seoul) 누적 읽은 쪽 수 상한. 0 이면 제한 없음. 넘으면 새로 읽지 않고 멈춘다 (사용량 기록만, 예약·환불 없음)
     real_edit_max_chars: int = 600  # 진짜 음성 영상의 대본 수정 한 번에 새로 부를 음성 글자 상한 (자동 모드가 켜진 서버만 고칠 수 있다)
     real_edit_max_count: int = 5  # 한 작업의 진짜 음성 수정 횟수 상한
     # 대본 수정 화면의 문장 미리듣기 (api/scene_speak.py). 하루 사용량(REAL_DAILY_CHARS)에서는 차감하고 수정 횟수에는 세지 않는다

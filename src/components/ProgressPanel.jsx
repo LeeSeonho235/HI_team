@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { computeStages, failureCode, formatDuration, knownErrorText, lectureElapsedMs, stageElapsedMs } from '../lib/format'
+import { computeStages, failureCode, formatDuration, knownErrorText, lectureElapsedMs, readProgressText, stageElapsedMs } from '../lib/format'
 
 const DOING = {
   import: 'PPT 읽는', sources: '문서 읽는', outline: '목차 만드는', review: '목차 확인 기다리는',
@@ -22,7 +22,8 @@ export default function ProgressPanel({ job, nowMs, onRetry, retryError }) {
   if (index < 0) index = stages.findIndex((s) => s.state === 'pending')
   if (index < 0) index = stages.length - 1
   const now = stages[index]
-  const doingText = now.state === 'failed' ? '영상을 만들지 못했어요' : job.state === 'pending' ? '곧 시작해요…' : `${DOING[now.key] || now.label} 중…`
+  const readText = now.key === 'sources' && now.state === 'running' ? readProgressText(job) : '' // 글자 없는 PDF를 읽는 동안
+  const doingText = readText || (now.state === 'failed' ? '영상을 만들지 못했어요' : job.state === 'pending' ? '곧 시작해요…' : `${DOING[now.key] || now.label} 중…`)
   // 진행 막대: 끝난 단계 + 지금 단계의 일부 (영상 만들기는 씬 진행만큼, 나머지는 반쯤으로 본다)
   const done = stages.filter((s) => s.state === 'done').length
   const progress = job.progress

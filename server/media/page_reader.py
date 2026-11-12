@@ -21,6 +21,7 @@ PROMPT_VERSION = "read-pages-v1"
 BUNDLE_PAGES = 5
 MAX_PAGES = 60
 READ_MAX_TOKENS = 8000
+READ_MODEL = "claude-sonnet-5-5"  # 그림을 읽는 것이 확인된 모델 (웹 서버가 읽기용 llm 을 만들 때 쓴다)
 READ_TIMEOUT_S = 180.0
 SCALE_TO = 1568
 PDF_TIMEOUT_S = 120
