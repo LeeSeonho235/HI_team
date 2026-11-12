@@ -12,6 +12,7 @@ POST https://api.anthropic.com/v1/messages
 - API 키는 어떤 예외·로그에도 넣지 않는다.
 """
 
+import base64
 import hashlib
 import json
 import re
@@ -48,8 +49,17 @@ PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
 }
 PRICE_NOTES: dict[str, str] = {"claude-haiku-5-5": "from-price, lower bound"}
 
-# (url, headers, body) -> (status, response_bytes)
-HttpPost = Callable[[str, dict, bytes], tuple[int, bytes]]
+# (url, headers, body) -> (status, response_bytes). 호출별 타임아웃을 따로 줄 때만 timeout= 키워드를 더 넘긴다
+HttpPost = Callable[..., tuple[int, bytes]]
+
+DEFAULT_TIMEOUT_S = 60.0
+# 이미지 입력 (jpeg, png 만). 경로로 받아 base64 image 블록으로 보낸다
+MAX_IMAGES = 20  # 요청당 장수 상한
+MAX_IMAGE_BYTES = 5 << 20  # 장당 크기 상한
+_IMAGE_TYPES: dict[str, tuple[tuple[str, ...], bytes]] = {
+    "image/jpeg": ((".jpg", ".jpeg"), b"\xff\xd8\xff"),
+    "image/png": ((".png",), b"\x89PNG\r\n\x1a\n"),
+}
 
 
 class LLMError(RuntimeError):
@@ -96,10 +106,10 @@ def estimate_cost(input_tokens: int, output_tokens: int, model: str) -> float | 
     return (input_tokens * price[0] + output_tokens * price[1]) / 1_000_000
 
 
-def _urllib_post(url: str, headers: dict, body: bytes) -> tuple[int, bytes]:
+def _urllib_post(url: str, headers: dict, body: bytes, timeout: float = DEFAULT_TIMEOUT_S) -> tuple[int, bytes]:
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
@@ -126,6 +136,8 @@ class ClaudeLLM:
         model: str = DEFAULT_MODEL,
         max_tokens: int = 600,
         max_input_chars: int = 4000,
+        max_images: int = MAX_IMAGES,
+        max_image_bytes: int = MAX_IMAGE_BYTES,
         cache_dir: Path | None = None,
         cost_log_path: Path | None = None,
         http_post: HttpPost | None = None,
@@ -147,6 +159,8 @@ class ClaudeLLM:
         self.model = model
         self.max_tokens = max_tokens
         self.max_input_chars = max_input_chars
+        self.max_images = max_images
+        self.max_image_bytes = max_image_bytes
         self.cache_dir = cache_dir or DEFAULT_CACHE_DIR
         self.cost_log_path = cost_log_path
         self._post = http_post or _urllib_post
@@ -156,18 +170,49 @@ class ClaudeLLM:
         return f"ClaudeLLM(model={self.model!r}, max_tokens={self.max_tokens})"
 
     # --- 내부 ---------------------------------------------------------------
-    def _body(self, system: str, prompt: str) -> dict:
+    def _image_blocks(self, images: list[str]) -> list[dict]:
+        """이미지 경로 -> base64 image 블록. 호출 전에 모두 검사한다 (장수, 확장자와 시그니처, 크기). 경로는 오류에 넣지 않는다."""
+        if len(images) > self.max_images:
+            raise LLMConfigError(f"이미지 {len(images)}장이 요청당 상한 {self.max_images}장을 넘어 호출하지 않았습니다")
+        blocks = []
+        for n, item in enumerate(images, 1):
+            path = Path(item)
+            try:
+                raw = path.read_bytes()
+            except (OSError, TypeError):
+                raise LLMConfigError(f"이미지 {n}번을 읽을 수 없습니다") from None
+            media = next((m for m, (exts, sig) in _IMAGE_TYPES.items() if path.suffix.lower() in exts and raw.startswith(sig)), None)
+            if media is None:
+                raise LLMConfigError(f"이미지 {n}번은 jpeg 또는 png 가 아닙니다 (확장자와 파일 시그니처 확인)")
+            if len(raw) > self.max_image_bytes:
+                raise LLMConfigError(f"이미지 {n}번이 장당 크기 상한 {self.max_image_bytes}바이트를 넘어 호출하지 않았습니다")
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": media, "data": base64.b64encode(raw).decode("ascii")}})
+        return blocks
+
+    def _body(self, system: str, prompt: str, images: list[str] | None = None) -> dict:
+        content: str | list[dict] = prompt
+        if images:  # 이미지가 없으면 content 는 예전처럼 문자열 그대로다 (요청 바이트가 같다)
+            content = [*self._image_blocks(images), {"type": "text", "text": prompt}]
         return {
             "model": self.model,
             "max_tokens": self.max_tokens,
             "thinking": dict(THINKING_BY_MODEL[self.model]),
             "system": system,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": [{"role": "user", "content": content}],
         }
 
     @staticmethod
     def _cache_key(body: dict, schema_name: str) -> str:
-        payload = json.dumps({"body": body, "schema": schema_name}, sort_keys=True, ensure_ascii=False)
+        # 이미지 바이트 대신 sha256 을 넣는다 (이미지가 없으면 본문이 그대로라 예전 캐시 키와 같다)
+        msgs = [
+            {**m, "content": [
+                {"type": "image", "sha256": hashlib.sha256(b["source"]["data"].encode("ascii")).hexdigest(), "media_type": b["source"]["media_type"]}
+                if b.get("type") == "image" else b
+                for b in m["content"]
+            ]} if isinstance(m["content"], list) else m
+            for m in body["messages"]
+        ]
+        payload = json.dumps({"body": {**body, "messages": msgs}, "schema": schema_name}, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def _scrub(self, text: str) -> str:
@@ -211,9 +256,9 @@ class ClaudeLLM:
         prompt: str,
         schema: type[T],
         images: list[str] | None = None,
+        timeout: float | None = None,
     ) -> T:
-        if images:
-            raise LLMError("ClaudeLLM 은 아직 이미지 입력을 지원하지 않습니다")
+        """images 는 jpeg·png 파일 경로 목록 (이미지 블록이 글 앞에 붙는다). timeout 은 이 호출만의 HTTP 제한 시간(초, 기본 60)."""
         chars = len(system) + len(prompt)
         if chars > self.max_input_chars:
             raise LLMLimitError(
@@ -221,7 +266,7 @@ class ClaudeLLM:
                 "(LLM_MAX_INPUT_CHARS로 변경)"
             )
 
-        body = self._body(system, prompt)
+        body = self._body(system, prompt, images)
         key = self._cache_key(body, schema.__name__)
         cache_path = self.cache_dir / f"{key}.json"
         if cache_path.exists():
@@ -241,9 +286,11 @@ class ClaudeLLM:
             "content-type": "application/json",
         }
         try:
-            status, raw = self._post(
-                f"{BASE_URL}/v1/messages", headers, json.dumps(body, ensure_ascii=False).encode("utf-8")
-            )
+            url, payload = f"{BASE_URL}/v1/messages", json.dumps(body, ensure_ascii=False).encode("utf-8")
+            if timeout is None:
+                status, raw = self._post(url, headers, payload)
+            else:
+                status, raw = self._post(url, headers, payload, timeout=timeout)
         except LLMError:
             self._log((0, 0), False, "network_error")
             raise
