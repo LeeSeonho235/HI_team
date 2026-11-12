@@ -9,7 +9,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 from test_api import FakeRender, wait_state
-from test_api_doc import MD, PDF, post_doc, review_job
+from test_api_doc import MD, PDF, post_doc
+from test_api_doc import review_job as _review_job
 from test_api_real import EL_KEY, KEY, TOKEN, VOICE, no_network  # noqa: F401  (autouse: 네트워크 차단과 키 환경변수)
 from test_page_reader import StubLLM
 from test_sources import make_pdf, needs_pdftotext
@@ -35,6 +36,13 @@ def build(tmp_path, llm=None, factory=None, **kw):
     manager = JobManager(settings)
     app = create_app(settings, manager=manager, read_llm_factory=factory or (lambda: llm))
     return app, settings
+
+
+def review_job(client, **kw):
+    """작업이 review/failed 가 된 뒤 실행 슬롯이 비기까지 기다린다 (바로 다음 업로드가 busy 로 거절되지 않게)."""
+    out = _review_job(client, **kw)
+    assert client.app.state.manager.wait_idle()
+    return out
 
 
 def scan(tmp_path, n, name="scan.pdf"):
