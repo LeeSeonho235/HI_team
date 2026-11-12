@@ -14,6 +14,9 @@ import { accountKey, clearJobStorage, historyState, isOtherAccountEntry, shouldR
 import { MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash } from './lib/format'
 
 const POLL_MS = 2000
+// 작업을 열거나 만든 직후 이 시간 동안은 더 자주 묻는다: mock 은 목차가 0.1초 안에 끝나는데 2초 간격이면 그만큼 진행 화면에서 기다린다
+const FAST_POLL_MS = 500
+const FAST_POLL_WINDOW_MS = 5000
 const SIGNED_URL_REFRESH_MS = 45 * 60 * 1000 // 로그인이 켜진 서버의 영상·자막·PPT 주소는 1시간 뒤 만료되므로 결과 화면이 열려 있으면 그전에 다시 받는다
 // 첫 화면 안내의 만드는 순서: 문서는 목차를 사람이 확인하고 넘어가고(review), PPT는 슬라이드가 곧 목차라 목차 확인이 없다.
 // 대본을 다듬고 [이대로 만들기]를 누르면 최종 영상이 나온다
@@ -228,6 +231,7 @@ export default function App() {
   }, [])
 
   // 작업 상태 폴링: 끝나거나(done/failed) 목차 확인을 기다리면(review) 멈춘다. 일시적인 네트워크 오류는 다음 주기에 다시 시도한다.
+  // 처음 몇 초는 자주 묻는다 (FAST_POLL_MS)
   const finished = job && WAIT_STATES.includes(job.state)
   useEffect(() => {
     if (!jobId || finished || !auth.ready || needLogin) return undefined
@@ -251,11 +255,17 @@ export default function App() {
           }
         })
     }
-    tick()
-    const timer = setInterval(tick, POLL_MS)
+    // 처음 FAST_POLL_WINDOW_MS 동안은 FAST_POLL_MS 마다, 그 뒤로는 POLL_MS 마다 (응답을 기다리지 않고 시각으로만 정한다)
+    const startedAt = Date.now()
+    let timer
+    const loop = () => {
+      tick()
+      timer = setTimeout(loop, Date.now() - startedAt < FAST_POLL_WINDOW_MS ? FAST_POLL_MS : POLL_MS)
+    }
+    loop()
     return () => {
       cancelled = true
-      clearInterval(timer)
+      clearTimeout(timer)
     }
   }, [jobId, finished, auth.ready, needLogin, refreshJobs, select])
 
@@ -398,7 +408,7 @@ export default function App() {
         form={docForm}
         onFormChange={(f) => { setDocForm(f); setSubmitError('') }}
         onSubmit={() => {
-          const payload = { ...docForm, topic: docForm.topic.trim(), fromJob: continueFromId.current }
+          const payload = { ...docForm, topic: '', fromJob: continueFromId.current } // 주제 칸이 없어 늘 문서에서 정한다 (이어 만들기로 채워진 이전 주제도 보내지 않는다)
           submit(() => createDocJob(payload).then((created) => {
             writeDocForm(created.job_id, payload)
             formJobId.current = created.job_id

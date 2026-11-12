@@ -5,7 +5,7 @@ import { DOC_EXTENSIONS, formatBytes, realAutoNotice, recommendText, splitDocFil
 const RECOMMEND_DELAY_MS = 150 // 파일을 연달아 넣고 뺄 때 마지막 한 번만 묻는다
 const RECOMMEND_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다
 
-// 문서로 만들기 (흐름 B): 문서 파일(1개 이상) + 주제(선택, 비우면 문서에서 정한다) · 분량 → "목차 만들기"
+// 문서로 만들기 (흐름 B): 문서 파일(1개 이상) + 분량 → "목차 만들기". 주제 칸은 없다: 서버가 문서를 읽고 정한다 (제목은 목차·결과 화면에서 고칠 수 있다)
 // PPT 나 지원하지 않는 형식이 들어오면 목록에 넣지 않고 안내를 띄운다 (PPT 는 "PPT로 만들기"로 옮길 수 있다).
 export default function DocPanel({ config, configError, form, onFormChange, onSubmit, submitting, submitError, onUsePptx, continued = false }) {
   const inputRef = useRef(null)
@@ -13,7 +13,6 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
   const [rejected, setRejected] = useState(null) // { pptx: File[], other: File[] }
   const doc = config && config.doc
   const filesError = validateDocFiles(form.files, doc)
-  const topicMax = doc ? doc.topic_max_len : 100
   const minutes = doc ? range(doc.min_minutes, doc.max_minutes) : []
   // 추천 분량: 파일이 바뀌면 서버가 읽고 계산한다. 안내만 하고 고른 분량은 바꾸지 않는다
   // 계산은 보통 0.1초 안에 끝나므로 "계산 중" 안내는 오래 걸릴 때만 보이고, 다시 계산하는 동안은 앞 결과를 그대로 둔다
@@ -71,14 +70,6 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       {/* 이어 만들기: 목차는 이전 자료 + 추가 자료로 다시 짜고, 추가 자료에서 온 내용에 "새로 추가" 표시 (이전 목차에서 고친 것은 이어지지 않는다) */}
       {continued && <p className="notice notice-strong" role="status">이전 자료를 불러왔어요. 추가 자료 내용은 목차에 '새로 추가'로 표시돼요.</p>}
       {realAutoNotice(config) && <p className="notice">{realAutoNotice(config)}</p>}
-
-      <div className="field">
-        <label htmlFor="doc-topic">주제 선택</label>
-        <input
-          id="doc-topic" type="text" value={form.topic} maxLength={topicMax} placeholder="비워 두면 문서를 읽고 정해요"
-          onChange={(e) => set('topic', e.target.value)}
-        />
-      </div>
 
       <div className="field-row">
         <div className="field field-narrow">
