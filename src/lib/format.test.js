@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  computeStages, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
+  computeStages, deckEstimateText, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
   jobHash, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
 } from './format.js'
 
@@ -186,6 +186,13 @@ test('recommendText: 계산 중·추천·자료가 많을 때, 읽을 글이 없
   assert.equal(recommendText({ minutes: 10, points: 22, over: true }), '자료가 많아 10분을 추천해요. 10분에도 자료의 일부만 담겨요')
   assert.equal(recommendText({ minutes: null, reason: 'pdf_scanned' }), '')
   assert.equal(recommendText(null), '')
+})
+
+test('deckEstimateText: 계산 중·약 몇 분, 어림하지 못했으면 빈 문자열', () => {
+  assert.equal(deckEstimateText('loading'), '예상 길이를 계산하고 있어요…')
+  assert.equal(deckEstimateText({ slides: 7, minutes: 4 }), '약 4분 영상으로 만들어져요')
+  assert.equal(deckEstimateText({ slides: 7, minutes: null }), '')
+  assert.equal(deckEstimateText(null), '')
 })
 
 test('readProgressText: 글자 없는 PDF를 읽는 동안만 쪽 수 문구', async () => {

@@ -246,6 +246,14 @@ export const recommendText = (rec) => {
   return `이 자료는 ${rec.minutes}분을 추천해요. 핵심 내용 ${rec.points}개가 모두 담겨요`
 }
 
+// PPT 화면: 분량을 고를 수 없다는 안내와, 파일을 넣으면 예상 길이 한 줄. est: 'loading' | { slides, minutes | null } | null
+export const DECK_LENGTH_NOTICE = 'PPT로 만드는 영상은 분량을 고를 수 없어요'
+export const deckEstimateText = (est) => {
+  if (est === 'loading') return '예상 길이를 계산하고 있어요…'
+  if (!est || !est.minutes) return '' // 길이를 어림하지 못한 PPT 는 안내 없이 (만들기에서 이유를 알려 준다)
+  return `약 ${est.minutes}분 영상으로 만들어져요`
+}
+
 // max_chars 가 0(서버가 한도를 끈 경우)이면 한도 문구를 숨긴다
 export const realAutoNotice = (config) => (config && config.real_auto
   ? (Number(config.real_auto.max_chars) > 0

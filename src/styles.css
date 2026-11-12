@@ -487,10 +487,6 @@ a:focus-visible {
   display: none;
 }
 
-.file-info {
-  margin: 0 0 var(--space-4);
-}
-
 /* ---- 만드는 방법 고르기 (문서로 / PPT로) ---- */
 /* 두 칸 너비를 같게 두고, 버건디 배경(.mode-indicator) 하나가 선택한 칸으로 미끄러진다 */
 .mode-switch {
@@ -619,6 +615,12 @@ a:focus-visible {
 /* 접혀 있다가 펼쳐지는 순간에는 색 전환 없이 (DocPanel 의 recInstant) */
 .recommend-line.is-instant {
   transition: none;
+}
+
+/* PPT 화면: 파일을 넣기 전 "분량을 고를 수 없어요" 안내. 넣은 파일 줄과 같은 흰 상자, 길이가 나오면 연분홍으로 바뀐다 */
+.recommend-line.is-info {
+  background: var(--color-canvas);
+  color: var(--color-mute);
 }
 
 /* 추천이 나오면 연한 브랜드색 하나로 (자료가 넘쳐도 같은 색, 문구의 "일부"만 진하게) */
