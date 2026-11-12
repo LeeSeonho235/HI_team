@@ -314,6 +314,15 @@ def create_app(
                 body["auth"]["signup"] = True
         return body
 
+    def can_continue(request: Request, d: Path, meta: dict, flow: str) -> bool:
+        """"이 자료로 이어서 만들기" 버튼: 문서로 만든 작업 + 예시 아님 + 편집 권한(소유자·관리자) + 원본 자료가 남아 있음. PPT 작업은 제외."""
+        if flow != FLOW_DOC or store.kind(d) == KIND_EXAMPLE:
+            return False
+        p = who(request)
+        if gate and not (p and auth.can_edit(meta, p)):
+            return False
+        return bool(doc_flow.continue_inputs(d))
+
     @app.get("/api/jobs")
     def list_jobs(request: Request):
         p = who(request)
@@ -342,6 +351,8 @@ def create_app(
         edit = scene_edit.edit_view(st)  # 씬 수정 진행 (state, scene, error 만. 대본은 없다)
         if edit:
             body["edit"] = edit
+        if can_continue(request, d, meta, flow):  # 참일 때만 필드를 넣는다 (거짓이면 응답이 예전과 같다)
+            body["can_continue"] = True
         if st.get("state") == "done":
             body["result"] = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
             subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
@@ -373,6 +384,27 @@ def create_app(
             doc_flow.pptx_file(d), filename="deck.pptx",
             media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         )  # fmt: skip
+
+    @app.get("/api/jobs/{job_id}/inputs")
+    def get_inputs(job_id: str):
+        """이어서 만들기: 이전 문서 작업의 주제·분량·원본 파일 목록 (소유자와 관리자만: 로그인이 켜졌으면 미들웨어가 can_edit 로 거른다). 읽기만 한다."""
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC or store.kind(d) == KIND_EXAMPLE:
+            raise ApiError("job_not_found")
+        form = doc_flow.continue_form(d)
+        if not form["files"]:
+            raise ApiError("job_not_found")
+        return form
+
+    @app.get("/api/jobs/{job_id}/inputs/{n}")
+    def get_input_file(job_id: str, n: str):
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC or store.kind(d) == KIND_EXAMPLE or not re.fullmatch(r"[0-9]{1,3}", n):
+            raise ApiError("job_not_found")
+        found = next((f for f in doc_flow.continue_inputs(d) if f["n"] == int(n)), None)
+        if found is None:
+            raise ApiError("job_not_found")
+        return FileResponse(found["path"], media_type="application/octet-stream", filename=found["name"])
 
     @app.get("/api/jobs/{job_id}/lectures/{n}/video")
     def get_video(job_id: str, n: str):

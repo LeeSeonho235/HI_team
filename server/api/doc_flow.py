@@ -118,6 +118,39 @@ def input_files(job_dir: Path) -> list[Path]:
     return sorted(p for p in d.iterdir() if p.is_file() and not p.is_symlink()) if d.is_dir() else []
 
 
+def continue_inputs(job_dir: Path) -> list[dict]:
+    """"이어서 만들기"용 원본 자료 목록 [{n, name, path}]. n 은 저장 순번(inputs/01.md 의 1), name 은 올린 이름 (job.json 의 files).
+
+    inputs/ 가 심볼릭 링크이거나 밖을 가리키는 파일은 건너뛴다. 새 작업·폴더는 만들지 않는다 (읽기만).
+    """
+    d = job_dir / INPUTS_DIR
+    if d.is_symlink() or not d.is_dir():
+        return []
+    root = d.resolve()
+    names = (read_json(job_dir / "job.json") or {}).get("files", [])
+    out = []
+    for p in input_files(job_dir):
+        stem = p.stem
+        if not stem.isdigit() or p.resolve().parent != root:
+            continue
+        n = int(stem)
+        shown = names[n - 1] if 1 <= n <= len(names) and isinstance(names[n - 1], str) and names[n - 1] else p.name
+        out.append({"n": n, "name": shown, "path": p})
+    return out
+
+
+def continue_form(job_dir: Path) -> dict:
+    """이어서 만들기로 문서 화면을 채울 값: 주제(문서에서 자동으로 정한 주제는 뺀다), 분량, 파일 {n, name, size}. 영상·목차·대본·크레딧 기록은 담지 않는다."""
+    meta = read_json(job_dir / "job.json") or {}
+    topic = "" if meta.get("topic_auto") else meta.get("topic")
+    minutes = meta.get("minutes")
+    return {
+        "topic": topic if isinstance(topic, str) else "",
+        "minutes": minutes if isinstance(minutes, int) and not isinstance(minutes, bool) else None,
+        "files": [{"n": f["n"], "name": f["name"], "size": f["path"].stat().st_size} for f in continue_inputs(job_dir)],
+    }
+
+
 # ---------------------------------------------------------------- 1부: 문서 → 목차 (확인 대기에서 멈춘다)
 
 

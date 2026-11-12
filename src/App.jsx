@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { approveJob, createDocJob, createJob, getConfig, getJob, listJobs } from './api'
+import { approveJob, createDocJob, createJob, getConfig, getContinueForm, getJob, listJobs } from './api'
 import { getSession, initAuth, sessionEmail, signOut, subscribe } from './auth'
 import DocPanel from './components/DocPanel'
 import Gallery from './components/Gallery'
@@ -56,6 +56,7 @@ export default function App() {
   const [view, setView] = useState(() => (parseHash(window.location.hash).view === 'mine' ? 'mine' : 'home')) // home | mine (마이페이지 #mypage, 로그인이 켜진 서버만)
   const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
   const formJobId = useRef(null) // 지금 입력 칸(docForm)으로 만든 작업
+  const [continued, setContinued] = useState(false) // 이어서 만들기로 입력 칸을 채워 들어왔는지 (문서 화면 위 안내)
   const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 그릴 때마다 알려 준다)
   // 버리고 나가기로 이미 정했는지: 화면이 실제로 바뀌기 전에 SceneEditor 가 다시 그려지며 editDirty 를 true 로 되돌려도 다시 묻지 않는다.
   // SceneEditor 가 사라지거나 고친 게 없어지면 (false 를 알리면) 풀린다
@@ -304,6 +305,7 @@ export default function App() {
   }
 
   function startNew() {
+    setContinued(false)
     setView('home')
     setFile(null)
     setDocForm(emptyDocForm(config && config.doc ? config.doc.default_minutes : 4))
@@ -314,7 +316,22 @@ export default function App() {
 
   // 목차 확인의 [돌아가기]: 새로 만들기와 달리 입력값을 지우지 않는다 (새로고침 전이면 파일까지 그대로).
   // 입력 칸이 다른 작업 것이면 (새로고침했거나 둘러보기에서 연 작업) 보낼 때 남긴 주제·분량을 채운다
+  // 결과 화면의 [이 자료로 이어서 만들기]: 이전 작업의 원본 자료·주제·분량을 받아 문서 화면 입력 칸을 채운다 (새 작업은 [목차 만들기]를 눌러야 생기고, 이전 작업은 그대로다).
+  // 받지 못하면 던진다 (결과 화면이 안내를 띄우고 그 자리에 남는다)
+  async function continueFrom(fromJob) {
+    const f = await getContinueForm(fromJob.job_id)
+    setDocForm({ ...emptyDocForm(config && config.doc ? config.doc.default_minutes : 4), topic: f.topic, ...(f.minutes ? { minutes: f.minutes } : {}), files: f.files })
+    formJobId.current = null
+    lastSubmit.current = null
+    setSubmitError('')
+    setContinued(true)
+    setView('home')
+    setMode('doc')
+    select(null)
+  }
+
   function backToForm() {
+    setContinued(false)
     const saved = formJobId.current === jobId ? null : readDocForm(jobId)
     if (saved) {
       setDocForm({ ...emptyDocForm(config && config.doc ? config.doc.default_minutes : 4), ...saved })
@@ -358,6 +375,7 @@ export default function App() {
       <ResultPanel
         key={job.job_id} job={job} onNew={startNew} onRefresh={() => getJob(job.job_id).then(setJob).catch(() => {})}
         view={jobView} onView={openView} onDirtyChange={setEditDirty}
+        onContinue={job.can_continue ? () => continueFrom(job) : undefined}
       />
     )
   } else if (job) {
@@ -387,6 +405,7 @@ export default function App() {
         submitting={submitting}
         submitError={submitError || jobError}
         onUsePptx={(f) => { setMode('deck'); setFile(f); setSubmitError('') }}
+        continued={continued}
       />
     )
   } else {

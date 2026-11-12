@@ -52,6 +52,24 @@ export const createDocJob = ({ topic, audience, minutes, files }) => {
   for (const f of files || []) form.append('files', f)
   return request('/api/doc-jobs', { method: 'POST', body: form })
 }
+// 이어서 만들기: 이전 문서 작업의 주제·분량·원본 파일을 받아 문서 화면을 채울 값으로 돌려준다 ({ topic, minutes, files: File[] }).
+// 서버는 읽어 주기만 한다 (새 작업을 만들지 않는다). 하나라도 받지 못하면 던진다. 파일은 올린 원래 이름으로 만든다
+async function fetchInput(jobId, n, name) {
+  let res
+  try {
+    const token = await getAccessToken()
+    res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/inputs/${n}`, token ? { headers: { 'X-Auth-Token': token } } : undefined)
+  } catch {
+    throw new ApiError('network_error', 0)
+  }
+  if (!res.ok) throw new ApiError('bad_response', res.status)
+  return new File([await res.blob()], name)
+}
+export async function getContinueForm(jobId) {
+  const info = await request(`/api/jobs/${encodeURIComponent(jobId)}/inputs`)
+  const files = await Promise.all((info.files || []).map((f) => fetchInput(jobId, f.n, f.name)))
+  return { topic: info.topic || '', minutes: info.minutes, files }
+}
 // 문서 화면의 추천 분량: 파일만 보내면 서버가 읽어 계산만 한다 (작업을 만들지 않는다, 외부 호출 없음)
 // 응답: { minutes, points, over } 또는 읽을 글이 없으면 { minutes: null, reason }
 export const recommendDocMinutes = (files) => {

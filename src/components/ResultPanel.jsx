@@ -19,7 +19,10 @@ const writeTitle = (jobId, v) => { try { window.localStorage.setItem(titleKey(jo
 // 씬을 다시 만들면 onRefresh(작업 상태 다시 읽기)를 부르고, 서명 없는 주소는 같으므로 ?v= 를 붙여 새 영상을 받는다 (서명 주소는 exp 가 바뀌어 새 주소).
 // 대본 수정·최종 영상 화면인지는 view/onView 로 App 이 주소(#job=…&view=edit|final)에 남긴다. onView 가 없으면 (main.jsx 미리 보기) 여기서만 기억한다.
 // onDirtyChange: 대본 수정 화면에 만들지 않은 수정이 있는지 (App 의 새로고침 경고)
-export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false, view = null, onView, onDirtyChange }) {
+// onContinue: [이 자료로 이어서 만들기] (문서로 만든 내 작업이라 job.can_continue 일 때만 App 이 넘긴다). 받지 못하면 던진다
+export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false, view = null, onView, onDirtyChange, onContinue }) {
+  const [continuing, setContinuing] = useState(false)
+  const [continueError, setContinueError] = useState(false)
   const [selected, setSelected] = useState(0)
   const [localView, setLocalView] = useState(initialFinal ? 'final' : null)
   const shown = onView ? view : localView
@@ -61,6 +64,16 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
       writeTitle(job.job_id, titleDraft.trim())
     }
     setTitleDraft(null)
+  }
+  async function startContinue() {
+    setContinuing(true)
+    setContinueError(false)
+    try {
+      await onContinue()
+    } catch {
+      setContinueError(true) // 이 화면에 그대로 남는다 (이전 작업은 읽기만 했으므로 영향 없음)
+      setContinuing(false)
+    }
   }
   const videoUrl = lecture && versionedUrl(lecture.video_url, version) // 서명 주소에는 ?v= 를 붙이지 않는다 (붙이면 401)
 
@@ -178,8 +191,19 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
       {!final && (
         <p className="row result-actions">
           <button type="button" className="result-new" onClick={onNew}>새로 만들기</button>
+          {onContinue && !isExample && (
+            <button type="button" className="result-continue" disabled={continuing} onClick={startContinue}>
+              {continuing ? '자료 불러오는 중…' : '이 자료로 이어서 만들기'}
+            </button>
+          )}
           {!isExample && lecture && <button type="button" className="primary result-edit" onClick={() => setShown('edit')}>대본 수정하기</button>}
         </p>
+      )}
+      {!final && onContinue && !isExample && (
+        <>
+          <p className="muted">이전 영상은 그대로 두고, 새 영상으로 만들어져요. 영상을 만들 때 사용량이 들어요.</p>
+          {continueError && <p className="error-text" role="alert">자료를 불러오지 못했어요. 이전 영상은 그대로 있어요. 잠시 뒤 다시 눌러 주세요.</p>}
+        </>
       )}
     </section>
   )
