@@ -1,11 +1,37 @@
-import { useRef, useState } from 'react'
-import { formatBytes, realAutoNotice, validateFile } from '../lib/format'
+import { useEffect, useRef, useState } from 'react'
+import { estimateDeck } from '../api'
+import { DECK_LENGTH_NOTICE, deckEstimateText, formatBytes, realAutoNotice, validateFile } from '../lib/format'
+
+const ESTIMATE_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다 (보통 0.2초 안, 그 전에는 안내 그대로)
 
 // 업로드 영역: .pptx 선택(드래그 앤 드롭 포함), 즉시 검사, "영상 만들기"
 export default function UploadPanel({ config, configError, file, onFileChange, onSubmit, submitting, submitError }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
   const fileError = validateFile(file, config)
+  // 예상 영상 길이: 파일이 바뀌면 서버가 장면 구성으로 어림한다. 실패하면 안내 없이 (만들기는 그대로 된다)
+  const [est, setEst] = useState(null) // { slides, minutes } | null
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    setSlow(false)
+    if (!file || fileError) {
+      setEst(null)
+      return undefined
+    }
+    let alive = true
+    setEst(null)
+    const slowTimer = setTimeout(() => alive && setSlow(true), ESTIMATE_SLOW_MS)
+    estimateDeck(file)
+      .then((r) => alive && setEst(r))
+      .catch(() => alive && setEst(null))
+      .finally(() => { if (alive) { clearTimeout(slowTimer); setSlow(false) } })
+    return () => { alive = false; clearTimeout(slowTimer) }
+  }, [file, fileError])
+  // 파일 칸 위 한 줄: 파일을 넣기 전(또는 길이를 어림하지 못하면)에는 분량을 고를 수 없다는 안내(흰 상자),
+  // 길이가 나오면 같은 자리에서 "약 N분"(연분홍, "약 N분"만 진하게)으로 색과 글만 바뀐다. 오래 걸리면 그 사이 "계산하고 있어요"
+  const estText = deckEstimateText(est)
+  const lengthLine = estText || (slow ? deckEstimateText('loading') : DECK_LENGTH_NOTICE)
+  const lengthTone = estText ? 'ok' : slow ? 'loading' : 'info'
 
   function pick(files) {
     onFileChange(files && files[0] ? files[0] : null)
@@ -18,6 +44,9 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
       {configError && <p className="error-text" role="alert">{configError}</p>}
       {realAutoNotice(config) && <p className="notice">{realAutoNotice(config)}</p>}
       {config && config.mode !== 'mock' && <p className="notice">서버 모드: {config.mode}</p>}
+
+      {/* 예상 영상 길이: 문서 화면의 추천 분량처럼 파일 칸 위. 늘 같은 자리에 있고 안내 -> 약 N분 으로 바뀐다 */}
+      <p className={`recommend-line is-${lengthTone}`} role="status">{estText ? <><strong>약 {est.minutes}분</strong> 영상으로 만들어져요</> : lengthLine}</p>
 
       <div
         className={`dropzone${dragging ? ' is-active' : ''}`}
@@ -42,10 +71,14 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
         )}
       </div>
 
+      {/* 넣은 파일: 문서 화면과 같은 흰 줄 + [빼기], 펼치며 나타난다 (key 가 파일마다 달라 바꿔 넣어도 다시 펼쳐진다) */}
       {file && (
-        <p className="file-info">
-          선택한 파일: <strong>{file.name}</strong> ({formatBytes(file.size)})
-        </p>
+        <ul className="file-list">
+          <li key={`${file.name}:${file.size}:${file.lastModified}`}>
+            <span><strong>{file.name}</strong> <span className="muted">({formatBytes(file.size)})</span></span>
+            <button type="button" className="chip" aria-label={`${file.name} 빼기`} onClick={() => onFileChange(null)}>빼기</button>
+          </li>
+        </ul>
       )}
       {fileError && <p className="error-text" role="alert">{fileError}</p>}
       {submitError && <p className="error-text" role="alert">{submitError}</p>}

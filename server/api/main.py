@@ -23,6 +23,7 @@ from starlette.exceptions import HTTPException
 from starlette.formparsers import MultiPartException
 
 from api import auth
+from api import deck_estimate
 from api import deck_real
 from api import doc_flow
 from api import outline_edit
@@ -38,6 +39,7 @@ from api.jobs import (
     FLOW_DOC,
     INPUT_NAME,
     KIND_EXAMPLE,
+    MOCK_STYLE,
     JobManager,
     initial_status,
     mock_settings,
@@ -682,6 +684,46 @@ def create_app(
                 return await run_in_threadpool(_recommend_doc, files, exts)
         except (MultiPartException, HTTPException):
             raise ApiError("bad_form") from None
+
+    @app.post("/api/deck-estimate")
+    async def estimate_deck_minutes(request: Request):
+        """PPT 화면의 예상 영상 길이. 파일(file)만 받아 길이를 어림하고 버린다: 작업을 만들지 않고 외부 호출도 없다.
+
+        검사는 /api/jobs 와 같다 (확장자·크기·zip 구조·슬라이드 수). 응답은 {"slides": 장 수, "minutes": 약 몇 분 | None}.
+        PPT 는 슬라이드 구성으로 길이가 정해지므로 분량을 고르지 않는다. 길이는 api.deck_estimate (장면 나누기를 AI 없이 미리 돌린다).
+        추천 분량과 같은 요청 한도를 나눠 쓴다.
+        """
+        ip = request.client.host if request.client else "unknown"
+        if not recommend_limiter.allow(ip):
+            raise ApiError("rate_limited")
+        if request.url.query:
+            raise ApiError("unsupported_param")
+        if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+            raise ApiError("bad_form")
+        try:
+            async with request.form(max_files=2, max_fields=1) as form:
+                if {k for k, _ in form.multi_items()} != {"file"} or len(form.getlist("file")) > 1:
+                    raise ApiError("unsupported_param" if form.multi_items() else "missing_file")
+                upload = form.get("file")
+                if not isinstance(upload, UploadFile):
+                    raise ApiError("missing_file")
+                check_extension(upload.filename)
+                return await run_in_threadpool(_estimate_deck, upload)
+        except (MultiPartException, HTTPException):
+            raise ApiError("bad_form") from None
+
+    def _estimate_deck(upload: UploadFile) -> dict:
+        with tempfile.TemporaryDirectory(prefix="deck-estimate-") as tmp:  # 작업 폴더(JOBS_DIR) 밖: 작업 목록에 잡히지 않게
+            pptx = Path(tmp) / INPUT_NAME
+            save_limited(upload.file, pptx, max_upload)
+            slides = validate_pptx(pptx, max_unzipped_bytes=settings.max_unzipped_mb * 1024 * 1024, max_slides=settings.max_slides)
+            tts = "real" if settings.real_auto_enabled() else "mock"  # 이 서버가 실제로 만드는 음성으로 잰다
+            try:
+                minutes = deck_estimate.estimate_minutes(pptx, Path(tmp) / "work", tts_mode=tts, style=MOCK_STYLE)
+            except Exception:  # 읽지 못하는 PPT 는 길이만 알리지 않는다 (만들기에서 이유를 알려 준다)
+                log.warning("deck estimate failed", exc_info=True)
+                minutes = None
+        return {"slides": slides, "minutes": minutes}
 
     def _recommend_doc(files: list[UploadFile], exts: list[str]) -> dict:
         with tempfile.TemporaryDirectory(prefix="doc-recommend-") as tmp:  # 작업 폴더(JOBS_DIR) 밖: 작업 목록에 잡히지 않게
