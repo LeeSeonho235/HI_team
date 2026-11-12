@@ -55,6 +55,7 @@ export default function App() {
   const [forbidden, setForbidden] = useState(false) // 로그인은 됐지만 허용 목록에 없는 계정
   const [view, setView] = useState(() => (parseHash(window.location.hash).view === 'mine' ? 'mine' : 'home')) // home | mine (마이페이지 #mypage, 로그인이 켜진 서버만)
   const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
+  const continueFromId = useRef(null) // 이어서 만들기로 채운 입력 칸의 이전 작업 id (목차 만들기 요청에 from_job 으로 보낸다)
   const formJobId = useRef(null) // 지금 입력 칸(docForm)으로 만든 작업
   const [continued, setContinued] = useState(false) // 이어서 만들기로 입력 칸을 채워 들어왔는지 (문서 화면 위 안내)
   const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 그릴 때마다 알려 준다)
@@ -305,6 +306,7 @@ export default function App() {
   }
 
   function startNew() {
+    continueFromId.current = null
     setContinued(false)
     setView('home')
     setFile(null)
@@ -322,6 +324,7 @@ export default function App() {
     const f = await getContinueForm(fromJob.job_id)
     setDocForm({ ...emptyDocForm(config && config.doc ? config.doc.default_minutes : 4), topic: f.topic, ...(f.minutes ? { minutes: f.minutes } : {}), files: f.files })
     formJobId.current = null
+    continueFromId.current = fromJob.job_id
     lastSubmit.current = null
     setSubmitError('')
     setContinued(true)
@@ -395,7 +398,7 @@ export default function App() {
         form={docForm}
         onFormChange={(f) => { setDocForm(f); setSubmitError('') }}
         onSubmit={() => {
-          const payload = { ...docForm, topic: docForm.topic.trim() }
+          const payload = { ...docForm, topic: docForm.topic.trim(), fromJob: continueFromId.current }
           submit(() => createDocJob(payload).then((created) => {
             writeDocForm(created.job_id, payload)
             formJobId.current = created.job_id

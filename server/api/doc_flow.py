@@ -151,6 +151,18 @@ def continue_form(job_dir: Path) -> dict:
     }
 
 
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def continued_meta(prev_dir: Path, new_dir: Path) -> dict:
+    """이어 만들기로 새 작업을 만들 때 job.json 에 더할 값: {"continued_from": 이전 작업 id, "new_files": [새 파일의 저장 번호]}.
+    이전 작업 inputs/ 의 sha256 집합에 없는 파일이 새 파일이다 (이름·순서가 바뀌거나 같은 파일을 다시 올려도 내용으로 판정)."""
+    old = {_sha(f["path"]) for f in continue_inputs(prev_dir)}
+    new = [int(p.stem) for p in input_files(new_dir) if p.stem.isdigit() and _sha(p) not in old]
+    return {"continued_from": prev_dir.name, "new_files": new}
+
+
 # ---------------------------------------------------------------- 1부: 문서 → 목차 (확인 대기에서 멈춘다)
 
 
@@ -414,17 +426,33 @@ def outline_view(job_dir: Path) -> dict:
     scanned = [original(w.get("file", "")) for w in warnings if w.get("code") == SCANNED_CODE]
 
     notices = input_notices(read_json(sources_path) or {}, original, chunks)
-    sections = [{
-        "title": sec.get("title", ""),
-        "points": [{"text": p.get("text", ""), "sources": [label(i) for i in p.get("sources", []) if i in chunks]}
-                   for p in sec.get("points", [])],
-    } for sec in outline.get("sections", [])]  # fmt: skip
+    meta = read_json(job_dir / "job.json") or {}
+    new_stems = {f"{n:02d}" for n in meta.get("new_files", []) if isinstance(n, int)} if meta.get("continued_from") else None
+    is_new_chunk = (lambda cid: Path(chunks[cid].file).stem in new_stems) if new_stems is not None else None  # 이어 만들기 작업만
+
+    def point_row(p: dict) -> dict:
+        ids = [i for i in p.get("sources", []) if i in chunks]
+        row = {"text": p.get("text", ""), "sources": [label(i) for i in ids]}
+        if is_new_chunk:
+            row["is_new"] = bool(ids) and all(is_new_chunk(i) for i in ids)  # 인용한 조각이 모두 새 파일일 때만. 일부만이면 표시하지 않는다
+            row["sources_new"] = [is_new_chunk(i) for i in ids]
+        return row
+
+    sections = [{"title": sec.get("title", ""), "points": [point_row(p) for p in sec.get("points", [])]}
+                for sec in outline.get("sections", [])]  # fmt: skip
+    extra: dict = {}
+    if new_stems is not None:
+        cited = {i for sec in outline.get("sections", []) for p in sec.get("points", []) for i in p.get("sources", []) if i in chunks}
+        used = {Path(chunks[i].file).stem for i in cited}
+        extra = {"new_files": [original(f"{s}.x") for s in sorted(new_stems)],
+                 "new_file_unused": [original(f"{s}.x") for s in sorted(new_stems) if s not in used]}  # 새 파일 이름은 올린 이름. 원문·경로·해시는 싣지 않는다
     return {
         "title": outline.get("title", ""), "audience": outline.get("audience", ""), "minutes": outline.get("minutes"),
         "grounding": outline.get("grounding"), "objectives": outline.get("objectives", []), "sections": sections,
         "warning_count": len(outline.get("warnings", [])), "approved": (outline.get("review") or {}).get("status") == "approved",
         "scanned_files": scanned,  # 스캔본으로 보여 목차에 쓰지 못한 PDF (화면이 OCR 안내를 띄운다)
         "notices": notices,  # 입력 처리 중 조용히 일어난 일 [{code, files, n?}] (문구는 화면이 만든다). 해당 없으면 빈 배열
+        **extra,
     }  # fmt: skip
 
 
