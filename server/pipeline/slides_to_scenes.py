@@ -78,6 +78,14 @@ COLUMN_OVERLAP_RATIO = 0.5
 COLUMN_MAX_GAP = 100  # px, 같은 카드로 볼 위아래 요소의 세로 간격
 CARD_TITLE_FONT_RATIO = 1.05  # 2열 카드 격자: 제목 글자가 설명 글자보다 이 배 이상 (_two_column_cards)
 # 제목 바로 아래의 부제 한 줄은 화면 항목이 아니라 대본 근거다 (subtitle_to_source)
+COMPARE_ROW_MIN_ROWS = 3  # 좌우 비교 행 배치: 행이 이 개수 이상이고 모든 행이 요소 둘 (_compare_rows)
+COMPARE_ROW_WIDTH_RATIO = 0.6  # 좌우 요소 폭의 작은 쪽 / 큰 쪽이 이 값 이상
+COMPARE_ROW_MIN_WIDTH_RATIO = 0.2  # 두 요소 모두 캔버스 폭의 이 비율 이상 (이름|값 행은 이름 칸이 좁다)
+COMPARE_ROW_PITCH_TOL = 25  # 행 간격(y)의 가장 큰 값 - 가장 작은 값. 이보다 들쭉날쭉하면 카드 격자 같은 것이지 비교 표가 아니다
+COMPARE_SEP = " | "
+SHORT_CARD_MAX_LINES = 3  # 열마다 요소 수가 같은 1x2 카드의 줄 수 상한 (_short_cards)
+URL_SLIDE_MIN_RATIO = 0.6  # 본문 글자 중 URL 이 이 비율 이상이면 출처 목록 슬라이드 (_is_url_slide)
+_URL_RE = re.compile(r"(?:https?://|www\.)\S*(?:(?<=[.?])\s\S*)*", re.IGNORECASE)  # 문장 나누기가 "img. magnific. com"처럼 점 뒤에 공백을 넣은 URL 도 한 덩어리로
 SUBTITLE_MAX_CHARS = 40
 SUBTITLE_MAX_GAP = 40  # px, 제목 아래 끝과 부제 위 끝의 간격
 SUBTITLE_FONT_RATIO = 0.7  # 부제 글자는 제목의 이 배 이하
@@ -383,8 +391,11 @@ def _shorten(text: str, limit: int = MAX_BULLET_CHARS) -> tuple[str, str]:
     t = norm(text)
     if len(t) <= limit:
         return t, "as_is"
-    segs = [s.strip() for s in _SEG_SPLIT.split(t) if len(s.strip()) >= 2]
-    seg = next((s for s in segs if not label_kind(s)), segs[0] if segs else t)
+    pieces = _URL_RE.split(t) if _URL_RE.search(t) else [t]  # URL 은 구두점으로 자르지 않는다 ("https" 만 남지 않게)
+    segs = [s.strip() for p in pieces for s in _SEG_SPLIT.split(p) if len(s.strip()) >= 2]
+    seg = next((s for s in segs if not label_kind(s)), None)
+    if seg is None:
+        seg = segs[0] if segs and len(pieces) == 1 else t  # URL 말고 쓸 조각이 없으면 통째로 (아래에서 limit 으로 자른다)
     if len(seg) <= limit:
         return seg, "before_punct"
     words = seg.split(" ")
@@ -536,6 +547,7 @@ class Item:
     num_label: bool = False  # 앞에 순서 라벨("첫 번째", "STEP 02")이 따로 붙어 있었다 (steps 번호 신호)
     label_head: bool = False  # 라벨 대신 바로 뒤 글을 제목(kw_source)으로 썼다 (label_as_item_head)
     heading_box: bool = False  # 소제목 + 바로 아래 내용 상자를 한 항목으로 묶었다 (heading_box_merged)
+    joined: bool = False  # 좌우 비교 행: kw_source 가 "왼쪽 | 오른쪽" (요소 둘을 이은 글이라 원문 목록에 따로 더한다)
 
     @property
     def detail(self) -> str:
@@ -811,12 +823,18 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
     grid = _two_column_cards(narrow, xs)
     if grid:  # 2열 카드 격자: 칸마다 항목 하나, 제목 글이 키워드 (아니면 아래 행 배치 그대로)
         return grid, [e.text for e in wide], False, len(wide)
+    short = _short_cards(narrow, xs)
+    if short:  # 열마다 요소 수가 같은 1x2 카드: 열마다 항목 하나 (아니면 아래 행 배치 그대로)
+        return short, [e.text for e in wide], False, len(wide)
     ys = _cluster([el.y for el in narrow], 25)  # 행 배치: 행마다 항목 하나, 왼쪽 요소가 제목
     rows: dict[int, list[_El]] = {}
     for el, r in zip(narrow, ys, strict=True):
         rows.setdefault(r, []).append(el)
     items = []
     ordered = [sorted(rows[r], key=lambda e: e.x) for r in sorted(rows, key=lambda r: min(e.y for e in rows[r]))]
+    compare = _compare_rows(ordered, narrow, xs, canvas_w)
+    if compare:  # 좌우 비교(무료 vs 유료): 행마다 항목 하나, 왼쪽과 오른쪽을 이어 붙여 둘 다 화면에 올린다
+        return compare, [e.text for e in wide], False, len(wide)
     i = 0
     while i < len(ordered):
         els = ordered[i]
@@ -837,6 +855,84 @@ def _extract_items(body: list[_El], canvas_w: float = CANVAS[0]) -> tuple[list[I
                           label_head=bool(label)))
         i += 1
     return items, [e.text for e in wide], False, len(wide)
+
+
+def _short_cards(narrow: list[_El], xs: list[int]) -> list[Item] | None:
+    """열마다 요소 수가 같은 1x2 카드(열당 2~3줄)이면 왼쪽 카드, 오른쪽 카드 순서의 항목, 아니면 None.
+
+    카드 = (맨 위 "#" 라벨) + 제목 한 줄 + 설명 한 줄 이상. _two_column_cards 와 같은 수준으로 모두 지킬 때만 카드로 읽는다:
+    열은 정확히 2개, 두 열의 요소 수가 같고 2~SHORT_CARD_MAX_LINES 개, 같은 순번 요소는 y 가 비슷하고 (행 정렬), 한 열은 같은 x,
+    모든 요소는 한 문단·글머리 아님, 라벨("#"로 시작)은 두 열 모두 있거나 모두 없고 라벨은 제목이 되지 않는다,
+    제목은 라벨(label_kind)이 아니고 제목 글자가 설명 글자보다 CARD_TITLE_FONT_RATIO 배 이상, 제목 아래 끝과 설명 위 끝(설명 줄끼리도)의
+    간격이 HEADING_BOX_MAX_GAP 이내. 글자 크기나 높이를 모르면 카드로 보지 않는다.
+    """
+    if len(set(xs)) != 2 or len(narrow) % 2 or not 2 <= len(narrow) // 2 <= SHORT_CARD_MAX_LINES:
+        return None
+    by_col: dict[int, list[_El]] = {}
+    for el, c in zip(narrow, xs, strict=True):
+        by_col.setdefault(c, []).append(el)
+    cols = [sorted(v, key=lambda e: e.y) for v in sorted(by_col.values(), key=lambda v: min(e.x for e in v))]
+    if len(cols) != 2 or len(cols[0]) != len(cols[1]):
+        return None
+    if any(max(e.x for e in col) - min(e.x for e in col) > 30 for col in cols):
+        return None
+    if any(abs(a.y - b.y) > 25 for a, b in zip(*cols, strict=True)):
+        return None
+    if any(len(e.paras) != 1 or e.paras[0].bullet or e.w <= 0 or e.h <= 0 or e.paras[0].font_pt is None for col in cols for e in col):
+        return None
+    labeled = [col[0].text.startswith("#") for col in cols]
+    if labeled[0] != labeled[1]:
+        return None
+    items: list[Item] = []
+    for col in cols:
+        rest = col[1:] if labeled[0] else col
+        if len(rest) < 2:
+            return None
+        title, desc = rest[0], rest[1:]
+        if label_kind(title.text) or title.text.startswith("#") or any(d.text.startswith("#") for d in desc):
+            return None
+        if title.paras[0].font_pt < max(d.paras[0].font_pt for d in desc) * CARD_TITLE_FONT_RATIO:
+            return None
+        prev = title
+        for d in desc:
+            if abs(prev.x - d.x) > 30 or not 0 <= d.y - (prev.y + prev.h) <= HEADING_BOX_MAX_GAP:
+                return None
+            prev = d
+        items.append(Item(title.text, [e.text for e in col], "column", label_head=labeled[0]))
+    return items
+
+
+def _compare_rows(ordered: list[list[_El]], narrow: list[_El], xs: list[int], canvas_w: float) -> list[Item] | None:
+    """좌우 비교 행 배치(무료 vs 유료 등)이면 행마다 "왼쪽 | 오른쪽" 항목, 아니면 None (기존 행 배치).
+
+    조건: 열 2개, 행 COMPARE_ROW_MIN_ROWS 개 이상, 모든 행이 요소 둘, 모든 요소가 한 문단·글머리 아님·글자 있음, 왼쪽이 라벨(STEP 1 등)이 아님,
+    행마다 좌우 폭의 작은 쪽/큰 쪽이 COMPARE_ROW_WIDTH_RATIO 이상이고 둘 다 캔버스 폭의 COMPARE_ROW_MIN_WIDTH_RATIO 이상
+    (이름|값 행, "STEP 1 | 제목" 행은 한쪽이 좁아 여기서 빠진다), 행 간격이 고르다(COMPARE_ROW_PITCH_TOL: 제목/설명 카드 격자 제외). 크기를 모르면 None.
+    """
+    if len(set(xs)) != 2 or len(ordered) < COMPARE_ROW_MIN_ROWS or any(len(r) != 2 for r in ordered) or canvas_w <= 0:
+        return None
+    tops = [min(e.y for e in r) for r in ordered]
+    pitch = [b - a for a, b in zip(tops, tops[1:], strict=False)]
+    if max(pitch) - min(pitch) > COMPARE_ROW_PITCH_TOL:  # 제목/설명 줄이 번갈아 나오는 카드 격자는 간격이 번갈아 달라진다
+        return None
+    items: list[Item] = []
+    for left, right in ordered:
+        if any(len(e.paras) != 1 or e.paras[0].bullet or e.w <= 0 for e in (left, right)) or label_kind(left.text):
+            return None
+        if min(left.w, right.w) < canvas_w * COMPARE_ROW_MIN_WIDTH_RATIO or min(left.w, right.w) / max(left.w, right.w) < COMPARE_ROW_WIDTH_RATIO:
+            return None
+        items.append(Item(f"{norm(left.text)}{COMPARE_SEP}{norm(right.text)}", [left.text, right.text], "row", joined=True))
+    return items
+
+
+def _is_url_slide(body: list[_El]) -> bool:
+    """본문이 출처(URL) 목록인가: URL 이 든 요소가 절반 이상이고 URL 글자가 본문 글자의 URL_SLIDE_MIN_RATIO 이상."""
+    total = sum(len(p.text) for e in body for p in e.paras)
+    if not body or total == 0:
+        return False
+    url_els = sum(1 for e in body if _URL_RE.search(e.text))
+    url_chars = sum(len(m.group()) for e in body for m in _URL_RE.finditer(e.text))
+    return url_els * 2 >= len(body) and url_chars >= total * URL_SLIDE_MIN_RATIO
 
 
 def _two_column_cards(narrow: list[_El], xs: list[int]) -> list[Item] | None:
@@ -1425,7 +1521,10 @@ def _group_keywords(group: list[Item], template: str) -> tuple[list[str], list[d
         numbered = False
         if template == "steps":  # 번호 원이 따로 있으므로 "1." 같은 접두어는 뗀다 (남은 글자는 원문의 부분 문자열)
             base, numbered = strip_number_prefix(base)
-        kw, method = shorten(base, max_item_chars(template, len(kws)))
+        limit = max_item_chars(template, len(kws))
+        if it.joined and len(norm(base)) > limit:  # 좌우 비교 행이 한도를 넘으면 예전처럼 왼쪽 글만 줄인다 (이은 글 끝만 남지 않게)
+            base = it.parts[0]
+        kw, method = shorten(base, limit)
         if is_aux:
             aux_count += 1
             method = "prefix_removed" if method == "as_is" else method
@@ -1601,6 +1700,8 @@ def analyze_slide(
     if real_title and len(real_title) <= MAX_TITLE_CHARS:  # 작은 소제목 아래의 큰 글이 화면 제목이다
         title = real_title
         out.warnings.append({"code": "eyebrow_title_replaced", "count": 1})
+    if body and not from_table and _is_url_slide(body):  # 출처(URL) 목록: 화면 항목도 대본 근거도 아니다 (제목만 남아 구분 씬이 되고, 끝이면 건너뛴다)
+        body = []
     divider = not body and not from_table and pics.chosen is None  # 제목만 있는 슬라이드 -> section_title 구분 씬
     if divider and (greetings or (len(title) <= GREETING_MAX_CHARS and GREETING_RE.search(title))):
         return out.skip("greeting_only")
@@ -1644,6 +1745,7 @@ def analyze_slide(
     corpus = [norm(e.get("text", "")) for e in elements if e.get("type") == "text"] + [norm(slide.get("notes") or "")]
     if from_table:  # 표의 줄(칸 사이는 " · ")도 원문이다
         corpus += [norm(it.kw_source) for it in from_table[0]]
+    corpus += [norm(it.kw_source) for it in items if it.joined]  # 좌우 비교 행의 "왼쪽 | 오른쪽"도 원문이다
     if manual:  # 손 글머리 기호만 뗀 본문도 원문이다 (기호를 뗀 문단에 걸친 키워드가 원문 검사에서 떨어지지 않게)
         corpus += [el.text for el in body]
     out.corpus = corpus
