@@ -39,8 +39,8 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
   const shownRec = slow ? 'loading' : rec
   const recMinutes = rec ? rec.minutes : null
   const recLine = recommendText(shownRec)
-  // 다 담기면 연한 브랜드색, 10분에도 다 못 담으면 노란 주의색, 오래 걸리면 회색 "계산 중"
-  const recTone = shownRec && shownRec !== 'loading' ? (shownRec.over ? 'warn' : 'ok') : 'loading'
+  // 추천이 나오면 넘치든 아니든 연한 브랜드색 (넘칠 때는 문구의 "일부"만 진하게), 오래 걸리면 회색 "계산 중"
+  const recTone = shownRec && shownRec !== 'loading' ? 'ok' : 'loading'
   // 안내가 사라질 때도 접히는 동안 마지막 문구와 색을 보여 준다 (글이 먼저 없어지면 빈 상자가 접혀 보인다)
   const lastRec = useRef({ line: '', tone: 'loading' })
   if (recLine) lastRec.current = { line: recLine, tone: recTone }
@@ -68,7 +68,8 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       <h2 id="doc-title" className="panel-title">문서로 만들기</h2>
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
-      {continued && <p className="notice" role="status">이전 자료를 불러왔어요. 자료를 더 올린 뒤 목차를 만들어 보세요. 목차는 새로 만들어져요.</p>}
+      {/* 이어 만들기: 목차는 이전 자료 + 추가 자료로 다시 짜고, 추가 자료에서 온 내용에 "새로 추가" 표시 (이전 목차에서 고친 것은 이어지지 않는다) */}
+      {continued && <p className="notice notice-strong" role="status">이전 자료를 불러왔어요. 추가 자료 내용은 목차에 '새로 추가'로 표시돼요.</p>}
       {realAutoNotice(config) && <p className="notice">{realAutoNotice(config)}</p>}
 
       <div className="field">
@@ -90,7 +91,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       {/* 늘 그려 두고 높이를 0 ↔ 내용 높이로 부드럽게 펼친다 (갑자기 생기며 아래가 밀리지 않게) */}
       <div className={`recommend-wrap${recLine ? ' is-open' : ''}`} aria-hidden={!recLine}>
         <div className="recommend-inner">
-          <p className={`recommend-line is-${shown.tone}${recInstant ? ' is-instant' : ''}`} role="status">{shown.line}</p>
+          <p className={`recommend-line is-${shown.tone}${recInstant ? ' is-instant' : ''}`} role="status">{emphasizePart(shown.line)}</p>
         </div>
       </div>
 
@@ -163,6 +164,13 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       </div>
     </section>
   )
+}
+
+// "자료의 일부만 담겨요"의 "일부"를 진하게 (넘칠 때 문구에만 있다)
+function emphasizePart(line) {
+  const at = line.indexOf('일부')
+  if (at < 0) return line
+  return <>{line.slice(0, at)}<strong>일부</strong>{line.slice(at + 2)}</>
 }
 
 const fileKey = (f) => `${f.name}:${f.size}:${f.lastModified}`
