@@ -359,7 +359,7 @@ def tts_started(job_dir: Path) -> bool:
 
 
 # sources.json 경고 중 화면에 알릴 것 (스캔본 pdf_no_text 는 scanned_files 로 따로 알린다)
-NOTICE_WARNING_CODES = ("total_chars_truncated", "source_skipped_limit", "empty_source", "file_too_large")
+NOTICE_WARNING_CODES = ("total_chars_truncated", "source_skipped_limit", "empty_source", "file_too_large", "pdf_read_by_ai")
 TABLE_MIN_LINES = 2  # '|' 가 두 개 이상 있는 줄이 이만큼 있으면 표가 있는 파일로 본다
 TABLE_SUFFIXES = (*MARKDOWN_SUFFIXES, ".txt")
 

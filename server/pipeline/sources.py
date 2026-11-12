@@ -20,6 +20,7 @@ from pathlib import Path
 from api.settings import ApiSettings
 from api.uploads import ApiError, display_name, validate_pptx
 from core.config import REPO_ROOT
+from media.page_reader import load_read_pages
 from media.pptx_parse import parse_pptx
 from media.source_parse import (
     CHUNK_MAX,
@@ -95,7 +96,20 @@ def _check_path(path: Path, root: Path) -> str | None:
     return None
 
 
-def _sections(path: Path, kind: str, raw: bytes, limits: Limits, meta: dict, warnings: list, name: str, sid: str):
+def _pdf_clean_sections(path: Path, clean: list[str], warnings: list, name: str, sid: str):
+    """머리말·꼬리말·쪽번호를 빼고 쪽 글을 구역으로 나눈다 (글이 있는 PDF 와 AI 로 읽은 PDF 가 같이 쓴다)."""
+    clean, repeated, numbered = strip_repeated(clean)
+    if repeated or numbered:
+        what = [", ".join(f'"{t}"' for t in repeated)] if repeated else []
+        what += [f"쪽번호 {numbered}개"] if numbered else []
+        _warn(warnings, "pdf_repeated_lines_removed", name, "여러 쪽에 되풀이되는 줄을 뺌: " + ", ".join(what), sid)
+    return pdf_sections(clean, pdf_heading_lines(path, len(clean), set(repeated)))
+
+
+def _sections(
+    path: Path, kind: str, raw: bytes, limits: Limits, meta: dict, warnings: list, name: str, sid: str,
+    digest: str = "", read_dir: Path | None = None,
+):
     if kind in ("txt", "md"):
         text, enc = decode_text(raw)
         meta["encoding"] = enc
@@ -112,18 +126,20 @@ def _sections(path: Path, kind: str, raw: bytes, limits: Limits, meta: dict, war
         visible = sum(len("".join(p.split())) for p in clean)
         readable = len(pages) - len(garbled)  # 스캔본 판정은 깨지지 않은 쪽의 평균으로
         if not readable or visible / readable < SCAN_MIN_CHARS_PER_PAGE:
-            why = f"글꼴 문제로 {len(garbled)}쪽의 글자가 깨짐" if garbled else "스캔본으로 보임"
-            raise SourceReadError("pdf_no_text", f"{len(pages)}쪽에 읽을 글자 {visible}자 ({why})")
+            read = load_read_pages(read_dir, digest)  # 글자 없는 PDF 를 AI 로 읽어 둔 결과가 있으면 그 글을 쪽 글로 쓴다
+            if not read:
+                why = f"글꼴 문제로 {len(garbled)}쪽의 글자가 깨짐" if garbled else "스캔본으로 보임"
+                raise SourceReadError("pdf_no_text", f"{len(pages)}쪽에 읽을 글자 {visible}자 ({why})")
+            clean = read[: limits.pdf_max_pages]
+            _warn(warnings, "pdf_read_by_ai", name, f"{len(clean)}쪽을 AI가 그림에서 읽어 옮김", sid)
+            if total > len(clean):
+                _warn(warnings, "pdf_pages_truncated", name, f"{total}쪽 중 {len(clean)}쪽까지만 읽음", sid)
+            return _pdf_clean_sections(path, clean, warnings, name, sid)
         if garbled:
             _warn(warnings, "pdf_pages_garbled", name, f"글꼴 문제로 글자가 깨진 쪽은 읽지 않음: {_pages(garbled)}", sid)
         if total > limits.pdf_max_pages:
             _warn(warnings, "pdf_pages_truncated", name, f"{total}쪽 중 {limits.pdf_max_pages}쪽까지만 읽음", sid)
-        clean, repeated, numbered = strip_repeated(clean)
-        if repeated or numbered:
-            what = [", ".join(f'"{t}"' for t in repeated)] if repeated else []
-            what += [f"쪽번호 {numbered}개"] if numbered else []
-            _warn(warnings, "pdf_repeated_lines_removed", name, "여러 쪽에 되풀이되는 줄을 뺌: " + ", ".join(what), sid)
-        return pdf_sections(clean, pdf_heading_lines(path, len(clean), set(repeated)))
+        return _pdf_clean_sections(path, clean, warnings, name, sid)
     # pptx: 웹 업로드와 같은 검증 (PK 시그니처, zip 구조, 해제 총 크기, 슬라이드 수)
     s = ApiSettings()
     try:
@@ -133,7 +149,7 @@ def _sections(path: Path, kind: str, raw: bytes, limits: Limits, meta: dict, war
     return pptx_sections(parse_pptx(path).data)
 
 
-def build_sources(paths: list[Path], root: Path = REPO_ROOT, limits: Limits | None = None) -> dict:
+def build_sources(paths: list[Path], root: Path = REPO_ROOT, limits: Limits | None = None, read_dir: Path | None = None) -> dict:
     limits = limits or Limits()
     warnings: list[dict] = []
     sources: list[dict] = []
@@ -173,7 +189,7 @@ def build_sources(paths: list[Path], root: Path = REPO_ROOT, limits: Limits | No
 
         meta: dict = {}
         try:
-            sections = _sections(path, kind, raw, limits, meta, warnings, name, sid)
+            sections = _sections(path, kind, raw, limits, meta, warnings, name, sid, digest, read_dir)
         except SourceReadError as e:
             _warn(warnings, e.code, name, e.detail, sid)
             continue
@@ -219,7 +235,7 @@ def build_sources(paths: list[Path], root: Path = REPO_ROOT, limits: Limits | No
 
 
 def write_sources(paths: list[Path], out_dir: Path, root: Path = REPO_ROOT, limits: Limits | None = None) -> Path:
-    data = build_sources(paths, root, limits)
+    data = build_sources(paths, root, limits, read_dir=out_dir / "read")  # AI 로 읽은 결과(<out>/read/<sha>.json)가 있으면 쓴다
     out_dir.mkdir(parents=True, exist_ok=True)
     out_file = out_dir / "sources.json"
     out_file.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
