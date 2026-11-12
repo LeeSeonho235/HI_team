@@ -102,9 +102,9 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
             <div className="guide" role="alert">
               <p className="guide-title">읽지 못한 PDF가 있어요</p>
               <p>
-                {outline.scanned_files.map((n) => `'${n}'`).join(', ')}은(는) 스캔본이라 글자를 읽지 못해서 이 목차에 쓰지 않았어요.
+                {outline.scanned_files.map((n) => `'${n}'`).join(', ')}은(는) 글자가 그림으로만 들어 있어 읽지 못해서 이 목차에 쓰지 않았어요.
                 <br />
-                <strong>돌아가기</strong>를 눌러 Acrobat 같은 프로그램에서 <strong>텍스트 인식(OCR)</strong>을 한 뒤 다시 만들어 주세요.
+                <strong>돌아가기</strong>를 눌러 PPT 파일을 그대로 올리거나 'PDF 내보내기'로 다시 만들어 올려 주세요.
               </p>
             </div>
           )}

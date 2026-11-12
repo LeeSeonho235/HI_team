@@ -8,16 +8,18 @@ status.json 은 deck 흐름과 같은 모양이고 단계만 다르다. 전체 s
 """
 
 import hashlib
+import json
 import logging
 import shutil
 import tempfile
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from collections.abc import Callable
 from pathlib import Path
 
 from api import subtitles
 from api.jobs import clean_sections, now_iso, read_json, write_json_atomic
 from api.uploads import ApiError
+from media import page_reader
 from media.speech import GLOSSARY_FILE
 from pipeline import deck_to_video as d2v
 from pipeline import outline_to_video as o2v
@@ -42,6 +44,16 @@ TOPIC_AUTO_MAX_LEN = 40  # 문서에서 정한 주제 (화면 제목에 쓰이�
 APPROVED_BY = "웹 화면"
 SCANNED_CODE = "pdf_no_text"  # pipeline.sources 의 경고 코드: 쪽당 글자가 너무 적어 스캔본으로 보고 건너뛴 PDF
 ProgressFn = Callable[[str, str, dict], None]
+READ_JOB_PAGES = page_reader.MAX_PAGES  # 한 작업에서 AI 로 읽는 쪽 합계 상한 (넘는 PDF 는 읽지 않고 pdf_pages_truncated 경고만)
+
+
+@dataclass
+class PdfReader:
+    """글자 없는 PDF 를 AI 로 읽는 데 필요한 것 (자동 모드 서버만 만든다). 키는 llm() 을 부를 때에만 읽는다."""
+
+    llm: Callable[[], object]  # 키·보이스가 없으면 ApiError (그러면 읽지 않고 예전처럼 pdf_scanned 로 멈춘다)
+    daily_left: Callable[[], int | None]  # 오늘 더 읽을 수 있는 쪽 수. None 이면 제한 없음
+    add_pages: Callable[[int], None]  # 읽은 쪽 수를 하루 카운터에 더한다
 
 
 def recommend_from_files(paths: list[Path], root: Path, max_scenes: int = 0, max_chars: int = 0) -> dict:
@@ -189,7 +201,50 @@ def _short(text: str) -> str:
     return text[:TOPIC_AUTO_MAX_LEN] or "강의"
 
 
-def run_until_review(job_dir: Path, on_progress: ProgressFn) -> None:
+def read_scanned_pdfs(job_dir: Path, names: list[str], on_progress: ProgressFn, reader: PdfReader) -> tuple[bool, list[str]]:
+    """글자 없는 PDF(저장 이름 names)를 순서대로 AI 로 읽어 src/read/<sha>.json 을 만든다. (새로 읽은 것이 있는가, 합계 상한 때문에 읽지 않은 이름).
+
+    실패하면 read_failed (상세 원인은 로그에도 종류만), 오늘 한도가 찼으면 read_limit_exceeded. 자동 재호출은 없다 (같은 파일을 다시 올리면 partial 에서 이어 읽는다).
+    진행은 on_progress("read", "running", {pages_done, pages_total}) 로만 알린다 (숫자만).
+    """
+    try:
+        llm = reader.llm()
+    except ApiError:
+        return False, []  # 키가 없다: 읽지 않는다 (호출 0회)
+    left, skipped, did = READ_JOB_PAGES, [], False
+    for name in names:
+        pdf = job_dir / INPUTS_DIR / name
+        if pdf.parent != job_dir / INPUTS_DIR or not pdf.is_file() or pdf.is_symlink():
+            continue
+        if left <= 0:
+            skipped.append(name)
+            continue
+        allowed, daily = left, reader.daily_left()
+        if daily is not None:
+            if daily <= 0:
+                raise ApiError("read_limit_exceeded")
+            allowed = min(allowed, daily)
+        seen: list[int] = []  # 첫 호출의 쪽 수는 이미 읽어 둔 것(이어받기·저장된 결과)이라 세지 않는다
+
+        def progress(done: int, total: int) -> None:
+            if seen:
+                reader.add_pages(done - seen[-1])
+            seen.append(done)
+            on_progress("read", "running", {"pages_done": done, "pages_total": total})
+
+        try:
+            out = page_reader.read_pdf_pages(pdf, job_dir / SOURCES_DIR / "read", llm, on_progress=progress, max_pages=allowed)
+        except ApiError:
+            raise
+        except Exception as e:  # noqa: BLE001  (호출 오류·시간 초과·쪽 번호 불일치·잘림 모두 같은 쉬운 오류로. 상세는 응답·로그에 싣지 않는다)
+            log.warning("pdf read failed: %s", type(e).__name__)
+            raise ApiError("read_failed") from None
+        left -= len(out["pages"])
+        did = True
+    return did, skipped
+
+
+def run_until_review(job_dir: Path, on_progress: ProgressFn, reader: PdfReader | None = None) -> None:
     meta = read_json(job_dir / "job.json") or {}
     st = _Status(job_dir)
     files = input_files(job_dir)
@@ -200,6 +255,17 @@ def run_until_review(job_dir: Path, on_progress: ProgressFn) -> None:
             return {}
         write_sources(files, job_dir / SOURCES_DIR, root=job_dir)
         data = read_json(sources_path) or {}
+        scanned_names = [w.get("file", "") for w in data.get("warnings", []) if w.get("code") == SCANNED_CODE]
+        if reader is not None and scanned_names:  # 자동 모드에서만: 글자 없는 PDF 를 읽은 뒤 자료를 다시 만든다 (없으면 아래는 예전 그대로)
+            did, skipped = read_scanned_pdfs(job_dir, scanned_names, on_progress, reader)
+            if did:
+                on_progress("sources", "running", {})
+                write_sources(files, job_dir / SOURCES_DIR, root=job_dir)
+                data = read_json(sources_path) or {}
+                if skipped:
+                    data["warnings"] = [*data.get("warnings", []), *({"code": "pdf_pages_truncated", "file": n, "source": None,
+                                                                      "detail": f"한 작업에서 읽는 {READ_JOB_PAGES}쪽 상한이 차서 읽지 않음"} for n in skipped)]
+                    sources_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if not data.get("sources"):  # 읽을 글이 하나도 없으면 주제만으로 만들지 않고 멈춘다 (올린 문서가 조용히 무시되지 않게)
             scanned = any(w.get("code") == SCANNED_CODE for w in data.get("warnings", []))
             raise ApiError("pdf_scanned" if scanned else "sources_empty")  # 스캔본이면 화면이 OCR 안내를 띄운다

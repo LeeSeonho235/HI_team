@@ -187,3 +187,16 @@ test('recommendText: 계산 중·추천·자료가 많을 때, 읽을 글이 없
   assert.equal(recommendText({ minutes: null, reason: 'pdf_scanned' }), '')
   assert.equal(recommendText(null), '')
 })
+
+test('readProgressText: 글자 없는 PDF를 읽는 동안만 쪽 수 문구', async () => {
+  const { readProgressText } = await import('./format.js')
+  assert.equal(readProgressText({ progress: { stage: 'read', pages_done: 3, pages_total: 11 } }), '글자를 읽는 중이에요 (3/11쪽)')
+  assert.equal(readProgressText({ progress: { stage: 'sources' } }), '')
+  assert.equal(readProgressText({}), '')
+  assert.equal(readProgressText({ progress: { stage: 'read', pages_done: 1, pages_total: 0 } }), '')
+})
+
+test('읽기 오류 문구', () => {
+  assert.match(errorText('read_failed'), /글자를 읽는 중 문제가 생겼어요/)
+  assert.match(errorText('read_limit_exceeded'), /오늘 읽을 수 있는 쪽 수/)
+})
