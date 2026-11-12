@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getOutline, getOutlineEdit } from '../api'
-import { errorText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
+import { NEW_SOURCE_LABEL, errorText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
 import OutlineEditor from './OutlineEditor'
 
 // 입력 처리 중 조용히 일어난 일의 안내 문구 (서버는 {code, files}만 보낸다)
@@ -107,6 +107,14 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
               </p>
             </div>
           )}
+          {outline.new_file_unused && outline.new_file_unused.length > 0 && (
+            <div className="guide" role="note">
+              <p className="guide-title">알아 두세요</p>
+              <ul>
+                <li>새로 올린 파일 {names(outline.new_file_unused)}의 내용이 이번 목차에 들어가지 못했어요. 분량을 늘려 보세요.</li>
+              </ul>
+            </div>
+          )}
           {outline.notices && outline.notices.length > 0 && (
             <div className="guide" role="note">
               <p className="guide-title">알아 두세요</p>
@@ -148,7 +156,12 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
                   {sec.points.map((p, pi) => (
                     <li key={pi}>
                       {p.text}
-                      {showSources && p.sources.length > 0 && <span className="source-tag">{p.sources.map(sourceLabel).join(', ')}</span>}
+                      {showSources && p.sources.length > 0 && (
+                        <span className="source-tag">
+                          {p.sources.map((s, k) => `${sourceLabel(s)}${p.sources_new && p.sources_new[k] ? ' (새 파일)' : ''}`).join(', ')}
+                        </span>
+                      )}
+                      {p.is_new && <span className="mark-tag is-added">{NEW_SOURCE_LABEL}</span>}
                       {pointMarkLabel(marks[si]?.[pi]) && (
                         <span className={`mark-tag${marks[si][pi] === 'added' ? ' is-added' : ''}`}>{pointMarkLabel(marks[si][pi])}</span>
                       )}

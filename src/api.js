@@ -44,11 +44,12 @@ export const createJob = (file) => {
   return request('/api/jobs', { method: 'POST', body: form })
 }
 // 흐름 B: 문서 파일 1개 이상 + 주제·분량(선택) → 목차까지 만들고 확인을 기다린다 (audience 는 API 만 받고 화면은 보내지 않는다)
-export const createDocJob = ({ topic, audience, minutes, files }) => {
+export const createDocJob = ({ topic, audience, minutes, files, fromJob }) => {
   const form = new FormData()
   if (topic) form.append('topic', topic) // 비우면 서버가 문서에서 정한다
   if (audience) form.append('audience', audience)
   if (minutes) form.append('minutes', String(minutes))
+  if (fromJob) form.append('from_job', fromJob) // 이어 만들기: 서버가 새로 올린 파일을 가려 목차에 표시한다
   for (const f of files || []) form.append('files', f)
   return request('/api/doc-jobs', { method: 'POST', body: form })
 }

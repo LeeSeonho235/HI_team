@@ -68,7 +68,7 @@ BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
 ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
-DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes"}
+DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes", "from_job"}
 RECOMMEND_RATE_FACTOR = 4  # 추천 분량 요청은 IP당 분당 업로드 한도의 이 배수까지 (한도가 0 이면 같이 꺼진다)
 UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -619,7 +619,7 @@ def create_app(
         try:
             async with request.form(max_files=doc_flow.MAX_DOC_FILES + 1, max_fields=8) as form:
                 keys = {k for k, _ in form.multi_items()}
-                if not keys <= DOC_FORM_FIELDS or any(len(form.getlist(k)) > 1 for k in ("topic", "audience", "minutes")):
+                if not keys <= DOC_FORM_FIELDS or any(len(form.getlist(k)) > 1 for k in ("topic", "audience", "minutes", "from_job")):
                     raise ApiError("unsupported_param")
                 fields = {k: _text_field(form.get(k)) for k in ("topic", "audience", "minutes")}
                 files = form.getlist("files")
@@ -631,7 +631,12 @@ def create_app(
                     raise ApiError("bad_form")
                 exts = [check_doc_extension(f.filename, doc_flow.EXTENSIONS) for f in files]
                 meta = _doc_meta(fields)
-                return await run_in_threadpool(_accept_doc, files, exts, meta, who(request).email if who(request) else None)
+                from_job = _text_field(form.get("from_job"))
+                if from_job:  # 이어 만들기: 요청자가 이어 만들 수 있는 이전 문서 작업이어야 한다 (아니면 inputs 와 같이 job_not_found)
+                    prev = store.job_dir(from_job)
+                    if not can_continue(request, prev, store.meta(prev), store.flow(prev)):
+                        raise ApiError("job_not_found")
+                return await run_in_threadpool(_accept_doc, files, exts, meta, who(request).email if who(request) else None, from_job or None)
         except (MultiPartException, HTTPException):
             raise ApiError("bad_form") from None
 
@@ -675,7 +680,7 @@ def create_app(
             auto = settings.real_auto_enabled()  # 자동 진짜 실행 서버만: 실제로 통과하는 분량 안에서 추천한다 (상한이 0 이면 10분까지)
             return doc_flow.recommend_from_files(paths, root, settings.real_max_scenes if auto else 0, settings.real_max_chars if auto else 0)
 
-    def _accept_doc(files: list[UploadFile], exts: list[str], meta: dict, owner: str | None = None) -> dict:
+    def _accept_doc(files: list[UploadFile], exts: list[str], meta: dict, owner: str | None = None, from_job: str | None = None) -> dict:
         job_id = uuid.uuid4().hex
         job_dir = store.root / job_id
         store.root.mkdir(parents=True, exist_ok=True)
@@ -692,8 +697,9 @@ def create_app(
                     validate_pdf(path)
                 names.append(display_name(f.filename))
             shown = meta["topic"] or Path(names[0]).stem  # 주제가 비었으면 목차가 나올 때까지 첫 파일 이름으로 보인다
+            cont = doc_flow.continued_meta(store.job_dir(from_job), job_dir) if from_job else {}  # 이어 만들기일 때만 (아니면 job.json 이 예전과 같다)
             write_json_atomic(job_dir / "job.json", {"display_name": shown, "created_at": now_iso(), "flow": FLOW_DOC,
-                                                     **meta, "files": names, **({"owner": owner} if owner else {})})  # fmt: skip
+                                                     **meta, "files": names, **({"owner": owner} if owner else {}), **cont})  # fmt: skip
             write_json_atomic(job_dir / "status.json", doc_flow.initial_status())
             glossaries.snapshot_into(owner, job_dir)  # 승인 뒤 영상을 만들 때 video/glossary.json 으로 넘긴다 (doc_flow.approve_and_render)
             manager.start(job_id, doc_flow.run_until_review)
