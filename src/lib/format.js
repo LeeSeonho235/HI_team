@@ -207,7 +207,20 @@ const limitText = (exceeded) => {
 // 끝내 모르는 코드: 코드 문자열 대신 문장을 먼저 보여 주고, 알려 줄 수 있게 코드는 괄호에 남긴다
 export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `알 수 없는 오류가 났어요. 새로고침하거나 잠시 뒤 다시 시도해 주세요 (코드: ${code})`)
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
-export const knownErrorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || null)
+export const knownErrorText = (code, exceeded, failedScene) => (
+  code === 'estimate_exceeded' ? limitText(exceeded) : code === 'script_gen_failed' ? scriptFailedText(failedScene) : ERROR_TEXT[code] || null
+)
+// 대본 실패: 서버가 준 숫자(scene_index 0부터, slide 는 PPT 작업의 슬라이드 번호)로 어느 장면인지 덧붙인다. 숫자가 아니면 기본 문구
+export const sceneFailedLabel = (failedScene) => {
+  const f = failedScene && typeof failedScene === 'object' ? failedScene : null
+  if (f && Number.isInteger(f.slide) && f.slide >= 1) return `슬라이드 ${f.slide}`
+  if (f && Number.isInteger(f.scene_index) && f.scene_index >= 0) return `${f.scene_index + 1}번째 장면`
+  return null
+}
+const scriptFailedText = (failedScene) => {
+  const label = sceneFailedLabel(failedScene)
+  return label ? `${label}의 대본을 만들지 못했어요. 잠시 뒤 다시 만들어 주세요` : ERROR_TEXT.script_gen_failed
+}
 // 진짜 음성 영상의 대본 수정 검사(check.tts.exceeded)에서 막힌 이유 → 문구 (없으면 null). 하루 한도는 영상 만들기와 같은 문구
 export const editLimitText = (exceeded) => {
   const codes = Array.isArray(exceeded) ? exceeded : []

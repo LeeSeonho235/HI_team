@@ -336,6 +336,9 @@ def create_app(
             body["progress"] = prog
         if meta.get("real_exceeded"):  # 자동 진짜 실행이 상한 때문에 멈춘 작업만 (넘은 상한의 코드)
             body["exceeded"] = meta["real_exceeded"]
+        failed_scene = store.failed_scene(d, st)  # 대본 만들기가 실패한 장면 (숫자만)
+        if failed_scene:
+            body["failed_scene"] = failed_scene
         edit = scene_edit.edit_view(st)  # 씬 수정 진행 (state, scene, error 만. 대본은 없다)
         if edit:
             body["edit"] = edit
