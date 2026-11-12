@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { getOutline, getOutlineEdit } from '../api'
-import { NEW_SOURCE_LABEL, errorText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
+import { changeOutlineMinutes, getOutline, getOutlineEdit } from '../api'
+import { NEW_SOURCE_LABEL, errorText, lengthHintText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
 import OutlineEditor from './OutlineEditor'
 
 // 입력 처리 중 조용히 일어난 일의 안내 문구 (서버는 {code, files}만 보낸다)
@@ -67,6 +67,25 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
       </svg>
     </button>
   )
+  // 분량 안내의 [N분으로 바꾸기]: 편집 중에는 이 화면(보기 모드)이 아니라서 저장 안 된 변경과 겹치지 않는다. 그사이 목차가 바뀌었으면 다시 불러온다.
+  const [minutesBusy, setMinutesBusy] = useState(false)
+  const applyMinutes = async (minutes) => {
+    if (!editView || !editView.base_sha256) return
+    setMinutesBusy(true)
+    setEditNotice('')
+    try {
+      await changeOutlineMinutes(job.job_id, { base_sha256: editView.base_sha256, minutes })
+      await reloadOutline()
+    } catch (e) {
+      if (e.code === 'outline_changed') {
+        if (await reloadOutline()) setEditNotice(errorText('outline_changed'))
+      } else {
+        setEditNotice(errorText(e.code))
+      }
+    } finally {
+      setMinutesBusy(false)
+    }
+  }
   const handleSaved = () => reloadOutline().then(() => setEditing(false))
   const handleChanged = () => reloadOutline().then((ok) => {
     if (ok) setEditNotice(errorText('outline_changed'))
@@ -116,6 +135,19 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
               </ul>
             </div>
           )}
+          {(() => {
+            const hint = lengthHintText(outline.length_hint)
+            return hint && (
+              <div className="guide" role="note">
+                <p>{hint.text}</p>
+                {hint.minutes && (
+                  <button type="button" className="chip" disabled={!canEdit || minutesBusy} onClick={() => applyMinutes(hint.minutes)}>
+                    {hint.button}
+                  </button>
+                )}
+              </div>
+            )
+          })()}
           {outline.notices && outline.notices.length > 0 && (
             <div className="guide" role="note">
               <p className="guide-title">알아 두세요</p>

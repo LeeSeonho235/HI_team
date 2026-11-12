@@ -937,6 +937,26 @@ def create_app(
         log.info("doc job %s outline edited", job_id)
         return view
 
+    @app.put("/api/jobs/{job_id}/outline/minutes")
+    async def change_outline_minutes(request: Request, job_id: str):
+        """목차 확인 화면의 "N분으로 바꾸기". JSON {base_sha256, minutes}. review 대기 중인 흐름 B 작업의 목차 minutes 만 바꾼다 (job.json 은 그대로)."""
+        precheck(request, forms=("application/json",), busy=False)
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC:
+            raise ApiError("not_in_review")
+        raw = await request.body()
+        if len(raw) > 1024:
+            raise ApiError("bad_minutes")
+        base, minutes = outline_edit.parse_minutes_request(raw)
+
+        def work() -> dict:
+            with approve_lock:
+                return outline_edit.change_minutes(d, minutes, base_sha256=base)
+
+        view = await run_in_threadpool(work)
+        log.info("doc job %s outline minutes changed", job_id)
+        return view
+
     return app
 
 

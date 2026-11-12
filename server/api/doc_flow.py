@@ -26,6 +26,7 @@ from pipeline import outline_to_video as o2v
 from pipeline.outline import MARKDOWN_SUFFIXES, Sources, _heading_groups_with_items, load_sources, loc_label, run_outline
 from pipeline.outline_md import ApplyError, apply_md
 from pipeline.outline_to_scenes import ScenesGenError, ScenesInputError, load_context, make_scenes
+from pipeline.length_fit import cap_seconds, estimate_outline_seconds, recommended_minutes
 from pipeline.recommend_minutes import recommend
 from pipeline.sources import KINDS, MAX_FILES, write_sources
 
@@ -471,6 +472,19 @@ def _outline_notices(sources: Sources, original: Callable[[str], str]) -> list[d
     return out
 
 
+def length_hint(outline: dict) -> dict:
+    """목차가 고른 분량(한도 = 분량 x 110%)을 넘을 때만 {"length_hint": {...}}, 아니면 {} (응답이 예전과 같다). LLM 호출 없음."""
+    minutes = outline.get("minutes")
+    if not isinstance(minutes, int) or isinstance(minutes, bool):
+        return {}
+    n = sum(len(sec.get("points", [])) for sec in outline.get("sections", []))
+    est, cap = estimate_outline_seconds(n), cap_seconds(minutes)
+    if est <= cap:
+        return {}
+    return {"length_hint": {"estimated_seconds": round(est, 1), "cap_seconds": round(cap, 1), "minutes": minutes,
+                            "recommended_minutes": recommended_minutes(n), "over": True}}
+
+
 def outline_view(job_dir: Path) -> dict:
     """확인 화면용 목차: 제목, 대상, 분량, 학습 목표, 섹션별 핵심 내용과 출처 이름(파일 + 쪽/줄). 원문 조각은 보내지 않는다."""
     outline = read_json(job_dir / OUTLINE_DIR / "outline.json")
@@ -519,6 +533,7 @@ def outline_view(job_dir: Path) -> dict:
         "scanned_files": scanned,  # 스캔본으로 보여 목차에 쓰지 못한 PDF (화면이 OCR 안내를 띄운다)
         "notices": notices,  # 입력 처리 중 조용히 일어난 일 [{code, files, n?}] (문구는 화면이 만든다). 해당 없으면 빈 배열
         **extra,
+        **length_hint(outline),
     }  # fmt: skip
 
 

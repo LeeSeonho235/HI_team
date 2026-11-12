@@ -15,6 +15,8 @@ from pathlib import Path
 from media.cue_align import align_markers
 from media.cues import CueMarkerError, parse_markers
 from pipeline.deck_to_video import REAL_SEC_PER_CHAR, DeckError, _read_json, _write_json_atomic
+from pipeline.outline import FIXED_SCENES, MAX_MINUTES, MIN_MINUTES
+from pipeline.outline_to_scenes import TARGET_CHARS
 from pipeline.scene import PADDING_SEC
 from pipeline.script_gen import (
     ANY_ORDER_TEMPLATES,
@@ -29,6 +31,23 @@ from providers.base import LLMProvider
 from providers.llm.claude import LLMResponseError
 
 OVER_RATIO = 1.10  # 고른 분량의 이 배수까지 허용
+
+
+def cap_seconds(minutes: int) -> float:
+    """고른 분량의 허용 한도 (초). fit_to_minutes 의 판정 한도와 같다."""
+    return minutes * 60 * OVER_RATIO
+
+
+def estimate_outline_seconds(n_points: int) -> float:
+    """목차의 핵심 내용 수로 본 예상 길이 (초): 씬 = 핵심 내용 + 도입·정리, 씬마다 목표 글자 수. 외부 호출 없음.
+    본문 씬을 가장 길게 보는 근사(핵심 내용마다 한 장면)다."""
+    return (n_points + FIXED_SCENES) * (TARGET_CHARS["body"] * REAL_SEC_PER_CHAR + PADDING_SEC)
+
+
+def recommended_minutes(n_points: int) -> int | None:
+    """예상 길이가 한도 안에 드는 가장 짧은 분량(2~10분). 10분으로도 넘으면 None."""
+    est = estimate_outline_seconds(n_points)
+    return next((m for m in range(MIN_MINUTES, MAX_MINUTES + 1) if est <= cap_seconds(m)), None)
 
 
 def scene_seconds(script: str) -> float:
@@ -78,7 +97,7 @@ def fit_to_minutes(
     out = _read_json(script_dir / "scenes.json")
     result = _read_json(script_dir / "result.json")
     scenes_out = out["scenes"]
-    cap = minutes * 60 * OVER_RATIO
+    cap = cap_seconds(minutes)
     secs = [scene_seconds(sc["script"]) for sc in scenes_out]
     before = sum(secs)
     rewritten: list[int] = []

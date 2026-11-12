@@ -29,6 +29,8 @@ from api.doc_flow import OUTLINE_DIR, SOURCES_DIR, outline_view
 from api.jobs import read_json, write_json_atomic
 from api.uploads import ApiError
 from pipeline.outline import (
+    MAX_MINUTES,
+    MIN_MINUTES,
     POINT_MAX_CHARS,
     OutlineInputError,
     OutlineOut,
@@ -234,6 +236,56 @@ def save_edit(job_dir: Path, body: object, *, base_sha256: str | None = None) ->
     write_outline(outline, folder, sources)
     write_json_atomic(folder / EDITS_NAME, {"version": EDITS_VERSION, "content_sha256": content_sha256(outline), "points": record})
     return edit_view(job_dir)
+
+
+def change_minutes(job_dir: Path, minutes: object, *, base_sha256: str) -> dict:
+    """확인 대기 중인 목차의 분량(minutes)만 바꾸고 edit_view 를 돌려준다. 핵심 내용·섹션은 그대로, 새 분량의 예산 경고로 다시 만든다.
+    내용 해시가 바뀌므로 edits.json 의 해시도 save_edit 처럼 함께 갱신한다 (표시 유지). job.json 의 분량은 건드리지 않는다.
+    호출하는 쪽이 승인과 같은 잠금을 잡는다."""
+    if (read_json(job_dir / "status.json") or {}).get("state") != "review":
+        raise ApiError("not_in_review")
+    folder = job_dir / OUTLINE_DIR
+    current = read_json(folder / "outline.json")
+    if current is None:
+        raise ApiError("outline_not_found")
+    if not isinstance(minutes, int) or isinstance(minutes, bool) or not MIN_MINUTES <= minutes <= MAX_MINUTES:
+        raise ApiError("bad_minutes")
+    if base_sha256 != content_sha256(current):
+        raise ApiError("outline_changed")
+    sources_path = job_dir / SOURCES_DIR / "sources.json"
+    try:
+        sources = load_sources(sources_path if sources_path.is_file() else None)
+        out = OutlineOut(
+            title=current["title"], audience=current.get("audience", ""), objectives=current["objectives"],
+            sections=[SectionOut(title=s["title"], points=[PointOut(text=p["text"], sources=p.get("sources", [])) for p in s["points"]])
+                      for s in current["sections"]],
+        )  # fmt: skip
+        b = budget(minutes)
+    except (OutlineInputError, KeyError, TypeError, ValueError):
+        raise ApiError("outline_not_found") from None
+    dropped_vs, dropped = heading_dropped_violations(current, out)
+    outline = assemble(out, topic=current["topic"], audience=current.get("audience", ""), b=b, sources=sources,
+                       warnings=validate_outline(out, b, sources) + dropped_vs, llm_info=current.get("llm"),
+                       headings_dropped=dropped)  # fmt: skip
+    if not _md_matches(outline, render_md(outline, sources)):
+        raise ApiError("bad_outline")
+    edits = read_json(folder / EDITS_NAME)
+    write_outline(outline, folder, sources)
+    if isinstance(edits, dict) and edits.get("content_sha256") == content_sha256(current):  # 맞는 기록만 새 해시로 이어받는다
+        write_json_atomic(folder / EDITS_NAME, {**edits, "content_sha256": content_sha256(outline)})
+    return edit_view(job_dir)
+
+
+def parse_minutes_request(raw: bytes) -> tuple[str, object]:
+    """PUT 본문 {base_sha256, minutes} -> (base_sha256, minutes). 해시가 꼭 있어야 한다."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ApiError("bad_minutes") from None
+    base = data.get("base_sha256") if isinstance(data, dict) else None
+    if not isinstance(base, str) or not _SHA256.fullmatch(base):
+        raise ApiError("bad_outline")
+    return base, data.get("minutes")
 
 
 def parse_request(raw: bytes) -> tuple[str, dict]:

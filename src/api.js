@@ -92,6 +92,11 @@ export const saveOutline = (jobId, body) => request(`/api/jobs/${encodeURICompon
   method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
 
+// 목차 확인 화면의 "N분으로 바꾸기": {base_sha256, minutes}. 목차의 분량만 바꾼다 (핵심 내용·승인은 그대로)
+export const changeOutlineMinutes = (jobId, body) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline/minutes`, {
+  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
 // 대본 수정 화면 (SceneEditor): 대본 본문은 이 편집용 주소에서만 받는다 (작업 목록·상태 응답에는 없다). 계약: docs/scene_edit/README.md
 // VITE_SCENE_EDIT_FAKE=1 일 때만 가짜 응답(lib/sceneEditFake.js)을 쓰고, 기본값은 진짜 API다.
 const SCENE_EDIT_FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'

@@ -200,3 +200,12 @@ test('읽기 오류 문구', () => {
   assert.match(errorText('read_failed'), /글자를 읽는 중 문제가 생겼어요/)
   assert.match(errorText('read_limit_exceeded'), /오늘 읽을 수 있는 쪽 수/)
 })
+
+test('lengthHintText: 넘칠 때만 안내, 권장 분량이 없으면 버튼 없음', async () => {
+  const { lengthHintText } = await import('./format.js')
+  assert.equal(lengthHintText(undefined), null)
+  assert.equal(lengthHintText({ over: false, recommended_minutes: 3 }), null)
+  assert.deepEqual(lengthHintText({ over: true, recommended_minutes: 3 }),
+    { text: '항목이 많아 3분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.', minutes: 3, button: '3분으로 바꾸기' })
+  assert.deepEqual(lengthHintText({ over: true, recommended_minutes: null }), { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null })
+})

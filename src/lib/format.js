@@ -325,3 +325,11 @@ export function sourceLabel(src) {
 
 // 학습 목표 표시: 끝맺음(. ? !)이 없으면 온점을 붙여 보여 준다 (서버 mock 목차는 "…말할 수 있다"로 끝난다. 저장된 글은 그대로)
 export const sentenceEnd = (text) => (/[.?!]$/.test(text.trim()) ? text : `${text.trimEnd()}.`)
+
+// 목차 확인의 분량 안내 (GET /outline 의 length_hint 는 넘칠 때만 온다). 없거나 넘치지 않으면 null
+export function lengthHintText(hint) {
+  if (!hint || !hint.over) return null
+  const rec = hint.recommended_minutes
+  if (!rec) return { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null }
+  return { text: `항목이 많아 ${rec}분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.`, minutes: rec, button: `${rec}분으로 바꾸기` }
+}
