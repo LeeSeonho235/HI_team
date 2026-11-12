@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { recommendDocMinutes } from '../api'
 import { DOC_EXTENSIONS, formatBytes, realAutoNotice, recommendText, splitDocFiles, validateDocFiles } from '../lib/format'
 
-const RECOMMEND_DELAY_MS = 400 // 파일을 연달아 넣고 뺄 때 마지막 한 번만 묻는다
+const RECOMMEND_DELAY_MS = 150 // 파일을 연달아 넣고 뺄 때 마지막 한 번만 묻는다
+const RECOMMEND_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다
 
 // 문서로 만들기 (흐름 B): 문서 파일(1개 이상) + 주제(선택, 비우면 문서에서 정한다) · 분량 → "목차 만들기"
 // PPT 나 지원하지 않는 형식이 들어오면 목록에 넣지 않고 안내를 띄운다 (PPT 는 "PPT로 만들기"로 옮길 수 있다).
@@ -15,22 +16,39 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
   const topicMax = doc ? doc.topic_max_len : 100
   const minutes = doc ? range(doc.min_minutes, doc.max_minutes) : []
   // 추천 분량: 파일이 바뀌면 서버가 읽고 계산한다. 안내만 하고 고른 분량은 바꾸지 않는다
-  const [rec, setRec] = useState(null)
+  // 계산은 보통 0.1초 안에 끝나므로 "계산 중" 안내는 오래 걸릴 때만 보이고, 다시 계산하는 동안은 앞 결과를 그대로 둔다
+  const [rec, setRec] = useState(null) // { minutes, points, over } | { minutes: null, reason } | null
+  const [slow, setSlow] = useState(false)
   const files = form.files
   useEffect(() => {
+    setSlow(false)
     if (!files.length || filesError) {
       setRec(null)
       return undefined
     }
     let alive = true
-    setRec('loading')
+    const slowTimer = setTimeout(() => alive && setSlow(true), RECOMMEND_SLOW_MS)
     const timer = setTimeout(() => {
-      recommendDocMinutes(files).then((r) => alive && setRec(r)).catch(() => alive && setRec(null)) // 실패하면 안내 없이 (만들기는 그대로 된다)
+      recommendDocMinutes(files)
+        .then((r) => alive && setRec(r))
+        .catch(() => alive && setRec(null)) // 실패하면 안내 없이 (만들기는 그대로 된다)
+        .finally(() => { if (alive) { clearTimeout(slowTimer); setSlow(false) } })
     }, RECOMMEND_DELAY_MS)
-    return () => { alive = false; clearTimeout(timer) }
+    return () => { alive = false; clearTimeout(timer); clearTimeout(slowTimer) }
   }, [files, filesError])
-  const recMinutes = rec && rec !== 'loading' ? rec.minutes : null
-  const recLine = recommendText(rec)
+  const shownRec = slow ? 'loading' : rec
+  const recMinutes = rec ? rec.minutes : null
+  const recLine = recommendText(shownRec)
+  // 다 담기면 연한 브랜드색, 10분에도 다 못 담으면 노란 주의색, 오래 걸리면 회색 "계산 중"
+  const recTone = shownRec && shownRec !== 'loading' ? (shownRec.over ? 'warn' : 'ok') : 'loading'
+  // 안내가 사라질 때도 접히는 동안 마지막 문구와 색을 보여 준다 (글이 먼저 없어지면 빈 상자가 접혀 보인다)
+  const lastRec = useRef({ line: '', tone: 'loading' })
+  if (recLine) lastRec.current = { line: recLine, tone: recTone }
+  const shown = recLine ? { line: recLine, tone: recTone } : lastRec.current
+  // 접혀 있다가 펼쳐질 때는 색을 바로 바꾼다 (접힐 때 남긴 앞 색, 예: 분홍이 회색으로 바뀌며 비치지 않게)
+  const wasOpen = useRef(false)
+  const recInstant = Boolean(recLine) && !wasOpen.current
+  useEffect(() => { wasOpen.current = Boolean(recLine) })
 
   const set = (key, value) => onFormChange({ ...form, [key]: value })
   function add(list) {
@@ -69,7 +87,12 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
           </select>
         </div>
       </div>
-      {recLine && <p className="muted recommend-line" role="status">{recLine}</p>}
+      {/* 늘 그려 두고 높이를 0 ↔ 내용 높이로 부드럽게 펼친다 (갑자기 생기며 아래가 밀리지 않게) */}
+      <div className={`recommend-wrap${recLine ? ' is-open' : ''}`} aria-hidden={!recLine}>
+        <div className="recommend-inner">
+          <p className={`recommend-line is-${shown.tone}${recInstant ? ' is-instant' : ''}`} role="status">{shown.line}</p>
+        </div>
+      </div>
 
       <div
         className={`dropzone${dragging ? ' is-active' : ''}`}
