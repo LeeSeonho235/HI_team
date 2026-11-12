@@ -275,6 +275,11 @@ a:focus-visible {
   font-size: var(--font-size-small);
 }
 
+/* 이어 만들기 안내처럼 꼭 읽어야 하는 안내는 글씨를 진하게 */
+.notice.notice-strong {
+  font-weight: 700;
+}
+
 /* ---- TopNav ---- */
 .top-nav {
   position: sticky;
@@ -616,15 +621,14 @@ a:focus-visible {
   transition: none;
 }
 
-/* 다 담기면 연한 브랜드색, 자료가 넘치면 형식 안내(.guide)와 같은 노란색 */
+/* 추천이 나오면 연한 브랜드색 하나로 (자료가 넘쳐도 같은 색, 문구의 "일부"만 진하게) */
 .recommend-line.is-ok {
   background: var(--color-primary-pale);
   color: var(--color-primary-pressed);
 }
 
-.recommend-line.is-warn {
-  background: var(--color-warn-bg);
-  color: var(--color-warn-text);
+.recommend-line strong {
+  font-weight: 700;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -900,8 +904,15 @@ a.button-link {
   margin: var(--space-5) 0 0;
 }
 
+/* 버튼 줄 바로 아래 안내·오류: 버튼과 같이 오른쪽 정렬, 12px 아래 (8px 는 버튼에 너무 붙어 보였다) */
+.result-actions-note {
+  margin: var(--space-3) 0 0;
+  text-align: right;
+}
+
 /* [새로 만들기]: 목차 확인 화면 [출처 보기]와 같은 모양. 배경 없이 얇은 테두리 (inset 이라 크기는 그대로),
-   마우스를 올리면 연분홍 바탕 + 버건디 글자, 누르면 조금 진한 분홍 */
+   마우스를 올리면 연분홍 바탕 + 버건디 글자, 누르면 조금 진한 분홍.
+   (자료 추가 버튼이 있으면 [새로 만들기]는 빼고, [자료 추가해서 새로 만들기]는 [대본 수정하기]와 같은 버건디) */
 .result-actions .result-new {
   box-shadow: inset 0 0 0 1px var(--color-stone);
   background: transparent;
@@ -923,6 +934,7 @@ a.button-link {
 }
 
 .result-actions .result-new,
+.result-actions .result-continue,
 .result-actions .result-edit,
 a.result-final {
   min-height: 42px;
@@ -1737,14 +1749,17 @@ a.pptx-download:hover {
   font-size: var(--font-size-small);
 }
 
+/* 삭제 확인의 [취소]·[삭제]: 사이트의 버튼 짝과 같게. [취소]는 연분홍 바탕 + 버건디 글자(최종 영상 화면 [대본 수정하기]),
+   [삭제]는 버건디 바탕 + 흰 글자(button.primary). 마우스를 올리면 각각 살짝 진하게 */
 .outline-edit-confirm .outline-edit-add {
   margin-top: 0;
-  background: var(--color-canvas);
-  color: var(--color-ink);
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+  transition: background-color 0.2s var(--ease-out-soft);
 }
 
 .outline-edit-confirm .outline-edit-add.is-danger {
-  background: var(--color-error);
+  background: var(--color-primary);
   color: var(--color-on-primary);
 }
 
@@ -1752,6 +1767,22 @@ a.pptx-download:hover {
   .outline-edit-add:not(.is-danger):hover:not(:disabled) {
     background: var(--color-primary-pale);
   }
+
+  .outline-edit-confirm .outline-edit-add:not(.is-danger):hover {
+    background: #efd2dd;
+  }
+
+  .outline-edit-confirm .outline-edit-add.is-danger:hover {
+    background: #960030;
+  }
+}
+
+.outline-edit-confirm .outline-edit-add:not(.is-danger):active {
+  background: #e8c3d1;
+}
+
+.outline-edit-confirm .outline-edit-add.is-danger:active {
+  background: var(--color-primary-pressed);
 }
 
 .outline-edit-add:disabled {

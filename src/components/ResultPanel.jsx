@@ -190,9 +190,10 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
 
       {!final && (
         <p className="row result-actions">
-          <button type="button" className="result-new" onClick={onNew}>새로 만들기</button>
+          {/* [자료 추가해서 새로 만들기]가 있으면 [새로 만들기]는 뺀다 (버튼이 셋이면 많다). 없을 때(PPT·예시 작업)만 남긴다 */}
+          {!(onContinue && !isExample) && <button type="button" className="result-new" onClick={onNew}>새로 만들기</button>}
           {onContinue && !isExample && (
-            <button type="button" className="result-continue" disabled={continuing} onClick={startContinue}>
+            <button type="button" className="primary result-continue" disabled={continuing} onClick={startContinue}>
               {continuing ? '자료 불러오는 중…' : '자료 추가해서 새로 만들기'}
             </button>
           )}
@@ -201,8 +202,8 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
       )}
       {!final && onContinue && !isExample && (
         <>
-          <p className="muted">이전 영상은 그대로 두고, 새 영상으로 만들어져요. 영상을 만들 때 사용량이 들어요.</p>
-          {continueError && <p className="error-text" role="alert">자료를 불러오지 못했어요. 이전 영상은 그대로 있어요. 잠시 뒤 다시 눌러 주세요.</p>}
+          <p className="muted result-actions-note">이전 영상은 그대로 두고, 새 영상으로 만들어져요. 영상을 만들 때 사용량이 들어요.</p>
+          {continueError && <p className="error-text result-actions-note" role="alert">자료를 불러오지 못했어요. 이전 영상은 그대로 있어요. 잠시 뒤 다시 눌러 주세요.</p>}
         </>
       )}
     </section>
