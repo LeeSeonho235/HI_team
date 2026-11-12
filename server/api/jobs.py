@@ -122,6 +122,31 @@ class JobStore:
         """deck(PPT → 영상) | doc(자료 → 목차 → 영상과 PPT)."""
         return FLOW_DOC if self.meta(job_dir).get("flow") == FLOW_DOC else FLOW_DECK
 
+    def failed_scene(self, job_dir: Path, st: dict) -> dict | None:
+        """대본 만들기가 실패했을 때 어느 장면인지: {"scene_index": 0부터, "slide": PPT 슬라이드 번호 또는 None}. 숫자만 돌려준다.
+
+        errors.json 의 첫 오류에서 scene_index 하나만 읽고 (다른 내용은 읽어도 싣지 않는다), PPT 작업은 2_scenes/plan.json 의
+        scene_indexes 로 슬라이드 번호를 찾는다. 대본 실패가 아니거나 읽을 수 없으면 None.
+        """
+        if st.get("state") != "failed" or not any(
+            isinstance(v, dict) and v.get("error") == "script_gen_failed" for v in (st.get("stages") or {}).values()
+        ):
+            return None
+        doc = self.flow(job_dir) == FLOW_DOC
+        base = job_dir / "video" if doc else job_dir
+        errors = (read_json(base / (o2v if doc else d2v).STAGE_DIRS["script"] / "errors.json") or {}).get("errors")
+        entry = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+        idx = entry.get("scene_index")
+        if not isinstance(idx, int) or isinstance(idx, bool) or idx < 0:
+            return None
+        slide = None
+        if not doc:
+            for sl in (read_json(job_dir / d2v.STAGE_DIRS["scenes"] / "plan.json") or {}).get("slides") or []:
+                if isinstance(sl, dict) and idx in (sl.get("scene_indexes") or []) and isinstance(sl.get("index"), int):
+                    slide = sl["index"]
+                    break
+        return {"scene_index": idx, "slide": slide}
+
     def edit_scenes_path(self, job_dir: Path) -> Path:
         """씬 수정이 고치는 scenes.json: 흐름 A 는 <작업>/3_script, 흐름 B 는 <작업>/video/2_script."""
         if self.flow(job_dir) == FLOW_DOC:

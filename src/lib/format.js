@@ -80,7 +80,7 @@ export function validateDocFiles(files, docConfig) {
   return null
 }
 
-// 서버 오류 코드 → 사용자 문구 (모르는 코드는 식별자를 그대로 보여 준다)
+// 서버 오류 코드 → 사용자 문구 (모르는 코드는 안내 문장 뒤에 코드를 붙인다)
 const ERROR_TEXT = {
   busy: '다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요',
   login_required: '로그인이 필요해요',
@@ -104,7 +104,9 @@ const ERROR_TEXT = {
   pptx_in_doc: 'PPT 파일은 문서로 올릴 수 없어요. PPT로 만들기에서 올려 주세요',
   not_a_pdf: '올바른 PDF 파일이 아니에요',
   sources_empty: '올린 문서에서 읽을 글을 찾지 못했어요',
-  pdf_scanned: '올린 PDF가 스캔본이라 글자를 읽지 못했어요. Acrobat 같은 프로그램에서 텍스트 인식(OCR)을 한 뒤 다시 올려 주세요',
+  read_failed: '글자를 읽는 중 문제가 생겼어요. 잠시 뒤 다시 올려 주세요',
+  read_limit_exceeded: '오늘 읽을 수 있는 쪽 수를 넘었어요. 내일 다시 올려 주세요',
+  pdf_scanned: "이 PDF는 글자가 그림으로만 들어 있어 읽지 못했어요. PPT 파일을 그대로 올리거나 'PDF 내보내기'로 다시 만들어 올려 주세요.",
   not_in_review: '이미 승인했거나 목차 확인을 기다리는 작업이 아니에요',
   outline_not_found: '목차를 찾을 수 없어요',
   bad_outline: '목차 형식이 올바르지 않아요',
@@ -135,20 +137,92 @@ const ERROR_TEXT = {
   scenes_failed: '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.', // 일반 승인의 백그라운드 장면 구성 실패 (상태 폴링 코드)
   estimate_timeout: '계산하는 데 시간이 너무 오래 걸렸어요. 잠시 뒤에 다시 시도해 주세요',
   too_long_for_minutes: '대본이 고른 분량보다 너무 길게 나왔어요. 다시 만들어 주세요',
+  // 요청·응답이 어긋난 경우: 원인을 단정하지 않고 다음 행동을 알려 준다
+  bad_request: '화면과 서버 버전이 맞지 않을 수 있어요. 새로고침해 주세요',
+  bad_response: '화면과 서버 버전이 맞지 않을 수 있어요. 새로고침해 주세요',
+  internal_error: '서버에서 문제가 생겼어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
+  unexpected_error: '예상하지 못한 문제가 생겼어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
+  interrupted: '서버가 다시 시작되어 작업이 멈췄어요. 다시 만들어 주세요',
+  auth_not_configured: '로그인 설정을 불러오지 못했어요. 관리자에게 알려 주세요',
+  bad_form: '보낸 내용을 서버가 읽지 못했어요. 새로고침한 뒤 다시 올려 주세요',
+  unsupported_param: '화면과 서버 버전이 맞지 않을 수 있어요. 새로고침해 주세요',
+  missing_file: '파일이 함께 가지 않았어요. 파일을 다시 골라 올려 주세요',
+  lecture_not_found: '영상을 찾을 수 없어요. 새로고침해 주세요',
+  pptx_not_found: 'PPT 파일을 찾을 수 없어요. 새로고침해 주세요',
+  subtitles_not_found: '자막 파일을 찾을 수 없어요. 새로고침해 주세요',
+  approve_body_too_large: '보낸 내용이 너무 커요. 새로고침한 뒤 다시 시도해 주세요',
+  bad_subtitles: '자막 설정을 서버가 받지 않았어요. 새로고침한 뒤 다시 시도해 주세요',
+  bad_subtitle: '자막 크기나 위치를 적용하지 못했어요. 새로고침한 뒤 다시 골라 주세요',
+  // 진짜 실행 (관리자만)
+  admin_required: '관리자만 할 수 있어요. 필요하면 관리자에게 알려 주세요',
+  real_disabled: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
+  estimate_changed: '그사이 예상 사용량이 바뀌었어요. 예상을 다시 확인한 뒤 눌러 주세요',
+  real_source_invalid: '이 작업으로는 소리 있는 영상을 만들 수 없어요. 새로고침해서 작업 상태를 확인해 주세요',
+  max_scenes_exceeded: '한 번에 만들 수 있는 씬 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요',
+  max_chars_exceeded: '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요',
+  // 만들기 단계가 실패한 경우 (진행 화면의 실패 코드)
+  script_gen_failed: '대본을 만들지 못했어요. 잠시 뒤 다시 만들어 주세요',
+  script_input_invalid: '대본을 만들 자료를 읽지 못했어요. 자료를 확인한 뒤 다시 올려 주세요',
+  script_limit_exceeded: '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요',
+  slides_input_invalid: 'PPT 내용을 읽지 못했어요. 파일을 확인한 뒤 다시 올려 주세요',
+  slides_limit_exceeded: '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요',
+  scene_input_invalid: '화면 구성을 읽지 못했어요. 다시 만들고, 계속되면 관리자에게 알려 주세요',
+  scenes_input_invalid: '화면 구성을 읽지 못했어요. 다시 만들고, 계속되면 관리자에게 알려 주세요',
+  scene_failed: '화면 구성을 만들지 못했어요. 잠시 뒤 다시 만들어 주세요',
+  outline_not_approved: '목차를 확인하기 전이라 영상을 만들지 않았어요. 새로고침한 뒤 목차를 확인해 주세요',
+  pptx_failed: 'PPT 파일을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요',
+  render_failed: '영상을 그리지 못했어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
+  concat_failed: '영상을 하나로 합치지 못했어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
+  lecture_param_invalid: '영상 설정을 서버가 받지 않았어요. 관리자에게 알려 주세요',
+  tts_failed: '음성을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요',
+  llm_failed: '글을 만드는 AI가 답하지 않았어요. 잠시 뒤 다시 시도해 주세요',
+  llm_error: '글을 만드는 AI가 답하지 않았어요. 잠시 뒤 다시 시도해 주세요',
+  invalid_json: 'AI가 알아볼 수 없는 답을 줬어요. 잠시 뒤 다시 만들어 주세요',
+  // 대본 수정·읽는 법 수정이 실패한 경우
+  edits_out_of_sync: '그사이 영상이 바뀌어 고친 내용을 적용하지 못했어요. 새로고침한 뒤 다시 고쳐 주세요',
+  result_invalid: '영상 결과를 읽지 못해 고치지 못했어요. 새로고침하고, 계속되면 관리자에게 알려 주세요',
+  result_missing: '영상 결과를 찾지 못해 고치지 못했어요. 새로고침해 주세요',
+  result_unreadable: '영상 결과를 읽지 못해 고치지 못했어요. 새로고침하고, 계속되면 관리자에게 알려 주세요',
+  status_unreadable: '작업 상태를 읽지 못했어요. 새로고침해 주세요',
+  input_missing: '원본 자료를 찾지 못했어요. 새로 만들어 주세요',
+  input_mismatch: '원본 자료가 바뀌어 고치지 못했어요. 새로고침해 주세요',
+  stale_selection: '그사이 화면이 바뀌었어요. 새로고침한 뒤 다시 골라 주세요',
+  unsupported_change: '이 영상에서는 그렇게 고칠 수 없어요. 새로고침한 뒤 다시 시도해 주세요',
+  script_empty: '대본이 비어 있어요. 한 문장 이상 써 주세요',
+  script_file_invalid: '대본을 읽지 못했어요. 새로고침한 뒤 다시 고쳐 주세요',
+  subtitle_not_burned: '자막을 화면에 넣은 영상만 자막 크기를 바꿀 수 있어요',
+  glossary_empty: '읽는 법이 비어 있어요. 낱말과 읽는 법을 써 주세요',
+  bad_glossary: '읽는 법을 읽지 못했어요. 새로고침한 뒤 다시 저장해 주세요',
   ...REASON_TEXT, // not_done, real_edit_not_supported, flow_not_supported
 }
 // 소리 있는 영상 한도: 하루 한도(글자, 작업 횟수)를 다 쓴 경우와 자료가 너무 긴 경우(씬 수, 글자 수)를 나눠 안내한다
 const DAILY_LIMIT_TEXT = '오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
 const TOO_LONG_TEXT = '자료가 너무 길어요. 씬 12개, 2,500자 이내로 줄여 주세요'
+const TOO_MANY_SCENES_TEXT = '한 번에 만들 수 있는 씬 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요'
 const USER_LIMIT_TEXT = '내 계정으로 오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
 const limitText = (exceeded) => {
   const codes = Array.isArray(exceeded) ? exceeded.map(String) : []
   if (codes.some((c) => c.startsWith('user_'))) return USER_LIMIT_TEXT // 로그인이 켜진 서버의 사용자별 하루 한도
-  return codes.some((c) => c.startsWith('daily_')) ? DAILY_LIMIT_TEXT : TOO_LONG_TEXT
+  if (codes.some((c) => c.startsWith('daily_'))) return DAILY_LIMIT_TEXT
+  return codes.includes('max_scenes_exceeded') && !codes.includes('max_chars_exceeded') ? TOO_MANY_SCENES_TEXT : TOO_LONG_TEXT
 }
-export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `오류: ${code}`)
+// 끝내 모르는 코드: 코드 문자열 대신 문장을 먼저 보여 주고, 알려 줄 수 있게 코드는 괄호에 남긴다
+export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `알 수 없는 오류가 났어요. 새로고침하거나 잠시 뒤 다시 시도해 주세요 (코드: ${code})`)
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
-export const knownErrorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || null)
+export const knownErrorText = (code, exceeded, failedScene) => (
+  code === 'estimate_exceeded' ? limitText(exceeded) : code === 'script_gen_failed' ? scriptFailedText(failedScene) : ERROR_TEXT[code] || null
+)
+// 대본 실패: 서버가 준 숫자(scene_index 0부터, slide 는 PPT 작업의 슬라이드 번호)로 어느 장면인지 덧붙인다. 숫자가 아니면 기본 문구
+export const sceneFailedLabel = (failedScene) => {
+  const f = failedScene && typeof failedScene === 'object' ? failedScene : null
+  if (f && Number.isInteger(f.slide) && f.slide >= 1) return `슬라이드 ${f.slide}`
+  if (f && Number.isInteger(f.scene_index) && f.scene_index >= 0) return `${f.scene_index + 1}번째 장면`
+  return null
+}
+const scriptFailedText = (failedScene) => {
+  const label = sceneFailedLabel(failedScene)
+  return label ? `${label}의 대본을 만들지 못했어요. 잠시 뒤 다시 만들어 주세요` : ERROR_TEXT.script_gen_failed
+}
 // 진짜 음성 영상의 대본 수정 검사(check.tts.exceeded)에서 막힌 이유 → 문구 (없으면 null). 하루 한도는 영상 만들기와 같은 문구
 export const editLimitText = (exceeded) => {
   const codes = Array.isArray(exceeded) ? exceeded : []
@@ -159,7 +233,9 @@ export const editLimitText = (exceeded) => {
 }
 // 진짜 음성 영상의 대본 수정 화면에 보이는 안내 한 줄 (data.real 일 때만, 아니면 null)
 export const realEditNotice = (data) => (data && data.real
-  ? '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들고, 그만큼 하루 사용량이 줄어요'
+  ? (data.limits && data.limits.real_daily_unlimited
+    ? '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들어요'
+    : '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들고, 그만큼 하루 사용량이 줄어요')
   : null)
 // 자동으로 소리 있는 영상을 만드는 서버(config.real_auto)일 때만 업로드 화면에 보이는 안내 (없으면 null)
 // 문서 화면의 추천 분량 안내 한 줄. rec: 'loading' | { minutes, points, over } | { minutes: null, reason } | null
@@ -170,8 +246,11 @@ export const recommendText = (rec) => {
   return `이 자료는 ${rec.minutes}분을 추천해요. 핵심 내용 ${rec.points}개가 모두 담겨요`
 }
 
+// max_chars 가 0(서버가 한도를 끈 경우)이면 한도 문구를 숨긴다
 export const realAutoNotice = (config) => (config && config.real_auto
-  ? `소리 있는 영상으로 만들어져요 (한 번에 최대 ${Number(config.real_auto.max_chars).toLocaleString('en-US')}자 사용)`
+  ? (Number(config.real_auto.max_chars) > 0
+    ? `소리 있는 영상으로 만들어져요 (한 번에 최대 ${Number(config.real_auto.max_chars).toLocaleString('en-US')}자 사용)`
+    : '소리 있는 영상으로 만들어져요')
   : null)
 
 // 작업 응답 → 단계 표시용 목록 (deck 4개, doc 6개). 서버가 단계를 주지 않아도 흐름의 단계를 모두 돌려준다.
@@ -191,12 +270,22 @@ export function computeStages(job) {
 }
 
 // 영상 만들기 단계의 경과 ms. 끝났으면 started→finished, 진행 중이면 started→now. 시작 전이면 null.
-export function lectureElapsedMs(job, nowMs) {
-  const s = job && job.stages && job.stages.lecture
+export const lectureElapsedMs = (job, nowMs) => stageElapsedMs(job, 'lecture', nowMs)
+
+// 단계(key) 하나의 경과 ms (lectureElapsedMs 와 같은 규칙). 대본 단계처럼 씬 진행을 알려 주지 않는 긴 단계가 멈춘 것처럼 보이지 않게 경과 시간을 보여 줄 때도 쓴다
+export function stageElapsedMs(job, key, nowMs) {
+  const s = job && job.stages && job.stages[key]
   if (!s || !s.started_at) return null
   const start = Date.parse(s.started_at)
   const end = s.finished_at ? Date.parse(s.finished_at) : nowMs
   return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null
+}
+
+// 글자 없는 PDF를 AI가 읽는 동안의 안내 (서버는 숫자 pages_done/pages_total 만 준다). 읽는 중이 아니면 ''
+export function readProgressText(job) {
+  const p = job && job.progress
+  if (!p || p.stage !== 'read' || !Number.isInteger(p.pages_total) || p.pages_total <= 0 || !Number.isInteger(p.pages_done)) return ''
+  return `글자를 읽는 중이에요 (${Math.min(p.pages_done, p.pages_total)}/${p.pages_total}쪽)`
 }
 
 // 실패한 단계의 오류 식별자 (없으면 null)
@@ -223,6 +312,7 @@ export const jobHash = (jobId, view = null) => (jobId ? `#job=${jobId}${view ? `
 
 // 목차 핵심 내용의 표시 (GET /outline/edit 의 mark): 그대로 둔 것(kept)과 모르는 값(null)은 표시하지 않는다
 const POINT_MARK_LABELS = { edited: '수정됨', added: '출처 없음(직접 추가)' }
+export const NEW_SOURCE_LABEL = '새로 추가' // 이어 만들기에서 새로 올린 파일에서 온 핵심 내용 (GET /outline 의 points[].is_new)
 export const pointMarkLabel = (mark) => POINT_MARK_LABELS[mark] || null
 // 편집 화면 응답 → [섹션 순서][핵심 내용 순서] 의 mark (확인 화면은 GET /outline 의 순서로 맞춰 쓴다)
 export const pointMarks = (editView) => ((editView && editView.sections) || []).map((s) => (s.points || []).map((p) => p.mark || null))
@@ -235,3 +325,11 @@ export function sourceLabel(src) {
 
 // 학습 목표 표시: 끝맺음(. ? !)이 없으면 온점을 붙여 보여 준다 (서버 mock 목차는 "…말할 수 있다"로 끝난다. 저장된 글은 그대로)
 export const sentenceEnd = (text) => (/[.?!]$/.test(text.trim()) ? text : `${text.trimEnd()}.`)
+
+// 목차 확인의 분량 안내 (GET /outline 의 length_hint 는 넘칠 때만 온다). 없거나 넘치지 않으면 null
+export function lengthHintText(hint) {
+  if (!hint || !hint.over) return null
+  const rec = hint.recommended_minutes
+  if (!rec) return { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null }
+  return { text: `항목이 많아 ${rec}분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.`, minutes: rec, button: `${rec}분으로 바꾸기` }
+}

@@ -400,6 +400,37 @@ def test_arrange_fills_missing_and_drops_bad_scenes(tmp_path, outline_path, sour
     assert codes["intro_missing"] == 1 and codes["scene_dropped"] == 1 and codes["point_missing"] == 3
 
 
+def _oversized_response() -> dict:
+    resp = good_response()
+    resp["scenes"][4:7] = [S("body", ["S2.P1", "S2.P2", "S2.P3", "S2.P4"], "explain_lines", "기기와 문서", ["USB는 노란 스티커가 붙은 것만"])]
+    return resp
+
+
+def test_oversized_scene_is_split_and_retried(tmp_path, outline_path, sources_path):
+    first = _oversized_response()
+    fixed = {"scenes": [
+        S("body", ["S2.P1", "S2.P2"], "explain_lines", "외부 기기 연결", ["USB는 노란 스티커가 붙은 것만", "방문객 기기는 MS-GUEST에만"],
+          icons=["usb", "wifi"], marks=["노란 스티커", "MS-GUEST"]),
+        S("body", ["S2.P3", "S2.P4"], "explain_callout", "출력물과 유출", ["파란 뚜껑의 파쇄함 B에 넣어요"], badge="중요", tone="info", marks=["파쇄함 B"]),
+    ]}
+    llm = FakeLLM(first, fixed)
+    plan = real(tmp_path, outline_path, sources_path, llm)
+    assert len(llm.calls) == 2 and "핵심 내용 4개를 한 장면에 담았습니다" in llm.calls[1][1]
+    rows = [r for r in plan["scenes"] if r["role"] == "body"][3:]
+    assert [r["points"] for r in rows] == [["S2.P1", "S2.P2"], ["S2.P3", "S2.P4"]]
+    assert [r["origin"] for r in rows] == ["llm_retry", "llm_retry"]
+    codes = plan["summary"]["warnings"]
+    assert codes["scene_split"] == 1 and "scene_dropped" not in codes and "point_missing" not in codes
+
+
+def test_oversized_scene_falls_back_when_retry_fails(tmp_path, outline_path, sources_path):
+    llm = FakeLLM(_oversized_response(), LLMResponseError("x"))
+    plan = real(tmp_path, outline_path, sources_path, llm)
+    rows = [r for r in plan["scenes"] if r["role"] == "body"][3:]
+    assert [r["points"] for r in rows] == [["S2.P1", "S2.P2"], ["S2.P3", "S2.P4"]]  # 균등하게 나눈 칸, 글은 대신 쓰는 장면
+    assert all(r["origin"] == "fallback" and "fallback_too_many_points" in r["warnings"] for r in rows)
+
+
 def test_contract_fallback_keeps_merged_points(tmp_path, outline_path, sources_path):
     resp = good_response()
     resp["scenes"][4]["template"] = "explain_fanout"  # hub 없음 -> 계약 위반

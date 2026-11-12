@@ -44,13 +44,32 @@ export const createJob = (file) => {
   return request('/api/jobs', { method: 'POST', body: form })
 }
 // 흐름 B: 문서 파일 1개 이상 + 주제·분량(선택) → 목차까지 만들고 확인을 기다린다 (audience 는 API 만 받고 화면은 보내지 않는다)
-export const createDocJob = ({ topic, audience, minutes, files }) => {
+export const createDocJob = ({ topic, audience, minutes, files, fromJob }) => {
   const form = new FormData()
   if (topic) form.append('topic', topic) // 비우면 서버가 문서에서 정한다
   if (audience) form.append('audience', audience)
   if (minutes) form.append('minutes', String(minutes))
+  if (fromJob) form.append('from_job', fromJob) // 이어 만들기: 서버가 새로 올린 파일을 가려 목차에 표시한다
   for (const f of files || []) form.append('files', f)
   return request('/api/doc-jobs', { method: 'POST', body: form })
+}
+// 이어서 만들기: 이전 문서 작업의 주제·분량·원본 파일을 받아 문서 화면을 채울 값으로 돌려준다 ({ topic, minutes, files: File[] }).
+// 서버는 읽어 주기만 한다 (새 작업을 만들지 않는다). 하나라도 받지 못하면 던진다. 파일은 올린 원래 이름으로 만든다
+async function fetchInput(jobId, n, name) {
+  let res
+  try {
+    const token = await getAccessToken()
+    res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/inputs/${n}`, token ? { headers: { 'X-Auth-Token': token } } : undefined)
+  } catch {
+    throw new ApiError('network_error', 0)
+  }
+  if (!res.ok) throw new ApiError('bad_response', res.status)
+  return new File([await res.blob()], name)
+}
+export async function getContinueForm(jobId) {
+  const info = await request(`/api/jobs/${encodeURIComponent(jobId)}/inputs`)
+  const files = await Promise.all((info.files || []).map((f) => fetchInput(jobId, f.n, f.name)))
+  return { topic: info.topic || '', minutes: info.minutes, files }
 }
 // 문서 화면의 추천 분량: 파일만 보내면 서버가 읽어 계산만 한다 (작업을 만들지 않는다, 외부 호출 없음)
 // 응답: { minutes, points, over } 또는 읽을 글이 없으면 { minutes: null, reason }
@@ -70,6 +89,11 @@ export const approveJob = (jobId) => request(`/api/jobs/${encodeURIComponent(job
 export const getOutlineEdit = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline/edit`)
 // 목차 확인 화면의 수정하기 저장: {base_sha256, title, objectives, sections}. 승인은 하지 않는다 (승인은 approveJob 그대로)
 export const saveOutline = (jobId, body) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline`, {
+  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+// 목차 확인 화면의 "N분으로 바꾸기": {base_sha256, minutes}. 목차의 분량만 바꾼다 (핵심 내용·승인은 그대로)
+export const changeOutlineMinutes = (jobId, body) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline/minutes`, {
   method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
 

@@ -1,7 +1,25 @@
 import { useEffect, useState } from 'react'
-import { getOutline, getOutlineEdit } from '../api'
-import { errorText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
+import { changeOutlineMinutes, getOutline, getOutlineEdit } from '../api'
+import { NEW_SOURCE_LABEL, errorText, lengthHintText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
 import OutlineEditor from './OutlineEditor'
+
+// 입력 처리 중 조용히 일어난 일의 안내 문구 (서버는 {code, files}만 보낸다)
+const names = (files) => files.map((f) => `'${f}'`).join(', ')
+const NOTICE_TEXT = {
+  total_chars_truncated: () => '글이 너무 길어서 앞쪽 약 5만 자까지만 썼어요. 뒤쪽 내용은 이 목차에 없어요.',
+  source_skipped_limit: (f) => `${names(f)}은(는) 글자 수 한도에 걸려 읽지 못했어요.`,
+  duplicate_source: (f) => `'${f[0]}'은(는) '${f[1]}'와 내용이 같아서 한 번만 읽었어요.`,
+  empty_source: (f) => `${names(f)}은(는) 읽을 글이 없어서 쓰지 않았어요.`,
+  file_too_large: (f) => `${names(f)}은(는) 파일이 너무 커서(글 파일 2MB, PDF 30MB 이하) 쓰지 않았어요.`,
+  pdf_read_by_ai: (f) => `${names(f)}은(는) AI가 그림에서 글자를 읽어 옮겼어요. 틀린 글자가 있을 수 있으니, 목차를 확인할 때 중요한 숫자와 이름은 원본과 맞춰 보세요.`,
+  outline_single_heading: (f) => `${names(f)}은(는) 큰 제목(##)이 하나뿐이라 내용을 순서대로 나눠서 섹션을 만들었어요. 섹션 이름이 어색하면 고쳐 주세요.`,
+  outline_no_heading: (f) => `${names(f)}은(는) 제목이 없어서 내용을 순서대로 나눠서 섹션을 만들었어요. 섹션 이름이 어색하면 고쳐 주세요.`,
+  table_pipes: (f) => `${names(f)}에 표가 있어요. 표의 칸 구분선(|)이 글에 그대로 보일 수 있으니 확인해 주세요.`,
+}
+function noticeText(n) {
+  const make = NOTICE_TEXT[n.code]
+  return make ? make(n.files || []) : null
+}
 
 // 목차 확인 (흐름 B): 문서로 만든 목차를 보여 주고, 사람이 승인해야 영상과 PPT를 만든다.
 // 승인하거나, 박스(학습 목표·섹션) 오른쪽 위 연필로 화면에서 고친 뒤 다시 확인한다 (연필을 누른 박스로 바로 간다). 사람이 고친 핵심 내용에는 표시(수정됨·직접 추가)를 붙인다.
@@ -49,6 +67,25 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
       </svg>
     </button>
   )
+  // 분량 안내의 [N분으로 바꾸기]: 편집 중에는 이 화면(보기 모드)이 아니라서 저장 안 된 변경과 겹치지 않는다. 그사이 목차가 바뀌었으면 다시 불러온다.
+  const [minutesBusy, setMinutesBusy] = useState(false)
+  const applyMinutes = async (minutes) => {
+    if (!editView || !editView.base_sha256) return
+    setMinutesBusy(true)
+    setEditNotice('')
+    try {
+      await changeOutlineMinutes(job.job_id, { base_sha256: editView.base_sha256, minutes })
+      await reloadOutline()
+    } catch (e) {
+      if (e.code === 'outline_changed') {
+        if (await reloadOutline()) setEditNotice(errorText('outline_changed'))
+      } else {
+        setEditNotice(errorText(e.code))
+      }
+    } finally {
+      setMinutesBusy(false)
+    }
+  }
   const handleSaved = () => reloadOutline().then(() => setEditing(false))
   const handleChanged = () => reloadOutline().then((ok) => {
     if (ok) setEditNotice(errorText('outline_changed'))
@@ -84,10 +121,39 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
             <div className="guide" role="alert">
               <p className="guide-title">읽지 못한 PDF가 있어요</p>
               <p>
-                {outline.scanned_files.map((n) => `'${n}'`).join(', ')}은(는) 스캔본이라 글자를 읽지 못해서 이 목차에 쓰지 않았어요.
+                {outline.scanned_files.map((n) => `'${n}'`).join(', ')}은(는) 글자가 그림으로만 들어 있어 읽지 못해서 이 목차에 쓰지 않았어요.
                 <br />
-                <strong>돌아가기</strong>를 눌러 Acrobat 같은 프로그램에서 <strong>텍스트 인식(OCR)</strong>을 한 뒤 다시 만들어 주세요.
+                <strong>돌아가기</strong>를 눌러 PPT 파일을 그대로 올리거나 'PDF 내보내기'로 다시 만들어 올려 주세요.
               </p>
+            </div>
+          )}
+          {outline.new_file_unused && outline.new_file_unused.length > 0 && (
+            <div className="guide" role="note">
+              <p className="guide-title">알아 두세요</p>
+              <ul>
+                <li>새로 올린 파일 {names(outline.new_file_unused)}의 내용이 이번 목차에 들어가지 못했어요. 분량을 늘려 보세요.</li>
+              </ul>
+            </div>
+          )}
+          {(() => {
+            const hint = lengthHintText(outline.length_hint)
+            return hint && (
+              <div className="guide" role="note">
+                <p>{hint.text}</p>
+                {hint.minutes && (
+                  <button type="button" className="chip" disabled={!canEdit || minutesBusy} onClick={() => applyMinutes(hint.minutes)}>
+                    {hint.button}
+                  </button>
+                )}
+              </div>
+            )
+          })()}
+          {outline.notices && outline.notices.length > 0 && (
+            <div className="guide" role="note">
+              <p className="guide-title">알아 두세요</p>
+              <ul>
+                {outline.notices.map((n, i) => noticeText(n) && <li key={i}>{noticeText(n)}</li>)}
+              </ul>
             </div>
           )}
           {outline.grounding !== 'sources' && (
@@ -123,7 +189,12 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
                   {sec.points.map((p, pi) => (
                     <li key={pi}>
                       {p.text}
-                      {showSources && p.sources.length > 0 && <span className="source-tag">{p.sources.map(sourceLabel).join(', ')}</span>}
+                      {showSources && p.sources.length > 0 && (
+                        <span className="source-tag">
+                          {p.sources.map((s, k) => `${sourceLabel(s)}${p.sources_new && p.sources_new[k] ? ' (새 파일)' : ''}`).join(', ')}
+                        </span>
+                      )}
+                      {p.is_new && <span className="mark-tag is-added">{NEW_SOURCE_LABEL}</span>}
                       {pointMarkLabel(marks[si]?.[pi]) && (
                         <span className={`mark-tag${marks[si][pi] === 'added' ? ' is-added' : ''}`}>{pointMarkLabel(marks[si][pi])}</span>
                       )}

@@ -7,7 +7,7 @@ const RECOMMEND_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 �
 
 // 문서로 만들기 (흐름 B): 문서 파일(1개 이상) + 주제(선택, 비우면 문서에서 정한다) · 분량 → "목차 만들기"
 // PPT 나 지원하지 않는 형식이 들어오면 목록에 넣지 않고 안내를 띄운다 (PPT 는 "PPT로 만들기"로 옮길 수 있다).
-export default function DocPanel({ config, configError, form, onFormChange, onSubmit, submitting, submitError, onUsePptx }) {
+export default function DocPanel({ config, configError, form, onFormChange, onSubmit, submitting, submitError, onUsePptx, continued = false }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
   const [rejected, setRejected] = useState(null) // { pptx: File[], other: File[] }
@@ -68,6 +68,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       <h2 id="doc-title" className="panel-title">문서로 만들기</h2>
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
+      {continued && <p className="notice" role="status">이전 자료를 불러왔어요. 자료를 더 올린 뒤 목차를 만들어 보세요. 목차는 새로 만들어져요.</p>}
       {realAutoNotice(config) && <p className="notice">{realAutoNotice(config)}</p>}
 
       <div className="field">
@@ -112,7 +113,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
         />
         {doc && <p className="muted">최대 {doc.max_files}개 · 합계 {doc.max_upload_mb}MB</p>}
         {/* 스캔본인지는 서버가 문서를 읽을 때에야 알 수 있어 미리 알려만 준다 */}
-        <p className="muted">스캔한 PDF는 글자를 읽지 못해요. 텍스트 인식(OCR)을 한 뒤 올려 주세요.</p>
+        <p className="muted">글자가 그림으로만 들어 있는 PDF는 읽지 못할 수 있어요. 그럴 땐 PPT 파일을 그대로 올리거나 'PDF 내보내기'로 다시 만들어 올려 주세요.</p>
       </div>
 
       {rejected && (

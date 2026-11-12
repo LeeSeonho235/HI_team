@@ -8,22 +8,25 @@ status.json 은 deck 흐름과 같은 모양이고 단계만 다르다. 전체 s
 """
 
 import hashlib
+import json
 import logging
 import shutil
 import tempfile
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from collections.abc import Callable
 from pathlib import Path
 
 from api import subtitles
 from api.jobs import clean_sections, now_iso, read_json, write_json_atomic
 from api.uploads import ApiError
+from media import page_reader
 from media.speech import GLOSSARY_FILE
 from pipeline import deck_to_video as d2v
 from pipeline import outline_to_video as o2v
-from pipeline.outline import load_sources, loc_label, run_outline
+from pipeline.outline import MARKDOWN_SUFFIXES, Sources, _heading_groups_with_items, load_sources, loc_label, run_outline
 from pipeline.outline_md import ApplyError, apply_md
 from pipeline.outline_to_scenes import ScenesGenError, ScenesInputError, load_context, make_scenes
+from pipeline.length_fit import cap_seconds, estimate_outline_seconds, recommended_minutes
 from pipeline.recommend_minutes import recommend
 from pipeline.sources import KINDS, MAX_FILES, write_sources
 
@@ -42,9 +45,19 @@ TOPIC_AUTO_MAX_LEN = 40  # 문서에서 정한 주제 (화면 제목에 쓰이�
 APPROVED_BY = "웹 화면"
 SCANNED_CODE = "pdf_no_text"  # pipeline.sources 의 경고 코드: 쪽당 글자가 너무 적어 스캔본으로 보고 건너뛴 PDF
 ProgressFn = Callable[[str, str, dict], None]
+READ_JOB_PAGES = page_reader.MAX_PAGES  # 한 작업에서 AI 로 읽는 쪽 합계 상한 (넘는 PDF 는 읽지 않고 pdf_pages_truncated 경고만)
 
 
-def recommend_from_files(paths: list[Path], root: Path) -> dict:
+@dataclass
+class PdfReader:
+    """글자 없는 PDF 를 AI 로 읽는 데 필요한 것 (자동 모드 서버만 만든다). 키는 llm() 을 부를 때에만 읽는다."""
+
+    llm: Callable[[], object]  # 키·보이스가 없으면 ApiError (그러면 읽지 않고 예전처럼 pdf_scanned 로 멈춘다)
+    daily_left: Callable[[], int | None]  # 오늘 더 읽을 수 있는 쪽 수. None 이면 제한 없음
+    add_pages: Callable[[int], None]  # 읽은 쪽 수를 하루 카운터에 더한다
+
+
+def recommend_from_files(paths: list[Path], root: Path, max_scenes: int = 0, max_chars: int = 0) -> dict:
     """문서 화면의 추천 분량. 작업을 만들지 않고 root 아래 임시 폴더에서 자료를 읽어 계산만 한다 (외부 호출 0회).
 
     {"minutes": 추천 분량, "points": 핵심 내용 개수, "over": 10분으로도 다 못 담는가} 또는 읽을 글이 없으면
@@ -56,7 +69,7 @@ def recommend_from_files(paths: list[Path], root: Path) -> dict:
     if not data.get("sources"):
         scanned = any(w.get("code") == SCANNED_CODE for w in data.get("warnings", []))
         return {"minutes": None, "reason": "pdf_scanned" if scanned else "sources_empty"}
-    return recommend(load_sources(sources_dir / "sources.json"))
+    return recommend(load_sources(sources_dir / "sources.json"), max_scenes, max_chars)
 
 
 def initial_status() -> dict:
@@ -118,6 +131,51 @@ def input_files(job_dir: Path) -> list[Path]:
     return sorted(p for p in d.iterdir() if p.is_file() and not p.is_symlink()) if d.is_dir() else []
 
 
+def continue_inputs(job_dir: Path) -> list[dict]:
+    """"이어서 만들기"용 원본 자료 목록 [{n, name, path}]. n 은 저장 순번(inputs/01.md 의 1), name 은 올린 이름 (job.json 의 files).
+
+    inputs/ 가 심볼릭 링크이거나 밖을 가리키는 파일은 건너뛴다. 새 작업·폴더는 만들지 않는다 (읽기만).
+    """
+    d = job_dir / INPUTS_DIR
+    if d.is_symlink() or not d.is_dir():
+        return []
+    root = d.resolve()
+    names = (read_json(job_dir / "job.json") or {}).get("files", [])
+    out = []
+    for p in input_files(job_dir):
+        stem = p.stem
+        if not stem.isdigit() or p.resolve().parent != root:
+            continue
+        n = int(stem)
+        shown = names[n - 1] if 1 <= n <= len(names) and isinstance(names[n - 1], str) and names[n - 1] else p.name
+        out.append({"n": n, "name": shown, "path": p})
+    return out
+
+
+def continue_form(job_dir: Path) -> dict:
+    """이어서 만들기로 문서 화면을 채울 값: 주제(문서에서 자동으로 정한 주제는 뺀다), 분량, 파일 {n, name, size}. 영상·목차·대본·크레딧 기록은 담지 않는다."""
+    meta = read_json(job_dir / "job.json") or {}
+    topic = "" if meta.get("topic_auto") else meta.get("topic")
+    minutes = meta.get("minutes")
+    return {
+        "topic": topic if isinstance(topic, str) else "",
+        "minutes": minutes if isinstance(minutes, int) and not isinstance(minutes, bool) else None,
+        "files": [{"n": f["n"], "name": f["name"], "size": f["path"].stat().st_size} for f in continue_inputs(job_dir)],
+    }
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def continued_meta(prev_dir: Path, new_dir: Path) -> dict:
+    """이어 만들기로 새 작업을 만들 때 job.json 에 더할 값: {"continued_from": 이전 작업 id, "new_files": [새 파일의 저장 번호]}.
+    이전 작업 inputs/ 의 sha256 집합에 없는 파일이 새 파일이다 (이름·순서가 바뀌거나 같은 파일을 다시 올려도 내용으로 판정)."""
+    old = {_sha(f["path"]) for f in continue_inputs(prev_dir)}
+    new = [int(p.stem) for p in input_files(new_dir) if p.stem.isdigit() and _sha(p) not in old]
+    return {"continued_from": prev_dir.name, "new_files": new}
+
+
 # ---------------------------------------------------------------- 1부: 문서 → 목차 (확인 대기에서 멈춘다)
 
 
@@ -144,7 +202,50 @@ def _short(text: str) -> str:
     return text[:TOPIC_AUTO_MAX_LEN] or "강의"
 
 
-def run_until_review(job_dir: Path, on_progress: ProgressFn) -> None:
+def read_scanned_pdfs(job_dir: Path, names: list[str], on_progress: ProgressFn, reader: PdfReader) -> tuple[bool, list[str]]:
+    """글자 없는 PDF(저장 이름 names)를 순서대로 AI 로 읽어 src/read/<sha>.json 을 만든다. (새로 읽은 것이 있는가, 합계 상한 때문에 읽지 않은 이름).
+
+    실패하면 read_failed (상세 원인은 로그에도 종류만), 오늘 한도가 찼으면 read_limit_exceeded. 자동 재호출은 없다 (같은 파일을 다시 올리면 partial 에서 이어 읽는다).
+    진행은 on_progress("read", "running", {pages_done, pages_total}) 로만 알린다 (숫자만).
+    """
+    try:
+        llm = reader.llm()
+    except ApiError:
+        return False, []  # 키가 없다: 읽지 않는다 (호출 0회)
+    left, skipped, did = READ_JOB_PAGES, [], False
+    for name in names:
+        pdf = job_dir / INPUTS_DIR / name
+        if pdf.parent != job_dir / INPUTS_DIR or not pdf.is_file() or pdf.is_symlink():
+            continue
+        if left <= 0:
+            skipped.append(name)
+            continue
+        allowed, daily = left, reader.daily_left()
+        if daily is not None:
+            if daily <= 0:
+                raise ApiError("read_limit_exceeded")
+            allowed = min(allowed, daily)
+        seen: list[int] = []  # 첫 호출의 쪽 수는 이미 읽어 둔 것(이어받기·저장된 결과)이라 세지 않는다
+
+        def progress(done: int, total: int) -> None:
+            if seen:
+                reader.add_pages(done - seen[-1])
+            seen.append(done)
+            on_progress("read", "running", {"pages_done": done, "pages_total": total})
+
+        try:
+            out = page_reader.read_pdf_pages(pdf, job_dir / SOURCES_DIR / "read", llm, on_progress=progress, max_pages=allowed)
+        except ApiError:
+            raise
+        except Exception as e:  # noqa: BLE001  (호출 오류·시간 초과·쪽 번호 불일치·잘림 모두 같은 쉬운 오류로. 상세는 응답·로그에 싣지 않는다)
+            log.warning("pdf read failed: %s", type(e).__name__)
+            raise ApiError("read_failed") from None
+        left -= len(out["pages"])
+        did = True
+    return did, skipped
+
+
+def run_until_review(job_dir: Path, on_progress: ProgressFn, reader: PdfReader | None = None) -> None:
     meta = read_json(job_dir / "job.json") or {}
     st = _Status(job_dir)
     files = input_files(job_dir)
@@ -155,6 +256,17 @@ def run_until_review(job_dir: Path, on_progress: ProgressFn) -> None:
             return {}
         write_sources(files, job_dir / SOURCES_DIR, root=job_dir)
         data = read_json(sources_path) or {}
+        scanned_names = [w.get("file", "") for w in data.get("warnings", []) if w.get("code") == SCANNED_CODE]
+        if reader is not None and scanned_names:  # 자동 모드에서만: 글자 없는 PDF 를 읽은 뒤 자료를 다시 만든다 (없으면 아래는 예전 그대로)
+            did, skipped = read_scanned_pdfs(job_dir, scanned_names, on_progress, reader)
+            if did:
+                on_progress("sources", "running", {})
+                write_sources(files, job_dir / SOURCES_DIR, root=job_dir)
+                data = read_json(sources_path) or {}
+                if skipped:
+                    data["warnings"] = [*data.get("warnings", []), *({"code": "pdf_pages_truncated", "file": n, "source": None,
+                                                                      "detail": f"한 작업에서 읽는 {READ_JOB_PAGES}쪽 상한이 차서 읽지 않음"} for n in skipped)]
+                    sources_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if not data.get("sources"):  # 읽을 글이 하나도 없으면 주제만으로 만들지 않고 멈춘다 (올린 문서가 조용히 무시되지 않게)
             scanned = any(w.get("code") == SCANNED_CODE for w in data.get("warnings", []))
             raise ApiError("pdf_scanned" if scanned else "sources_empty")  # 스캔본이면 화면이 OCR 안내를 띄운다
@@ -313,6 +425,66 @@ def tts_started(job_dir: Path) -> bool:
 # ---------------------------------------------------------------- 화면에 보낼 것
 
 
+# sources.json 경고 중 화면에 알릴 것 (스캔본 pdf_no_text 는 scanned_files 로 따로 알린다)
+NOTICE_WARNING_CODES = ("total_chars_truncated", "source_skipped_limit", "empty_source", "file_too_large", "pdf_read_by_ai")
+TABLE_MIN_LINES = 2  # '|' 가 두 개 이상 있는 줄이 이만큼 있으면 표가 있는 파일로 본다
+TABLE_SUFFIXES = (*MARKDOWN_SUFFIXES, ".txt")
+
+
+def input_notices(data: dict, original: Callable[[str], str], chunks: dict) -> list[dict]:
+    """목차 화면의 "알아 두세요": 문서를 읽을 때 조용히 일어난 일. [{code, files, n?}], 해당 없으면 [].
+
+    files 는 올린 이름 (저장 이름 아님). 원문 조각·경로는 담지 않는다.
+    duplicate_source 만 한 쌍씩: files = [제외한 파일, 대신 읽은 파일].
+    """
+    warnings = data.get("warnings", [])
+    kept = {s.get("id"): s.get("file", "") for s in data.get("sources", [])}
+    out: list[dict] = []
+    for code in NOTICE_WARNING_CODES:
+        files = list(dict.fromkeys(original(w.get("file", "")) for w in warnings if w.get("code") == code))
+        if files:
+            out.append({"code": code, "files": files})
+    for w in warnings:
+        if w.get("code") == "duplicate_source":
+            out.append({"code": "duplicate_source", "files": [original(w.get("file", "")), original(kept.get(w.get("source"), ""))]})
+    if chunks:
+        out += _outline_notices(Sources(None, None, chunks), original)
+    return out
+
+
+def _outline_notices(sources: Sources, original: Callable[[str], str]) -> list[dict]:
+    """목차를 만드는 쪽(outline._heading_groups_with_items)과 같은 함수로 판정한다 (규칙을 복사하지 않는다)."""
+    out: list[dict] = []
+    files = list(dict.fromkeys(c.file for c in sources.chunks.values()))
+    if _heading_groups_with_items(sources) is None:  # 제목 순서 목차를 못 만들어 문장을 순서대로 나누는 길(mock_outline)로 간다
+        for f in files:
+            if Path(f).suffix.lower() not in MARKDOWN_SUFFIXES:
+                continue
+            own = {i: c for i, c in sources.chunks.items() if c.file == f}
+            if _heading_groups_with_items(replace(sources, chunks=own)) is not None:
+                continue  # 이 파일만 보면 제목 순서로 나뉜다 (다른 자료가 섞여 길이 바뀐 경우는 알리지 않는다)
+            has_heading = any(c.heading for c in own.values())
+            out.append({"code": "outline_single_heading" if has_heading else "outline_no_heading", "files": [original(f)]})
+    table = [original(f) for f in files if Path(f).suffix.lower() in TABLE_SUFFIXES
+             and sum(ln.count("|") >= 2 for c in sources.chunks.values() if c.file == f for ln in c.text.splitlines()) >= TABLE_MIN_LINES]  # fmt: skip
+    if table:
+        out.append({"code": "table_pipes", "files": table})
+    return out
+
+
+def length_hint(outline: dict) -> dict:
+    """목차가 고른 분량(한도 = 분량 x 110%)을 넘을 때만 {"length_hint": {...}}, 아니면 {} (응답이 예전과 같다). LLM 호출 없음."""
+    minutes = outline.get("minutes")
+    if not isinstance(minutes, int) or isinstance(minutes, bool):
+        return {}
+    n = sum(len(sec.get("points", [])) for sec in outline.get("sections", []))
+    est, cap = estimate_outline_seconds(n), cap_seconds(minutes)
+    if est <= cap:
+        return {}
+    return {"length_hint": {"estimated_seconds": round(est, 1), "cap_seconds": round(cap, 1), "minutes": minutes,
+                            "recommended_minutes": recommended_minutes(n), "over": True}}
+
+
 def outline_view(job_dir: Path) -> dict:
     """확인 화면용 목차: 제목, 대상, 분량, 학습 목표, 섹션별 핵심 내용과 출처 이름(파일 + 쪽/줄). 원문 조각은 보내지 않는다."""
     outline = read_json(job_dir / OUTLINE_DIR / "outline.json")
@@ -333,16 +505,35 @@ def outline_view(job_dir: Path) -> dict:
     warnings = (read_json(sources_path) or {}).get("warnings", []) if sources_path.is_file() else []
     scanned = [original(w.get("file", "")) for w in warnings if w.get("code") == SCANNED_CODE]
 
-    sections = [{
-        "title": sec.get("title", ""),
-        "points": [{"text": p.get("text", ""), "sources": [label(i) for i in p.get("sources", []) if i in chunks]}
-                   for p in sec.get("points", [])],
-    } for sec in outline.get("sections", [])]  # fmt: skip
+    notices = input_notices(read_json(sources_path) or {}, original, chunks)
+    meta = read_json(job_dir / "job.json") or {}
+    new_stems = {f"{n:02d}" for n in meta.get("new_files", []) if isinstance(n, int)} if meta.get("continued_from") else None
+    is_new_chunk = (lambda cid: Path(chunks[cid].file).stem in new_stems) if new_stems is not None else None  # 이어 만들기 작업만
+
+    def point_row(p: dict) -> dict:
+        ids = [i for i in p.get("sources", []) if i in chunks]
+        row = {"text": p.get("text", ""), "sources": [label(i) for i in ids]}
+        if is_new_chunk:
+            row["is_new"] = bool(ids) and all(is_new_chunk(i) for i in ids)  # 인용한 조각이 모두 새 파일일 때만. 일부만이면 표시하지 않는다
+            row["sources_new"] = [is_new_chunk(i) for i in ids]
+        return row
+
+    sections = [{"title": sec.get("title", ""), "points": [point_row(p) for p in sec.get("points", [])]}
+                for sec in outline.get("sections", [])]  # fmt: skip
+    extra: dict = {}
+    if new_stems is not None:
+        cited = {i for sec in outline.get("sections", []) for p in sec.get("points", []) for i in p.get("sources", []) if i in chunks}
+        used = {Path(chunks[i].file).stem for i in cited}
+        extra = {"new_files": [original(f"{s}.x") for s in sorted(new_stems)],
+                 "new_file_unused": [original(f"{s}.x") for s in sorted(new_stems) if s not in used]}  # 새 파일 이름은 올린 이름. 원문·경로·해시는 싣지 않는다
     return {
         "title": outline.get("title", ""), "audience": outline.get("audience", ""), "minutes": outline.get("minutes"),
         "grounding": outline.get("grounding"), "objectives": outline.get("objectives", []), "sections": sections,
         "warning_count": len(outline.get("warnings", [])), "approved": (outline.get("review") or {}).get("status") == "approved",
         "scanned_files": scanned,  # 스캔본으로 보여 목차에 쓰지 못한 PDF (화면이 OCR 안내를 띄운다)
+        "notices": notices,  # 입력 처리 중 조용히 일어난 일 [{code, files, n?}] (문구는 화면이 만든다). 해당 없으면 빈 배열
+        **extra,
+        **length_hint(outline),
     }  # fmt: skip
 
 

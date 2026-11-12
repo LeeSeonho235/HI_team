@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   computeStages, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
-  jobHash, lectureElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
+  jobHash, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
 } from './format.js'
 
 const ID = 'a'.repeat(32)
@@ -47,6 +47,12 @@ test('scene progress shows only for the running lecture stage', () => {
   assert.equal(computeStages({ stages: { lecture: { state: 'done' } }, progress: running.progress })[3].sceneText, undefined)
 })
 
+test('stageElapsedMs: 대본 단계도 경과 시간을 잰다', () => {
+  const now = Date.parse('2026-01-01T00:02:00Z')
+  assert.equal(stageElapsedMs({ stages: { script: { started_at: '2026-01-01T00:00:00Z', finished_at: null } } }, 'script', now), 120000)
+  assert.equal(stageElapsedMs({ stages: {} }, 'script', now), null)
+})
+
 test('lectureElapsedMs and failureCode', () => {
   const start = '2026-10-21T00:00:00+00:00'
   const now = Date.parse('2026-10-21T00:01:05+00:00')
@@ -60,7 +66,7 @@ test('lectureElapsedMs and failureCode', () => {
 
 test('errorText, formatCounts, job hash', () => {
   assert.match(errorText('busy'), /다른 작업이 실행 중/)
-  assert.equal(errorText('weird_code'), '오류: weird_code')
+  assert.equal(errorText('weird_code'), '알 수 없는 오류가 났어요. 새로고침하거나 잠시 뒤 다시 시도해 주세요 (코드: weird_code)')
   assert.equal(errorText('script_too_large'), '대본이 너무 길어요')
   assert.equal(errorText('flow_not_supported'), '문서로 만든 영상의 대본 수정은 곧 지원돼요')
   assert.match(errorText('real_edit_not_supported'), /진짜 음성/)
@@ -122,7 +128,8 @@ test('estimate_exceeded: 하루 한도 소진과 자료가 너무 긴 경우를 
   const long = '자료가 너무 길어요. 씬 12개, 2,500자 이내로 줄여 주세요'
   assert.equal(errorText('estimate_exceeded', ['daily_chars_exceeded']), daily)
   assert.equal(errorText('estimate_exceeded', ['daily_jobs_exceeded']), daily)
-  assert.equal(errorText('estimate_exceeded', ['max_scenes_exceeded']), long)
+  assert.match(errorText('estimate_exceeded', ['max_scenes_exceeded']), /씬 수.*분량/) // 씬 수 초과는 "자료가 너무 길어요"가 아니라 씬 수·분량으로 안내
+  assert.equal(errorText('estimate_exceeded', ['max_chars_exceeded']), long)
   assert.equal(errorText('estimate_exceeded', ['max_chars_exceeded', 'daily_chars_exceeded']), daily) // 하루 한도가 하나라도 있으면 내일 안내
   assert.equal(errorText('estimate_exceeded'), long)
   assert.equal(knownErrorText('estimate_exceeded', ['daily_jobs_exceeded']), daily)
@@ -134,11 +141,13 @@ test('realAutoNotice: 켜진 서버에서만 안내한다', () => {
   assert.equal(realAutoNotice(null), null)
   assert.equal(realAutoNotice({ mode: 'mock' }), null)
   assert.equal(realAutoNotice({ real_auto: { max_chars: 2500, max_scenes: 12 } }), '소리 있는 영상으로 만들어져요 (한 번에 최대 2,500자 사용)')
+  assert.equal(realAutoNotice({ real_auto: { max_chars: 0, max_scenes: 0 } }), '소리 있는 영상으로 만들어져요') // 한도가 꺼진 서버는 한도 문구를 숨긴다
 })
 
 test('진짜 음성 영상의 대본 수정 안내와 한도 문구', () => {
   assert.equal(realEditNotice({ real: true }) !== null, true)
   assert.equal(realEditNotice({ editable: true }), null)
+  assert.doesNotMatch(realEditNotice({ real: true, limits: { real_daily_unlimited: true } }), /하루 사용량/) // 하루 한도가 꺼진 서버는 사용량 안내를 숨긴다
   assert.equal(realEditNotice(null), null)
   assert.match(errorText('edit_chars_exceeded'), /음성 글자 수/)
   assert.match(errorText('edit_count_exceeded'), /횟수/)
@@ -177,4 +186,26 @@ test('recommendText: 계산 중·추천·자료가 많을 때, 읽을 글이 없
   assert.equal(recommendText({ minutes: 10, points: 22, over: true }), '자료가 많아 10분을 추천해요. 10분에도 자료의 일부만 담겨요')
   assert.equal(recommendText({ minutes: null, reason: 'pdf_scanned' }), '')
   assert.equal(recommendText(null), '')
+})
+
+test('readProgressText: 글자 없는 PDF를 읽는 동안만 쪽 수 문구', async () => {
+  const { readProgressText } = await import('./format.js')
+  assert.equal(readProgressText({ progress: { stage: 'read', pages_done: 3, pages_total: 11 } }), '글자를 읽는 중이에요 (3/11쪽)')
+  assert.equal(readProgressText({ progress: { stage: 'sources' } }), '')
+  assert.equal(readProgressText({}), '')
+  assert.equal(readProgressText({ progress: { stage: 'read', pages_done: 1, pages_total: 0 } }), '')
+})
+
+test('읽기 오류 문구', () => {
+  assert.match(errorText('read_failed'), /글자를 읽는 중 문제가 생겼어요/)
+  assert.match(errorText('read_limit_exceeded'), /오늘 읽을 수 있는 쪽 수/)
+})
+
+test('lengthHintText: 넘칠 때만 안내, 권장 분량이 없으면 버튼 없음', async () => {
+  const { lengthHintText } = await import('./format.js')
+  assert.equal(lengthHintText(undefined), null)
+  assert.equal(lengthHintText({ over: false, recommended_minutes: 3 }), null)
+  assert.deepEqual(lengthHintText({ over: true, recommended_minutes: 3 }),
+    { text: '항목이 많아 3분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.', minutes: 3, button: '3분으로 바꾸기' })
+  assert.deepEqual(lengthHintText({ over: true, recommended_minutes: null }), { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null })
 })

@@ -68,7 +68,7 @@ BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
 ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
-DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes"}
+DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes", "from_job"}
 RECOMMEND_RATE_FACTOR = 4  # 추천 분량 요청은 IP당 분당 업로드 한도의 이 배수까지 (한도가 0 이면 같이 꺼진다)
 UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -160,7 +160,7 @@ class AuthMiddleware:
 
 def create_app(
     settings: ApiSettings | None = None, *, manager: JobManager | None = None, clock: Callable[[], float] = time.monotonic,
-    gate: auth.AuthGate | None = None,
+    gate: auth.AuthGate | None = None, read_llm_factory: Callable[[], object] | None = None,
 ) -> FastAPI:
     settings = settings or ApiSettings()
     origins = settings.origins()  # 와일드카드면 여기서 예외 (시작 거절)
@@ -178,7 +178,7 @@ def create_app(
     meta_reader = auth.job_meta_reader(store.root)
     if settings.auth_enabled():  # 로그인 (기본 꺼짐). 꺼져 있으면 gate 는 None 이고 아래 모든 분기가 예전 동작 그대로다
         gate = gate or auth.make_gate(settings, meta_reader)  # 설정이 빠졌으면 여기서 시작을 거절한다
-        usage.user_chars, usage.user_jobs = settings.user_daily_chars, settings.user_daily_jobs
+        usage.user_chars, usage.user_jobs = settings.user_daily_chars or None, settings.user_daily_jobs or None  # 0 = 제한 없음
         usage.owner_of = lambda job_id: auth.owner_of(meta_reader(job_id) or {})
     else:
         gate = None
@@ -189,7 +189,7 @@ def create_app(
     # ---- 자동 진짜 실행 (WEB_REAL_AUTO, 기본 꺼짐). 꺼져 있으면 아래 함수는 어디서도 불리지 않는다
     def jobs_cap() -> int | None:
         """하루 시작 횟수 상한. 자동 모드가 꺼져 있으면 None (카운터 파일에 시작 횟수를 쓰지 않는다)."""
-        return settings.real_daily_jobs if settings.real_auto_enabled() else None
+        return settings.real_daily_jobs if settings.real_auto_enabled() and settings.real_daily_jobs > 0 else None  # 0 = 제한 없음(시작 횟수를 세지 않는다)
 
     def public_exceeded(e: ApiError) -> ApiError:
         """공개 사용자용 estimate_exceeded: estimate.daily(하루 사용량과 상한)는 뺀다."""
@@ -203,14 +203,14 @@ def create_app(
         owner(로그인한 사용자)가 있으면 그 사용자의 하루 글자와 시작 횟수도 본다."""
         real_run.load_real_settings()
         day, exceeded = usage.day(), []
-        if usage.used(day) >= settings.real_daily_chars:
+        if settings.real_daily_chars > 0 and usage.used(day) >= settings.real_daily_chars:
             exceeded.append("daily_chars_exceeded")
-        if usage.starts(day) >= settings.real_daily_jobs:
+        if settings.real_daily_jobs > 0 and usage.starts(day) >= settings.real_daily_jobs:
             exceeded.append("daily_jobs_exceeded")
         if owner:
-            if usage.user_used(owner, day) >= settings.user_daily_chars:
+            if settings.user_daily_chars > 0 and usage.user_used(owner, day) >= settings.user_daily_chars:
                 exceeded.append("user_chars_exceeded")
-            if usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
+            if settings.user_daily_jobs > 0 and usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
                 exceeded.append("user_jobs_exceeded")
         if exceeded:
             raise ApiError("estimate_exceeded", {"exceeded": exceeded})
@@ -245,6 +245,22 @@ def create_app(
             if not deck_real.tts_started(job_dir):
                 usage.release(job_id, day)  # 음성 전에 실패하면 글자는 환불한다. 시작 횟수는 돌려주지 않는다
             raise
+
+    def read_llm() -> object:
+        """글자 없는 PDF 를 읽는 Claude. 키는 기존 load_real_settings 경로로만 읽고, 없으면 ApiError (읽지 않고 예전 오류로 멈춘다). read_llm_factory 는 테스트용 주입."""
+        if read_llm_factory is not None:
+            return read_llm_factory()
+        deck, _ = real_run.load_real_settings()
+        return real_run.make_read_llm(deck)
+
+    def read_daily_left() -> int | None:
+        return settings.real_daily_read_pages - usage.read_pages() if settings.real_daily_read_pages > 0 else None
+
+    def doc_work(job_dir: Path, on_progress) -> None:  # noqa: ANN001
+        """문서 작업의 자료·목차 단계. 자동 모드(WEB_ALLOW_REAL·WEB_REAL_AUTO)이고 WEB_READ_PDF 가 꺼지지 않았을 때만 글자 없는 PDF 를 AI 로 읽는다. 아니면 예전 그대로."""
+        reader = (doc_flow.PdfReader(read_llm, read_daily_left, usage.add_read_pages)
+                  if settings.real_auto_enabled() and settings.web_read_pdf else None)  # fmt: skip
+        doc_flow.run_until_review(job_dir, on_progress, reader)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -314,6 +330,15 @@ def create_app(
                 body["auth"]["signup"] = True
         return body
 
+    def can_continue(request: Request, d: Path, meta: dict, flow: str) -> bool:
+        """"이 자료로 이어서 만들기" 버튼: 문서로 만든 작업 + 예시 아님 + 편집 권한(소유자·관리자) + 원본 자료가 남아 있음. PPT 작업은 제외."""
+        if flow != FLOW_DOC or store.kind(d) == KIND_EXAMPLE:
+            return False
+        p = who(request)
+        if gate and not (p and auth.can_edit(meta, p)):
+            return False
+        return bool(doc_flow.continue_inputs(d))
+
     @app.get("/api/jobs")
     def list_jobs(request: Request):
         p = who(request)
@@ -336,9 +361,14 @@ def create_app(
             body["progress"] = prog
         if meta.get("real_exceeded"):  # 자동 진짜 실행이 상한 때문에 멈춘 작업만 (넘은 상한의 코드)
             body["exceeded"] = meta["real_exceeded"]
+        failed_scene = store.failed_scene(d, st)  # 대본 만들기가 실패한 장면 (숫자만)
+        if failed_scene:
+            body["failed_scene"] = failed_scene
         edit = scene_edit.edit_view(st)  # 씬 수정 진행 (state, scene, error 만. 대본은 없다)
         if edit:
             body["edit"] = edit
+        if can_continue(request, d, meta, flow):  # 참일 때만 필드를 넣는다 (거짓이면 응답이 예전과 같다)
+            body["can_continue"] = True
         if st.get("state") == "done":
             body["result"] = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
             subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
@@ -370,6 +400,27 @@ def create_app(
             doc_flow.pptx_file(d), filename="deck.pptx",
             media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         )  # fmt: skip
+
+    @app.get("/api/jobs/{job_id}/inputs")
+    def get_inputs(job_id: str):
+        """이어서 만들기: 이전 문서 작업의 주제·분량·원본 파일 목록 (소유자와 관리자만: 로그인이 켜졌으면 미들웨어가 can_edit 로 거른다). 읽기만 한다."""
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC or store.kind(d) == KIND_EXAMPLE:
+            raise ApiError("job_not_found")
+        form = doc_flow.continue_form(d)
+        if not form["files"]:
+            raise ApiError("job_not_found")
+        return form
+
+    @app.get("/api/jobs/{job_id}/inputs/{n}")
+    def get_input_file(job_id: str, n: str):
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC or store.kind(d) == KIND_EXAMPLE or not re.fullmatch(r"[0-9]{1,3}", n):
+            raise ApiError("job_not_found")
+        found = next((f for f in doc_flow.continue_inputs(d) if f["n"] == int(n)), None)
+        if found is None:
+            raise ApiError("job_not_found")
+        return FileResponse(found["path"], media_type="application/octet-stream", filename=found["name"])
 
     @app.get("/api/jobs/{job_id}/lectures/{n}/video")
     def get_video(job_id: str, n: str):
@@ -584,7 +635,7 @@ def create_app(
         try:
             async with request.form(max_files=doc_flow.MAX_DOC_FILES + 1, max_fields=8) as form:
                 keys = {k for k, _ in form.multi_items()}
-                if not keys <= DOC_FORM_FIELDS or any(len(form.getlist(k)) > 1 for k in ("topic", "audience", "minutes")):
+                if not keys <= DOC_FORM_FIELDS or any(len(form.getlist(k)) > 1 for k in ("topic", "audience", "minutes", "from_job")):
                     raise ApiError("unsupported_param")
                 fields = {k: _text_field(form.get(k)) for k in ("topic", "audience", "minutes")}
                 files = form.getlist("files")
@@ -596,7 +647,12 @@ def create_app(
                     raise ApiError("bad_form")
                 exts = [check_doc_extension(f.filename, doc_flow.EXTENSIONS) for f in files]
                 meta = _doc_meta(fields)
-                return await run_in_threadpool(_accept_doc, files, exts, meta, who(request).email if who(request) else None)
+                from_job = _text_field(form.get("from_job"))
+                if from_job:  # 이어 만들기: 요청자가 이어 만들 수 있는 이전 문서 작업이어야 한다 (아니면 inputs 와 같이 job_not_found)
+                    prev = store.job_dir(from_job)
+                    if not can_continue(request, prev, store.meta(prev), store.flow(prev)):
+                        raise ApiError("job_not_found")
+                return await run_in_threadpool(_accept_doc, files, exts, meta, who(request).email if who(request) else None, from_job or None)
         except (MultiPartException, HTTPException):
             raise ApiError("bad_form") from None
 
@@ -637,9 +693,10 @@ def create_app(
                 if ext == ".pdf":
                     validate_pdf(path)
                 paths.append(path)
-            return doc_flow.recommend_from_files(paths, root)
+            auto = settings.real_auto_enabled()  # 자동 진짜 실행 서버만: 실제로 통과하는 분량 안에서 추천한다 (상한이 0 이면 10분까지)
+            return doc_flow.recommend_from_files(paths, root, settings.real_max_scenes if auto else 0, settings.real_max_chars if auto else 0)
 
-    def _accept_doc(files: list[UploadFile], exts: list[str], meta: dict, owner: str | None = None) -> dict:
+    def _accept_doc(files: list[UploadFile], exts: list[str], meta: dict, owner: str | None = None, from_job: str | None = None) -> dict:
         job_id = uuid.uuid4().hex
         job_dir = store.root / job_id
         store.root.mkdir(parents=True, exist_ok=True)
@@ -656,11 +713,12 @@ def create_app(
                     validate_pdf(path)
                 names.append(display_name(f.filename))
             shown = meta["topic"] or Path(names[0]).stem  # 주제가 비었으면 목차가 나올 때까지 첫 파일 이름으로 보인다
+            cont = doc_flow.continued_meta(store.job_dir(from_job), job_dir) if from_job else {}  # 이어 만들기일 때만 (아니면 job.json 이 예전과 같다)
             write_json_atomic(job_dir / "job.json", {"display_name": shown, "created_at": now_iso(), "flow": FLOW_DOC,
-                                                     **meta, "files": names, **({"owner": owner} if owner else {})})  # fmt: skip
+                                                     **meta, "files": names, **({"owner": owner} if owner else {}), **cont})  # fmt: skip
             write_json_atomic(job_dir / "status.json", doc_flow.initial_status())
             glossaries.snapshot_into(owner, job_dir)  # 승인 뒤 영상을 만들 때 video/glossary.json 으로 넘긴다 (doc_flow.approve_and_render)
-            manager.start(job_id, doc_flow.run_until_review)
+            manager.start(job_id, doc_work)
         except BaseException:
             safe_rmtree(job_dir, store.root)
             raise
@@ -877,6 +935,26 @@ def create_app(
 
         view = await run_in_threadpool(work)
         log.info("doc job %s outline edited", job_id)
+        return view
+
+    @app.put("/api/jobs/{job_id}/outline/minutes")
+    async def change_outline_minutes(request: Request, job_id: str):
+        """목차 확인 화면의 "N분으로 바꾸기". JSON {base_sha256, minutes}. review 대기 중인 흐름 B 작업의 목차 minutes 만 바꾼다 (job.json 은 그대로)."""
+        precheck(request, forms=("application/json",), busy=False)
+        d = store.job_dir(job_id)
+        if store.flow(d) != FLOW_DOC:
+            raise ApiError("not_in_review")
+        raw = await request.body()
+        if len(raw) > 1024:
+            raise ApiError("bad_minutes")
+        base, minutes = outline_edit.parse_minutes_request(raw)
+
+        def work() -> dict:
+            with approve_lock:
+                return outline_edit.change_minutes(d, minutes, base_sha256=base)
+
+        view = await run_in_threadpool(work)
+        log.info("doc job %s outline minutes changed", job_id)
         return view
 
     return app

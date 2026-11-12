@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { approveJob, createDocJob, createJob, getConfig, getJob, listJobs } from './api'
+import { approveJob, createDocJob, createJob, getConfig, getContinueForm, getJob, listJobs } from './api'
 import { getSession, initAuth, sessionEmail, signOut, subscribe } from './auth'
 import DocPanel from './components/DocPanel'
 import Gallery from './components/Gallery'
@@ -10,6 +10,7 @@ import ProgressPanel from './components/ProgressPanel'
 import TopNav from './components/TopNav'
 import ResultPanel from './components/ResultPanel'
 import UploadPanel from './components/UploadPanel'
+import { accountKey, clearJobStorage, historyState, isOtherAccountEntry, shouldResetForAccount } from './lib/accountSwitch'
 import { MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash } from './lib/format'
 
 const POLL_MS = 2000
@@ -54,11 +55,18 @@ export default function App() {
   const [forbidden, setForbidden] = useState(false) // 로그인은 됐지만 허용 목록에 없는 계정
   const [view, setView] = useState(() => (parseHash(window.location.hash).view === 'mine' ? 'mine' : 'home')) // home | mine (마이페이지 #mypage, 로그인이 켜진 서버만)
   const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
+  const continueFromId = useRef(null) // 이어서 만들기로 채운 입력 칸의 이전 작업 id (목차 만들기 요청에 from_job 으로 보낸다)
   const formJobId = useRef(null) // 지금 입력 칸(docForm)으로 만든 작업
+  const [continued, setContinued] = useState(false) // 이어서 만들기로 입력 칸을 채워 들어왔는지 (문서 화면 위 안내)
   const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 그릴 때마다 알려 준다)
   // 버리고 나가기로 이미 정했는지: 화면이 실제로 바뀌기 전에 SceneEditor 가 다시 그려지며 editDirty 를 true 로 되돌려도 다시 묻지 않는다.
   // SceneEditor 가 사라지거나 고친 게 없어지면 (false 를 알리면) 풀린다
   const leaveOk = useRef(false)
+  // 지금 로그인한 계정 (accountKey). 방문 기록마다 남겨, 로그아웃·계정 전환 뒤 뒤로가기로 이전 계정의 화면에 돌아가지 않게 한다.
+  // undefined 는 아직 모름 (설정을 받기 전)
+  const acct = useRef(undefined)
+  const acctState = (pushed = false) => historyState(acct.current ?? null, pushed)
+  const configRef = useRef(null)
   const setEditDirty = useCallback((d) => {
     editDirty.current = d
     if (!d) leaveOk.current = false
@@ -87,8 +95,8 @@ export default function App() {
     setJobId(id)
     setJobView(null)
     const url = id ? jobHash(id) : window.location.pathname + window.location.search
-    if (push && (id ? jobHash(id) : '') !== window.location.hash) window.history.pushState({ pushed: true }, '', url)
-    else window.history.replaceState(null, '', url)
+    if (push && (id ? jobHash(id) : '') !== window.location.hash) window.history.pushState(acctState(true), '', url)
+    else window.history.replaceState(acctState(), '', url)
   }, [])
 
   // 마이페이지: 주소 #mypage 에 기록을 남겨 F5 하면 다시 마이페이지, 뒤로가기는 이전 화면으로
@@ -99,7 +107,7 @@ export default function App() {
     setJobId(null)
     setJobView(null)
     setView('mine')
-    if (window.location.hash !== MYPAGE_HASH) window.history.pushState({ pushed: true }, '', MYPAGE_HASH)
+    if (window.location.hash !== MYPAGE_HASH) window.history.pushState(acctState(true), '', MYPAGE_HASH)
   }
 
   // 같은 작업 안에서 화면만 바꾼다 (결과 → 대본 수정 → 최종 영상): 작업을 다시 불러오지 않는다.
@@ -107,7 +115,7 @@ export default function App() {
   // 최종 영상은 대본 수정 기록 자리를 바꿔 쓴다 (뒤로가기 → 결과 화면)
   const openView = useCallback((v) => {
     if (v === 'edit') {
-      window.history.pushState({ pushed: true }, '', jobHash(jobId, v))
+      window.history.pushState(acctState(true), '', jobHash(jobId, v))
     } else if (v === 'final') {
       window.history.replaceState(window.history.state, '', jobHash(jobId, v))
     } else if (jobView === 'edit' && window.history.state && window.history.state.pushed) {
@@ -115,7 +123,7 @@ export default function App() {
       window.history.back() // 결과 화면은 아래 popstate 가 연다
       return
     } else {
-      window.history.replaceState(null, '', jobHash(jobId, v))
+      window.history.replaceState(acctState(), '', jobHash(jobId, v))
     }
     setJobView(v)
   }, [jobId, jobView])
@@ -124,23 +132,43 @@ export default function App() {
     getConfig()
       .then(async (c) => {
         setConfig(c)
+        configRef.current = c
         if (c.doc) setDocForm((f) => (f.topic || f.files.length ? f : emptyDocForm(c.doc.default_minutes)))
         const required = Boolean(c.auth && c.auth.required)
         if (required) await initAuth(c.auth)
+        if (acct.current === undefined) acct.current = accountKey(required ? getSession() : null)
         setAuth({ ready: true, required, session: required ? getSession() : null })
       })
       .catch((e) => {
-        setConfigError(errorText(e.code))
+        if (acct.current === undefined) acct.current = null
+        // initAuth 는 코드 없이 Error('auth_not_configured') 를 던진다 (그 밖의 코드 없는 오류는 "예상하지 못한 문제")
+        setConfigError(errorText(e.code || (e.message === 'auth_not_configured' ? e.message : 'unexpected_error')))
         setAuth({ ready: true, required: false, session: null })
       })
   }, [])
 
-  // 로그인 상태가 바뀌면 (로그인, 로그아웃, 만료) 화면도 따라간다
+  // 로그인 상태가 바뀌면 (로그인, 로그아웃, 만료) 화면도 따라간다.
+  // 로그아웃·만료·다른 계정으로 로그인하면 이전 계정의 작업 화면(job, jobView, 입력 칸)과 주소의 #job·#mypage 를 지우고 첫 화면으로 간다.
+  // 지금 기록을 첫 화면으로 바꿔 쓰고, 이전 계정에서 쌓은 기록은 뒤로가기로 와도 아래 popstate 가 첫 화면으로 돌려보낸다.
+  // 이 브라우저에 남긴 작업별 기록(title:<job id>, docForm:<job id>)도 지운다 (배속·읽는 법 패널 설정은 남긴다)
   useEffect(() => subscribe((session) => {
+    const prev = acct.current
+    const next = accountKey(session)
+    acct.current = next
     setAuth((a) => ({ ...a, session }))
     if (!session) {
       setJobs([]); setForbidden(false); setView('home')
-      if (window.location.hash === MYPAGE_HASH) window.history.replaceState(null, '', window.location.pathname + window.location.search)
+    }
+    if (shouldResetForAccount(prev, next)) {
+      setJob(null); setJobError(''); setSubmitError(''); setJobId(null); setJobView(null); setView('home')
+      setFile(null)
+      setDocForm(emptyDocForm(configRef.current && configRef.current.doc ? configRef.current.doc.default_minutes : 4))
+      formJobId.current = null
+      lastSubmit.current = null
+      clearJobStorage(window.localStorage)
+      window.history.replaceState(historyState(next), '', window.location.pathname + window.location.search)
+    } else if (!session && window.location.hash === MYPAGE_HASH) {
+      window.history.replaceState(historyState(next), '', window.location.pathname + window.location.search)
     }
   }), [])
 
@@ -159,7 +187,17 @@ export default function App() {
     const onHash = () => {
       const { jobId: id, view: v } = parseHash(window.location.hash)
       if (v !== 'edit' && !confirmLeave()) {
-        window.history.pushState({ pushed: true }, '', jobHash(jobIdRef.current, 'edit'))
+        window.history.pushState(acctState(true), '', jobHash(jobIdRef.current, 'edit'))
+        return
+      }
+      // 다른 계정(또는 로그아웃 전)에서 쌓은 기록: 그 화면을 열지 않고 첫 화면으로 바꿔 쓴다
+      if (isOtherAccountEntry(window.history.state, acct.current ?? null)) {
+        setJob(null)
+        setJobError('')
+        setJobId(null)
+        setJobView(null)
+        setView('home')
+        window.history.replaceState(acctState(), '', window.location.pathname + window.location.search)
         return
       }
       if (id !== jobIdRef.current) {
@@ -268,6 +306,8 @@ export default function App() {
   }
 
   function startNew() {
+    continueFromId.current = null
+    setContinued(false)
     setView('home')
     setFile(null)
     setDocForm(emptyDocForm(config && config.doc ? config.doc.default_minutes : 4))
@@ -278,7 +318,23 @@ export default function App() {
 
   // 목차 확인의 [돌아가기]: 새로 만들기와 달리 입력값을 지우지 않는다 (새로고침 전이면 파일까지 그대로).
   // 입력 칸이 다른 작업 것이면 (새로고침했거나 둘러보기에서 연 작업) 보낼 때 남긴 주제·분량을 채운다
+  // 결과 화면의 [이 자료로 이어서 만들기]: 이전 작업의 원본 자료·주제·분량을 받아 문서 화면 입력 칸을 채운다 (새 작업은 [목차 만들기]를 눌러야 생기고, 이전 작업은 그대로다).
+  // 받지 못하면 던진다 (결과 화면이 안내를 띄우고 그 자리에 남는다)
+  async function continueFrom(fromJob) {
+    const f = await getContinueForm(fromJob.job_id)
+    setDocForm({ ...emptyDocForm(config && config.doc ? config.doc.default_minutes : 4), topic: f.topic, ...(f.minutes ? { minutes: f.minutes } : {}), files: f.files })
+    formJobId.current = null
+    continueFromId.current = fromJob.job_id
+    lastSubmit.current = null
+    setSubmitError('')
+    setContinued(true)
+    setView('home')
+    setMode('doc')
+    select(null)
+  }
+
   function backToForm() {
+    setContinued(false)
     const saved = formJobId.current === jobId ? null : readDocForm(jobId)
     if (saved) {
       setDocForm({ ...emptyDocForm(config && config.doc ? config.doc.default_minutes : 4), ...saved })
@@ -322,6 +378,7 @@ export default function App() {
       <ResultPanel
         key={job.job_id} job={job} onNew={startNew} onRefresh={() => getJob(job.job_id).then(setJob).catch(() => {})}
         view={jobView} onView={openView} onDirtyChange={setEditDirty}
+        onContinue={job.can_continue ? () => continueFrom(job) : undefined}
       />
     )
   } else if (job) {
@@ -341,7 +398,7 @@ export default function App() {
         form={docForm}
         onFormChange={(f) => { setDocForm(f); setSubmitError('') }}
         onSubmit={() => {
-          const payload = { ...docForm, topic: docForm.topic.trim() }
+          const payload = { ...docForm, topic: docForm.topic.trim(), fromJob: continueFromId.current }
           submit(() => createDocJob(payload).then((created) => {
             writeDocForm(created.job_id, payload)
             formJobId.current = created.job_id
@@ -351,6 +408,7 @@ export default function App() {
         submitting={submitting}
         submitError={submitError || jobError}
         onUsePptx={(f) => { setMode('deck'); setFile(f); setSubmitError('') }}
+        continued={continued}
       />
     )
   } else {

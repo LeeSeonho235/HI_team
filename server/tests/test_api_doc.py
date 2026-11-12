@@ -275,3 +275,118 @@ def test_state_between_review_and_next_stage_is_running_not_review(tmp_path):
     assert st.data["state"] == "running"
     with pytest.raises(doc_flow.ApiError):
         doc_flow.claim_review(tmp_path)
+
+
+# ---------------------------------------------------------------- 목차 화면의 "알아 두세요" (notices)
+
+SENTENCE = "이 문장은 열 글자를 넘겨서 핵심 내용 후보가 됩니다 번호 {n}."
+
+
+def md_file(tmp_path, name, body):
+    path = tmp_path / name
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def sections_md(n_sections=4, per=4, title="# 문서 제목\n\n"):
+    return title + "".join(
+        f"## {s}. 절 제목\n\n" + "\n\n".join(SENTENCE.format(n=f"{s}-{i}") for i in range(per)) + "\n\n" for s in range(1, n_sections + 1)
+    )
+
+
+def notices_of(client, tmp_path, files, **kw):
+    job_id, body = review_job(client, files=files, **kw)
+    assert body["state"] == "review", body
+    return client.get(f"/api/jobs/{job_id}/outline").json()["notices"]
+
+
+def test_notices_empty_when_nothing_to_tell(tmp_path):
+    app, _, _ = make(tmp_path)
+    with TestClient(app) as c:
+        assert notices_of(c, tmp_path, (MD,)) == []
+        assert notices_of(c, tmp_path, (md_file(tmp_path, "정상.md", sections_md()),), topic="정상") == []
+
+
+def test_notice_single_heading_md(tmp_path):
+    app, _, _ = make(tmp_path)
+    body = "# 큰 제목 하나\n\n" + "\n\n".join(SENTENCE.format(n=i) for i in range(12))
+    with TestClient(app) as c:
+        got = notices_of(c, tmp_path, (md_file(tmp_path, "하나뿐.md", body),))
+    assert got == [{"code": "outline_single_heading", "files": ["하나뿐.md"]}]
+
+
+def test_notice_md_without_heading(tmp_path):
+    app, _, _ = make(tmp_path)
+    body = "\n\n".join(SENTENCE.format(n=i) for i in range(12))
+    with TestClient(app) as c:
+        got = notices_of(c, tmp_path, (md_file(tmp_path, "제목없음.md", body),))
+    assert got == [{"code": "outline_no_heading", "files": ["제목없음.md"]}]
+
+
+def test_single_heading_notice_follows_the_outline_branch(tmp_path):
+    """판정은 outline._heading_groups_with_items 와 같다: 이 함수가 None 일 때만 알리고, 목차는 실제로 나눈 길(제목 순서가 아님)로 만든다."""
+    from pipeline.outline import _heading_groups_with_items, load_sources
+
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        for name, body, expect in (("가.md", sections_md(), False), ("나.md", "# 하나\n\n" + SENTENCE.format(n=1) * 3, True)):
+            job_id, _ = review_job(c, files=(md_file(tmp_path, name, body),), topic=name)
+            sources = load_sources(settings.jobs_dir / job_id / "src" / "sources.json")
+            assert (_heading_groups_with_items(sources) is None) is expect
+            codes = [n["code"] for n in c.get(f"/api/jobs/{job_id}/outline").json()["notices"]]
+            assert ("outline_single_heading" in codes) is expect
+
+
+def test_notice_duplicate_file_lists_dropped_then_kept(tmp_path):
+    app, _, _ = make(tmp_path)
+    a = md_file(tmp_path, "원본.md", sections_md())
+    b = md_file(tmp_path, "복사본.md", sections_md())
+    with TestClient(app) as c:
+        got = notices_of(c, tmp_path, (a, b))
+    assert got == [{"code": "duplicate_source", "files": ["복사본.md", "원본.md"]}]  # 저장 이름(02.md)이 아니라 올린 이름
+
+
+def test_notice_empty_and_oversized_files(tmp_path):
+    app, _, _ = make(tmp_path)
+    ok = md_file(tmp_path, "정상.md", sections_md())
+    empty = md_file(tmp_path, "빈파일.md", "")
+    big = md_file(tmp_path, "너무큼.md", "가" * ((2 << 20) // 3 + 10))  # 한글 3바이트: 2MB 초과
+    with TestClient(app) as c:
+        got = notices_of(c, tmp_path, (ok, empty, big))
+    assert {"code": "empty_source", "files": ["빈파일.md"]} in got
+    assert {"code": "file_too_large", "files": ["너무큼.md"]} in got
+    assert len(got) == 2
+
+
+def test_notice_total_chars_truncated_and_skipped_files(tmp_path):
+    app, _, _ = make(tmp_path)
+    long_md = md_file(tmp_path, "긴글.md", sections_md(n_sections=60, per=30))  # 5만 자 초과
+    other = md_file(tmp_path, "뒤파일.md", sections_md(title="# 다른 문서\n\n"))
+    with TestClient(app) as c:
+        got = notices_of(c, tmp_path, (long_md, other))
+    codes = [n["code"] for n in got]
+    assert "total_chars_truncated" in codes
+    assert {"code": "source_skipped_limit", "files": ["뒤파일.md"]} in got
+
+
+def test_notice_table_pipes_only_with_table(tmp_path):
+    app, _, _ = make(tmp_path)
+    table = "| 항목 | 값 |\n|---|---|\n| 가 | 나 |\n"
+    with_table = md_file(tmp_path, "표있음.md", sections_md() + table)
+    one_pipe = md_file(tmp_path, "파이프한줄.md", sections_md(title="# 다른\n\n") + "선택지: 가 | 나\n")
+    with TestClient(app) as c:
+        got = notices_of(c, tmp_path, (with_table,))
+        assert got == [{"code": "table_pipes", "files": ["표있음.md"]}]
+        assert notices_of(c, tmp_path, (one_pipe,), topic="한 줄") == []
+
+
+def test_notices_keep_scanned_files_and_leak_nothing(tmp_path):
+    app, _, _ = make(tmp_path)
+    a = md_file(tmp_path, "원본.md", sections_md())
+    b = md_file(tmp_path, "복사본.md", sections_md())
+    with TestClient(app) as c:
+        job_id, _ = review_job(c, files=(a, b))
+        res = c.get(f"/api/jobs/{job_id}/outline")
+    body = res.json()
+    assert body["scanned_files"] == [] and all(set(n) <= {"code", "files", "n"} for n in body["notices"])
+    assert str(tmp_path) not in res.text and KEY not in res.text and "sha256" not in res.text

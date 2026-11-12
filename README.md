@@ -250,7 +250,10 @@ npm run dev                                    # http://localhost:3007
 | `ELEVENLABS_DEFAULT_VOICE_ID` | 기본 목소리 |
 | `WEB_ADMIN_TOKEN` | 관리자 토큰 (없으면 내레이션 영상을 만들 수 없음) |
 | `WEB_ALLOW_REAL`, `WEB_REAL_AUTO` | 웹에서 내레이션 영상 허용 / 자동으로 만들기 |
-| `REAL_DAILY_CHARS`, `REAL_DAILY_JOBS` | 서버 전체 하루 한도 (기본 6,000자 / 15회) |
+| `REAL_DAILY_CHARS`, `REAL_DAILY_JOBS` | 서버 전체 하루 한도 (기본 6,000자 / 15회). 0 = 제한 없음 |
+| `REAL_MAX_SCENES`, `REAL_MAX_CHARS` | 영상 하나의 씬 수 / 글자 수 한도. 0 = 제한 없음 |
+| `REAL_EDIT_MAX_CHARS`, `REAL_EDIT_MAX_COUNT` | 대본 수정 한 번의 글자 수 / 영상당 수정 횟수 한도. 0 = 제한 없음 |
+| `SPEAK_MAX_CHARS_PER_JOB` | 영상당 미리 듣기 글자 합계 한도. 0 = 제한 없음 |
 
 ### 로그인 켜기 (선택)
 
@@ -261,7 +264,7 @@ npm run dev                                    # http://localhost:3007
 | `ALLOWED_EMAILS`, `ADMIN_EMAILS` | 사용 허가 계정 / 관리자 계정 (쉼표로 구분) |
 | `AUTH_OPEN_SIGNUP` | 이메일 인증을 마친 사람의 가입 허용. Supabase의 Confirm email이 켜져 있어야 안전합니다 |
 | `AUTH_URL_SECRET` | 영상·자막·PPT 다운로드 주소 서명 키 |
-| `USER_DAILY_CHARS`, `USER_DAILY_JOBS` | 계정별 하루 한도 (기본 2,000자 / 3회) |
+| `USER_DAILY_CHARS`, `USER_DAILY_JOBS` | 계정별 하루 한도 (기본 2,000자 / 3회). 0 = 제한 없음 |
 
 그 밖의 설정(`DATABASE_URL`, `CORS_ORIGINS`, 목소리 속도·안정성, 동시 작업 수 등)은 `server/core/config.py`와 `server/api/settings.py`를 참고하세요.
 
