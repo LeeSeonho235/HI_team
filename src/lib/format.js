@@ -104,7 +104,7 @@ const ERROR_TEXT = {
   pptx_in_doc: 'PPT 파일은 문서로 올릴 수 없어요. PPT로 만들기에서 올려 주세요',
   not_a_pdf: '올바른 PDF 파일이 아니에요',
   sources_empty: '올린 문서에서 읽을 글을 찾지 못했어요',
-  pdf_scanned: '올린 PDF가 스캔본이라 글자를 읽지 못했어요. Acrobat 같은 프로그램에서 텍스트 인식(OCR)을 한 뒤 다시 올려 주세요',
+  pdf_scanned: "이 PDF는 글자가 그림으로만 들어 있어 읽지 못했어요. PPT 파일을 그대로 올리거나 'PDF 내보내기'로 다시 만들어 올려 주세요.",
   not_in_review: '이미 승인했거나 목차 확인을 기다리는 작업이 아니에요',
   outline_not_found: '목차를 찾을 수 없어요',
   bad_outline: '목차 형식이 올바르지 않아요',
