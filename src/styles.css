@@ -1839,6 +1839,26 @@ a.pptx-download:hover {
   gap: var(--space-2);
 }
 
+/* 두 버튼 모두 한 줄 가운데 정렬: 화살표와 글자가 같은 세로 위치에 놓인다 */
+.scene-edit-head .scene-edit-back,
+.scene-edit-head .scene-edit-make {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.scene-edit-head .scene-edit-back {
+  gap: 6px;
+  min-height: 42px;
+  padding: 0 18px 0 14px; /* 화살표 쪽은 조금 좁게: 눈으로 볼 때 [이대로 만들기]와 같은 여백 */
+  font-size: 15px;
+}
+
+.scene-edit-head .scene-edit-back svg {
+  flex-shrink: 0;
+}
+
 /* 돌아가기 확인 상자: 화면 가운데 흰 카드, 뒤는 어둡게. 버튼은 오른쪽 아래 ([계속 수정하기]가 맨 오른쪽) */
 .leave-confirm {
   width: min(460px, calc(100vw - 32px)); /* 설명이 한 줄에 들어가는 폭 */
