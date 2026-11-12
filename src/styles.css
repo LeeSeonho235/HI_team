@@ -581,9 +581,57 @@ a:focus-visible {
   min-width: 120px;
 }
 
-/* 문서 화면: 분량 칸 아래 추천 분량 안내 한 줄 */
+/* 문서 화면: 분량 칸 아래 추천 분량 안내.
+   늘 그려 두고 grid 행 높이(0fr ↔ 1fr)로 펼치고 접는다. 다시 계산해 결과가 바뀌면 색만 바뀐다.
+   계산이 오래 걸릴 때만 회색 "계산 중" 박스가 먼저 보인다 (DocPanel 의 RECOMMEND_SLOW_MS) */
+.recommend-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 240ms ease, opacity 200ms ease;
+}
+
+.recommend-wrap.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.recommend-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
 .recommend-line {
-  margin: calc(-1 * var(--space-2)) 0 var(--space-4);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  font-size: var(--font-size-small);
+  background: var(--color-surface-card);
+  color: var(--color-mute);
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+/* 접혀 있다가 펼쳐지는 순간에는 색 전환 없이 (DocPanel 의 recInstant) */
+.recommend-line.is-instant {
+  transition: none;
+}
+
+/* 다 담기면 연한 브랜드색, 자료가 넘치면 형식 안내(.guide)와 같은 노란색 */
+.recommend-line.is-ok {
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+}
+
+.recommend-line.is-warn {
+  background: var(--color-warn-bg);
+  color: var(--color-warn-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recommend-wrap,
+  .recommend-line {
+    transition: none;
+  }
 }
 
 .file-list {
@@ -604,6 +652,31 @@ a:focus-visible {
   border-radius: var(--radius);
   background: var(--color-canvas);
   overflow-wrap: anywhere;
+}
+
+/* 넣은 파일이 한 줄씩 생길 때: 높이를 0 에서 펼치며 서서히 보이게 (아래 버튼이 뚝 밀리지 않게).
+   key 가 파일마다 같아 새로 넣은 줄만 움직인다. 긴 이름이 두세 줄로 접혀도 담기게 max-height 는 넉넉히 */
+.file-list li {
+  animation: file-in 240ms ease; /* 끝나면 원래대로 (max-height·overflow 를 남기지 않는다) */
+}
+
+@keyframes file-in {
+  from {
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    opacity: 0;
+    overflow: hidden;
+  }
+  to {
+    max-height: 120px;
+    opacity: 1;
+    overflow: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-list li { animation: none; }
 }
 
 /* 문서 칸에 PPT·다른 형식이 들어왔을 때 안내 */
