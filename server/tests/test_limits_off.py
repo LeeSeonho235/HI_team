@@ -168,7 +168,7 @@ def test_ten_minute_doc_passes_mock_flow_and_recommends_ten(tmp_path):
     md = long_md(tmp_path)
     with TestClient(e.app) as c:
         rec = c.post("/api/doc-recommend", files=[("files", ("long.md", md.read_bytes(), "application/octet-stream"))]).json()
-        assert rec["minutes"] == 10 and rec["over"] is True  # 상한이 꺼져 있고 자료가 10분에도 다 안 들어가면 10분을 추천한다
+        assert rec["minutes"] == 10 and rec["over"] is False  # 상한이 꺼져 있으면 10분을 추천한다 (제목 없는 자료라 글자 수로 어림: 약 3.7천 자 → 핵심 내용 21개, 10분 칸 22개에 다 들어간다)
         jid = post_doc(c, files=(md,), minutes="10").json()["job_id"]
         assert wait_state(c, jid, {"review", "failed"})["state"] == "review"
         assert c.post(f"/api/jobs/{jid}/approve").status_code == 202
@@ -292,8 +292,8 @@ def test_recommend_stays_inside_what_passes(tmp_path):
     """자동 진짜 실행 서버: 상한이 켜져 있으면 통과하는 분량(씬 12개 이하 = 5분)까지만, 꺼져 있으면 10분까지 추천한다. 꺼진 서버(mock)는 그대로 10분."""
     md = long_md(tmp_path)
     files = [("files", ("long.md", md.read_bytes(), "application/octet-stream"))]
-    for kw, minutes in (({}, 10), (AUTO, 5), ({**AUTO, **OFF}, 10)):
+    for kw, minutes, over in (({}, 10, False), (AUTO, 5, True), ({**AUTO, **OFF}, 10, False)):  # 10분이면 다 담기고, 5분 상한이면 일부만
         e = build(tmp_path / f"r{len(kw)}", **kw)
         with TestClient(e.app) as c:
             rec = c.post("/api/doc-recommend", files=files).json()
-        assert rec["minutes"] == minutes and rec["over"] is True, (kw, rec)
+        assert rec["minutes"] == minutes and rec["over"] is over, (kw, rec)
