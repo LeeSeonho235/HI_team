@@ -658,6 +658,16 @@ a:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* 이름이 길면 이름 쪽만 줄바꿈하고 [빼기]는 줄지 않게 (전에는 버튼이 눌려 글자가 세로로 한 자씩 나왔다) */
+.file-list li > span {
+  min-width: 0;
+}
+
+.file-list li > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 /* 넣은 파일이 한 줄씩 생길 때: 높이를 0 에서 펼치며 서서히 보이게 (아래 버튼이 뚝 밀리지 않게).
    key 가 파일마다 같아 새로 넣은 줄만 움직인다. 긴 이름이 두세 줄로 접혀도 담기게 max-height 는 넉넉히 */
 .file-list li {
