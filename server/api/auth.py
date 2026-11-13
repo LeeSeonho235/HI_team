@@ -37,10 +37,10 @@ JWKS_MAX_BYTES = 64 * 1024
 AUDIENCE = "authenticated"
 PUBLIC = "public"  # job.json 의 owner 값: 로그인한 허용 사용자 누구나 볼 수 있다
 PUBLIC_PATHS = ("/api/health", "/api/config")
-MEDIA_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})/(?:lectures/[0-9]{1,3}/(?:video|subtitles\.(?:vtt|srt))|deck\.pptx)$")
+MEDIA_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})/(?:lectures/[0-9]{1,3}/(?:video|subtitles\.(?:vtt|srt))|deck\.pptx|thumb)$")
 JOB_PATH_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})(?:/.*)?$")
 REAL_PATH_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/real-(?:estimate|approve)$")
-_SIGNABLE_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/(?:lectures/[0-9]{1,3}/(?:video|subtitles\.(?:vtt|srt))|deck\.pptx)$")
+_SIGNABLE_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/(?:lectures/[0-9]{1,3}/(?:video|subtitles\.(?:vtt|srt))|deck\.pptx|thumb)$")
 Fetch = Callable[[], dict]
 
 

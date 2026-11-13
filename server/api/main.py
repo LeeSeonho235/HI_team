@@ -34,6 +34,7 @@ from api import real_run
 from api import scene_edit
 from api import scene_speak
 from api import subtitles
+from api import thumbnail
 from api import subtitle_size
 from api.jobs import (
     FLOW_DECK,
@@ -171,8 +172,12 @@ def create_app(
 ) -> FastAPI:
     settings = settings or ApiSettings()
     origins = settings.origins()  # 와일드카드면 여기서 예외 (시작 거절)
-    manager = manager or JobManager(settings)
+    manager = manager or JobManager(settings, thumb_fn=lambda d: make_thumb(d))  # 서버가 직접 만든 관리자만 썸네일을 만든다 (테스트가 주는 manager 는 그대로)
     store = manager.store
+
+    def make_thumb(d: Path) -> None:
+        flow_doc = store.flow(d) == FLOW_DOC
+        thumbnail.make_for_job(d, store.lecture_file(d, 1, *([doc_flow.LECTURE_DIR] if flow_doc else [])))
     limiter = RateLimiter(settings.upload_rate_per_min, clock)
     edit_limiter = RateLimiter(settings.edit_rate_per_min, clock)
     # 추천 분량: 파일을 넣고 뺄 때마다 부르므로 업로드 한도와 따로 센다 (업로드 한도를 먹으면 정작 만들기가 막힌다)
@@ -351,7 +356,8 @@ def create_app(
     def list_jobs(request: Request):
         p = who(request)
         if p:  # 이 사용자에게 보이는 작업만 (mine, public, 관리자는 other 도). 줄마다 scope
-            return {"jobs": store.recent(LIST_LIMIT, scope=lambda meta: auth.scope_of(meta, p))}
+            body = {"jobs": store.recent(LIST_LIMIT, scope=lambda meta: auth.scope_of(meta, p))}
+            return gate.sign_urls(body, p, {})  # 썸네일 주소(<img> 는 헤더를 못 보낸다)에만 서명이 붙는다 (없으면 그대로)
         return {"jobs": store.recent(LIST_LIMIT)}
 
     @app.get("/api/jobs/{job_id}")
@@ -438,6 +444,14 @@ def create_app(
         if found is None:
             raise ApiError("job_not_found")
         return FileResponse(found["path"], media_type="application/octet-stream", filename=found["name"])
+
+    @app.get("/api/jobs/{job_id}/thumb")
+    def get_thumb(job_id: str):
+        """둘러보기 카드 썸네일(jpg). 로그인이 켜진 서버에서는 보기 권한(can_view)이 있는 사용자나 서명 주소만 (미들웨어)."""
+        path = thumbnail.thumb_file(store.job_dir(job_id))
+        if path is None:
+            raise ApiError("thumb_not_found")
+        return FileResponse(path, media_type="image/jpeg", content_disposition_type="inline")
 
     @app.get("/api/jobs/{job_id}/lectures/{n}/video")
     def get_video(job_id: str, n: str):
