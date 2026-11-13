@@ -79,17 +79,17 @@ test('도우미 화면 글자·안내문·툴팁에 모델·회사 이름을 쓰
 
 // ---- 2단계: 사진 한 장, 대상 장면 (확장만 한다)
 test('사진 안내와 목소리 안내가 미리보기 줄로 나온다', async () => {
-  const { ASSIST_CAN, ASSIST_CANT, ASSIST_PHOTO_RIGHTS } = await import('./assist.js')
+  const { ASSIST_BASIC, ASSIST_CANT, ASSIST_PHOTO_RIGHTS } = await import('./assist.js')
   const lines = noticeLines({ image: { action: 'add' }, voice_kept: true, notes: ['photo_tone_differs', 'photo_not_in_pptx'] }).map((l) => l.text)
   assert.ok(lines.includes('목소리는 그대로 써요'))
   assert.ok(lines.some((t) => t.includes('색·분위기')))
   assert.ok(lines.some((t) => t.includes('PPT')))
   assert.deepEqual(noticeLines({ voice_kept: true, notes: [] }), []) // 사진이 없는 요청에는 목소리 안내를 붙이지 않는다
-  assert.ok(ASSIST_CAN.includes('한 번에 한 장면씩') && ASSIST_CAN.includes('사진 한 장'))
-  assert.ok(ASSIST_CANT.includes('장면 추가·삭제') && ASSIST_CANT.includes('영상·음악'))
-  assert.ok(!/목차/.test(ASSIST_CAN + ASSIST_CANT)) // "장면"으로 통일
+  assert.equal(ASSIST_BASIC, '준비된 화면 안에서, 한 번에 한 장면씩 화면 글·대본·사진을 바꿔줘요.')
+  assert.equal(ASSIST_CANT, '안 되는 것: 장면 추가·삭제 · 색·크기·위치 직접 조절 · 영상·음악 넣기 · 여러 장면 한 번에 바꾸기')
+  assert.ok(!/목차/.test(ASSIST_BASIC + ASSIST_CANT)) // "장면"으로 통일
   assert.equal(ASSIST_PHOTO_RIGHTS, '사용 권한이 있는 이미지만 올려 주세요')
-  for (const t of [ASSIST_CAN, ASSIST_CANT, ASSIST_PHOTO_RIGHTS, ...lines]) assert.ok(!BANNED.test(t))
+  for (const t of [ASSIST_BASIC, ASSIST_CANT, ASSIST_PHOTO_RIGHTS, ...lines]) assert.ok(!BANNED.test(t))
 })
 
 test('사진 관련 오류 문구는 쉬운 말이고 모델·회사 이름이 없다', () => {
