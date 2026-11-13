@@ -2878,3 +2878,35 @@ button.ghost.pron-remove {
   padding: var(--space-5);
   text-align: center;
 }
+
+/* 섹션 카드 끌어서 순서 바꾸기: 손잡이(⋮⋮)로만 끈다. 손잡이 위에서만 터치 스크롤을 막는다. */
+.outline-edit-grip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-height: var(--button-height);
+  margin-left: calc(var(--space-1) * -1);
+  color: var(--color-mute);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.outline-edit-grip:active {
+  cursor: grabbing;
+}
+
+.outline-edit-card.is-dragging {
+  opacity: 0.55;
+}
+
+/* 놓일 자리: 카드 위(또는 마지막 카드 아래)에 굵은 선 */
+.outline-sections > li.is-drop-before {
+  box-shadow: 0 -4px 0 0 var(--color-primary);
+}
+
+.outline-sections > li.is-drop-after {
+  box-shadow: 0 4px 0 0 var(--color-primary);
+}
