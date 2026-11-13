@@ -9,7 +9,7 @@ export const STAGE_ORDERS = {
 export const STAGE_ORDER = STAGE_ORDERS.deck
 export const STAGE_LABELS = {
   import: 'PPT 읽기', sources: '문서 읽기', outline: '목차 만들기', review: '목차 확인',
-  scenes: '씬 만들기', script: '대본', lecture: '영상 만들기',
+  scenes: '장면 만들기', script: '대본', lecture: '영상 만들기',
 }
 export const STATE_LABELS = { pending: '대기', running: '진행 중', done: '완료', failed: '실패', review: '목차 확인 대기' }
 export const TERMINAL_STATES = ['done', 'failed']
@@ -135,14 +135,14 @@ const ERROR_TEXT = {
   outline_reserved_title: "섹션 제목으로 '학습 목표'는 쓸 수 없어요",
   script_invalid: '만들기 전에 대본을 다시 확인해야 해요. [이대로 만들기]를 다시 눌러 주세요',
   edit_busy: '이 영상을 다시 만드는 중이에요',
-  scene_out_of_range: '씬을 찾을 수 없어요',
+  scene_out_of_range: '장면을 찾을 수 없어요',
   not_editable: '이 작업은 고칠 수 없어요',
   script_too_large: '대본이 너무 길어요',
-  edit_chars_exceeded: '한 번에 다시 만들 수 있는 음성 글자 수를 넘었어요. 대본을 줄이거나 나눠서 고쳐 주세요',
-  edit_count_exceeded: '이 영상은 진짜 음성으로 고칠 수 있는 횟수를 다 썼어요',
+  edit_chars_exceeded: '한 번에 다시 만들 수 있는 목소리로 읽을 글자 수를 넘었어요. 대본을 줄이거나 나눠서 고쳐 주세요',
+  edit_count_exceeded: '이 영상은 진짜 목소리로 고칠 수 있는 횟수를 다 썼어요',
   speak_too_long: '문장이 너무 길어 미리 들을 수 없어요. 문장을 나눠 주세요',
-  speak_limit_exceeded: '이 영상에서 미리 들을 수 있는 음성을 다 썼어요. [이대로 만들기]로 만든 뒤 영상으로 들어 주세요',
-  speak_failed: '음성을 만들지 못했어요. 잠시 뒤에 다시 눌러 주세요',
+  speak_limit_exceeded: '이 영상에서 미리 들어 볼 수 있는 횟수를 다 썼어요. [이대로 만들기]로 만든 뒤 영상으로 들어 주세요',
+  speak_failed: '목소리를 만들지 못했어요. 잠시 뒤에 다시 눌러 주세요',
   glossary_invalid: '읽는 법을 확인해 주세요. 영어 낱말은 영어로 시작하고, 읽는 법은 비워 둘 수 없어요',
   glossary_too_large: '한 번에 보낸 낱말이 너무 많아요',
   real_not_configured: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
@@ -171,7 +171,7 @@ const ERROR_TEXT = {
   real_disabled: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
   estimate_changed: '그사이 예상 사용량이 바뀌었어요. 예상을 다시 확인한 뒤 눌러 주세요',
   real_source_invalid: '이 작업으로는 소리 있는 영상을 만들 수 없어요. 새로고침해서 작업 상태를 확인해 주세요',
-  max_scenes_exceeded: '한 번에 만들 수 있는 씬 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요',
+  max_scenes_exceeded: '한 번에 만들 수 있는 장면 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요',
   max_chars_exceeded: '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요',
   // 만들기 단계가 실패한 경우 (진행 화면의 실패 코드)
   script_gen_failed: '대본을 만들지 못했어요. 잠시 뒤 다시 만들어 주세요',
@@ -187,7 +187,7 @@ const ERROR_TEXT = {
   render_failed: '영상을 그리지 못했어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
   concat_failed: '영상을 하나로 합치지 못했어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
   lecture_param_invalid: '영상 설정을 서버가 받지 않았어요. 관리자에게 알려 주세요',
-  tts_failed: '음성을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요',
+  tts_failed: '목소리를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요',
   llm_failed: '글을 만드는 AI가 답하지 않았어요. 잠시 뒤 다시 시도해 주세요',
   llm_error: '글을 만드는 AI가 답하지 않았어요. 잠시 뒤 다시 시도해 주세요',
   invalid_json: 'AI가 알아볼 수 없는 답을 줬어요. 잠시 뒤 다시 만들어 주세요',
@@ -210,8 +210,8 @@ const ERROR_TEXT = {
 }
 // 소리 있는 영상 한도: 하루 한도(글자, 작업 횟수)를 다 쓴 경우와 자료가 너무 긴 경우(씬 수, 글자 수)를 나눠 안내한다
 const DAILY_LIMIT_TEXT = '오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
-const TOO_LONG_TEXT = '자료가 너무 길어요. 씬 12개, 2,500자 이내로 줄여 주세요'
-const TOO_MANY_SCENES_TEXT = '한 번에 만들 수 있는 씬 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요'
+const TOO_LONG_TEXT = '자료가 너무 길어요. 장면 12개, 2,500자 이내로 줄여 주세요'
+const TOO_MANY_SCENES_TEXT = '한 번에 만들 수 있는 장면 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요'
 const USER_LIMIT_TEXT = '내 계정으로 오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
 const limitText = (exceeded) => {
   const codes = Array.isArray(exceeded) ? exceeded.map(String) : []

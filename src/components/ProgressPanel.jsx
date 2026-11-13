@@ -3,12 +3,12 @@ import { computeStages, failureCode, formatDuration, knownErrorText, lectureElap
 
 const DOING = {
   import: 'PPT 읽는', sources: '문서 읽는', outline: '목차 만드는', review: '목차 확인 기다리는',
-  scenes: '씬 만드는', script: '대본 만드는', lecture: '영상 만드는',
+  scenes: '장면 만드는', script: '대본 만드는', lecture: '영상 만드는',
 }
 
 // 진행 영역: 박스 하나에 지금 하는 일(씬 만드는 중… 대본 만드는 중… 영상 만드는 중…)이 차례로 바뀌어 뜨고,
 // 아래 막대가 전체 진행을 채운다 (영상 만들기는 씬 진행만큼 조금씩, 남은 시간 어림도 함께). 실패하면 멈춘 단계와 (아는 오류면) 안내, 오른쪽 아래 [다시 시도]. 오류 식별자는 화면에 보이지 않는다
-export default function ProgressPanel({ job, nowMs, onRetry, retryError }) {
+export default function ProgressPanel({ job, nowMs, onRetry, retryError, disconnected = false }) {
   // 문서 흐름에서 목차를 승인한 뒤에는 이미 끝난 앞 단계(문서 읽기·목차 만들기·목차 확인)를 빼고 영상 쪽 단계만 보여 준다
   const all = computeStages(job)
   const approved = all.some((s) => s.key === 'review' && s.state === 'done')
@@ -72,10 +72,12 @@ export default function ProgressPanel({ job, nowMs, onRetry, retryError }) {
         {!failed && (
           <p className="progress-detail muted">
             {stages.length}단계 중 {index + 1}단계
-            {now.sceneText && ` · 씬 ${now.sceneText}`}
+            {now.sceneText && ` · 장면 ${now.sceneText}`}
             {timeText}
           </p>
         )}
+        {/* 상태를 묻다 실패했다 (다음에 묻기가 성공하면 App 이 지운다) */}
+        {!failed && disconnected && <p className="progress-detail error-text" role="status">서버와 연결이 끊겼어요. 다시 연결하는 중이에요…</p>}
         {!failed && (
           <div className="progress-bar" role="progressbar" aria-label="전체 진행" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
             <span className="progress-fill" style={{ width: `${percent}%` }} />

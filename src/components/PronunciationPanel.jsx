@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getGlossary } from '../api'
 import { editLimitText } from '../lib/format'
+import { useConfirm } from './ConfirmDialog'
 import { MAX_ROWS, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesWithWord, speechSegments } from '../lib/pronunciation'
 
 // 발음 교정 (대본 수정 화면의 씬 아래, 기본 접힘): 목소리가 실제로 읽는 글을 보여 주고, 낱말의 읽는 법을 정한다.
@@ -18,6 +19,7 @@ const focusSay = (id) => setTimeout(() => { const el = document.getElementById(`
 // draftsPending: 고친 대본이 있다 (적용하기는 저장만 하고 [이대로 만들기]가 고친 씬에 함께 적용한다). onRows: 아직 저장 안 한 입력줄(entries, accountEntries)을 부모에 알린다
 // (부모가 [이대로 만들기] 때 먼저 저장). resetToken 이 바뀌면 입력줄을 비운다. staleScenes: 저장만 해 두고 아직 안 만든 씬 (onRebuildStale: 지금 만들기)
 export default function PronunciationPanel({ pron, sceneN, disabled, draftsPending, onCheck, onSave, onRows, resetToken, staleScenes = [], staleLabel, onRebuildStale }) {
+  const [askConfirm, confirmDialog] = useConfirm() // 모든 영상에서 지우기 확인
   const [shown, setShown] = useState(readOpen) // 펼침 (기본 접힘: 대본 수정 화면을 간단하게)
   const [rows, setRows] = useState(() => [newRow()]) // 낱말·읽는 법 줄들 (한 번에 적용)
   const [account, setAccount] = useState({}) // 계정 용어집 (목록의 "모든 영상" 표시)
@@ -73,7 +75,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     return (
       <div className="pron pron-collapsed">
         <button type="button" className="chip pron-open" aria-expanded="false" onClick={() => toggle(true)}>발음 교정 열기</button>
-        <span className={sceneUnsure.length ? 'pron-summary is-warn' : 'pron-summary muted'}>이 씬: {summary}</span>
+        <span className={sceneUnsure.length ? 'pron-summary is-warn' : 'pron-summary muted'}>이 장면: {summary}</span>
       </div>
     )
   }
@@ -113,9 +115,9 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     setRows([newRow()])
   }
 
-  function remove(w) {
+  async function remove(w) {
     const inAll = account[w] !== undefined
-    if (inAll && !window.confirm(`${w}은(는) 모든 영상에 적용돼 있어요. 다음 영상부터도 지울까요?`)) return
+    if (inAll && !(await askConfirm({ title: '모든 영상에서 지울까요?', text: `${w}은(는) 모든 영상에 적용돼 있어요. 지우면 다음 영상부터도 적용되지 않아요.`, confirmLabel: '지우기' }))) return
     apply({ [w]: null }, inAll ? { [w]: null } : null)
   }
 
@@ -130,6 +132,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
 
   return (
     <section className="pron" aria-labelledby="pron-title">
+      {confirmDialog}
       <div className="pron-head">
         <h4 id="pron-title" className="pron-title">목소리가 읽는 글</h4>
         <button type="button" className="ghost pron-remove" aria-expanded="true" onClick={() => toggle(false)}>접기</button>
@@ -215,7 +218,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
         {fresh && fresh.ok && !(fresh.scenes && fresh.scenes.length) && <p className="pron-note">{scenesText(fresh.scenes)}</p>}
         {fresh && !fresh.ok && <p className="error-text">읽는 법을 확인해 주세요 (영어 낱말은 영어로 시작, 읽는 법은 비워 둘 수 없어요)</p>}
         {limit && <p className="error-text">{limit}</p>}
-        {draftsPending && <p className="muted pron-note">고친 대본이 있어서 읽는 법은 저장만 해요. [이대로 만들기]를 누르면 고친 씬이 새 읽는 법으로 만들어져요.</p>}
+        {draftsPending && <p className="muted pron-note">고친 대본이 있어서 읽는 법은 저장만 해요. [이대로 만들기]를 누르면 고친 장면이 새 읽는 법으로 만들어져요.</p>}
         {fresh && fresh.ok && reasonLines(fresh.reasons).map((t) => <p key={t} className="pron-note is-warn">{t}</p>)}
         {error && <p className="error-text" role="alert">{error}</p>}
         <p className="actions pron-actions">
@@ -227,7 +230,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
 
       {staleScenes.length > 0 && (
         <p className="pron-note is-warn" role="status">
-          읽는 법이 아직 반영되지 않은 씬: {staleScenes.join(', ')}.
+          읽는 법이 아직 반영되지 않은 장면: {staleScenes.join(', ')}.
           {onRebuildStale && (
             <> <button type="button" className="chip" disabled={disabled || saving} onClick={onRebuildStale}>{staleLabel || '지금 다시 만들기'}</button></>
           )}

@@ -280,3 +280,22 @@
     transition: none;
   }
 }
+
+/* 영상을 불러오지 못했을 때: 영상 위를 덮는 안내와 [다시 불러오기] */
+.player-error {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  background: var(--color-surface-dark);
+  color: var(--color-on-dark);
+  text-align: center;
+}
+
+.player-error p {
+  margin: 0;
+}

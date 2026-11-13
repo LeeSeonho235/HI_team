@@ -72,8 +72,8 @@ def reason(store: JobStore, job_dir: Path, real_ok: bool = False) -> str | None:
         return "not_done"  # 흐름 B 의 목차 확인 대기(review)와 승인 뒤 만드는 중(running)도 여기다
     out, layout = target(store, job_dir)
     result = read_json(out / layout.result)
-    if result is None and store.flow(job_dir) == FLOW_DOC:
-        return "not_done"  # 상태가 done 이 된 직후 video_result.json 이 쓰이기 전
+    if result is None:
+        return "not_done"  # 상태가 done 이 된 직후 결과 파일(deck_result.json, video_result.json)이 쓰이기 전
     models = (result or {}).get("models") or {}
     if models.get("tts") != "mock" and not (real_ok and models.get("tts") == "real"):
         return "real_edit_not_supported"

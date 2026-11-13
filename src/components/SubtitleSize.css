@@ -35,7 +35,7 @@
 }
 
 .subtitle-size-arrow {
-  color: var(--color-ash);
+  color: var(--color-mute);
   font-size: var(--font-size-caption);
   line-height: 1;
   user-select: none;
@@ -49,7 +49,7 @@
 .subtitle-size-ga {
   font-weight: 700;
   line-height: 1;
-  color: var(--color-ash);
+  color: var(--color-mute);
   user-select: none;
 }
 

@@ -5,6 +5,7 @@ import DocPanel from './components/DocPanel'
 import Gallery from './components/Gallery'
 import LoginPanel from './components/LoginPanel'
 import MyPage from './components/MyPage'
+import UnfinishedJobs from './components/UnfinishedJobs'
 import OutlinePanel from './components/OutlinePanel'
 import ProgressPanel from './components/ProgressPanel'
 import TopNav from './components/TopNav'
@@ -356,8 +357,8 @@ export default function App() {
     select(null)
   }
 
-  const isExample = job && job.kind === 'example'
   const galleryJobs = auth.required ? jobs.filter((j) => j.scope !== 'other') : jobs // 둘러보기: 내 작업과 공개 작업 (다른 사용자의 비공개 작업은 마이페이지, 관리자만)
+  const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running', 'review', 'failed'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 첫 화면 "만드는 중인 작업": 로그인이 켜진 서버에서는 내 것만
   const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
   const mypage = loggedIn && view === 'mine' && !jobId
 
@@ -397,6 +398,7 @@ export default function App() {
         job={job}
         nowMs={nowMs}
         retryError={submitError}
+        disconnected={Boolean(jobError)}
         onRetry={() => (lastSubmit.current ? submit(lastSubmit.current) : startNew())}
       />
     )
@@ -466,11 +468,22 @@ export default function App() {
           </div>
         )}
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
-          <div className="mode-switch rise rise-3" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}>
+          <div
+            className="mode-switch rise rise-3" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}
+            onKeyDown={(e) => { // 좌우 화살표로 탭 옮기기 (Home·End 는 처음과 끝)
+              const at = MODES.findIndex((m) => m.key === mode)
+              const to = { ArrowRight: (at + 1) % MODES.length, ArrowLeft: (at + MODES.length - 1) % MODES.length, Home: 0, End: MODES.length - 1 }[e.key]
+              if (to === undefined) return
+              e.preventDefault()
+              setMode(MODES[to].key)
+              setSubmitError('')
+              e.currentTarget.querySelectorAll('[role="tab"]')[to]?.focus()
+            }}
+          >
             <span className="mode-indicator" aria-hidden="true" />
             {MODES.map((m) => (
               <button
-                key={m.key} type="button" role="tab" className="chip" aria-selected={mode === m.key} aria-pressed={mode === m.key}
+                key={m.key} type="button" role="tab" className="chip" aria-selected={mode === m.key} tabIndex={mode === m.key ? 0 : -1}
                 onClick={() => { setMode(m.key); setSubmitError('') }}
               >
                 {m.label}
@@ -478,9 +491,9 @@ export default function App() {
             ))}
           </div>
         )}
-        {isExample && <p className="muted focus-width">예시 결과를 보는 중입니다 (웹이 만든 영상이 아닙니다)</p>}
         {main}
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
+        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <UnfinishedJobs jobs={workingJobs} title="만드는 중인 작업" id="working-title" onSelect={select} />}
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} />}
       </main>
     </>

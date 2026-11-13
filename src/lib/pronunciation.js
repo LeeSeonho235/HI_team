@@ -67,7 +67,7 @@ export function sceneTagText(ns) {
 
 // 바뀌는 씬 안내 한 줄
 export const scenesText = (scenes) => (scenes && scenes.length
-  ? `씬 ${scenes.join(', ')}의 목소리를 다시 만들어요`
+  ? `장면 ${scenes.join(', ')}의 목소리를 다시 만들어요`
   : '지금 대본에는 이 낱말이 없어요. 저장해 두면 다음부터 이렇게 읽어요')
 
 // 여러 줄 입력 → 한 번에 보낼 entries. 빈 줄은 건너뛰고, 문제가 있는 줄은 errors[줄 id] 에 문구를 둔다 (한쪽만 적은 줄은 빈 문구: 화면에 안 보인다).
@@ -114,7 +114,7 @@ export function staleLabel(plan) {
   if (!plan.scenes.length) return null
   const chars = plan.chars ? `(약 ${plan.chars.toLocaleString('ko-KR')}자)` : ''
   const split = plan.batches.length > 1 ? ` · ${plan.batches.length}번에 나눠 만들어요` : ''
-  return `읽는 법이 바뀌는 씬 ${plan.scenes.length}개도 함께 다시 만들기${chars}${split}`
+  return `읽는 법이 바뀌는 장면 ${plan.scenes.length}개도 함께 다시 만들기${chars}${split}`
 }
 
 // 필요한 수정 횟수 = 고친 씬 수 + (낡은 씬을 함께 만들면) 묶음 수. 남은 횟수는 진짜 음성 영상일 때만 안다 (없으면 left=null, 막지 않는다)
@@ -128,12 +128,12 @@ export function editsNeeded(draftCount, plan, include) {
 export const splitConfirmText = (draftCount, plan, include, newChars = 0) => {
   if (!include || plan.batches.length < 2) return null
   const { need } = editsNeeded(draftCount, plan, true)
-  const chars = plan.chars === null ? '' : `, 새 음성 약 ${(plan.chars + newChars).toLocaleString('ko-KR')}자`
-  return `읽는 법이 바뀌는 씬을 ${plan.batches.length}번에 나눠 만들어요. 수정 ${need}회${chars}를 써요. 시작할까요?`
+  const chars = plan.chars === null ? '' : `, 새 목소리로 읽을 글자 약 ${(plan.chars + newChars).toLocaleString('ko-KR')}자`
+  return `읽는 법이 바뀌는 장면을 ${plan.batches.length}번에 나눠 만들어요. 수정 ${need}회${chars}를 써요. 시작할까요?`
 }
 
 // 횟수가 모자랄 때의 안내 (모자라지 않으면 null)
 export const editsShortText = (draftCount, plan, include) => {
   const { need, left, over } = editsNeeded(draftCount, plan, include)
-  return over ? `수정이 ${need}번 필요한데 남은 횟수는 ${Math.max(0, left)}번이에요. 고친 씬을 줄이거나 낡은 씬 다시 만들기를 빼 주세요` : null
+  return over ? `수정이 ${need}번 필요한데 남은 횟수는 ${Math.max(0, left)}번이에요. 고친 장면을 줄이거나 낡은 장면 다시 만들기를 빼 주세요` : null
 }

@@ -1018,6 +1018,8 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 | `MAX_UNZIPPED_MB` | `200` | PPTX를 풀었을 때 총 크기 상한 (zip bomb) |
 | `MAX_SLIDES` | `60` | 슬라이드 수 상한 |
 | `UPLOAD_RATE_PER_MIN` | `5` | IP당 분당 업로드 시도 (실패 포함, 0이면 끔) |
+| `EDIT_RATE_PER_MIN` | `30` | IP당 분당 목차 승인·목차 저장·분량 바꾸기 (업로드 한도와 따로 센다, 0이면 끔) |
+| `RENDER_TIMEOUT_SEC`, `CONCAT_TIMEOUT_SEC` | `600`, `300` | 장면 렌더(Remotion)와 합치기·ffprobe(ffmpeg) 제한 시간(초). 넘기면 자식 프로세스까지 죽이고 `RenderError`/`ConcatError`로 실패한다. 0이면 제한 없음 (`core/config.py` 설정) |
 | `CORS_ORIGINS` | `http://localhost:3007,http://localhost:3008` | 쉼표 구분. `*`가 들어 있으면 서버가 시작되지 않는다 |
 | `WEB_ALLOW_REAL`, `WEB_ADMIN_TOKEN` | 꺼짐, 없음 | **둘 다 있어야** 진짜 실행(`real-estimate`, `real-approve`: 흐름 B는 승인 전 목차, 흐름 A는 끝난 mock PPT 작업)이 열린다. `WEB_REAL_AUTO`가 꺼져 있으면 다른 모든 경로(PPT 업로드, 기존 `approve`)는 값과 무관하게 계속 mock (아래) |
 | `WEB_REAL_AUTO`, `REAL_DAILY_JOBS` | 꺼짐, `15` | **웹 공개 데모용 자동 진짜 실행** (아래 "웹의 자동 진짜 실행"). `WEB_ALLOW_REAL`과 `WEB_ADMIN_TOKEN`(내부 해시 키)도 있어야 켜진다. 요청 본문·쿼리로는 켤 수 없다. `REAL_DAILY_JOBS`는 하루 진짜 실행 시작 횟수 상한(자동 모드일 때만 센다) |

@@ -1,4 +1,4 @@
-"""웹 API (데모용, 인증 없음). 항상 mock 으로만 실행한다. 설계와 안전 규칙: docs/Architecture.md 11-6."""
+"""웹 API. 로그인은 선택(AUTH_REQUIRED), 기본은 mock 실행이고 자동 진짜 실행(WEB_REAL_AUTO)과 관리자 진짜 실행(WEB_ALLOW_REAL)은 켰을 때만. 설계와 안전 규칙: docs/Architecture.md 11-6."""
 
 import json
 import logging
@@ -72,7 +72,7 @@ LIST_LIMIT = 20
 ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
 DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes", "from_job"}
 RECOMMEND_RATE_FACTOR = 4  # 추천 분량 요청은 IP당 분당 업로드 한도의 이 배수까지 (한도가 0 이면 같이 꺼진다)
-UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs")
+UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs", "/api/doc-recommend", "/api/deck-estimate")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 GLOSSARY_BODY_BYTES = 128 * 1024  # 계정 용어집 한 번에 붙여 넣기 (낱말 500개 여유)
 
@@ -86,7 +86,7 @@ class _TooLarge(Exception):
 
 
 class BodyLimit:
-    """POST /api/jobs, /api/doc-jobs 의 본문 크기를 읽는 도중에 끊는다 (Content-Length 가 없거나 거짓이어도)."""
+    """POST /api/jobs, /api/doc-jobs, /api/doc-recommend, /api/deck-estimate 의 본문 크기를 읽는 도중에 끊는다 (Content-Length 가 없거나 거짓이어도)."""
 
     def __init__(self, app, limit: int) -> None:  # noqa: ANN001
         self.app, self.limit = app, limit
@@ -169,6 +169,7 @@ def create_app(
     manager = manager or JobManager(settings)
     store = manager.store
     limiter = RateLimiter(settings.upload_rate_per_min, clock)
+    edit_limiter = RateLimiter(settings.edit_rate_per_min, clock)
     # 추천 분량: 파일을 넣고 뺄 때마다 부르므로 업로드 한도와 따로 센다 (업로드 한도를 먹으면 정작 만들기가 막힌다)
     recommend_limiter = RateLimiter(settings.upload_rate_per_min * RECOMMEND_RATE_FACTOR, clock)
     speak_limiter = RateLimiter(settings.speak_rate_per_min, clock)  # 대본 수정의 문장 미리듣기 (누를 때마다 음성을 부를 수 있어 따로 센다)
@@ -200,19 +201,19 @@ def create_app(
             extra["estimate"] = {k: v for k, v in extra["estimate"].items() if k != "daily"}
         return ApiError("estimate_exceeded", extra)
 
-    def auto_gate(owner: str | None = None) -> None:
+    def auto_gate(owner: str | None = None, *, jobs: bool = True) -> None:
         """호출 0회 사전 확인: 키·보이스가 없으면 real_not_configured(503), 오늘 글자나 작업 횟수가 이미 찼으면 estimate_exceeded(400).
-        owner(로그인한 사용자)가 있으면 그 사용자의 하루 글자와 시작 횟수도 본다."""
+        owner(로그인한 사용자)가 있으면 그 사용자의 하루 글자와 시작 횟수도 본다. jobs=False 면 시작 횟수는 보지 않는다 (문서 올리기는 목차 확인 대기까지라 횟수는 승인에서 센다)."""
         real_run.load_real_settings()
         day, exceeded = usage.day(), []
         if settings.real_daily_chars > 0 and usage.used(day) >= settings.real_daily_chars:
             exceeded.append("daily_chars_exceeded")
-        if settings.real_daily_jobs > 0 and usage.starts(day) >= settings.real_daily_jobs:
+        if jobs and settings.real_daily_jobs > 0 and usage.starts(day) >= settings.real_daily_jobs:
             exceeded.append("daily_jobs_exceeded")
         if owner:
             if settings.user_daily_chars > 0 and usage.user_used(owner, day) >= settings.user_daily_chars:
                 exceeded.append("user_chars_exceeded")
-            if settings.user_daily_jobs > 0 and usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
+            if jobs and settings.user_daily_jobs > 0 and usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
                 exceeded.append("user_jobs_exceeded")
         if exceeded:
             raise ApiError("estimate_exceeded", {"exceeded": exceeded})
@@ -372,8 +373,12 @@ def create_app(
         if can_continue(request, d, meta, flow):  # 참일 때만 필드를 넣는다 (거짓이면 응답이 예전과 같다)
             body["can_continue"] = True
         if st.get("state") == "done":
-            body["result"] = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
-            subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
+            result = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
+            if result is None and manager.is_active(job_id):  # 마지막 단계는 끝났지만 결과 파일이 아직 안 쓰였다 (이 서버가 바로 뒤에 쓴다): 아직 만드는 중으로 알린다
+                body["state"] = "running"
+            else:
+                body["result"] = result
+                subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
         if gate:  # 영상·자막·PPT 주소에 서명(만료 1시간)을 붙인다. <video> 는 헤더를 못 보낸다
             return gate.sign_urls(body, who(request), meta)
         return body
@@ -530,8 +535,12 @@ def create_app(
         """[낡은 씬 다시 만들기]: 저장만 해 둔 읽는 법을 고른 씬에 반영한다 (뒤에서 만들고 202, 진행은 GET /api/jobs/{id} 의 edit)."""
         if request.url.query or not request.headers.get("content-type", "").lower().startswith("application/json"):
             raise ApiError("bad_request")
-        raw = await request.body()
-        targets = pronunciation.parse_scenes(raw)
+        raw = bytearray()
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            raw += part
+            if len(raw) > pronunciation.MAX_BODY_BYTES:
+                raise ApiError("glossary_too_large")
+        targets = pronunciation.parse_scenes(bytes(raw))
 
         def work() -> dict:
             with approve_lock:
@@ -573,9 +582,9 @@ def create_app(
         return {"glossary": flat, "max_entries": settings.glossary_max_entries}
 
     # ------------------------------------------------------------ 업로드 -> 실행
-    def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True) -> None:
+    def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True, edit: bool = False) -> None:
         ip = request.client.host if request.client else "unknown"
-        if not limiter.allow(ip):
+        if not (edit_limiter if edit else limiter).allow(ip):  # edit: 승인·목차 저장·분량 바꾸기는 업로드와 따로 센다
             raise ApiError("rate_limited")
         if request.url.query:  # llm, tts, voice 등 어떤 쿼리도 받지 않는다 (무시가 아니라 거절)
             raise ApiError("unsupported_param")
@@ -634,6 +643,8 @@ def create_app(
         precheck(request, forms=("multipart/form-data", "application/x-www-form-urlencoded"))  # 자료 없이 주제만이면 파일이 없다
         if len(store.all_ids()) >= settings.max_stored_jobs:
             raise ApiError("storage_full")
+        if settings.real_auto_enabled():  # PPT 와 같이 파일을 저장하기 전에: 키가 없거나 오늘 한도가 이미 찼으면 바로 알린다
+            auto_gate(who(request).email if who(request) else None, jobs=False)
         try:
             async with request.form(max_files=doc_flow.MAX_DOC_FILES + 1, max_fields=8) as form:
                 keys = {k for k, _ in form.multi_items()}
@@ -770,7 +781,7 @@ def create_app(
     @app.post("/api/jobs/{job_id}/approve", status_code=202)
     def approve(request: Request, job_id: str, raw: bytes = subtitles.APPROVE_BODY):
         """확인 화면의 "이 목차로 만들기". 본문은 선택: 없거나 {} 이면 자막 off, {"subtitles": ...} 만 받는다. review 대기 중인 흐름 B 작업만."""
-        precheck(request, forms=(), busy=False)  # busy 는 아래 start 가 확인한다 (상태 오류를 먼저 알려 준다)
+        precheck(request, forms=(), busy=False, edit=True)  # busy 는 아래 start 가 확인한다 (상태 오류를 먼저 알려 준다)
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
@@ -957,7 +968,7 @@ def create_app(
     @app.put("/api/jobs/{job_id}/outline")
     async def save_outline(request: Request, job_id: str):
         """확인 화면의 "수정하기" 저장. JSON {base_sha256, title, objectives, sections}. review 대기 중인 흐름 B 작업만, 승인은 하지 않는다."""
-        precheck(request, forms=("application/json",), busy=False)
+        precheck(request, forms=("application/json",), busy=False, edit=True)
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
@@ -982,14 +993,16 @@ def create_app(
     @app.put("/api/jobs/{job_id}/outline/minutes")
     async def change_outline_minutes(request: Request, job_id: str):
         """목차 확인 화면의 "N분으로 바꾸기". JSON {base_sha256, minutes}. review 대기 중인 흐름 B 작업의 목차 minutes 만 바꾼다 (job.json 은 그대로)."""
-        precheck(request, forms=("application/json",), busy=False)
+        precheck(request, forms=("application/json",), busy=False, edit=True)
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
-        raw = await request.body()
-        if len(raw) > 1024:
-            raise ApiError("bad_minutes")
-        base, minutes = outline_edit.parse_minutes_request(raw)
+        raw = bytearray()
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            raw += part
+            if len(raw) > 1024:
+                raise ApiError("bad_minutes")
+        base, minutes = outline_edit.parse_minutes_request(bytes(raw))
 
         def work() -> dict:
             with approve_lock:

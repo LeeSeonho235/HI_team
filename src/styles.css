@@ -381,7 +381,7 @@ a:focus-visible {
   margin: 40px 0 0; /* 안내 문구와 더 띄운다 */
   padding: 0;
   list-style: none;
-  color: var(--color-ash);
+  color: var(--color-mute);
   font-size: var(--font-size-small);
 }
 
@@ -2818,4 +2818,26 @@ button.ghost.pron-remove {
 
 @media (max-width: 640px) {
   .top-nav-email { display: none; }
+}
+
+/* [최종 영상]을 누른 뒤 그 자리에 보이는 안내와 [새로 만들기] */
+.final-saved {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.final-saved p {
+  margin: 0;
+}
+
+/* 화면 오류 경계 (ErrorBoundary) */
+.app-crash {
+  max-width: 480px;
+  margin: 20vh auto 0;
+  padding: var(--space-5);
+  text-align: center;
 }
