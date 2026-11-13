@@ -13,7 +13,7 @@ const writeTitle = (jobId, v) => { try { window.localStorage.setItem(titleKey(jo
 // 문서로 만든 작업(flow: doc)은 만든 PPT 받기 링크를 보여 준다.
 // [대본 수정하기]는 이 자리를 페이지 폭의 대본 수정 화면(SceneEditor)으로 바꾼다. 고칠 수 있는지는 그 화면이 서버에 묻는다.
 // 대본 수정 화면에서 [이대로 만들기]가 끝나면 최종 영상 화면이 된다: 모양은 결과 화면과 같고 [대본 수정하기] 자리에 [최종 영상] 받기가 있다.
-// [최종 영상]을 누르면 받기를 시작하고 바로 첫 화면(onNew)으로 간다 (링크의 받기가 먼저 시작되게 조금 뒤에).
+// [최종 영상]을 누르면 받기를 시작하고, 그 자리에 "받기를 시작했어요" 안내와 [새로 만들기]를 보여 준다 (첫 화면으로 보내지 않는다).
 // 최종 영상 화면은 제목이 영상 아래에 작게 있고 연필로 고칠 수 있다 (서버에 이름 바꾸기 API가 없어 화면과 받는 파일 이름에만 쓴다).
 // 고친 제목은 이 브라우저의 localStorage(title:<job id>)에 남겨 새로고침·탭을 닫았다 열어도 그대로 보인다.
 // 씬을 다시 만들면 onRefresh(작업 상태 다시 읽기)를 부르고, 서명 없는 주소는 같으므로 ?v= 를 붙여 새 영상을 받는다 (서명 주소는 exp 가 바뀌어 새 주소).
@@ -23,6 +23,7 @@ const writeTitle = (jobId, v) => { try { window.localStorage.setItem(titleKey(jo
 export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false, view = null, onView, onDirtyChange, onContinue }) {
   const [continuing, setContinuing] = useState(false)
   const [continueError, setContinueError] = useState(false)
+  const [saveStarted, setSaveStarted] = useState(false) // [최종 영상]을 눌렀다
   const [selected, setSelected] = useState(0)
   const [localView, setLocalView] = useState(initialFinal ? 'final' : null)
   const shown = onView ? view : localView
@@ -161,7 +162,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
               </button>
             ))}
           </div>
-          <VideoPlayer videoRef={videoRef} videoKey={videoUrl} src={videoUrl}>
+          <VideoPlayer videoRef={videoRef} videoKey={videoUrl} src={videoUrl} onRetry={onRefresh}>
             이 브라우저는 영상 재생을 지원하지 않습니다.
           </VideoPlayer>
           {/* 최종 영상 화면: 영상 아래 오른쪽에 [대본 수정하기] [최종 영상] (제목·안내는 위로 옮김) */}
@@ -173,13 +174,19 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
                 <button type="button" className="final-edit" onClick={() => setShown('edit')}>대본 수정하기</button>
                 <a className="button-link result-final" href={videoUrl} download={`${title.trim() || '강의'}_${lecture.n}강.mp4`}
                   aria-label={`최종 영상 받기 (${lecture.n}강)`}
-                  onClick={() => setTimeout(onNew, 100)}>
+                  onClick={() => setSaveStarted(true)}>
                   최종 영상
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
                     fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
                   </svg>
                 </a>
+                </div>
+              )}
+              {saveStarted && (
+                <div className="final-saved" role="status">
+                  <p className="muted">받기를 시작했어요. 브라우저의 받은 파일을 확인해 주세요.</p>
+                  <button type="button" className="result-new" onClick={onNew}>새로 만들기</button>
                 </div>
               )}
             </div>

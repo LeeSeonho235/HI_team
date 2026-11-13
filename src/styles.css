@@ -2819,3 +2819,17 @@ button.ghost.pron-remove {
 @media (max-width: 640px) {
   .top-nav-email { display: none; }
 }
+
+/* [최종 영상]을 누른 뒤 그 자리에 보이는 안내와 [새로 만들기] */
+.final-saved {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.final-saved p {
+  margin: 0;
+}
