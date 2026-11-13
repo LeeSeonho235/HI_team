@@ -37,6 +37,19 @@ export function formatDuration(sec) {
   return m > 0 ? `${m}분 ${s}초` : `${s}초`
 }
 
+// 대본 수정 화면에서 장면을 다시 만드는 동안의 남은 시간 (흐른 시간이 아니라 줄어드는 시간).
+// 장면 하나에 약 REBUILD_SCENE_SEC 초로 어림한다: 지금 단계 장면 수 x 그 시간 - 지금 단계에서 지난 시간 + 뒤에 남은 장면 x 그 시간.
+// rebuilding: SceneEditor 의 {scene, scenes?, queue, staleBatches?, startedAt}. 5초 단위로 올림, 5초 아래면 "곧 끝나요"
+export const REBUILD_SCENE_SEC = 30
+export function rebuildRemainingText(rebuilding, nowMs) {
+  if (!rebuilding) return ''
+  const now = rebuilding.scenes ? rebuilding.scenes.length : 1
+  const later = (rebuilding.queue || []).length + (rebuilding.staleBatches || []).reduce((n, b) => n + b.length, 0)
+  const elapsed = Math.max(0, (nowMs - rebuilding.startedAt) / 1000)
+  const left = Math.max(0, now * REBUILD_SCENE_SEC - elapsed) + later * REBUILD_SCENE_SEC
+  return left < 5 ? '곧 끝나요' : `남은 시간 약 ${formatDuration(Math.ceil(left / 5) * 5)}`
+}
+
 // 경과 시간 "m:ss"
 export function formatElapsed(ms) {
   if (!Number.isFinite(ms) || ms < 0) return '0:00'

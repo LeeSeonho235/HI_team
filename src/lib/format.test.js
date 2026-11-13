@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  computeStages, deckEstimateText, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
+  computeStages, deckEstimateText, rebuildRemainingText, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
   jobHash, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
 } from './format.js'
 
@@ -186,6 +186,16 @@ test('recommendText: 계산 중·추천·자료가 많을 때, 읽을 글이 없
   assert.equal(recommendText({ minutes: 10, points: 22, over: true }), '자료가 많아 10분을 추천해요. 10분에도 자료의 일부만 담겨요')
   assert.equal(recommendText({ minutes: null, reason: 'pdf_scanned' }), '')
   assert.equal(recommendText(null), '')
+})
+
+test('rebuildRemainingText: 장면 수 x 30초에서 지난 시간을 빼며 줄어든다, 5초 아래면 곧 끝나요', () => {
+  const t0 = 1_000_000
+  assert.equal(rebuildRemainingText({ kind: 'glossary', scenes: [3, 5], queue: [], startedAt: t0 }, t0), '남은 시간 약 1분 0초')
+  assert.equal(rebuildRemainingText({ kind: 'glossary', scenes: [3, 5], queue: [], startedAt: t0 }, t0 + 22_000), '남은 시간 약 40초')
+  assert.equal(rebuildRemainingText({ kind: 'glossary', scenes: [3], queue: [], startedAt: t0 }, t0 + 40_000), '곧 끝나요') // 어림보다 오래 걸려도 음수가 되지 않는다
+  // 고친 장면 하나씩: 지금 장면 + 뒤 장면 2개 + 낡은 장면 묶음 [4, 6]
+  assert.equal(rebuildRemainingText({ scene: 1, queue: [{ n: 2 }, { n: 7 }], staleBatches: [[4, 6]], startedAt: t0 }, t0 + 10_000), '남은 시간 약 2분 20초')
+  assert.equal(rebuildRemainingText(null, t0), '')
 })
 
 test('deckEstimateText: 계산 중·약 몇 분, 어림하지 못했으면 빈 문자열', () => {
