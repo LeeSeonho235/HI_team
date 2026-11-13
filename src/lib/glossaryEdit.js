@@ -89,6 +89,17 @@ export function saveEntries(values, editing = null) {
 }
 export const deleteEntries = (word) => ({ [word]: null })
 
+export const LEAVE_TEXT = '저장하지 않은 입력이 있어요. 지금 나가면 그 입력이 사라져요. 나갈까요?'
+
+// 저장하지 않은 입력이 있는가: 새로 추가 줄에 글이 있거나, 고치는 중인 줄이 원래 값과 다르다. entries: {낱말: {say, display}}
+export function hasUnsaved(draft = {}, editing = null, editValues = {}, entries = {}) {
+  if (COLUMNS.some((c) => (draft[c.key] || '').trim())) return true
+  if (editing === null) return false
+  const cur = entries[editing]
+  if (!cur) return false
+  return COLUMNS.some((c) => (editValues[c.key] || '').trim() !== (c.key === 'word' ? editing : (cur[c.key] || '')))
+}
+
 // 서버 오류 코드 -> 쉬운 말 (그 밖의 코드는 format.js 의 errorText 로)
 const CODE_TEXT = {
   glossary_invalid: '낱말·표시 글자·읽는 법을 확인해 주세요. 영어 낱말은 영어로 시작하고, 표시 글자나 읽는 법 중 하나는 있어야 하고, { } 는 쓸 수 없어요. 표시 글자와 읽는 법을 함께 쓰면 표시 글자는 영어·숫자 또는 한글이 든 낱말이어야 해요',

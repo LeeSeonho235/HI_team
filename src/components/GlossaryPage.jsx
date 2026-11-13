@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getGlossary, saveGlossary } from '../api'
 import { errorText } from '../lib/format'
-import { COLUMNS, GLOSSARY_LIMITS, SAY_NOTE, buildEntries, deleteEntries, entryError, glossaryErrorText, saveEntries, sortEntries } from '../lib/glossaryEdit'
+import { COLUMNS, GLOSSARY_LIMITS, SAY_NOTE, LEAVE_TEXT, buildEntries, deleteEntries, entryError, glossaryErrorText, hasUnsaved, saveEntries, sortEntries } from '../lib/glossaryEdit'
 
 // 나만의 용어 사전: 낱말 → 표시 글자(대본·자막 글자) · 읽는 법(목소리) 표 (GET/POST /api/glossary). 로그인한 사용자마다 따로 저장된다.
 // 칸은 lib/glossaryEdit 의 COLUMNS 로 정하고 표 모양은 CSS 변수(--cols)가 따라가서, 칸이 더 늘어도 이 파일의 틀은 그대로다.
@@ -17,7 +17,7 @@ function Fields({ values, onChange, disabled, idPrefix, labelHidden }) {
   ))
 }
 
-export default function GlossaryPage() {
+export default function GlossaryPage({ onBack }) {
   const [glossary, setGlossary] = useState(null) // {낱말: {say, display}}
   const [max, setMax] = useState(GLOSSARY_LIMITS.entries)
   const [loadError, setLoadError] = useState('')
@@ -69,10 +69,18 @@ export default function GlossaryPage() {
     if (await send(deleteEntries(word))) setRemoving(null)
   }
 
+  // 저장하지 않은 입력이 있으면 [메인으로]에서만 한 번 묻는다 (상단 바·브라우저 뒤로가기는 예전 방식 그대로)
+  function leave() {
+    if (hasUnsaved(draft, editing, editValues, glossary || {}) && !window.confirm(LEAVE_TEXT)) return
+    onBack()
+  }
+  const back = (where) => (onBack ? <button type="button" className="chip glossary-back" onClick={leave} data-where={where}>← 메인으로</button> : null)
+
   const rows = glossary ? sortEntries(glossary) : []
   const style = { '--cols': COLUMNS.length }
   return (
     <section className="panel glossary-page" aria-labelledby="glossary-title" style={style}>
+      {back('top')}
       <h2 id="glossary-title" className="panel-title">나만의 용어 사전</h2>
       <p className="muted">자주 쓰는 낱말을 등록해 두면, 앞으로 만드는 영상의 글자와 목소리에 자동으로 쓰여요.</p>
       <p className="glossary-note">{SAY_NOTE}</p>
@@ -133,6 +141,7 @@ export default function GlossaryPage() {
           )))}
         </ul>
       )}
+      {back('bottom')}
     </section>
   )
 }
