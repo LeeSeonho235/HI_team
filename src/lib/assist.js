@@ -6,8 +6,8 @@ export const ASSIST_MAX_CHARS = 200
 export const ASSIST_NOTICE = '이 도우미는 준비된 화면 템플릿 안에서 이 장면의 화면 글과 대본만 바꿔줘요. 이미지·화면 모양 변경은 안 돼요.'
 export const ASSIST_PLACEHOLDER = '예: 이 장면을 단계별로 보여 주세요' // 예전 문구 (화면은 assistTarget.js 의 assistPlaceholder 를 쓴다)
 // 도우미 안내문 (접이식 "자세히 보기" 안). 장면이라는 말로 통일한다
-export const ASSIST_CAN = '되는 것: 한 번에 한 장면씩, 고른 장면의 화면 종류 바꾸기, 화면 글과 대본 고치기, 사진 한 장 넣기·빼기'
-export const ASSIST_CANT = '안 되는 것: 장면 추가·삭제, 색·모양 직접 바꾸기, 영상·음악 넣기, 자료와 상관없는 요청'
+export const ASSIST_BASIC = '준비된 화면 안에서, 한 번에 한 장면씩 화면 글·대본·사진을 바꿔줘요.'
+export const ASSIST_CANT = '안 되는 것: 장면 추가·삭제 · 색·크기·위치 직접 조절 · 영상·음악 넣기 · 여러 장면 한 번에 바꾸기'
 export const ASSIST_PHOTO_RIGHTS = '사용 권한이 있는 이미지만 올려 주세요'
 const NO_ASSIST = new Set(['image_focus', 'slide_image']) // 그림이 들어간 화면은 도우미로 바꾸지 않는다 (서버도 거절한다)
 

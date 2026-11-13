@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist } from '../api'
-import { ASSIST_CAN, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_PHOTO_RIGHTS, assistErrorText, noticeLines, previewRows, promptState, rerenderText, validProposal } from '../lib/assist'
+import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_PHOTO_RIGHTS, assistErrorText, noticeLines, previewRows, promptState, rerenderText, validProposal } from '../lib/assist'
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, sceneOptionLabel, targetProblem } from '../lib/assistTarget'
 import { sceneKindName } from '../lib/format'
 
@@ -153,9 +153,9 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
       </button>
       {open && target && (
         <div className="assist-box" id="assist-box">
+          <p className="assist-note">{ASSIST_BASIC}</p>
           <details className="assist-help">
             <summary>자세히 보기</summary>
-            <p className="assist-note">{ASSIST_CAN}</p>
             <p className="assist-note">{ASSIST_CANT}</p>
           </details>
 
