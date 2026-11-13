@@ -42,6 +42,7 @@ class ApiSettings(BaseSettings):
     max_unzipped_mb: int = 200  # zip bomb 방어: 압축 해제 후 총 크기
     max_slides: int = 60
     upload_rate_per_min: int = 5  # IP당 분당 업로드 시도 (0 이면 끔)
+    edit_rate_per_min: int = 30  # IP당 분당 승인·목차 저장·분량 바꾸기 (업로드와 따로 센다. 0 이면 끔)
 
     cors_origins: str = "http://localhost:3007,http://localhost:3008"  # 쉼표 구분. "*" 는 시작 시 거절
 

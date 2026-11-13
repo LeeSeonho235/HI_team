@@ -169,6 +169,7 @@ def create_app(
     manager = manager or JobManager(settings)
     store = manager.store
     limiter = RateLimiter(settings.upload_rate_per_min, clock)
+    edit_limiter = RateLimiter(settings.edit_rate_per_min, clock)
     # 추천 분량: 파일을 넣고 뺄 때마다 부르므로 업로드 한도와 따로 센다 (업로드 한도를 먹으면 정작 만들기가 막힌다)
     recommend_limiter = RateLimiter(settings.upload_rate_per_min * RECOMMEND_RATE_FACTOR, clock)
     speak_limiter = RateLimiter(settings.speak_rate_per_min, clock)  # 대본 수정의 문장 미리듣기 (누를 때마다 음성을 부를 수 있어 따로 센다)
@@ -581,9 +582,9 @@ def create_app(
         return {"glossary": flat, "max_entries": settings.glossary_max_entries}
 
     # ------------------------------------------------------------ 업로드 -> 실행
-    def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True) -> None:
+    def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True, edit: bool = False) -> None:
         ip = request.client.host if request.client else "unknown"
-        if not limiter.allow(ip):
+        if not (edit_limiter if edit else limiter).allow(ip):  # edit: 승인·목차 저장·분량 바꾸기는 업로드와 따로 센다
             raise ApiError("rate_limited")
         if request.url.query:  # llm, tts, voice 등 어떤 쿼리도 받지 않는다 (무시가 아니라 거절)
             raise ApiError("unsupported_param")
@@ -778,7 +779,7 @@ def create_app(
     @app.post("/api/jobs/{job_id}/approve", status_code=202)
     def approve(request: Request, job_id: str, raw: bytes = subtitles.APPROVE_BODY):
         """확인 화면의 "이 목차로 만들기". 본문은 선택: 없거나 {} 이면 자막 off, {"subtitles": ...} 만 받는다. review 대기 중인 흐름 B 작업만."""
-        precheck(request, forms=(), busy=False)  # busy 는 아래 start 가 확인한다 (상태 오류를 먼저 알려 준다)
+        precheck(request, forms=(), busy=False, edit=True)  # busy 는 아래 start 가 확인한다 (상태 오류를 먼저 알려 준다)
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
@@ -965,7 +966,7 @@ def create_app(
     @app.put("/api/jobs/{job_id}/outline")
     async def save_outline(request: Request, job_id: str):
         """확인 화면의 "수정하기" 저장. JSON {base_sha256, title, objectives, sections}. review 대기 중인 흐름 B 작업만, 승인은 하지 않는다."""
-        precheck(request, forms=("application/json",), busy=False)
+        precheck(request, forms=("application/json",), busy=False, edit=True)
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
@@ -990,7 +991,7 @@ def create_app(
     @app.put("/api/jobs/{job_id}/outline/minutes")
     async def change_outline_minutes(request: Request, job_id: str):
         """목차 확인 화면의 "N분으로 바꾸기". JSON {base_sha256, minutes}. review 대기 중인 흐름 B 작업의 목차 minutes 만 바꾼다 (job.json 은 그대로)."""
-        precheck(request, forms=("application/json",), busy=False)
+        precheck(request, forms=("application/json",), busy=False, edit=True)
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
