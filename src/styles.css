@@ -2910,3 +2910,32 @@ button.ghost.pron-remove {
 .outline-sections > li.is-drop-after {
   box-shadow: 0 4px 0 0 var(--color-primary);
 }
+
+/* ---- 나만의 용어 사전 (로그인한 사용자 메뉴). 칸 수는 --cols 로 정해 칸이 늘어도 같은 틀 ---- */
+.glossary-page .glossary-note { margin: var(--space-2) 0; }
+.glossary-page .glossary-limits { margin: 0 0 var(--space-4); font-size: 0.9em; }
+.glossary-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)) auto;
+  gap: var(--space-2) var(--space-3);
+  align-items: end;
+}
+.glossary-add { margin-bottom: var(--space-3); }
+.glossary-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.glossary-cell label { font-size: 0.9em; }
+.glossary-cell input { width: 100%; min-width: 0; }
+.glossary-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.glossary-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
+.glossary-list > li { padding: var(--space-2) 0; border-top: 1px solid var(--color-hairline); }
+.glossary-head { font-size: 0.85em; opacity: 0.7; align-items: center; }
+.glossary-list > li.glossary-head { border-top: 0; padding-top: 0; }
+.glossary-row { align-items: center; }
+.glossary-value { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .glossary-grid { grid-template-columns: minmax(0, 1fr); }
+  .glossary-head { display: none; }
+  .glossary-value::before { content: attr(data-label) ' · '; opacity: 0.65; font-size: 0.85em; }
+  .glossary-actions button { min-height: 40px; }
+}
+/* 화면에는 안 보이고 읽어 주는 프로그램에만 읽히는 글 (고치는 줄의 칸 이름) */
+.glossary-page .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
