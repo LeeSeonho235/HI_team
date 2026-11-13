@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence,
 } from '../api'
-import { canAssist } from '../lib/assist'
 import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
@@ -405,6 +404,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     return () => { alive.current = false }
   }, [])
 
+  const assistTarget = useRef(null) // 도우미 적용을 시작한 장면 번호
+  const [flash, setFlash] = useState(null)
   const scenes = data ? data.scenes : []
   const scene = scenes.find((s) => s.n === sel) || scenes[0] || null
   const limits = (data && data.limits) || DEFAULT_LIMITS
@@ -431,6 +432,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       setLoadError('')
       const s = d.scenes.find((x) => x.n === keepScene) || d.scenes[0]
       if (s) showScene(s)
+      if (s && assistTarget.current === s.n) { // 도우미가 바꾼 장면: 목록에서 잠깐 강조한다
+        assistTarget.current = null
+        setFlash(s.n)
+        setTimeout(() => alive.current && setFlash(null), 4000)
+      }
       // 열었을 때 이미 다시 만드는 중이면 끝날 때까지 잠그고 기다린다 (끝나면 결과로 돌아가지 않고 새로 읽는다)
       if (edit && edit.state === 'running') setRebuilding({ scene: edit.scene, startedAt: Date.now(), queue: [], done: 0, total: 1, finish: false })
     })
@@ -995,6 +1001,18 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         </div>
       </div>
 
+      <AssistPanel
+        jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking || pendingDrafts}
+        why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
+        onApplied={(n) => {
+          setActionError(''); setNotice('')
+          assistTarget.current = n // 다시 만들기가 끝나면 그 장면을 잠깐 강조한다
+          const t = scenes.find((x) => x.n === n)
+          if (t && t.n !== scene.n) showScene(t) // 적용한 장면으로 이동
+          setRebuilding({ kind: 'assist', scene: n, scenes: [n], startedAt: Date.now(), queue: [], done: 0, total: 1, keep: n })
+        }}
+      />
+
       <div className="scene-edit-body">
         <ol className="scene-edit-list" aria-label="장면 목록">
           {scenes.map((s, i) => {
@@ -1002,7 +1020,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             const count = editedCount(draft, s.script) // 고친 문장 수 (서버에 저장된 대본과 비교한 아직 만들지 않은 수정)
             return (
             <li key={s.n}>
-              <button type="button" aria-current={s.n === scene.n} disabled={busy || checking} onClick={() => go(s.n)}>
+              <button type="button" className={flash === s.n ? 'is-flash' : undefined} aria-current={s.n === scene.n} disabled={busy || checking} onClick={() => go(s.n)}>
                 <span className="scene-edit-n">{s.n}</span>
                 <span className="scene-edit-name">{s.title}</span>
                 <span className="scene-edit-tags">
@@ -1025,13 +1043,6 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             {sceneKindName(scene.template)} · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
             {slot > 0 && ` · ▶ ${formatClock(cueTime(scene, slot))} ${itemLabel(items, slot)} 강조`}
           </p>
-          {canAssist(scene) && (
-            <AssistPanel
-              key={scene.n} jobId={jobId} scene={scene} disabled={busy || checking || pendingDrafts}
-              why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
-              onApplied={(n) => { setActionError(''); setNotice(''); setRebuilding({ kind: 'assist', scene: n, scenes: [n], startedAt: Date.now(), queue: [], done: 0, total: 1, keep: n }) }}
-            />
-          )}
         </div>
 
         <div className="scene-edit-main">

@@ -4,7 +4,11 @@ import { checkMessage, formatDuration } from './sceneScript.js'
 
 export const ASSIST_MAX_CHARS = 200
 export const ASSIST_NOTICE = '이 도우미는 준비된 화면 템플릿 안에서 이 장면의 화면 글과 대본만 바꿔줘요. 이미지·화면 모양 변경은 안 돼요.'
-export const ASSIST_PLACEHOLDER = '예: 이 장면을 단계별로 보여 주세요'
+export const ASSIST_PLACEHOLDER = '예: 이 장면을 단계별로 보여 주세요' // 예전 문구 (화면은 assistTarget.js 의 assistPlaceholder 를 쓴다)
+// 도우미 안내문 (접이식 "자세히 보기" 안). 장면이라는 말로 통일한다
+export const ASSIST_CAN = '되는 것: 한 번에 한 장면씩, 고른 장면의 화면 종류 바꾸기, 화면 글과 대본 고치기, 사진 한 장 넣기·빼기'
+export const ASSIST_CANT = '안 되는 것: 장면 추가·삭제, 색·모양 직접 바꾸기, 영상·음악 넣기, 자료와 상관없는 요청'
+export const ASSIST_PHOTO_RIGHTS = '사용 권한이 있는 이미지만 올려 주세요'
 const NO_ASSIST = new Set(['image_focus', 'slide_image']) // 그림이 들어간 화면은 도우미로 바꾸지 않는다 (서버도 거절한다)
 
 export const canAssist = (scene) => Boolean(scene) && !NO_ASSIST.has(scene.template)
@@ -45,8 +49,12 @@ export function noticeLines(proposal) {
   for (const w of (proposal && proposal.warnings) || []) {
     if (w && (w.kind === 'length_out_of_range' || w.kind === 'sentence_too_long')) out.push({ level: 'warn', text: checkMessage(w) })
   }
-  const notes = { display_terms_applied: '나만의 용어 사전의 표시 글자를 적용했어요', display_terms_skipped: '용어 사전의 표시 글자는 문장 규칙 때문에 적용하지 않았어요', subtitle_reset: '자막 크기는 이 화면에 맞게 기본으로 돌아가요' }
+  const notes = {
+    photo_tone_differs: '사진은 영상의 색·분위기와 다르게 보일 수 있어요',
+    photo_not_in_pptx: '사진을 넣으면 PPT 받기 파일에는 사진이 들어가지 않고, 새로 만들어지지도 않아요',
+    display_terms_applied: '나만의 용어 사전의 표시 글자를 적용했어요', display_terms_skipped: '용어 사전의 표시 글자는 문장 규칙 때문에 적용하지 않았어요', subtitle_reset: '자막 크기는 이 화면에 맞게 기본으로 돌아가요' }
   for (const n of (proposal && proposal.notes) || []) if (notes[n]) out.push({ level: 'info', text: notes[n] })
+  if (proposal && proposal.image && proposal.voice_kept) out.push({ level: 'info', text: '목소리는 그대로 써요' })
   if (proposal && proposal.tts && proposal.tts.exceeded && proposal.tts.exceeded.length) out.push({ level: 'warn', text: '목소리를 새로 만드는 양이 한도를 넘어 적용할 수 없을 수 있어요' })
   return out
 }
