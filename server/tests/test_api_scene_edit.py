@@ -99,6 +99,7 @@ def env(tmp_path):
     with TestClient(app) as c:
         job_id = upload(c).json()["job_id"]
         wait_state(c, job_id, ("done",))
+        assert manager.wait_idle()  # done 직후 결과 파일이 쓰이기 전에 수정 요청이 가지 않게
         yield Env(c, manager, settings, job_id, render)
         assert manager.wait_idle()
 

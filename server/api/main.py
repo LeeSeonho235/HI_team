@@ -372,8 +372,12 @@ def create_app(
         if can_continue(request, d, meta, flow):  # 참일 때만 필드를 넣는다 (거짓이면 응답이 예전과 같다)
             body["can_continue"] = True
         if st.get("state") == "done":
-            body["result"] = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
-            subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
+            result = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
+            if result is None and manager.is_active(job_id):  # 마지막 단계는 끝났지만 결과 파일이 아직 안 쓰였다 (이 서버가 바로 뒤에 쓴다): 아직 만드는 중으로 알린다
+                body["state"] = "running"
+            else:
+                body["result"] = result
+                subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
         if gate:  # 영상·자막·PPT 주소에 서명(만료 1시간)을 붙인다. <video> 는 헤더를 못 보낸다
             return gate.sign_urls(body, who(request), meta)
         return body
