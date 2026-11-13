@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence,
 } from '../api'
-import { editLimitText, errorText, realEditNotice, rebuildRemainingText, sceneKindName, versionedUrl } from '../lib/format'
+import { editLimitText, errorText, rebuildRemainingText, sceneKindName, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
   reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
@@ -954,7 +954,6 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         <div>
           <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
           <p className="muted">장면 {scenes.length}개 · 총 {formatClock(total)}</p>
-          {realEditNotice(data) && <p className="muted">{realEditNotice(data)}</p>}
         </div>
         <div className="scene-edit-actions">
           {/* 이전 화면(결과)으로. 고친 대본·자막 크기가 남아 있으면 버릴지 묻는다. 다시 만드는 중에는 남은 씬이 멈추니 막는다 */}
