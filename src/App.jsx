@@ -5,6 +5,7 @@ import DocPanel from './components/DocPanel'
 import Gallery from './components/Gallery'
 import LoginPanel from './components/LoginPanel'
 import MyPage from './components/MyPage'
+import UnfinishedJobs from './components/UnfinishedJobs'
 import OutlinePanel from './components/OutlinePanel'
 import ProgressPanel from './components/ProgressPanel'
 import TopNav from './components/TopNav'
@@ -358,6 +359,7 @@ export default function App() {
 
   const isExample = job && job.kind === 'example'
   const galleryJobs = auth.required ? jobs.filter((j) => j.scope !== 'other') : jobs // 둘러보기: 내 작업과 공개 작업 (다른 사용자의 비공개 작업은 마이페이지, 관리자만)
+  const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running', 'review', 'failed'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 첫 화면 "만드는 중인 작업": 로그인이 켜진 서버에서는 내 것만
   const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
   const mypage = loggedIn && view === 'mine' && !jobId
 
@@ -482,6 +484,7 @@ export default function App() {
         {isExample && <p className="muted focus-width">예시 결과를 보는 중입니다 (웹이 만든 영상이 아닙니다)</p>}
         {main}
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
+        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <UnfinishedJobs jobs={workingJobs} title="만드는 중인 작업" id="working-title" onSelect={select} />}
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} />}
       </main>
     </>
