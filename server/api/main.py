@@ -63,7 +63,7 @@ from api.uploads import (
     validate_pdf,
     validate_pptx,
 )
-from pipeline.outline import DEFAULT_MINUTES, MAX_MINUTES, MIN_MINUTES
+from pipeline.outline import DEFAULT_MINUTES, MAX_MINUTES, MIN_MINUTES, make_outline_llm
 from pipeline.deck_to_video import COPYRIGHT_NOTICE as DECK_NOTICE
 from pipeline.deck_to_video import STAGE_KEYS, DeckSettings
 from pipeline.outline_to_video import COPYRIGHT_NOTICE as DOC_NOTICE
@@ -169,6 +169,7 @@ class AuthMiddleware:
 def create_app(
     settings: ApiSettings | None = None, *, manager: JobManager | None = None, clock: Callable[[], float] = time.monotonic,
     gate: auth.AuthGate | None = None, read_llm_factory: Callable[[], object] | None = None,
+    outline_llm_factory: Callable[[], tuple[object, str]] | None = None,
 ) -> FastAPI:
     settings = settings or ApiSettings()
     origins = settings.origins()  # 와일드카드면 여기서 예외 (시작 거절)
@@ -269,11 +270,18 @@ def create_app(
     def read_daily_left() -> int | None:
         return settings.real_daily_read_pages - usage.read_pages() if settings.real_daily_read_pages > 0 else None
 
+    def outline_llm() -> tuple[object, str]:
+        """목차를 만드는 Claude (WEB_OUTLINE_AI 를 켠 자동 모드 서버만 부른다). 키는 기존 load_real_settings 경로로만 읽고, 없으면 ApiError (호출 0회, 규칙 목차로). outline_llm_factory 는 테스트용 주입."""
+        if outline_llm_factory is not None:
+            return outline_llm_factory()
+        deck, _ = real_run.load_real_settings()
+        return make_outline_llm(deck, deck.llm_model), deck.llm_model
+
     def doc_work(job_dir: Path, on_progress) -> None:  # noqa: ANN001
         """문서 작업의 자료·목차 단계. 자동 모드(WEB_ALLOW_REAL·WEB_REAL_AUTO)이고 WEB_READ_PDF 가 꺼지지 않았을 때만 글자 없는 PDF 를 AI 로 읽는다. 아니면 예전 그대로."""
         reader = (doc_flow.PdfReader(read_llm, read_daily_left, usage.add_read_pages)
                   if settings.real_auto_enabled() and settings.web_read_pdf else None)  # fmt: skip
-        doc_flow.run_until_review(job_dir, on_progress, reader)
+        doc_flow.run_until_review(job_dir, on_progress, reader, outline_llm if settings.outline_ai_enabled() else None)  # 꺼져 있으면 목차는 지금처럼 규칙으로
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):

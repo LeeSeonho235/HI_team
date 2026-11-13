@@ -23,12 +23,22 @@ from media import page_reader
 from media.speech import GLOSSARY_FILE
 from pipeline import deck_to_video as d2v
 from pipeline import outline_to_video as o2v
-from pipeline.outline import MARKDOWN_SUFFIXES, Sources, _heading_groups_with_items, load_sources, loc_label, run_outline
+from pipeline.outline import (
+    MARKDOWN_SUFFIXES,
+    OutlineGenError,
+    OutlineLimitError,
+    Sources,
+    _heading_groups_with_items,
+    load_sources,
+    loc_label,
+    run_outline,
+)
 from pipeline.outline_md import ApplyError, apply_md
 from pipeline.outline_to_scenes import ScenesGenError, ScenesInputError, load_context, make_scenes
 from pipeline.length_fit import cap_seconds, estimate_outline_seconds, recommended_minutes
 from pipeline.recommend_minutes import recommend
 from pipeline.sources import KINDS, MAX_FILES, write_sources
+from providers.llm.claude import LLMError
 
 log = logging.getLogger("api.doc_flow")
 
@@ -245,7 +255,27 @@ def read_scanned_pdfs(job_dir: Path, names: list[str], on_progress: ProgressFn, 
     return did, skipped
 
 
-def run_until_review(job_dir: Path, on_progress: ProgressFn, reader: PdfReader | None = None) -> None:
+def ai_outline(job_dir: Path, outline_llm: Callable[[], tuple[object, str]], **kw) -> tuple[dict | None, bool]:
+    """Claude 로 목차를 만든다. (목차, 규칙 목차로 대신했는가). 목차가 None 이면 부르는 쪽이 규칙 목차를 만든다.
+
+    키가 없으면 호출하지 않고 (None, False): 지금처럼 규칙 목차이고 알림은 없다. 입력이 상한을 넘거나(호출 전에 멈춘다) 호출이 실패하거나
+    응답이 목차 형식이 아니면 (None, True): 작업을 실패시키지 않고 규칙 목차로 대신하고 화면에 알린다. 호출 사용량은 ClaudeLLM 이 cost_log 에 남긴다.
+    """
+    try:
+        llm, label = outline_llm()
+    except ApiError:
+        return None, False
+    out_dir = job_dir / OUTLINE_DIR
+    try:
+        return run_outline(out_dir=out_dir, llm=llm, model_label=label, yes=True, say=lambda _m: None, **kw), False
+    except (OutlineLimitError, OutlineGenError, LLMError) as e:
+        log.warning("ai outline fell back to rules: %s", type(e).__name__)
+        shutil.rmtree(out_dir, ignore_errors=True)  # 실패 기록(errors.json)만 있다 (규칙 목차가 새로 만든다)
+        return None, True
+
+
+def run_until_review(job_dir: Path, on_progress: ProgressFn, reader: PdfReader | None = None,
+                     outline_llm: Callable[[], tuple[object, str]] | None = None) -> None:  # fmt: skip
     meta = read_json(job_dir / "job.json") or {}
     st = _Status(job_dir)
     files = input_files(job_dir)
@@ -274,14 +304,23 @@ def run_until_review(job_dir: Path, on_progress: ProgressFn, reader: PdfReader |
 
     def do_outline() -> dict:
         topic = meta.get("topic") or derive_topic(read_json(sources_path) or {}, meta.get("files", []))
-        outline = run_outline(
-            topic=topic, out_dir=job_dir / OUTLINE_DIR, sources_path=sources_path if files else None,
-            audience=meta.get("audience") or None, minutes=meta["minutes"], llm=None, say=lambda _m: None,
-            follow_headings=True,  # Markdown ## 제목 순서로 섹션 (PDF·TXT·제목 없는 문서는 예전 mock 그대로)
-        )  # fmt: skip
+        outline, fell_back = None, False
+        if outline_llm is not None:  # 목차를 Claude 로 (자동 진짜 실행 서버에서 WEB_OUTLINE_AI 를 켰을 때만). 안 되면 아래 규칙 목차로 대신한다
+            outline, fell_back = ai_outline(job_dir, outline_llm, topic=topic, sources_path=sources_path if files else None,
+                                            audience=meta.get("audience") or None, minutes=meta["minutes"])  # fmt: skip
+        if outline is None:
+            outline = run_outline(
+                topic=topic, out_dir=job_dir / OUTLINE_DIR, sources_path=sources_path if files else None,
+                audience=meta.get("audience") or None, minutes=meta["minutes"], llm=None, say=lambda _m: None,
+                follow_headings=True,  # Markdown ## 제목 순서로 섹션 (PDF·TXT·제목 없는 문서는 예전 mock 그대로)
+            )  # fmt: skip
         if not meta.get("topic"):  # 주제를 비워 두었으면 정한 주제와 목차 제목을 작업 이름으로 남긴다
             write_json_atomic(job_dir / "job.json", {**meta, "topic": topic, "topic_auto": True,
                                                      "display_name": outline.get("title") or topic})  # fmt: skip
+        if outline_llm is not None:  # AI 목차를 켠 서버만: 규칙 목차로 대신했으면 목차 화면에 한 줄 알린다 (다시 돌릴 때를 위해 아니면 지운다)
+            now = read_json(job_dir / "job.json") or {}
+            if bool(now.get("outline_ai_fallback")) != fell_back:
+                write_json_atomic(job_dir / "job.json", {**{k: v for k, v in now.items() if k != "outline_ai_fallback"}, **({"outline_ai_fallback": True} if fell_back else {})})
         return {"warning_count": len(outline.get("warnings", []))}
 
     on_progress("sources", "running", {})
@@ -529,6 +568,8 @@ def outline_view(job_dir: Path) -> dict:
 
     notices = input_notices(read_json(sources_path) or {}, original, chunks)
     meta = read_json(job_dir / "job.json") or {}
+    if meta.get("outline_ai_fallback"):  # AI 목차를 켠 서버에서 규칙 목차로 대신한 작업만 (아니면 notices 가 예전과 같다)
+        notices = [*notices, {"code": "outline_ai_fallback", "files": []}]
     new_stems = {f"{n:02d}" for n in meta.get("new_files", []) if isinstance(n, int)} if meta.get("continued_from") else None
     is_new_chunk = (lambda cid: Path(chunks[cid].file).stem in new_stems) if new_stems is not None else None  # 이어 만들기 작업만
 

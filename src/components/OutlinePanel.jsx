@@ -14,6 +14,7 @@ const NOTICE_TEXT = {
   pdf_read_by_ai: (f) => `${names(f)}은(는) AI가 그림에서 글자를 읽어 옮겼어요. 틀린 글자가 있을 수 있으니, 목차를 확인할 때 중요한 숫자와 이름은 원본과 맞춰 보세요.`,
   outline_single_heading: (f) => `${names(f)}은(는) 큰 제목이 하나뿐이라 내용을 순서대로 나눠서 섹션을 만들었어요. 섹션 이름이 어색하면 고쳐 주세요.`,
   outline_no_heading: (f) => `${names(f)}은(는) 제목이 없어서 내용을 순서대로 나눠서 섹션을 만들었어요. 섹션 이름이 어색하면 고쳐 주세요.`,
+  outline_ai_fallback: () => 'AI로 목차를 만들지 못해서 문서의 제목과 문장으로 목차를 만들었어요. 내용을 꼼꼼히 확인하고 필요하면 고쳐 주세요.',
   table_pipes: (f) => `${names(f)}에 표가 있어요. 표의 칸 구분선(|)이 글에 그대로 보일 수 있으니 확인해 주세요.`,
 }
 function noticeText(n) {

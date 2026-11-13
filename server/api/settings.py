@@ -59,6 +59,9 @@ class ApiSettings(BaseSettings):
     real_daily_chars: int = 6000  # 서버 하루(Asia/Seoul) 누적 글자 상한 (예상 글자의 110% 를 예약으로 센다)
     # 글자 없는 PDF 를 AI 로 읽기 (자동 모드가 켜진 서버만, api/doc_flow.py). WEB_READ_PDF=0 이면 예전처럼 pdf_scanned 오류로 멈춘다
     web_read_pdf: bool = True
+    # 목차를 Claude 로 만들기 (WEB_OUTLINE_AI, 기본 꺼짐). 자동 진짜 실행 서버(real_auto_enabled)에서 켰을 때만 쓴다. 꺼져 있으면 목차는 지금처럼 규칙으로 만든다.
+    # 키가 없거나 입력이 상한(LLM_OUTLINE_MAX_INPUT_CHARS)을 넘거나 호출이 실패하면 작업을 실패시키지 않고 규칙 목차로 대신한다
+    web_outline_ai: bool = False
     real_daily_read_pages: int = 0  # 서버 하루(Asia/Seoul) 누적 읽은 쪽 수 상한. 0 이면 제한 없음. 넘으면 새로 읽지 않고 멈춘다 (사용량 기록만, 예약·환불 없음)
     real_edit_max_chars: int = 600  # 진짜 음성 영상의 대본 수정 한 번에 새로 부를 음성 글자 상한 (자동 모드가 켜진 서버만 고칠 수 있다)
     real_edit_max_count: int = 5  # 한 작업의 진짜 음성 수정 횟수 상한
@@ -98,6 +101,9 @@ class ApiSettings(BaseSettings):
         jobs = self.resolved_jobs_dir()
         default_jobs = (REPO_ROOT / "tmp" / "jobs").resolve()
         return (REPO_ROOT / "storage" / "glossary").resolve() if jobs == default_jobs else jobs.parent / "glossary"
+
+    def outline_ai_enabled(self) -> bool:
+        return bool(self.web_outline_ai and self.real_auto_enabled())
 
     def real_enabled(self) -> bool:
         token = self.web_admin_token.get_secret_value() if self.web_admin_token else ""
