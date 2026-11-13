@@ -8,6 +8,7 @@ import {
   reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from '../lib/sceneScript'
 import { editsShortText, splitConfirmText, staleLabel, stalePlan, unsureByScene } from '../lib/pronunciation'
+import ConfirmDialog, { useConfirm } from './ConfirmDialog'
 import PronunciationPanel from './PronunciationPanel'
 import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange } from '../lib/subtitleSize'
 import { speakerState, voiceKey } from '../lib/sentenceVoice'
@@ -89,29 +90,6 @@ function Meter({ children, sub }) {
       <span>{children}</span>
       {sub && <span className="scene-edit-meter-sub">{sub}</span>}
     </li>
-  )
-}
-
-// 돌아가기 확인: 화면 안에 띄우는 상자 (<dialog> 라서 뒤 화면은 막히고 Esc 는 [계속 수정하기]와 같다). 처음 초점은 [계속 수정하기]
-function LeaveConfirm({ onStay, onLeave }) {
-  const ref = useRef(null)
-  useEffect(() => {
-    const d = ref.current
-    if (d && !d.open) d.showModal()
-  }, [])
-  return (
-    <dialog
-      ref={ref} className="leave-confirm" aria-labelledby="leave-confirm-title" aria-describedby="leave-confirm-text"
-      onCancel={(e) => { e.preventDefault(); onStay() }}
-      onClick={(e) => e.target === e.currentTarget && onStay()} // 바깥 어두운 곳을 누르면 닫기
-    >
-      <h3 id="leave-confirm-title" className="leave-confirm-title">수정한 내용이 사라져요</h3>
-      <p id="leave-confirm-text" className="leave-confirm-text">돌아가면 수정한 대본과 자막 크기가 모두 사라져요.</p>
-      <div className="leave-confirm-actions">
-        <button type="button" className="ghost" onClick={onLeave}>버리고 돌아가기</button>
-        <button type="button" className="primary" autoFocus onClick={onStay}>계속 수정하기</button>
-      </div>
-    </dialog>
   )
 }
 
@@ -375,6 +353,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const [playT, setPlayT] = useState(-1) // 영상 재생 위치 (강의 기준 초)
   const [picked, setPicked] = useState(null) // {i, t}: 누르거나 고치기 시작한 줄. 영상이 그 자리에 있는 동안은 시간 계산 대신 이 줄을 강조한다
   const [leaving, setLeaving] = useState(false) // 돌아가기 확인 상자를 띄웠는지
+  const [askConfirm, confirmDialog] = useConfirm() // 여러 번에 나눠 만들기 확인
   const [pron, setPron] = useState(null) // 발음 교정 (GET /pronunciation). 불러오지 못하면 null 이고 발음 교정 칸만 안 보인다
   const [live, setLive] = useState(null) // {i, value}: 따라 읽기에서 고치는 중인 줄과 입력 중인 글 (완료 전). 영상 자막·전체 대본·씬 카드에 바로 보인다
   const onLive = useCallback((i, value) => setLive(i >= 0 ? { i, value } : null), [])
@@ -842,7 +821,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         return
       }
       const ask = splitConfirmText(queue.length, fresh, withStale, newChars)
-      if (ask && !window.confirm(ask)) return
+      if (ask && !(await askConfirm({ title: '여러 번에 나눠 만들어요', text: ask.replace(/ 시작할까요\?$/, ''), confirmLabel: '시작하기' }))) return
+      if (!alive.current) return
       const [head, ...rest] = queue
       await editScene(jobId, head.n, head.script, head.subtitle)
       if (!alive.current) return
@@ -932,7 +912,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         return
       }
       const ask = splitConfirmText(0, fresh, true)
-      if (ask && !window.confirm(ask)) return
+      if (ask && !(await askConfirm({ title: '여러 번에 나눠 만들어요', text: ask.replace(/ 시작할까요\?$/, ''), confirmLabel: '시작하기' }))) return
+      if (!alive.current) return
       const [head, ...more] = fresh.batches
       await rebuildStalePronunciation(jobId, head)
       if (!alive.current) return
@@ -960,7 +941,13 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
   return (
     <section className="panel scene-edit" aria-labelledby="scene-edit-title">
-      {leaving && <LeaveConfirm onStay={() => setLeaving(false)} onLeave={() => { setLeaving(false); onClose() }} />}
+      {leaving && (
+        <ConfirmDialog
+          title="수정한 내용이 사라져요" text="돌아가면 수정한 대본과 자막 크기가 모두 사라져요." confirmLabel="버리고 돌아가기" cancelLabel="계속 수정하기" primary="cancel"
+          onCancel={() => setLeaving(false)} onConfirm={() => { setLeaving(false); onClose() }}
+        />
+      )}
+      {confirmDialog}
       <div className="scene-edit-head">
         <div>
           <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
