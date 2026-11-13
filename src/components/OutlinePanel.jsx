@@ -23,7 +23,7 @@ function noticeText(n) {
 
 // 목차 확인 (흐름 B): 문서로 만든 목차를 보여 주고, 사람이 승인해야 영상과 PPT를 만든다.
 // 승인하거나, 박스(학습 목표·섹션) 오른쪽 위 연필로 화면에서 고친 뒤 다시 확인한다 (연필을 누른 박스로 바로 간다). 사람이 고친 핵심 내용에는 표시(수정됨·직접 추가)를 붙인다.
-export default function OutlinePanel({ job, onApprove, approving, approveError, onRestart }) {
+export default function OutlinePanel({ job, onApprove, approving, approveError, onBusyRetry, onRestart }) {
   const [outline, setOutline] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [editView, setEditView] = useState(null) // GET /outline/edit: 표시와 편집 가능 여부 (못 읽어도 확인·승인은 그대로)
@@ -212,6 +212,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
       )}
 
       {approveError && <p className="error-text" role="alert">{approveError}</p>}
+      {onBusyRetry && <p className="actions busy-retry"><button type="button" className="primary" disabled={approving} onClick={onBusyRetry}>다시 시도</button></p>}
       <div className="actions">
         <button type="button" className="ghost" onClick={onRestart}>돌아가기</button>
         <button type="button" className="primary" disabled={!outline || approving} onClick={onApprove}>

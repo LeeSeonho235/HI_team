@@ -7,7 +7,7 @@ const RECOMMEND_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 �
 
 // 문서로 만들기 (흐름 B): 문서 파일(1개 이상) + 분량 → "목차 만들기". 주제 칸은 없다: 서버가 문서를 읽고 정한다 (제목은 목차·결과 화면에서 고칠 수 있다)
 // PPT 나 지원하지 않는 형식이 들어오면 목록에 넣지 않고 안내를 띄운다 (PPT 는 "PPT로 만들기"로 옮길 수 있다).
-export default function DocPanel({ config, configError, form, onFormChange, onSubmit, submitting, submitError, onUsePptx, continued = false }) {
+export default function DocPanel({ config, configError, form, onFormChange, onSubmit, submitting, submitError, onBusyRetry, onUsePptx, continued = false }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
   const [rejected, setRejected] = useState(null) // { pptx: File[], other: File[] }
@@ -146,6 +146,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       )}
       {filesError && <p className="error-text" role="alert">{filesError}</p>}
       {submitError && <p className="error-text" role="alert">{submitError}</p>}
+      {onBusyRetry && <p className="actions busy-retry"><button type="button" className="primary" disabled={submitting} onClick={onBusyRetry}>다시 시도</button></p>}
 
       <div className="actions">
         <button type="button" className="primary" disabled={!canSubmit} onClick={onSubmit}>

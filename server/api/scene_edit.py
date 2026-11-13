@@ -297,7 +297,7 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
             store.finish_edit_ok(d)
 
     try:
-        manager.start(job_id, work)  # 렌더 슬롯 하나를 쓴다 (가득 차면 busy)
+        manager.start(job_id, work, cancellable=False)  # 렌더 슬롯 하나를 쓴다 (가득 차면 busy)
     except ApiError:  # 슬롯이 없으면 아무 일도 없었던 것으로 (기록과 백업을 되돌린다)
         write_json_atomic(job_dir / "status.json", saved)
         (job_dir / EDIT_PENDING_NAME).unlink(missing_ok=True)

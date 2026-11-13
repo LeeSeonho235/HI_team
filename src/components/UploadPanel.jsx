@@ -5,7 +5,7 @@ import { DECK_LENGTH_NOTICE, deckEstimateText, formatBytes, validateFile } from 
 const ESTIMATE_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다 (보통 0.2초 안, 그 전에는 안내 그대로)
 
 // 업로드 영역: .pptx 선택(드래그 앤 드롭 포함), 즉시 검사, "영상 만들기"
-export default function UploadPanel({ config, configError, file, onFileChange, onSubmit, submitting, submitError }) {
+export default function UploadPanel({ config, configError, file, onFileChange, onSubmit, submitting, submitError, onBusyRetry }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
   const fileError = validateFile(file, config)
@@ -80,6 +80,7 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
       )}
       {fileError && <p className="error-text" role="alert">{fileError}</p>}
       {submitError && <p className="error-text" role="alert">{submitError}</p>}
+      {onBusyRetry && <p className="actions busy-retry"><button type="button" className="primary" disabled={submitting} onClick={onBusyRetry}>다시 시도</button></p>}
 
       <div className="actions">
         <button type="button" className="primary" disabled={!file || !!fileError || submitting || !config} onClick={onSubmit}>
