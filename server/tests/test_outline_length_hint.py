@@ -191,6 +191,7 @@ def test_minutes_api_rejects_deck_and_unknown_jobs(tmp_path):
     with TestClient(app) as c:
         job = _job(c, settings)
         sha = c.get(f"/api/jobs/{job.name}/outline/edit").json()["base_sha256"]
+        assert manager.wait_idle()
         deck = c.post("/api/jobs", files={"file": ("deck.pptx", GOOD.read_bytes(), "application/octet-stream")}).json()["job_id"]
         r = c.put(f"/api/jobs/{deck}/outline/minutes", json={"base_sha256": sha, "minutes": 5})
         assert r.status_code == 409 and r.json()["error"] == "not_in_review"

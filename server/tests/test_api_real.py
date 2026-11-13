@@ -560,7 +560,9 @@ def test_busy_start_rolls_everything_back(tmp_path):
     e = build(tmp_path, render=FakeRender(gate=gate))
     with TestClient(e.app) as c:
         a, _ = review_job(c)
+        assert e.manager.wait_idle()
         b, _ = review_job(c)
+        assert e.manager.wait_idle()
         h = estimate(c, b).json()["estimate_hash"]
         assert c.post(f"/api/jobs/{a}/approve").status_code == 202  # 슬롯 하나를 쓰고 있다
         before = (e.root / b / "job.json").read_bytes()

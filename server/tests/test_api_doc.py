@@ -238,7 +238,9 @@ def test_busy_approve_keeps_review_state(tmp_path):
     app, manager, _ = make(tmp_path, render=FakeRender(gate=gate))
     with TestClient(app) as c:
         first, _ = review_job(c)
+        assert manager.wait_idle()
         second, _ = review_job(c, topic="두 번째 주제")
+        assert manager.wait_idle()
         assert c.post(f"/api/jobs/{first}/approve").status_code == 202
         r = c.post(f"/api/jobs/{second}/approve")
         assert r.status_code == 429 and r.json()["error"] == "busy"
