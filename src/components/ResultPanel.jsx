@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { formatDuration, versionedUrl } from '../lib/format'
+import { renameJob } from '../api'
+import { errorText, formatDuration, versionedUrl } from '../lib/format'
 import SceneEditor from './SceneEditor'
 import VideoPlayer from './VideoPlayer'
 
@@ -7,20 +8,21 @@ const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
 const CHECK = 'M5 12l5 5L20 7'
 const titleKey = (jobId) => `title:${jobId}`
 const readTitle = (jobId) => { try { return window.localStorage.getItem(titleKey(jobId)) } catch { return null } }
-const writeTitle = (jobId, v) => { try { window.localStorage.setItem(titleKey(jobId), v) } catch { /* 저장 못 해도 화면은 그대로 */ } }
+const clearTitle = (jobId) => { try { window.localStorage.removeItem(titleKey(jobId)) } catch { /* 지우지 못해도 화면은 그대로 */ } }
 
 // 결과 영역: 강의 목록, HTML5 video 재생. PPT로 만든 결과도 문서로 만든 결과와 같은 모양 (요약 상자 없음). 예시(kind: example)는 웹이 만든 게 아니라는 배지를 반드시 붙인다.
 // 문서로 만든 작업(flow: doc)은 만든 PPT 받기 링크를 보여 준다.
 // [대본 수정하기]는 이 자리를 페이지 폭의 대본 수정 화면(SceneEditor)으로 바꾼다. 고칠 수 있는지는 그 화면이 서버에 묻는다.
 // 대본 수정 화면에서 [이대로 만들기]가 끝나면 최종 영상 화면이 된다: 모양은 결과 화면과 같고 [대본 수정하기] 자리에 [최종 영상] 받기가 있다.
 // [최종 영상]을 누르면 받기를 시작하고, 그 자리에 "받기를 시작했어요" 안내와 [새로 만들기]를 보여 준다 (첫 화면으로 보내지 않는다).
-// 최종 영상 화면은 제목이 영상 아래에 작게 있고 연필로 고칠 수 있다 (서버에 이름 바꾸기 API가 없어 화면과 받는 파일 이름에만 쓴다).
-// 고친 제목은 이 브라우저의 localStorage(title:<job id>)에 남겨 새로고침·탭을 닫았다 열어도 그대로 보인다.
+// 최종 영상 화면은 제목이 영상 아래에 작게 있고 연필로 고칠 수 있다. 고친 제목은 서버(POST /api/jobs/{id}/name)에 저장하고, 받는 파일 이름에도 쓴다.
+// 예전에 이 브라우저의 localStorage(title:<job id>)에만 남긴 제목은 서버 저장이 없던 작업의 표시용으로만 읽는다.
 // 씬을 다시 만들면 onRefresh(작업 상태 다시 읽기)를 부르고, 서명 없는 주소는 같으므로 ?v= 를 붙여 새 영상을 받는다 (서명 주소는 exp 가 바뀌어 새 주소).
 // 대본 수정·최종 영상 화면인지는 view/onView 로 App 이 주소(#job=…&view=edit|final)에 남긴다. onView 가 없으면 (main.jsx 미리 보기) 여기서만 기억한다.
 // onDirtyChange: 대본 수정 화면에 만들지 않은 수정이 있는지 (App 의 새로고침 경고)
 // onContinue: [자료 추가해서 새로 만들기] (문서로 만든 내 작업이라 job.can_continue 일 때만 App 이 넘긴다). 받지 못하면 던진다
-export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false, view = null, onView, onDirtyChange, onContinue }) {
+export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false, view = null, onView, onDirtyChange, onContinue, onRenamed }) {
+  const [titleError, setTitleError] = useState('')
   const [continuing, setContinuing] = useState(false)
   const [continueError, setContinueError] = useState(false)
   const [saveStarted, setSaveStarted] = useState(false) // [최종 영상]을 눌렀다
@@ -59,12 +61,24 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
     )
   }
   // 빈 제목은 받지 않고 원래대로 둔다
-  function finishTitle() {
-    if (titleDraft.trim()) {
-      setTitle(titleDraft.trim())
-      writeTitle(job.job_id, titleDraft.trim())
-    }
+  // 고친 제목은 서버에 저장한다 (둘러보기·다른 PC 에서도 보이게). 실패하면 원래 제목으로 돌리고 안내한다
+  // 예전에 이 브라우저에만 남긴 제목(localStorage)은 서버 저장이 없던 작업의 표시용으로만 읽는다
+  async function finishTitle() {
+    const next = titleDraft.trim()
     setTitleDraft(null)
+    if (!next || next === title) return
+    const before = title
+    setTitle(next)
+    setTitleError('')
+    try {
+      const saved = await renameJob(job.job_id, next)
+      setTitle(saved.name)
+      clearTitle(job.job_id) // 서버 값이 기준이 된다 (옛 브라우저 값이 나중에 덮어 보이지 않게)
+      if (onRenamed) onRenamed(saved.name)
+    } catch (e) {
+      setTitle(before)
+      setTitleError(`제목을 저장하지 못했어요. ${errorText(e.code)}`)
+    }
   }
   async function startContinue() {
     setContinuing(true)
@@ -119,6 +133,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
               )}
             </div>
             <p className="final-title-hint">영상을 받기 전에 제목을 정해 주세요</p>
+            {titleError && <p className="error-text" role="alert">{titleError}</p>}
           </div>
         )}
         {/* 고르지 않고도 받을 수 있게: 선택한 강의의 영상 받기 (파일 이름은 최종 영상과 같은 규칙) */}

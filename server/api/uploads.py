@@ -84,6 +84,8 @@ ERROR_MESSAGES = {
     "bad_subtitle": "자막 크기(80~140%, 5% 단위)나 위치(크기에 따라 0~70px, 5px 단위)가 범위를 벗어났습니다 (그림 화면은 100% 이하·위치 0, 자막을 화면에 넣은 영상만)",
     "subtitles_not_found": "자막 파일을 찾을 수 없습니다",
     "approve_body_too_large": "요청 내용이 너무 커요.",
+    "bad_name": "영상 제목을 입력해 주세요 (80자까지)",
+    "not_renamable": "이 영상은 제목을 바꿀 수 없습니다",
     "not_cancellable": "지금은 취소할 수 없는 작업입니다 (만드는 중인 작업만 취소할 수 있습니다)",
     # 로그인 (api/auth.py, AUTH_REQUIRED 가 켜졌을 때만)
     "login_required": "로그인이 필요합니다",
@@ -108,7 +110,7 @@ STATUS_CODES = {
     "bad_subtitle": 400,
     "subtitles_not_found": 404,
     "approve_body_too_large": 413,
-    "not_cancellable": 409,
+    "not_cancellable": 409, "bad_name": 400, "not_renamable": 409,
     "login_required": 401, "invalid_token": 401, "forbidden": 403,
 }  # fmt: skip
 
@@ -119,6 +121,13 @@ class ApiError(Exception):
         self.code = code
         self.status = STATUS_CODES[code]
         self.extra = extra or {}  # 응답 본문에 더할 숫자·코드 (estimate_exceeded 의 예상 등)
+
+
+def title_name(raw: str | None) -> str:
+    """영상 제목(사용자가 고친 이름): display_name 과 같은 정리를 거치되 비면 빈 문자열 (기본 이름으로 바꾸지 않는다)."""
+    name = re.split(r"[\\/]", raw or "")[-1]
+    name = "".join(c for c in name if unicodedata.category(c)[0] != "C").strip()
+    return name[:DISPLAY_NAME_MAX]
 
 
 def display_name(raw: str | None) -> str:

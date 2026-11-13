@@ -405,6 +405,7 @@ export default function App() {
         key={job.job_id} job={job} onNew={startNew} onRefresh={() => getJob(job.job_id).then(setJob).catch(() => {})}
         view={jobView} onView={openView} onDirtyChange={setEditDirty}
         onContinue={job.can_continue ? () => continueFrom(job) : undefined}
+        onRenamed={(name) => { setJob((j) => (j && j.job_id === job.job_id ? { ...j, name } : j)); refreshJobs() }}
       />
     )
   } else if (job) {
