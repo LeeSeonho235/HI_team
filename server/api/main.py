@@ -32,6 +32,7 @@ from api.glossary_store import GlossaryStore
 from core import retry_hint
 from api import real_run
 from api import scene_edit
+from api import scene_assist
 from api import scene_speak
 from api import subtitles
 from api import thumbnail
@@ -528,6 +529,35 @@ def create_app(
         res = await run_in_threadpool(scene_speak.speak, job_id, n, text, manager, usage)
         return Response(content=res.audio, media_type=res.media_type,
                         headers={"Cache-Control": "no-store", "X-Speak-Mode": res.mode, "X-Speak-Cached": "1" if res.cached else "0"})
+
+    # ------------------------------------------------------------ AI 도우미: 제안(미리보기)과 적용. 제공자·모델 이름은 응답에 나가지 않는다 (api/scene_assist.py)
+    @app.post("/api/jobs/{job_id}/scenes/{n}/assist")
+    async def assist_suggest(request: Request, job_id: str, n: str):
+        """[도우미에게 부탁하기]: 화면 글과 대본 제안을 만들어 미리보기로 돌려준다. 영상은 만들지 않는다."""
+        ip = request.client.host if request.client else "unknown"
+        if not edit_limiter.allow(ip):
+            raise ApiError("rate_limited")
+        prompt = await read_script(request, lambda raw: scene_assist.parse_prompt(raw, settings.assist_prompt_max_chars))
+        principal = who(request)
+        core = getattr(app.state, "assist_settings_fn", None)  # 테스트용 주입 (없으면 .env 설정)
+        return await run_in_threadpool(
+            scene_assist.suggest, job_id, n, prompt, manager, usage, user=principal.sub if principal else None,
+            core=core() if core else None, llm_factory=getattr(app.state, "assist_llm_fn", None),
+        )  # fmt: skip
+
+    @app.post("/api/jobs/{job_id}/scenes/{n}/assist/apply", status_code=202)
+    async def assist_apply(request: Request, job_id: str, n: str):
+        """[적용]: 저장된 제안을 다시 검사하고 그 장면만 다시 만든다. 진행은 GET /api/jobs/{id} 의 edit."""
+        ip = request.client.host if request.client else "unknown"
+        if not edit_limiter.allow(ip):
+            raise ApiError("rate_limited")
+        proposal_id = await read_script(request, scene_assist.parse_apply)
+
+        def work() -> dict:
+            with approve_lock:  # 같은 작업의 다른 수정, 목차 저장과 겹치지 않게
+                return scene_assist.start_apply(job_id, n, proposal_id, manager, usage)
+
+        return await run_in_threadpool(work)
 
     # ------------------------------------------------------------ 읽는 법(발음) 수정: 용어집과 음성 글자 미리보기는 GET .../pronunciation 에서만 나간다
     @app.get("/api/jobs/{job_id}/pronunciation")
