@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { getGlossary, saveGlossary } from '../api'
 import { errorText } from '../lib/format'
-import { COLUMNS, GLOSSARY_LIMITS, deleteEntries, entryError, glossaryErrorText, saveEntries, sortEntries } from '../lib/glossaryEdit'
+import { COLUMNS, GLOSSARY_LIMITS, SAY_NOTE, buildEntries, deleteEntries, entryError, glossaryErrorText, saveEntries, sortEntries } from '../lib/glossaryEdit'
 
-// 나만의 용어 사전: 낱말 → 읽는 법 표 (GET/POST /api/glossary). 로그인한 사용자마다 따로 저장된다.
+// 나만의 용어 사전: 낱말 → 표시 글자(대본·자막 글자) · 읽는 법(목소리) 표 (GET/POST /api/glossary). 로그인한 사용자마다 따로 저장된다.
 // 칸은 lib/glossaryEdit 의 COLUMNS 로 정하고 표 모양은 CSS 변수(--cols)가 따라가서, 칸이 더 늘어도 이 파일의 틀은 그대로다.
 const EMPTY = Object.fromEntries(COLUMNS.map((c) => [c.key, '']))
 
@@ -18,7 +18,7 @@ function Fields({ values, onChange, disabled, idPrefix, labelHidden }) {
 }
 
 export default function GlossaryPage() {
-  const [glossary, setGlossary] = useState(null) // {낱말: 읽는 법}
+  const [glossary, setGlossary] = useState(null) // {낱말: {say, display}}
   const [max, setMax] = useState(GLOSSARY_LIMITS.entries)
   const [loadError, setLoadError] = useState('')
   const [draft, setDraft] = useState(EMPTY) // 새로 추가할 줄
@@ -31,7 +31,7 @@ export default function GlossaryPage() {
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => {
     getGlossary()
-      .then((d) => { if (alive.current) { setGlossary(d.glossary || {}); setMax(d.max_entries || GLOSSARY_LIMITS.entries) } })
+      .then((d) => { if (alive.current) { setGlossary(buildEntries(d.glossary, d.display)); setMax(d.max_entries || GLOSSARY_LIMITS.entries) } })
       .catch((e) => alive.current && setLoadError(errorText(e.code)))
   }, [])
 
@@ -42,7 +42,7 @@ export default function GlossaryPage() {
     try {
       const d = await saveGlossary(entries)
       if (!alive.current) return false
-      setGlossary(d.glossary || {})
+      setGlossary(buildEntries(d.glossary, d.display))
       return true
     } catch (e) {
       if (alive.current) setError(glossaryErrorText(e.code, errorText))
@@ -54,16 +54,16 @@ export default function GlossaryPage() {
 
   async function add(e) {
     e.preventDefault()
-    const err = entryError(draft.word, draft.say, glossary, null, max)
+    const err = entryError(draft, glossary, null, max)
     if (err) { setError(err); return }
-    if (await send(saveEntries(draft.word, draft.say))) setDraft(EMPTY)
+    if (await send(saveEntries(draft))) setDraft(EMPTY)
   }
-  function startEdit(r) { setError(''); setRemoving(null); setEditing(r.word); setEditValues({ word: r.word, say: r.say }) }
+  function startEdit(r) { setError(''); setRemoving(null); setEditing(r.word); setEditValues({ word: r.word, display: r.display, say: r.say }) }
   async function saveEdit(e) {
     e.preventDefault()
-    const err = entryError(editValues.word, editValues.say, glossary, editing, max)
+    const err = entryError(editValues, glossary, editing, max)
     if (err) { setError(err); return }
-    if (await send(saveEntries(editValues.word, editValues.say, editing))) setEditing(null)
+    if (await send(saveEntries(editValues, editing))) setEditing(null)
   }
   async function remove(word) {
     if (await send(deleteEntries(word))) setRemoving(null)
@@ -74,12 +74,14 @@ export default function GlossaryPage() {
   return (
     <section className="panel glossary-page" aria-labelledby="glossary-title" style={style}>
       <h2 id="glossary-title" className="panel-title">나만의 용어 사전</h2>
-      <p className="muted">자주 쓰는 낱말의 읽는 법을 등록해 두면, 앞으로 만드는 영상에 자동으로 쓰여요.</p>
-      <p className="glossary-note">
-        <strong>읽는 법</strong> — {COLUMNS.find((c) => c.key === 'say').note}
-      </p>
+      <p className="muted">자주 쓰는 낱말을 등록해 두면, 앞으로 만드는 영상의 글자와 목소리에 자동으로 쓰여요.</p>
+      <p className="glossary-note">{SAY_NOTE}</p>
+      <ul className="muted glossary-help">
+        {COLUMNS.filter((c) => c.note).map((c) => <li key={c.key}><strong>{c.label.replace(' (선택)', '')}</strong> — {c.note}</li>)}
+        <li>표시 글자나 읽는 법 중 하나는 적어 주세요</li>
+      </ul>
       <p className="muted glossary-limits">
-        {glossary ? `${Object.keys(glossary).length} / ${max}개` : ''} · 낱말은 {GLOSSARY_LIMITS.word}자, 읽는 법은 {GLOSSARY_LIMITS.say}자까지, 읽는 법에 { } 는 쓸 수 없어요
+        {glossary ? `${Object.keys(glossary).length} / ${max}개` : ''} · 낱말은 {GLOSSARY_LIMITS.word}자, 표시 글자와 읽는 법은 {GLOSSARY_LIMITS.say}자까지, { } 는 쓸 수 없어요
       </p>
 
       <form className="glossary-add glossary-grid" onSubmit={add} aria-label="용어 추가">
@@ -95,7 +97,7 @@ export default function GlossaryPage() {
       {rows.length > 0 && (
         <ul className="glossary-list">
           <li className="glossary-grid glossary-head" aria-hidden="true">
-            {COLUMNS.map((c) => <span key={c.key}>{c.label}</span>)}
+            {COLUMNS.map((c) => <span key={c.key}>{c.label.replace(' (선택)', '')}</span>)}
             <span />
           </li>
           {rows.map((r) => (editing === r.word ? (
@@ -111,7 +113,7 @@ export default function GlossaryPage() {
           ) : (
             <li key={r.word} className="glossary-grid glossary-row">
               {COLUMNS.map((c) => (
-                <span key={c.key} className="glossary-value" data-label={c.label}>{r[c.key]}</span>
+                <span key={c.key} className="glossary-value" data-label={c.label.replace(' (선택)', '')}>{r[c.key] || '—'}</span>
               ))}
               <div className="glossary-actions">
                 {removing === r.word ? (

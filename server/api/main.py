@@ -534,7 +534,7 @@ def create_app(
     def get_pronunciation(job_id: str):
         return pronunciation.view(job_id, store, settings)
 
-    async def read_entries(request: Request, *, allow_account: bool = False, max_entries: int = pronunciation.MAX_ENTRIES,
+    async def read_entries(request: Request, *, allow_account: bool = False, allow_display: bool = False, max_entries: int = pronunciation.MAX_ENTRIES,
                            max_bytes: int = pronunciation.MAX_BODY_BYTES, extras: dict | None = None):  # fmt: skip
         """본문 {"entries": {...}} (allow_account 면 선택 키 "account": bool 도). allow_account 면 (entries, account) 를 돌려준다."""
         if request.url.query:
@@ -546,7 +546,7 @@ def create_app(
             raw += part
             if len(raw) > max_bytes:
                 raise ApiError("glossary_too_large")
-        return pronunciation.parse_entries(bytes(raw), allow_account=allow_account, max_entries=max_entries, max_bytes=max_bytes, extras=extras)
+        return pronunciation.parse_entries(bytes(raw), allow_account=allow_account, allow_display=allow_display, max_entries=max_entries, max_bytes=max_bytes, extras=extras)
 
     @app.post("/api/jobs/{job_id}/pronunciation/check")
     async def check_pronunciation(request: Request, job_id: str):
@@ -600,18 +600,25 @@ def create_app(
         return res
 
     # ------------------------------------------------------------ 계정(회사) 용어집: 한 번 등록하면 다음에 올리는 영상부터 자동 (로그인이 꺼져 있으면 공용 하나)
+    def glossary_display(owner: str | None) -> dict:
+        """표시 글자가 있을 때만 응답에 "display" 를 더한다 (없으면 응답이 예전과 같은 모양이라 옛 화면도 그대로 쓴다)."""
+        d = glossaries.display(owner)
+        return {"display": d} if d else {}
+
     @app.get("/api/glossary")
     def get_glossary(request: Request):
         p = who(request)
-        return {"glossary": glossaries.flat(p.email if p else None), "max_entries": settings.glossary_max_entries}
+        owner = p.email if p else None
+        return {"glossary": glossaries.flat(owner), **glossary_display(owner), "max_entries": settings.glossary_max_entries}
 
     @app.post("/api/glossary")
     async def save_glossary(request: Request):
         """{"entries": {"낱말": "읽는 법" | null}} 를 계정 용어집에 더하거나 지운다 (여러 줄 붙여 넣기·CSV 는 화면이 entries 로 바꿔 보낸다)."""
-        entries = await read_entries(request, max_entries=settings.glossary_max_entries, max_bytes=GLOSSARY_BODY_BYTES)
+        entries = await read_entries(request, allow_display=True, max_entries=settings.glossary_max_entries, max_bytes=GLOSSARY_BODY_BYTES)
         p = who(request)
-        flat = await run_in_threadpool(glossaries.update, p.email if p else None, entries)
-        return {"glossary": flat, "max_entries": settings.glossary_max_entries}
+        owner = p.email if p else None
+        flat = await run_in_threadpool(glossaries.update, owner, entries)
+        return {"glossary": flat, **glossary_display(owner), "max_entries": settings.glossary_max_entries}
 
     # ------------------------------------------------------------ 업로드 -> 실행
     def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True, edit: bool = False) -> None:
