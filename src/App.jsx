@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { approveJob, createDocJob, createJob, getConfig, getContinueForm, getJob, listJobs } from './api'
+import { approveJob, cancelJob, createDocJob, createJob, getConfig, getContinueForm, getJob, listJobs } from './api'
 import { getSession, initAuth, sessionEmail, signOut, subscribe } from './auth'
 import DocPanel from './components/DocPanel'
 import Gallery from './components/Gallery'
@@ -12,7 +12,7 @@ import TopNav from './components/TopNav'
 import ResultPanel from './components/ResultPanel'
 import UploadPanel from './components/UploadPanel'
 import { accountKey, clearJobStorage, historyState, isOtherAccountEntry, shouldResetForAccount } from './lib/accountSwitch'
-import { MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash } from './lib/format'
+import { BUSY_RETRY_TEXT, MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash, submitErrorText } from './lib/format'
 
 const POLL_MS = 2000
 // 작업을 열거나 만든 직후 이 시간 동안은 더 자주 묻는다: mock 은 목차가 0.1초 안에 끝나는데 2초 간격이면 그만큼 진행 화면에서 기다린다
@@ -52,6 +52,7 @@ export default function App() {
   const [docForm, setDocForm] = useState(() => emptyDocForm())
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
+  const [busyRetry, setBusyRetry] = useState(null) // busy 로 거절됐을 때 [다시 시도]가 다시 보낼 함수 (없으면 null)
   const [approving, setApproving] = useState(false)
   const [jobs, setJobs] = useState([])
   const [nowMs, setNowMs] = useState(() => Date.now())
@@ -289,13 +290,15 @@ export default function App() {
   async function submit(send) {
     setSubmitting(true)
     setSubmitError('')
+    setBusyRetry(null)
     try {
       const created = await send()
       lastSubmit.current = send
       select(created.job_id)
       refreshJobs()
     } catch (e) {
-      setSubmitError(errorText(e.code, e.exceeded)) // 429 busy → "다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요"
+      setSubmitError(submitErrorText(e.code, e.exceeded)) // 429 busy → "다른 작업이 만드는 중이에요. 끝나면 다시 눌러 주세요" + [다시 시도]
+      if (e.code === 'busy') setBusyRetry(() => () => submit(send))
     } finally {
       setSubmitting(false)
     }
@@ -304,16 +307,28 @@ export default function App() {
   async function approve() {
     setApproving(true)
     setSubmitError('')
+    setBusyRetry(null)
     try {
       await approveJob(job.job_id)
       setJob({ ...job, state: 'running' }) // 폴링을 다시 시작한다 (다음 응답이 실제 단계를 채운다)
       refreshJobs()
     } catch (e) {
-      setSubmitError(errorText(e.code, e.exceeded))
+      setSubmitError(submitErrorText(e.code, e.exceeded))
+      if (e.code === 'busy') setBusyRetry(() => approve)
       if (e.code === 'not_in_review') getJob(job.job_id).then(setJob).catch(() => {})
     } finally {
       setApproving(false)
     }
+  }
+
+  async function cancel() {
+    try {
+      await cancelJob(job.job_id)
+    } catch (e) {
+      getJob(job.job_id).then(setJob).catch(() => {}) // 이미 끝났거나 취소됐을 수 있다: 서버의 지금 상태를 다시 읽는다
+      throw e // 화면이 안내 문구를 띄운다 (끝났으면 화면이 바뀌어 사라진다)
+    }
+    getJob(job.job_id).then(setJob).catch(() => {})
   }
 
   function startNew() {
@@ -383,7 +398,7 @@ export default function App() {
   } else if (jobId && !job) {
     main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
   } else if (job && job.state === 'review') {
-    main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onRestart={backToForm} />
+    main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onBusyRetry={submitError === BUSY_RETRY_TEXT ? busyRetry : null} onRestart={backToForm} />
   } else if (job && job.state === 'done') {
     main = (
       <ResultPanel
@@ -398,6 +413,7 @@ export default function App() {
         job={job}
         nowMs={nowMs}
         retryError={submitError}
+        onCancel={cancel}
         disconnected={Boolean(jobError)}
         onRetry={() => (lastSubmit.current ? submit(lastSubmit.current) : startNew())}
       />
@@ -419,6 +435,7 @@ export default function App() {
         }}
         submitting={submitting}
         submitError={submitError || jobError}
+        onBusyRetry={submitError === BUSY_RETRY_TEXT ? busyRetry : null}
         onUsePptx={(f) => { setMode('deck'); setFile(f); setSubmitError('') }}
         continued={continued}
       />
@@ -436,6 +453,7 @@ export default function App() {
         }}
         submitting={submitting}
         submitError={submitError || jobError}
+        onBusyRetry={submitError === BUSY_RETRY_TEXT ? busyRetry : null}
       />
     )
   }

@@ -176,7 +176,7 @@ def start(job_id: str, entries: dict, manager: JobManager, usage: real_run.Usage
             store.finish_edit_ok(d)  # 대본(슬라이드 노트)은 그대로라 흐름 B 의 PPT 받기 파일도 그대로다
 
     try:
-        manager.start(job_id, work)
+        manager.start(job_id, work, cancellable=False)
     except ApiError:  # 슬롯이 없으면 아무 일도 없었던 것으로
         write_json_atomic(job_dir / "status.json", saved)
         (job_dir / EDIT_PENDING_NAME).unlink(missing_ok=True)
@@ -296,7 +296,7 @@ def start_rebuild(job_id: str, targets: list[int], manager: JobManager, usage: r
             store.finish_edit_ok(d)
 
     try:
-        manager.start(job_id, work)
+        manager.start(job_id, work, cancellable=False)
     except ApiError:
         write_json_atomic(job_dir / "status.json", saved)
         (job_dir / EDIT_PENDING_NAME).unlink(missing_ok=True)

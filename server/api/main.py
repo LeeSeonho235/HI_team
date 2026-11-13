@@ -67,6 +67,7 @@ from pipeline.outline_to_video import COPYRIGHT_NOTICE as DOC_NOTICE
 
 log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
+CANCEL_BODY_MAX_BYTES = 1024  # 취소 요청에는 본문이 없다
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
 ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
@@ -964,6 +965,25 @@ def create_app(
         res = await run_in_threadpool(work_deck if is_deck else work)
         log.info("%s job %s approved (real)", "deck" if is_deck else "doc", job_id)
         return res
+
+    @app.post("/api/jobs/{job_id}/cancel", status_code=202)
+    async def cancel_job(request: Request, job_id: str):
+        """[취소]: 만드는 중인 내 작업을 멈춘다 (돌고 있는 렌더·ffmpeg 를 끄고 failed(cancelled) 로 남긴다). 본문은 없다. 대본 수정 중인 작업은 대상이 아니다."""
+        precheck(request, forms=(), busy=False, edit=True)
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > CANCEL_BODY_MAX_BYTES:
+            raise ApiError("approve_body_too_large")
+        got = 0
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            got += len(part)
+            if got > CANCEL_BODY_MAX_BYTES:
+                raise ApiError("approve_body_too_large")
+        d = store.job_dir(job_id)
+        st = store.status(d)
+        if st.get("state") != "running" or (st.get("edit") or {}).get("state") == "running" or not manager.cancel(job_id):
+            raise ApiError("not_cancellable")
+        log.info("job %s cancel requested", job_id)
+        return {"job_id": job_id, "state": "running", "cancelling": True}
 
     @app.put("/api/jobs/{job_id}/outline")
     async def save_outline(request: Request, job_id: str):

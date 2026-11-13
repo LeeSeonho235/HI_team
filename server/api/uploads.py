@@ -84,6 +84,7 @@ ERROR_MESSAGES = {
     "bad_subtitle": "자막 크기(80~140%, 5% 단위)나 위치(크기에 따라 0~70px, 5px 단위)가 범위를 벗어났습니다 (그림 화면은 100% 이하·위치 0, 자막을 화면에 넣은 영상만)",
     "subtitles_not_found": "자막 파일을 찾을 수 없습니다",
     "approve_body_too_large": "요청 내용이 너무 커요.",
+    "not_cancellable": "지금은 취소할 수 없는 작업입니다 (만드는 중인 작업만 취소할 수 있습니다)",
     # 로그인 (api/auth.py, AUTH_REQUIRED 가 켜졌을 때만)
     "login_required": "로그인이 필요합니다",
     "invalid_token": "로그인 정보가 올바르지 않거나 만료됐습니다. 다시 로그인하세요",
@@ -107,6 +108,7 @@ STATUS_CODES = {
     "bad_subtitle": 400,
     "subtitles_not_found": 404,
     "approve_body_too_large": 413,
+    "not_cancellable": 409,
     "login_required": 401, "invalid_token": 401, "forbidden": 403,
 }  # fmt: skip
 
