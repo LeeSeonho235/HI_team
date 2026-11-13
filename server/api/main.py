@@ -201,19 +201,19 @@ def create_app(
             extra["estimate"] = {k: v for k, v in extra["estimate"].items() if k != "daily"}
         return ApiError("estimate_exceeded", extra)
 
-    def auto_gate(owner: str | None = None) -> None:
+    def auto_gate(owner: str | None = None, *, jobs: bool = True) -> None:
         """호출 0회 사전 확인: 키·보이스가 없으면 real_not_configured(503), 오늘 글자나 작업 횟수가 이미 찼으면 estimate_exceeded(400).
-        owner(로그인한 사용자)가 있으면 그 사용자의 하루 글자와 시작 횟수도 본다."""
+        owner(로그인한 사용자)가 있으면 그 사용자의 하루 글자와 시작 횟수도 본다. jobs=False 면 시작 횟수는 보지 않는다 (문서 올리기는 목차 확인 대기까지라 횟수는 승인에서 센다)."""
         real_run.load_real_settings()
         day, exceeded = usage.day(), []
         if settings.real_daily_chars > 0 and usage.used(day) >= settings.real_daily_chars:
             exceeded.append("daily_chars_exceeded")
-        if settings.real_daily_jobs > 0 and usage.starts(day) >= settings.real_daily_jobs:
+        if jobs and settings.real_daily_jobs > 0 and usage.starts(day) >= settings.real_daily_jobs:
             exceeded.append("daily_jobs_exceeded")
         if owner:
             if settings.user_daily_chars > 0 and usage.user_used(owner, day) >= settings.user_daily_chars:
                 exceeded.append("user_chars_exceeded")
-            if settings.user_daily_jobs > 0 and usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
+            if jobs and settings.user_daily_jobs > 0 and usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
                 exceeded.append("user_jobs_exceeded")
         if exceeded:
             raise ApiError("estimate_exceeded", {"exceeded": exceeded})
@@ -643,6 +643,8 @@ def create_app(
         precheck(request, forms=("multipart/form-data", "application/x-www-form-urlencoded"))  # 자료 없이 주제만이면 파일이 없다
         if len(store.all_ids()) >= settings.max_stored_jobs:
             raise ApiError("storage_full")
+        if settings.real_auto_enabled():  # PPT 와 같이 파일을 저장하기 전에: 키가 없거나 오늘 한도가 이미 찼으면 바로 알린다
+            auto_gate(who(request).email if who(request) else None, jobs=False)
         try:
             async with request.form(max_files=doc_flow.MAX_DOC_FILES + 1, max_fields=8) as form:
                 keys = {k for k, _ in form.multi_items()}
