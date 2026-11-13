@@ -1,4 +1,4 @@
-"""웹 API (데모용, 인증 없음). 항상 mock 으로만 실행한다. 설계와 안전 규칙: docs/Architecture.md 11-6."""
+"""웹 API. 로그인은 선택(AUTH_REQUIRED), 기본은 mock 실행이고 자동 진짜 실행(WEB_REAL_AUTO)과 관리자 진짜 실행(WEB_ALLOW_REAL)은 켰을 때만. 설계와 안전 규칙: docs/Architecture.md 11-6."""
 
 import json
 import logging

@@ -1,4 +1,4 @@
-"""웹의 흐름 B: 문서 + 주제 → 목차 → (사람이 확인·승인) → 영상과 PPT. 항상 mock 으로만 실행한다.
+"""웹의 흐름 B: 문서 + 주제 → 목차 → (사람이 확인·승인) → 영상과 PPT. 기본은 mock 으로 실행한다 (자동 진짜 실행 WEB_REAL_AUTO 를 켠 서버만 승인 뒤 진짜로 이어진다).
 
 작업 폴더: <JOBS_DIR>/<job_id>/{job.json, status.json, inputs/, src/sources.json, outline/, video/}
   - inputs/ 에는 올린 파일을 "<순번><확장자>" 이름으로 저장한다 (원래 이름은 job.json 의 표시용으로만).

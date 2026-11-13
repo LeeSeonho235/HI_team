@@ -2,7 +2,7 @@
 
 원천은 status.json(파이프라인이 단계마다 원자적으로 갱신)이고 job.json 은 표시 이름과 생성 시각만 담는다.
 실행은 스레드 하나(렌더는 이미 Remotion 자식 프로세스라 파이썬 쪽은 기다리기만 한다). 서버는 프로세스 하나만 가정한다.
-API 는 항상 mock 으로만 실행한다: 이 파일이 run_deck_to_video 에 넘기는 인자가 고정돼 있다.
+기본 실행은 mock 이다: 이 파일이 run_deck_to_video 에 넘기는 인자는 mock 으로 고정돼 있다 (자동 진짜 실행과 관리자 진짜 실행은 켰을 때만 api/real_run.py 가 따로 실행한다).
 흐름 B(자료 → 목차 → 영상, job.json 의 flow: "doc")의 폴더와 실행은 api/doc_flow.py.
 """
 
