@@ -45,4 +45,5 @@ def get_assist_llm(settings: Settings | None = None):  # noqa: ANN201
         model=settings.assist_llm_model,
         max_tokens=settings.assist_max_tokens,
         max_input_chars=settings.assist_max_input_chars,
+        allow_images=True,  # 사진 한 장 (api/scene_assist.py 가 줄여서 보낸다)
     )

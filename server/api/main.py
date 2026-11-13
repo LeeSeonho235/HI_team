@@ -33,6 +33,7 @@ from core import retry_hint
 from api import real_run
 from api import scene_edit
 from api import scene_assist
+from media.images import MAX_IMAGE_BYTES
 from api import scene_speak
 from api import subtitles
 from api import thumbnail
@@ -531,18 +532,53 @@ def create_app(
                         headers={"Cache-Control": "no-store", "X-Speak-Mode": res.mode, "X-Speak-Cached": "1" if res.cached else "0"})
 
     # ------------------------------------------------------------ AI 도우미: 제안(미리보기)과 적용. 제공자·모델 이름은 응답에 나가지 않는다 (api/scene_assist.py)
+    async def read_assist_form(request: Request) -> tuple[str, tuple[bytes, str | None] | None, bool]:
+        """multipart 본문: prompt(글), image(사진 한 장, 선택). 크기는 media.images.MAX_IMAGE_BYTES 를 쓴다. 검사는 scene_assist.prepare_image."""
+        if request.url.query:
+            raise ApiError("unsupported_param")
+        try:
+            length = int(request.headers.get("content-length", ""))
+        except ValueError:
+            raise ApiError("bad_form") from None
+        if length > MAX_IMAGE_BYTES + BODY_OVERHEAD:
+            raise ApiError("assist_image_too_large")
+        try:
+            async with request.form(max_files=1, max_fields=2) as form:
+                keys = [k for k, _ in form.multi_items()]
+                if not set(keys) <= {"prompt", "image"} or len(keys) != len(set(keys)) or "prompt" not in keys:
+                    raise ApiError("unsupported_param")
+                text = form.get("prompt")
+                if not isinstance(text, str):
+                    raise ApiError("bad_form")
+                prompt = scene_assist.parse_prompt(json.dumps({"prompt": text}).encode(), settings.assist_prompt_max_chars)
+                upload = form.get("image")
+                if upload is None:
+                    return prompt, None, False
+                if not isinstance(upload, UploadFile):
+                    raise ApiError("bad_form")
+                data = await upload.read(MAX_IMAGE_BYTES + 1)
+                if len(data) > MAX_IMAGE_BYTES:
+                    raise ApiError("assist_image_too_large")
+                return prompt, (data, upload.filename), False
+        except (MultiPartException, HTTPException):
+            raise ApiError("bad_form") from None
+
     @app.post("/api/jobs/{job_id}/scenes/{n}/assist")
     async def assist_suggest(request: Request, job_id: str, n: str):
         """[도우미에게 부탁하기]: 화면 글과 대본 제안을 만들어 미리보기로 돌려준다. 영상은 만들지 않는다."""
         ip = request.client.host if request.client else "unknown"
         if not edit_limiter.allow(ip):
             raise ApiError("rate_limited")
-        prompt = await read_script(request, lambda raw: scene_assist.parse_prompt(raw, settings.assist_prompt_max_chars))
+        if request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+            prompt, image, remove_image = await read_assist_form(request)  # 사진 한 장을 함께 보내는 요청
+        else:
+            image = None
+            prompt, remove_image = await read_script(request, lambda raw: scene_assist.parse_request(raw, settings.assist_prompt_max_chars))
         principal = who(request)
         core = getattr(app.state, "assist_settings_fn", None)  # 테스트용 주입 (없으면 .env 설정)
         return await run_in_threadpool(
             scene_assist.suggest, job_id, n, prompt, manager, usage, user=principal.sub if principal else None,
-            core=core() if core else None, llm_factory=getattr(app.state, "assist_llm_fn", None),
+            core=core() if core else None, llm_factory=getattr(app.state, "assist_llm_fn", None), image=image, remove_image=remove_image,
         )  # fmt: skip
 
     @app.post("/api/jobs/{job_id}/scenes/{n}/assist/apply", status_code=202)

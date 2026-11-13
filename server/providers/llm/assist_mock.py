@@ -45,9 +45,14 @@ class AssistMockLLM:
             raise LLMResponseError("장면 정보를 찾지 못했습니다")
         cur = json.loads(m.group(1))
         req = (_REQUEST.search(prompt) or [None, ""])[1]
-        template = next((t for word, t in KEYWORDS if word in req), cur["template"])
-        spec = TEMPLATES[template]
         bullets = [str(b) for b in cur.get("bullets", [])]
+        if images:  # 사진이 함께 왔다: image_focus (캡션 0~3개, 마커는 사진 e1 + 캡션)
+            caps = [b[:14].strip() for b in bullets[:3]]
+            return schema.model_validate({"template": "image_focus", "title": cur["title"], "bullets": caps,
+                                          "script": _markers_reinserted(cur["script"], len(caps) + 1)})  # fmt: skip
+        default = cur["template"] if cur["template"] in TEMPLATES and TEMPLATES[cur["template"]].image == "none" else "explain_lines"  # 사진 빼기: 그림 없는 장면으로
+        template = next((t for word, t in KEYWORDS if word in req), default)
+        spec = TEMPLATES[template]
         n = max(spec.min_items, min(spec.max_items, len(bullets)))
         if template == "explain_callout":
             n = min(n, 2)
