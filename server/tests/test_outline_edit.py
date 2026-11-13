@@ -515,10 +515,11 @@ def test_put_rejects_running_jobs(tmp_path):
 
 
 def test_put_rejects_deck_jobs_and_unknown_ids(tmp_path):
-    app, _, settings = make(tmp_path)
+    app, manager, settings = make(tmp_path)
     with TestClient(app) as c:
         job = _job(c, settings)
         body = _put_body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        assert manager.wait_idle()
         r = c.post("/api/jobs", files={"file": ("deck.pptx", GOOD.read_bytes(), "application/octet-stream")})
         deck_id = r.json()["job_id"]
         r = _put(c, deck_id, body)
