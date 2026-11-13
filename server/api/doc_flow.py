@@ -301,6 +301,28 @@ def claim_review(job_dir: Path) -> None:
     st.update("review", state="running", started_at=now_iso(), finished_at=None, error=None)
 
 
+def reset_for_retry(job_dir: Path) -> str:
+    """실패한 문서 작업을 다시 시도하려고 status.json 을 되돌린다 (호출하는 쪽이 잠금을 잡고, 실패하면 원래 status.json 으로 되돌린다).
+
+    "outline": 자료·목차 단계가 끝나지 못했다. 그 단계부터 다시 돌린다 (사람이 고친 목차는 아직 없다: 확인 전이므로 목차 폴더는 지운다).
+    "review": 목차는 만들어졌다. 확인 대기(review)로 돌아가 고친 목차를 그대로 두고 다시 승인할 수 있게 한다
+      (영상 단계가 끝난 만큼은 video/status.json 의 inputs_key 로 다시 쓴다).
+    """
+    st = _Status(job_dir)
+    stages = st.data["stages"]
+    if stages["sources"]["state"] == "done" and stages["outline"]["state"] == "done":
+        names, kind = ["review", *VIDEO_STAGES], "review"
+    else:
+        names, kind = list(STAGES), "outline"
+        shutil.rmtree(job_dir / OUTLINE_DIR, ignore_errors=True)  # 이 도구가 만든 폴더 (run_outline 은 outline.md 가 있으면 멈춘다)
+    for s in names:
+        blank = {k: None for k in d2v.STAGE_KEYS}
+        blank.update(state="pending", reused=False)
+        stages[s].update(blank)
+    st.update(names[0], state="pending")
+    return kind
+
+
 def release_review(job_dir: Path) -> None:
     """시작하지 못했을 때(busy) 되돌린다."""
     _Status(job_dir).update("review", state="pending", started_at=None)

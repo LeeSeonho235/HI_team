@@ -88,6 +88,8 @@ export const estimateDeck = (file) => {
 const OCR_DEMO = import.meta.env.VITE_SCENE_EDIT_FAKE === '1' && new URLSearchParams(window.location.search).has('ocr-demo')
 export const getOutline = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline`)
   .then((o) => (OCR_DEMO ? { ...o, scanned_files: ['스캔본_보안교육.pdf'] } : o))
+// 멈춘 작업을 같은 작업에서 이어서 다시 만든다 (본문 없음). 이어서 만들 수 없는 작업은 서버가 not_retryable 로 거절한다
+export const retryJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST' })
 // 영상 제목 저장 (서버가 정리해서 돌려준 이름을 쓴다)
 export const renameJob = (jobId, name) => request(`/api/jobs/${encodeURIComponent(jobId)}/name`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),

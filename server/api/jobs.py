@@ -198,6 +198,23 @@ class JobStore:
         st.update(stage=target, state="failed", updated_at=now_iso())
         write_json_atomic(job_dir / "status.json", st)
 
+    def failed_code(self, st: dict) -> str | None:
+        """멈춘 단계의 오류 코드 (짧은 식별자만)."""
+        for rec in (st.get("stages") or {}).values():
+            if isinstance(rec, dict) and rec.get("state") == "failed" and isinstance(rec.get("error"), str) and re.fullmatch(r"[a-z_]{1,64}", rec["error"]):
+                return rec["error"]
+        return None
+
+    def reset_deck_for_retry(self, job_dir: Path) -> None:
+        """흐름 A 다시 시도: failed·running 단계를 pending 으로 되돌린다 (끝난 단계는 파이프라인이 inputs_key 로 재사용한다)."""
+        st = read_json(job_dir / "status.json") or {}
+        for rec in (st.get("stages") or {}).values():
+            if isinstance(rec, dict) and rec.get("state") in ("failed", "running"):
+                rec.update(state="pending", error=None, finished_at=None)
+        st.update(state="pending", updated_at=now_iso())
+        st.pop("error", None)
+        write_json_atomic(job_dir / "status.json", st)
+
     def sweep_interrupted(self) -> list[str]:
         """서버 시작 시: running/pending 으로 남은 작업은 이 프로세스가 돌리지 않으므로 failed(interrupted).
         씬 수정(edit.state: running)이 끊긴 작업은 영상이 이미 있으므로 failed 가 아니라 done 으로 되돌린다 (수정만 interrupted)."""
@@ -389,6 +406,10 @@ class JobManager:
             t = threading.Thread(target=self._guard, args=(job_id, work or self._run_deck), name=f"job-{job_id[:8]}", daemon=True)
             self._active[job_id] = t
         t.start()
+
+    def deck_work(self) -> WorkFn:
+        """흐름 A 의 기본(mock) 실행 함수. 다시 시도가 같은 일을 감싸서 쓴다."""
+        return self._run_deck
 
     def wait_idle(self, timeout: float = 30) -> bool:
         """테스트와 종료 처리용: 실행 중인 스레드가 끝나길 기다린다."""

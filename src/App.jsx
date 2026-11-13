@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { approveJob, cancelJob, createDocJob, createJob, getConfig, getContinueForm, getJob, listJobs } from './api'
+import { approveJob, cancelJob, createDocJob, createJob, getConfig, getContinueForm, getJob, listJobs, retryJob } from './api'
 import { getSession, initAuth, sessionEmail, signOut, subscribe } from './auth'
 import DocPanel from './components/DocPanel'
 import Gallery from './components/Gallery'
@@ -321,6 +321,24 @@ export default function App() {
     }
   }
 
+  // 실패 화면의 [다시 시도]: 같은 작업에서 멈춘 곳부터 이어서 만든다 (새로고침해도 된다). 이어서 만들 수 없는 작업만 예전처럼 같은 요청을 새로 보낸다
+  async function retry() {
+    setSubmitError('')
+    setBusyRetry(null)
+    try {
+      await retryJob(job.job_id)
+      setJob({ ...job, state: 'running' }) // 폴링을 다시 시작한다 (다음 응답이 실제 단계를 채운다)
+      refreshJobs()
+    } catch (e) {
+      if (e.code === 'not_retryable') {
+        if (lastSubmit.current) submit(lastSubmit.current)
+        else startNew()
+        return
+      }
+      setSubmitError(submitErrorText(e.code, e.exceeded))
+    }
+  }
+
   async function cancel() {
     try {
       await cancelJob(job.job_id)
@@ -416,7 +434,8 @@ export default function App() {
         retryError={submitError}
         onCancel={cancel}
         disconnected={Boolean(jobError)}
-        onRetry={() => (lastSubmit.current ? submit(lastSubmit.current) : startNew())}
+        onRetry={retry}
+        onNew={startNew}
       />
     )
   } else if (mode === 'doc') {
