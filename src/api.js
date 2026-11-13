@@ -169,7 +169,15 @@ export async function speakSentence(jobId, n, text) {
 const assistRequest = (jobId, n, action, body) => (SCENE_EDIT_FAKE
   ? Promise.reject(new ApiError('assist_not_configured', 503))
   : request(sceneUrl(jobId, n, action), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
-export const suggestAssist = (jobId, n, prompt) => assistRequest(jobId, n, 'assist', { prompt })
+// 사진(File 한 장)이 있으면 multipart (prompt, image), 사진 빼기는 removeImage: true (JSON)
+export function suggestAssist(jobId, n, prompt, { image = null, removeImage = false } = {}) {
+  if (!image) return assistRequest(jobId, n, 'assist', removeImage ? { prompt, remove_image: true } : { prompt })
+  if (SCENE_EDIT_FAKE) return Promise.reject(new ApiError('assist_not_configured', 503))
+  const form = new FormData()
+  form.append('prompt', prompt)
+  form.append('image', image, image.name)
+  return request(sceneUrl(jobId, n, 'assist'), { method: 'POST', body: form })
+}
 export const applyAssist = (jobId, n, proposalId) => assistRequest(jobId, n, 'assist/apply', { proposal_id: proposalId })
 
 // 다시 만드는 진행: GET /api/jobs/{id} 의 edit 필드 {state, scene, error} (없으면 null)

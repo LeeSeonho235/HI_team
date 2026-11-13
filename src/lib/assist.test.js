@@ -76,3 +76,33 @@ test('도우미 화면 글자·안내문·툴팁에 모델·회사 이름을 쓰
   assert.ok(!BANNED.test(lib), 'assist.js 에 이름이 있다')
   assert.ok(!/clipPath|logo|\.svg/i.test(panel)) // 로고 이미지·파일을 쓰지 않고 SVG 를 직접 그린다
 })
+
+// ---- 2단계: 사진 한 장, 대상 장면 (확장만 한다)
+test('사진 안내와 목소리 안내가 미리보기 줄로 나온다', async () => {
+  const { ASSIST_CAN, ASSIST_CANT, ASSIST_PHOTO_RIGHTS } = await import('./assist.js')
+  const lines = noticeLines({ image: { action: 'add' }, voice_kept: true, notes: ['photo_tone_differs', 'photo_not_in_pptx'] }).map((l) => l.text)
+  assert.ok(lines.includes('목소리는 그대로 써요'))
+  assert.ok(lines.some((t) => t.includes('색·분위기')))
+  assert.ok(lines.some((t) => t.includes('PPT')))
+  assert.deepEqual(noticeLines({ voice_kept: true, notes: [] }), []) // 사진이 없는 요청에는 목소리 안내를 붙이지 않는다
+  assert.ok(ASSIST_CAN.includes('한 번에 한 장면씩') && ASSIST_CAN.includes('사진 한 장'))
+  assert.ok(ASSIST_CANT.includes('장면 추가·삭제') && ASSIST_CANT.includes('영상·음악'))
+  assert.ok(!/목차/.test(ASSIST_CAN + ASSIST_CANT)) // "장면"으로 통일
+  assert.equal(ASSIST_PHOTO_RIGHTS, '사용 권한이 있는 이미지만 올려 주세요')
+  for (const t of [ASSIST_CAN, ASSIST_CANT, ASSIST_PHOTO_RIGHTS, ...lines]) assert.ok(!BANNED.test(t))
+})
+
+test('사진 관련 오류 문구는 쉬운 말이고 모델·회사 이름이 없다', () => {
+  for (const code of ['assist_image_type', 'assist_image_too_large', 'assist_image_pixels', 'assist_image_invalid', 'assist_no_photo', 'assist_photo_count']) {
+    const msg = knownErrorText(code)
+    assert.ok(msg && !BANNED.test(msg), code)
+  }
+  assert.match(knownErrorText('assist_image_too_large'), /20MB/)
+})
+
+test('도우미 화면 파일들에 모델·회사 이름이 없다', () => {
+  for (const f of ['../components/AssistPanel.jsx', './assistTarget.js', './assist.js']) {
+    const src = readFileSync(new URL(f, import.meta.url), 'utf8')
+    assert.ok(!BANNED.test(src), f)
+  }
+})
