@@ -1,7 +1,9 @@
 from core.config import Settings, get_settings
 from providers.base import LLMProvider, TTSProvider
+from providers.llm.assist_mock import AssistMockLLM
 from providers.llm.claude import ClaudeLLM
 from providers.llm.mock import MockLLM
+from providers.llm.openrouter import OpenRouterLLM
 from providers.tts.elevenlabs import ElevenLabsTTS
 from providers.tts.mock import MockTTS
 
@@ -28,3 +30,19 @@ def get_tts(settings: Settings | None = None) -> TTSProvider:
             output_format=settings.elevenlabs_output_format,
         )
     return MockTTS()
+
+
+def get_assist_llm(settings: Settings | None = None):  # noqa: ANN201
+    """AI 도우미용 LLM. 기존 get_llm 과 따로다 (LLM_MODEL·PROVIDER_MODE 는 쓰지 않는다).
+
+    ASSIST_PROVIDER=mock 이면 호출 없는 가짜. 그 밖에는 OPENROUTER_API_KEY 가 있어야 하고, 없으면 LLMConfigError (호출하지 않는다).
+    """
+    settings = settings or get_settings()
+    if settings.assist_provider == "mock":
+        return AssistMockLLM()
+    return OpenRouterLLM(
+        settings.openrouter_api_key,
+        model=settings.assist_llm_model,
+        max_tokens=settings.assist_max_tokens,
+        max_input_chars=settings.assist_max_input_chars,
+    )

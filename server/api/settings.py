@@ -10,7 +10,7 @@ from core.config import REPO_ROOT
 
 # 비용·사용량 한도 환경변수: 0 또는 off(none, unlimited) = 제한 없음. 안 주면 아래 기본값 그대로다
 LIMIT_FIELDS = ("real_daily_jobs", "real_max_scenes", "real_max_chars", "real_daily_chars", "real_edit_max_chars", "real_edit_max_count",
-                "speak_max_chars_per_job", "user_daily_chars", "user_daily_jobs", "real_daily_read_pages")
+                "speak_max_chars_per_job", "assist_user_daily_calls", "assist_daily_calls", "user_daily_chars", "user_daily_jobs", "real_daily_read_pages")
 OFF_WORDS = {"off", "none", "unlimited", "no"}
 
 
@@ -68,6 +68,11 @@ class ApiSettings(BaseSettings):
     # 대본 수정 화면의 문장 미리듣기 (api/scene_speak.py). 하루 사용량(REAL_DAILY_CHARS)에서는 차감하고 수정 횟수에는 세지 않는다
     speak_max_chars_per_job: int = 0  # 한 작업에서 진짜 음성 미리듣기로 새로 부를 글자 합계 상한. 0 이면 제한 없음 (캐시에 있는 문장은 세지 않는다)
     speak_rate_per_min: int = 10  # IP 당 분당 미리듣기 요청 수 (캐시·mock 도 센다). 0 이면 제한 없음
+    # AI 도우미 (대본 수정 화면). 사용량 한도는 이름만 만들어 두고 기본은 제한 없음(0). 켜려면 .env 에 값을 넣는다
+    assist_prompt_max_chars: int = 200  # 사용자 요청 글자 수 상한
+    assist_user_daily_calls: int = 0  # 사용자 한 명의 하루 도우미 호출 수 (로그인이 켜졌을 때만). 0 이면 제한 없음
+    assist_daily_calls: int = 0  # 서버 전체 하루 도우미 호출 수. 0 이면 제한 없음
+    assist_timeout_sec: int = 60  # 도우미 한 번 호출의 제한 시간(초)
     real_estimate_timeout_sec: float = 90.0  # 흐름 A 예상 계산(LibreOffice 포함)의 제한 시간. 넘으면 estimate_timeout (호출 0회)
     real_storage_dir: Path = REPO_ROOT / "storage" / "real"  # 하루 카운터 파일. 작업 폴더 밖이라 api.cleanup 의 영향을 받지 않는다
     glossary_storage_dir: Path | None = None  # 계정(회사) 용어집. 없으면 기본 작업 폴더일 때 storage/glossary, 다른 작업 폴더면 그 옆 glossary (테스트가 저장소를 건드리지 않게)
