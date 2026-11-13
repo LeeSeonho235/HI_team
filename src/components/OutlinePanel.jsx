@@ -98,7 +98,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
     return (
       <section className="panel" aria-labelledby="outline-title">
         <h2 id="outline-title" className="panel-title">목차 확인</h2>
-        <p className="muted">이 목차대로 씬·대본·영상과 PPT를 만듭니다. 내용과 출처를 확인한 뒤 승인하세요.</p>
+        <p className="muted">이 목차대로 씬·대본·영상과 PPT를 만들어요. 내용과 출처를 확인한 뒤 [영상 만들기]를 눌러 주세요.</p>
         <OutlineEditor
           jobId={job.job_id} view={editView} focus={editFocus} onCancel={() => setEditing(false)} onSaved={handleSaved} onChanged={handleChanged}
         />
@@ -109,7 +109,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
   return (
     <section className="panel" aria-labelledby="outline-title">
       <h2 id="outline-title" className="panel-title">목차 확인</h2>
-      <p className="muted">이 목차대로 씬·대본·영상과 PPT를 만듭니다. 내용과 출처를 확인한 뒤 승인하세요.</p>
+      <p className="muted">이 목차대로 씬·대본·영상과 PPT를 만들어요. 내용과 출처를 확인한 뒤 [영상 만들기]를 눌러 주세요.</p>
       {editNotice && <p className="notice" role="status">{editNotice}</p>}
 
       {loadError && <p className="error-text" role="alert">{loadError}</p>}
@@ -157,7 +157,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
             </div>
           )}
           {outline.grounding !== 'sources' && (
-            <p className="notice">참고 문서 없이 AI 지식으로 만든 목차입니다. 사실이 맞는지 특히 꼼꼼히 확인하세요.</p>
+            <p className="notice">참고 문서 없이 AI 지식으로 만든 목차예요. 사실이 맞는지 특히 꼼꼼히 확인해 주세요.</p>
           )}
           <h3 className="outline-heading">{outline.title}</h3>
           <div className="outline-meta">

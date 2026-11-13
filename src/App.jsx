@@ -492,7 +492,7 @@ export default function App() {
             ))}
           </div>
         )}
-        {isExample && <p className="muted focus-width">예시 결과를 보는 중입니다 (웹이 만든 영상이 아닙니다)</p>}
+        {isExample && <p className="muted focus-width">예시 결과를 보는 중이에요 (웹이 만든 영상이 아니에요)</p>}
         {main}
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <UnfinishedJobs jobs={workingJobs} title="만드는 중인 작업" id="working-title" onSelect={select} />}

@@ -151,7 +151,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
         </p>
       )}
 
-      {!lecture && <p className="muted">재생할 강의가 없습니다</p>}
+      {!lecture && <p className="muted">재생할 강의가 없어요</p>}
       {lecture && (
         <>
           <div className="lecture-list" role="group" aria-label="강의 목록">
@@ -163,7 +163,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
             ))}
           </div>
           <VideoPlayer videoRef={videoRef} videoKey={videoUrl} src={videoUrl} onRetry={onRefresh}>
-            이 브라우저는 영상 재생을 지원하지 않습니다.
+            이 브라우저는 영상 재생을 지원하지 않아요.
           </VideoPlayer>
           {/* 최종 영상 화면: 영상 아래 오른쪽에 [대본 수정하기] [최종 영상] (제목·안내는 위로 옮김) */}
           {final && (

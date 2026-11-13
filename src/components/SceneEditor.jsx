@@ -1065,7 +1065,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                 if (v.currentTime >= scene.start_sec + scene.duration_sec - SCENE_END_EARLY) seek(scene.start_sec)
               }}
             >
-              이 브라우저는 영상 재생을 지원하지 않습니다.
+              이 브라우저는 영상 재생을 지원하지 않아요.
             </VideoPlayer>
             </SubtitlePreview>
           )}
