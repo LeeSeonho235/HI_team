@@ -1122,6 +1122,10 @@ a.pptx-download:hover {
   margin: var(--space-5) 0 0;
 }
 
+.busy-retry {
+  margin: var(--space-3) 0 0;
+}
+
 /* 실패: 제목은 크기는 그대로, 흐린 회색 */
 .panel-title.progress-title-failed {
   color: var(--color-mute);

@@ -96,6 +96,8 @@ export function validateDocFiles(files, docConfig) {
 // 서버 오류 코드 → 사용자 문구 (모르는 코드는 안내 문장 뒤에 코드를 붙인다)
 const ERROR_TEXT = {
   busy: '다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요',
+  cancelled: '취소했어요',
+  not_cancellable: '지금은 취소할 수 없어요. 화면을 새로고침해 주세요',
   login_required: '로그인이 필요해요',
   invalid_token: '로그인이 만료됐어요. 다시 로그인해 주세요',
   forbidden: '이 계정은 사용할 수 없거나 권한이 없어요',
@@ -221,6 +223,9 @@ const limitText = (exceeded) => {
 }
 // 끝내 모르는 코드: 코드 문자열 대신 문장을 먼저 보여 주고, 알려 줄 수 있게 코드는 괄호에 남긴다
 export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `알 수 없는 오류가 났어요. 새로고침하거나 잠시 뒤 다시 시도해 주세요 (코드: ${code})`)
+// 만들기·승인이 busy(다른 작업이 만드는 중)로 거절됐을 때 화면에 띄우는 문구: 끝나면 다시 누르라고 안내한다 (다른 작업의 내용은 서버가 알려 주지 않는다)
+export const BUSY_RETRY_TEXT = '다른 작업이 만드는 중이에요. 끝나면 다시 눌러 주세요'
+export const submitErrorText = (code, exceeded) => (code === 'busy' ? BUSY_RETRY_TEXT : errorText(code, exceeded))
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
 export const knownErrorText = (code, exceeded, failedScene) => (
   code === 'estimate_exceeded' ? limitText(exceeded) : code === 'script_gen_failed' ? scriptFailedText(failedScene) : ERROR_TEXT[code] || null
