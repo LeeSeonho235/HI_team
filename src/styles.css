@@ -381,7 +381,7 @@ a:focus-visible {
   margin: 40px 0 0; /* 안내 문구와 더 띄운다 */
   padding: 0;
   list-style: none;
-  color: var(--color-ash);
+  color: var(--color-mute);
   font-size: var(--font-size-small);
 }
 

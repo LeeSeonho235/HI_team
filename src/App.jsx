@@ -469,11 +469,22 @@ export default function App() {
           </div>
         )}
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
-          <div className="mode-switch rise rise-3" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}>
+          <div
+            className="mode-switch rise rise-3" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}
+            onKeyDown={(e) => { // 좌우 화살표로 탭 옮기기 (Home·End 는 처음과 끝)
+              const at = MODES.findIndex((m) => m.key === mode)
+              const to = { ArrowRight: (at + 1) % MODES.length, ArrowLeft: (at + MODES.length - 1) % MODES.length, Home: 0, End: MODES.length - 1 }[e.key]
+              if (to === undefined) return
+              e.preventDefault()
+              setMode(MODES[to].key)
+              setSubmitError('')
+              e.currentTarget.querySelectorAll('[role="tab"]')[to]?.focus()
+            }}
+          >
             <span className="mode-indicator" aria-hidden="true" />
             {MODES.map((m) => (
               <button
-                key={m.key} type="button" role="tab" className="chip" aria-selected={mode === m.key} aria-pressed={mode === m.key}
+                key={m.key} type="button" role="tab" className="chip" aria-selected={mode === m.key} tabIndex={mode === m.key ? 0 : -1}
                 onClick={() => { setMode(m.key); setSubmitError('') }}
               >
                 {m.label}
