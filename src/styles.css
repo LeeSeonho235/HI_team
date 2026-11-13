@@ -1964,7 +1964,7 @@ a.pptx-download:hover {
   text-align: left;
   line-height: 1.3;
   /* 재생하다 다음 씬으로 넘어갈 때 고른 칸이 천천히 옮겨 가게 */
-  transition: background-color 0.6s var(--ease-out-soft), color 0.6s var(--ease-out-soft);
+  transition: background-color 0.6s var(--ease-out-soft), color 0.6s var(--ease-out-soft), box-shadow 0.2s var(--ease-out-soft);
 }
 
 .scene-edit-list button .muted {
@@ -1976,6 +1976,19 @@ a.pptx-download:hover {
   .scene-edit-list button .muted {
     transition: none;
   }
+}
+
+/* 고르지 않은 장면 카드에 마우스를 올리면 흰 바탕은 그대로, 얇은 회색 테두리가 생긴다 (inset 이라 크기 그대로).
+   누르는 순간은 테두리가 한 단계 진하게. 들어갈 때는 빠르게 (0.15초) */
+@media (hover: hover) {
+  .scene-edit-list button:not([aria-current='true']):not(:disabled):hover {
+    box-shadow: inset 0 0 0 1px var(--color-stone);
+    transition-duration: 0.15s;
+  }
+}
+
+.scene-edit-list button:not([aria-current='true']):not(:disabled):active {
+  box-shadow: inset 0 0 0 1px var(--color-ash);
 }
 
 .scene-edit-list button[aria-current='true'] {
@@ -2023,15 +2036,28 @@ a.pptx-download:hover {
 .pron {
   --pron-replaced: #1d4ed8;
   --pron-replaced-bg: #e8effd;
+  --pron-unsure: #5c3d00; /* 노란 글: 진한 노랑 바탕 위 갈색 글씨 (대비 약 7:1) */
+  --pron-unsure-bg: #ffeaa8;
   margin-top: var(--space-4);
   padding: var(--space-4);
   border: 1px solid var(--color-hairline);
   border-radius: var(--radius);
 }
 
+/* 펼친 발음 교정: 위 "전체 대본"처럼 회색 패널 바탕에 바로 놓는다 (테두리 카드 없이).
+   안의 두 칸(목소리가 읽는 글, 읽는 법 적는 칸)은 전체 대본 입력 칸과 같은 흰 상자 */
+.pron:not(.pron-collapsed) {
+  margin-top: var(--space-5);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
 .pron-title {
-  margin: 0 0 var(--space-2);
-  font-size: var(--font-size-small);
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: 600; /* "전체 대본" 이름과 같은 모양 */
+  color: var(--color-ink);
 }
 
 /* 접힌 발음 교정: 버튼 한 줄과 이 씬 요약 */
@@ -2040,7 +2066,32 @@ a.pptx-download:hover {
   flex-wrap: wrap;
   gap: var(--space-3);
   align-items: center;
-  padding: var(--space-2) var(--space-3);
+  margin-top: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-canvas); /* 얇은 테두리만 있던 줄 → 펼친 칸의 상자들과 같은 흰 띠 (회색 패널 위에서 또렷하게) */
+}
+
+/* [발음 교정 열기]: 회색 칩이 패널 바탕과 같아 글자만 보였다 → 결과 화면 [새로 만들기]와 같은 테두리 버튼.
+   투명 바탕에 회색 얇은 테두리(inset 이라 크기 그대로), 마우스를 올리면 연분홍 + 버건디 글자, 누르면 조금 진한 분홍 */
+.pron-collapsed .pron-open {
+  box-shadow: inset 0 0 0 1px var(--color-stone);
+  background: transparent;
+  color: var(--color-body);
+  transition: background-color 0.2s var(--ease-out-soft), box-shadow 0.2s var(--ease-out-soft);
+}
+
+@media (hover: hover) {
+  .pron-collapsed .pron-open:hover {
+    box-shadow: inset 0 0 0 1px var(--color-primary-pale);
+    background: var(--color-primary-pale);
+    color: var(--color-primary-pressed);
+  }
+}
+
+.pron-collapsed .pron-open:active {
+  box-shadow: inset 0 0 0 1px #efd2dd;
+  background: #efd2dd;
+  color: var(--color-primary-pressed);
 }
 
 .pron-summary {
@@ -2054,13 +2105,20 @@ a.pptx-download:hover {
 .pron-head {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center; /* [접기]가 높아져도 제목과 가운데로 맞춘다 */
+  margin-bottom: var(--space-3);
   gap: var(--space-2);
 }
 
 .pron-speech {
   margin: 0;
-  line-height: 1.9;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius);
+  background: var(--color-canvas); /* 전체 대본 입력 칸과 같은 흰 상자 */
+  color: var(--color-body);
+  font-size: var(--font-size-base);
+  line-height: 1.8;
   word-break: keep-all;
 }
 
@@ -2078,17 +2136,37 @@ button.pron-word {
   cursor: pointer;
 }
 
+/* 버튼이 아닌 표시(적용된 목록의 낱말, 안내 견본)는 누를 수 있어 보이지 않게 */
+span.pron-word {
+  cursor: default;
+}
+
 .pron-word.is-replaced {
   background: var(--pron-replaced-bg);
   color: var(--pron-replaced);
   font-weight: 600;
 }
 
+/* 확인이 필요한 낱말 = "노란 글": 바꾼 낱말(파란 글)과 같은 모양으로 바탕 + 진한 글씨 (예전 물결 밑줄은 뺐다) */
 .pron-word.is-unsure {
-  background: var(--color-warn-bg);
-  color: var(--color-warn-text);
-  text-decoration: underline wavy;
-  text-underline-offset: 4px;
+  background: var(--pron-unsure-bg); /* 사이트 경고 상자의 연노랑(#fff4d6)은 회색 대본 상자 위에서 잘 안 보여 더 진한 노랑 */
+  color: var(--pron-unsure);
+  font-weight: 600;
+}
+
+/* 대본 속 파란 글·노란 글에 마우스를 올리면 바탕이 한 단계 진해진다 (누를 수 있다는 표시) */
+button.pron-word {
+  transition: background-color 0.15s var(--ease-out-soft);
+}
+
+@media (hover: hover) {
+  button.pron-word.is-replaced:hover:not(:disabled) {
+    background: #cddcfb;
+  }
+
+  button.pron-word.is-unsure:hover:not(:disabled) {
+    background: #ffdc7a;
+  }
 }
 
 button.pron-word[aria-pressed='true'] {
@@ -2101,8 +2179,8 @@ button.pron-word:disabled {
 }
 
 .pron-legend {
-  margin: var(--space-2) 0 0;
-  font-size: var(--font-size-caption);
+  margin: var(--space-3) 0 0; /* 회색 상자 아래 맨 끝 */
+  font-size: var(--font-size-small);
 }
 
 .pron-legend .pron-word {
@@ -2111,9 +2189,10 @@ button.pron-word:disabled {
 
 .pron-editor {
   margin-top: var(--space-3);
-  padding: var(--space-3);
+  padding: var(--space-4); /* 좌우 16px: "낱말"이 위 대본 상자의 글과 같은 자리에서 시작한다 */
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius);
-  background: var(--color-surface-card);
+  background: var(--color-canvas); /* 회색 패널 위 흰 상자 (위 대본 상자와 같다) */
 }
 
 .pron-editor label {
@@ -2149,7 +2228,7 @@ button.pron-word:disabled {
 }
 
 .pron-note.is-warn {
-  color: var(--color-warning, inherit);
+  color: var(--color-warn-text);
 }
 
 /* [이대로 만들기] 옆: 읽는 법이 바뀌는 낡은 씬도 함께 다시 만들지 */
@@ -2180,20 +2259,34 @@ button.pron-word:disabled {
   display: flex;
   flex: 1 1 200px;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2); /* 입력칸을 이름 쪽으로 당긴다 (붙지는 않게 8px) */
   margin: 0;
   font-size: var(--font-size-small);
 }
 
 .pron-editor .pron-field span {
   flex: 0 0 auto;
-  min-width: 3.6em; /* "낱말"과 "읽는 법"의 입력칸이 같은 자리에서 시작하게 */
+  font-size: 15px;
   font-weight: 600;
 }
 
 .pron-editor .pron-field input {
   flex: 1 1 auto;
   min-width: 0;
+  /* 브라우저 기본 입력칸(작은 글씨·낮은 높이)이던 것을 사이트의 다른 입력칸과 같은 모양으로, 조금 낮게 */
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 15px;
+}
+
+.pron-editor .pron-field input:focus-visible {
+  outline: 4px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 /* 낱말·읽는 법 한 쌍: 쌍 사이에 얇은 선 */
@@ -2209,8 +2302,8 @@ button.pron-word:disabled {
   flex: 0 0 auto;
   gap: var(--space-1);
   align-items: center;
-  font-size: var(--font-size-caption);
-  color: var(--color-mute);
+  font-size: var(--font-size-small);
+  color: var(--color-body);
   white-space: nowrap;
 }
 
@@ -2220,7 +2313,22 @@ button.pron-word:disabled {
 }
 
 .pron-add {
-  margin: var(--space-2) 0 0;
+  display: flex;
+  flex-wrap: wrap; /* 좁으면 안내가 버튼 아래로 내려간다 */
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: var(--space-3) 0 0;
+}
+
+.pron-add-note {
+  font-size: var(--font-size-small);
+}
+
+/* [+ 낱말 추가]: 기본 버튼(48px)보다 작게 */
+.pron-add button {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-small);
 }
 
 .pron-hints {
@@ -2228,23 +2336,54 @@ button.pron-word:disabled {
   font-size: var(--font-size-small);
 }
 
-.pron-registered {
-  margin-top: var(--space-3);
+/* 적용된 낱말 목록: 상자 맨 위, 아래 적는 칸과 얇은 선으로 나눈다. 왼쪽에 "바뀐 낱말" 이름, 오른쪽에 목록 */
+.pron-editor .pron-registered {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-hairline);
   font-size: var(--font-size-small);
 }
 
-.pron-registered li {
-  display: flex;
+/* 여러 줄일 때 칸을 세로로 맞춘다: 원래 낱말 | → | 바뀐 읽는 법 | 모든 영상 | ✕ (줄마다 낱말 길이가 달라도 같은 자리에서 시작) */
+.pron-registered .pron-list {
+  flex: 1;
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content max-content max-content max-content max-content;
+  justify-content: start;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2) var(--space-2);
 }
 
-.pron-check {
-  display: flex;
-  gap: var(--space-2);
+.pron-registered .pron-list li {
+  display: contents; /* li 는 칸을 만들지 않고 안의 다섯 칸이 목록의 격자에 바로 놓인다 */
+}
+
+.pron-registered .pron-list .pron-word {
+  justify-self: start;
+}
+
+/* "모든 영상"·"장면 1" 알약: 글자를 알약 가운데에 (줄 높이 때문에 아래로 처져 보였다). 격자 칸에 맞춰 왼쪽 여백은 없앤다 */
+.pron-registered .pron-list .mark-tag {
+  display: inline-flex;
   align-items: center;
-  margin-top: var(--space-3);
-  font-size: var(--font-size-small);
+  justify-content: center;
+  justify-self: start;
+  height: 24px;
+  margin-left: 0;
+  padding: 0 var(--space-3);
+  line-height: 1;
+}
+
+.pron-registered-label {
+  flex: 0 0 auto;
+  line-height: 28px; /* 목록 첫 줄(✕ 버튼 높이 28px)과 같은 높이에 글자를 맞춘다 */
+  font-size: 15px; /* 아래 "낱말"·"읽는 법" 이름과 같다 */
+  font-weight: 600;
+  color: var(--color-ink);
 }
 
 .pron-account-body textarea {
@@ -2262,6 +2401,23 @@ button.ghost.pron-remove {
   min-height: 0;
   padding: 0 var(--space-2);
   font-size: var(--font-size-caption);
+}
+
+/* 바꾼 낱말 목록의 ✕: 위아래가 글자에 붙어 보이지 않게 높이를 주고, 다른 버튼처럼 타원으로 */
+.pron-registered button.ghost.pron-remove {
+  min-height: 28px;
+  padding: 0 var(--space-3); /* 좌우를 넓혀 다른 버튼처럼 타원 */
+}
+
+.pron-registered .pron-word {
+  padding: 4px 6px;
+}
+
+/* 위쪽 [접기]: 글자와 버튼 위아래가 붙어 보이지 않게 높이·여백을 준다 (낱말 줄의 ✕ 는 그대로 작게) */
+.pron-head button.ghost.pron-remove {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-small);
 }
 
 .pron-list {

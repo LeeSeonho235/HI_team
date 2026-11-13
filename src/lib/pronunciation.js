@@ -51,12 +51,26 @@ export function readingError(value) {
   return null
 }
 
+// 적용된 낱말이 들어 있는 장면 번호 (지금 저장된 대본 기준, 오름차순). pron: GET /pronunciation 응답
+export function scenesWithWord(pron, word) {
+  return ((pron && pron.scenes) || [])
+    .filter((sc) => (sc.replacements || []).some((r) => r.word === word))
+    .map((sc) => sc.n)
+    .sort((a, b) => a - b)
+}
+
+// 적용된 낱말 목록의 장면 표시: "장면 1", "장면 1, 3", 많으면 "장면 1, 2, 3 외 4개". 없으면 ''
+export function sceneTagText(ns) {
+  if (!ns || !ns.length) return ''
+  return ns.length > 3 ? `장면 ${ns.slice(0, 3).join(', ')} 외 ${ns.length - 3}개` : `장면 ${ns.join(', ')}`
+}
+
 // 바뀌는 씬 안내 한 줄
 export const scenesText = (scenes) => (scenes && scenes.length
   ? `씬 ${scenes.join(', ')}의 목소리를 다시 만들어요`
   : '지금 대본에는 이 낱말이 없어요. 저장해 두면 다음부터 이렇게 읽어요')
 
-// 여러 줄 입력 → 한 번에 보낼 entries. 빈 줄은 건너뛰고, 문제가 있는 줄은 errors[줄 id] 에 문구를 둔다.
+// 여러 줄 입력 → 한 번에 보낼 entries. 빈 줄은 건너뛰고, 문제가 있는 줄은 errors[줄 id] 에 문구를 둔다 (한쪽만 적은 줄은 빈 문구: 화면에 안 보인다).
 // 문제가 하나라도 있거나 적은 줄이 없으면 entries 는 null (적용하기를 막는다)
 export const MAX_ROWS = 50 // 서버 api/pronunciation.MAX_ENTRIES
 export function rowsToEntries(rows) {
@@ -66,8 +80,7 @@ export function rowsToEntries(rows) {
     const w = (r.word || '').trim()
     const s = (r.say || '').trim()
     if (!w && !s) continue
-    if (!w) errors[r.id] = '낱말을 적어 주세요'
-    else if (!s) errors[r.id] = '읽는 법을 적어 주세요'
+    if (!w || !s) errors[r.id] = '' // 한쪽만 적은 줄: 적용은 막되 문구는 띄우지 않는다 (노란 글을 누르면 낱말만 채워져 바로 빨간 글이 떴다)
     else if (readingError(s)) errors[r.id] = readingError(s)
     else if (entries[w] !== undefined) errors[r.id] = '같은 낱말이 위에 있어요'
     else entries[w] = s

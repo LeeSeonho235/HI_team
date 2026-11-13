@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence,
 } from '../api'
-import { editLimitText, errorText, realEditNotice, sceneKindName, versionedUrl } from '../lib/format'
+import { editLimitText, errorText, realEditNotice, rebuildRemainingText, sceneKindName, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
   reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
@@ -491,7 +491,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             savedRef.current()
             if (rebuilding.finish) finishDoneRef.current()
             else {
-              setNotice('읽는 법을 바꿨어요. 다시 만든 영상으로 들어 보세요')
+              setNotice('읽는 법을 바꿨어요. 반영된 영상을 들어 보세요')
               load(rebuilding.keep)
             }
             return
@@ -499,7 +499,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           if (rebuilding.kind === 'glossary') { // 읽는 법 바꾸기: 그 낱말이 든 씬들을 서버가 한 번에 다시 만들었다
             setRebuilding(null)
             if (edit && edit.state === 'failed') setActionError(`읽는 법을 바꾼 장면을 다시 만들지 못했어요. 영상과 읽는 법은 그대로예요 (${errorText(edit.error)})`)
-            else setNotice('읽는 법을 바꿨어요. 다시 만든 영상으로 들어 보세요')
+            else setNotice('읽는 법을 바꿨어요. 반영된 영상을 들어 보세요')
             savedRef.current()
             load(rebuilding.keep)
             return
@@ -1118,7 +1118,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               {rebuilding.kind === 'glossary' || rebuilding.kind === 'stale'
                 ? `읽는 법을 바꾼 장면 ${rebuilding.scenes.join(', ')} 다시 만드는 중… ${rebuilding.kind === 'stale' && rebuilding.total > 1 ? `(${rebuilding.done + 1}/${rebuilding.total}) ` : ''}`
                 : rebuilding.scene ? `장면 ${rebuilding.scene} 다시 만드는 중… (${rebuilding.done + 1}/${rebuilding.total}) ` : '다시 만드는 중… '}
-              {Math.max(0, Math.round((nowMs - rebuilding.startedAt) / 1000))}초 (장면마다 30초쯤 걸려요)
+              {/* 흐른 시간 대신 남은 시간을 줄여 가며 (장면마다 약 30초로 어림) */}
+              {rebuildRemainingText(rebuilding, nowMs)}
             </p>
           )}
           {notice && <p className="scene-edit-notice" role="status">{notice}</p>}
