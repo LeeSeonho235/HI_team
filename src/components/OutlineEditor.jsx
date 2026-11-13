@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { saveOutline } from '../api'
+import { autoScrollSpeed } from '../lib/autoScroll'
 import { errorText, outlineEditHasDoneButtons, pointMarkLabel, sentenceEnd } from '../lib/format'
 import {
   LIMITS, draftFromView, draftMark, draftToBody, dropBlankNew, dropSlot, fieldId, move, moveTo, newObjective, newPoint, newSection, oneLine, slotToIndex, validateDraft,
@@ -150,6 +151,7 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
   // drag = { key, from, slot } (slot = 놓일 틈 번호: 그 번호 카드 앞, 맨 끝이면 개수). Esc 로 취소.
   const [drag, setDrag] = useState(null)
   const dragRef = useRef(null)
+  const pointerY = useRef(0) // 끄는 중 마지막 포인터 세로 위치 (화면 기준) — 자동 스크롤하는 동안 놓일 자리를 다시 셀 때 쓴다
   const slotAt = (y) => {
     const cards = [...document.querySelectorAll('[data-outline-card]')]
     return dropSlot(cards.map((c) => { const r = c.getBoundingClientRect(); return r.top + r.height / 2 }), y)
@@ -158,12 +160,14 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
     if (saving || (e.pointerType === 'mouse' && e.button !== 0)) return
     e.preventDefault()
     e.currentTarget.setPointerCapture?.(e.pointerId)
+    pointerY.current = e.clientY
     dragRef.current = { key, from: si, slot: si }
     setDrag(dragRef.current)
   }
   function dragMove(e) {
     const cur = dragRef.current
     if (!cur) return
+    pointerY.current = e.clientY
     const slot = slotAt(e.clientY)
     if (slot === cur.slot) return
     dragRef.current = { ...cur, slot }
@@ -181,6 +185,38 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
     const esc = (e) => { if (e.key === 'Escape') { dragRef.current = null; setDrag(null) } }
     window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
+  }, [drag !== null]) // eslint-disable-line react-hooks/exhaustive-deps
+  // 끄는 동안 포인터가 스크롤 영역 위·아래 가장자리(60px) 근처면 그쪽으로 자동 스크롤. 놓기·Esc·가장자리 벗어남이면 멈춘다.
+  // 스크롤한 만큼 카드 위치가 바뀌므로 매 프레임 놓일 자리(slot)를 다시 센다. 정리: 끝나면 requestAnimationFrame 을 취소.
+  useEffect(() => {
+    if (!drag) return undefined
+    const holder = document.querySelector('[data-outline-card]')
+    let box = holder?.parentElement
+    while (box && box !== document.body) {
+      const oy = getComputedStyle(box).overflowY
+      if ((oy === 'auto' || oy === 'scroll') && box.scrollHeight > box.clientHeight) break
+      box = box.parentElement
+    }
+    const inner = box && box !== document.body ? box : null
+    let raf = 0
+    const tick = () => {
+      const r = inner?.getBoundingClientRect()
+      const top = Math.max(0, r ? r.top : 0)
+      const bottom = Math.min(window.innerHeight, r ? r.bottom : window.innerHeight)
+      const speed = autoScrollSpeed(pointerY.current, top, bottom)
+      if (speed !== 0) {
+        if (inner) inner.scrollTop += speed
+        else window.scrollBy(0, speed)
+        const cur = dragRef.current
+        if (cur) {
+          const slot = slotAt(pointerY.current)
+          if (slot !== cur.slot) { dragRef.current = { ...cur, slot }; setDrag(dragRef.current) }
+        }
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
   }, [drag !== null]) // eslint-disable-line react-hooks/exhaustive-deps
   // 놓일 자리 표시: 틈 앞 카드 위쪽 선 / 맨 끝 틈이면 마지막 카드 아래쪽 선. 제자리면 표시 없음.
   const dropClass = (si) => {
