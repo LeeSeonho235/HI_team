@@ -54,6 +54,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{'삭제' if args.apply else '삭제 대상(dry-run)'}: {len(stale)}개 ({jobs_dir})")
     for job_id in stale:
         print(f"  {job_id}")
+    limit = ApiSettings().max_stored_jobs
+    total = len(JobStore(jobs_dir).all_ids())
+    if not stale and limit > 0 and total >= limit * 0.8:  # 지울 것이 없는데 상한에 가깝다: 기준을 줄여 다시 실행하게 안내 (자동 삭제는 하지 않는다)
+        print(f"작업이 {total}개로 상한({limit}개)에 가까운데 지울 것이 없어요. --days 를 줄여서(예: --days 1) 다시 실행해 보세요.")
     return 0
 
 
