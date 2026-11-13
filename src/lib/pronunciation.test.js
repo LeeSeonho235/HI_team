@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  editsNeeded, editsShortText, readingError, reasonLines, rowsToEntries, scenesText, speechSegments, splitConfirmText, stalePlan, staleLabel, unsureByScene,
+  editsNeeded, editsShortText, readingError, sceneTagText, scenesWithWord, reasonLines, rowsToEntries, scenesText, speechSegments, splitConfirmText, stalePlan, staleLabel, unsureByScene,
 } from './pronunciation.js'
 
 test('음성 글자를 바뀐 낱말, 확인 필요 낱말, 일반 글로 나눈다', () => {
@@ -53,8 +53,8 @@ test('여러 줄을 한 번에: 빈 줄은 건너뛰고, 문제가 있는 줄이
   ])
   assert.equal(bad.entries, null)
   assert.deepEqual(Object.keys(bad.errors).map(Number), [2, 3, 4, 5])
-  assert.match(bad.errors[2], /읽는 법/)
-  assert.match(bad.errors[3], /낱말/)
+  assert.equal(bad.errors[2], '') // 한쪽만 적은 줄: 적용은 막고 문구는 없다
+  assert.equal(bad.errors[3], '')
   assert.match(bad.errors[4], /같은 낱말/)
   assert.equal(rowsToEntries([{ id: 1, word: '', say: '' }]).entries, null)
 })
@@ -96,4 +96,17 @@ test('나눠 만들 때만 확정 문구를 보여 준다', () => {
   assert.match(splitConfirmText(1, plan, true, 120), /2번에 나눠.*수정 3회.*1,020자/)
   assert.equal(splitConfirmText(1, plan, false), null)
   assert.equal(splitConfirmText(1, stalePlan({ stale: [2] }), true), null)
+})
+
+test('적용된 낱말의 장면: 그 낱말을 바꿔 읽는 장면 번호, 많으면 앞 세 개 + 외 N개', () => {
+  const pron = { scenes: [
+    { n: 3, replacements: [{ word: '키워드' }] }, { n: 1, replacements: [{ word: '키워드' }, { word: 'AI' }] }, { n: 2, replacements: [] },
+  ] }
+  assert.deepEqual(scenesWithWord(pron, '키워드'), [1, 3])
+  assert.deepEqual(scenesWithWord(pron, 'AI'), [1])
+  assert.deepEqual(scenesWithWord(pron, '없음'), [])
+  assert.equal(sceneTagText([1]), '장면 1')
+  assert.equal(sceneTagText([1, 3]), '장면 1, 3')
+  assert.equal(sceneTagText([1, 2, 3, 4, 5, 6, 7]), '장면 1, 2, 3 외 4개')
+  assert.equal(sceneTagText([]), '')
 })
