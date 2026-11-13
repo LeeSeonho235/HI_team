@@ -51,7 +51,7 @@ export function clampStyle(value, range) {
 export const sameStyle = (a, b) => (a === b) || Boolean(a && b && a.scale === b.scale && a.lift === b.lift)
 
 export const sizeLabel = (scale) => `${scale}%`
-export const liftLabel = (lift) => (lift > 0 ? `위로 ${lift}px` : '맨 아래')
+export const liftLabel = (lift) => `${lift}px` // 숫자와 단위만 (맨 아래는 0px)
 
 // 크기에 맞는 한 줄 글자 수: 100 이하는 34, 넘으면 floor(34 / 배율) (서버 subtitle_max_line 과 같은 정수 계산)
 export const maxLineChars = (scale) => (scale <= 100 ? BASE_LINE_CHARS : Math.floor((BASE_LINE_CHARS * 100) / scale))

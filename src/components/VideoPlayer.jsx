@@ -44,6 +44,16 @@ const VolumeIcon = ({ muted }) => (
     {muted ? <path d="m16 9 5 6M21 9l-5 6" /> : <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />}
   </Icon>
 )
+// 자막: 채운 둥근 네모에 CC 글자를 뚫은 모양 (유튜브 자막 버튼처럼)
+const SubtitleIcon = () => (
+  <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
+    <mask id="player-cc-mask">
+      <rect width="24" height="24" fill="#fff" />
+      <path d="M10.6 10.2A2.2 2.2 0 1 0 10.6 13.8M17.1 10.2A2.2 2.2 0 1 0 17.1 13.8" fill="none" stroke="#000" strokeWidth="1.8" strokeLinecap="round" />
+    </mask>
+    <rect x="2" y="5" width="20" height="14" rx="3" fill="currentColor" mask="url(#player-cc-mask)" />
+  </svg>
+)
 const SpeedIcon = () => <Icon><path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" /></Icon>
 const FullIcon = ({ exit }) => (
   <Icon>
@@ -53,7 +63,8 @@ const FullIcon = ({ exit }) => (
   </Icon>
 )
 
-export default function VideoPlayer({ videoRef, videoKey, className = 'video', min, max, children, onRetry, onError, ...videoProps }) {
+// subtitle: {open, controls, onToggle} 를 넘기면 배속 버튼 왼쪽에 자막 버튼 (대본 수정 화면만). 전체 화면에서는 숨긴다 (자막 칸이 영상 밖에 있어서)
+export default function VideoPlayer({ videoRef, videoKey, className = 'video', min, max, children, onRetry, onError, subtitle, ...videoProps }) {
   const wrapRef = useRef(null)
   const barRef = useRef(null)
   const [rate, setRate] = useState(readRate)
@@ -318,6 +329,12 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
 
           <span className="player-spacer" />
 
+          {subtitle && !full && (
+            <button type="button" className={`player-btn${subtitle.open ? ' is-on' : ''}`} aria-label="자막 크기와 위치" title="자막 크기와 위치"
+              aria-expanded={subtitle.open} aria-controls={subtitle.controls} onClick={subtitle.onToggle}>
+              <SubtitleIcon />
+            </button>
+          )}
           <div className="player-speed">
             <button type="button" className={`player-btn${rate !== 1 ? ' has-label' : ''}`} aria-label={`재생 속도 ${rateLabel(rate)}`} title="재생 속도 (< >)"
               aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>

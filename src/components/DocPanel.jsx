@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { recommendDocMinutes } from '../api'
-import { DOC_EXTENSIONS, formatBytes, realAutoNotice, recommendText, splitDocFiles, validateDocFiles } from '../lib/format'
+import { DOC_EXTENSIONS, formatBytes, recommendText, splitDocFiles, validateDocFiles } from '../lib/format'
 
 const RECOMMEND_DELAY_MS = 150 // 파일을 연달아 넣고 뺄 때 마지막 한 번만 묻는다
 const RECOMMEND_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다
@@ -69,7 +69,6 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       {configError && <p className="error-text" role="alert">{configError}</p>}
       {/* 이어 만들기: 목차는 이전 자료 + 추가 자료로 다시 짜고, 추가 자료에서 온 내용에 "새로 추가" 표시 (이전 목차에서 고친 것은 이어지지 않는다) */}
       {continued && <p className="notice notice-strong" role="status">이전 자료를 불러왔어요. 추가 자료 내용은 목차에 '새로 추가'로 표시돼요.</p>}
-      {realAutoNotice(config) && <p className="notice">{realAutoNotice(config)}</p>}
 
       <div className="field-row">
         <div className="field field-narrow">

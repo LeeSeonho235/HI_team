@@ -348,6 +348,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const [resetToken, setResetToken] = useState(0) // 바뀌면 발음 교정의 입력줄을 비운다
   const pronRows = useRef({ entries: null, account: null }) // 발음 교정에 적어 두고 아직 저장 안 한 줄 ([이대로 만들기] 때 먼저 저장)
   const [sizeDrafts, setSizeDrafts] = useState({}) // {씬 번호: 고르는 중인 자막 크기 %}: 저장된 값과 같으면 바뀐 게 아니다 (lib/subtitleSize)
+  const [sizeOpen, setSizeOpen] = useState(false) // 자막 크기·위치 칸 (재생바의 자막 버튼으로 열고 닫는다. 장면을 옮겨도 그대로)
+  const [sizeAll, setSizeAll] = useState(true) // [모든 장면에 적용] 켬(기본): 크기·위치를 바꾸면 모든 장면에 같이 들어간다. 끄면 지금 장면만
   const [slot, setSlot] = useState(0) // 영상이 가리키는 칸
   const [wholeError, setWholeError] = useState('') // 전체 대본 칸에서 강조 표시를 건드렸을 때
   const [playT, setPlayT] = useState(-1) // 영상 재생 위치 (강의 기준 초)
@@ -1026,6 +1028,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               videoKey={`${lecture.video_url}#${version}`} videoRef={videoRef}
               min={scene.start_sec} max={scene.start_sec + scene.duration_sec - SCENE_END_EARLY - 0.1}
               src={versionedUrl(lecture.video_url, version)}
+              subtitle={{ open: sizeOpen, controls: 'subtitle-size', onToggle: () => setSizeOpen((o) => !o) }}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget
                 const end = scene.start_sec + scene.duration_sec - SCENE_END_EARLY
@@ -1056,13 +1059,25 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             </VideoPlayer>
             </SubtitlePreview>
           )}
-          {sceneRange && (
+          {sceneRange && sizeOpen && (
             <SubtitleSizeControl
-              value={sceneSize} saved={savedSize(scene)} range={sceneRange} disabled={busy || checking}
+              id="subtitle-size" value={sceneSize} range={sceneRange} applyAll={sizeAll} disabled={busy || checking}
               note={sceneRange.max <= sceneRange.default ? `그림 화면은 그림을 가리지 않게 ${sceneRange.max}%까지만 고를 수 있어요` : null}
-              onChange={(v) => setSizeDrafts((d) => ({ ...d, [scene.n]: v }))}
-              onApplyAll={(v) => setSizeDrafts((d) => applyToAll(scenes, d, v))}
+              onChange={(v) => setSizeDrafts((d) => (sizeAll ? applyToAll(scenes, d, v) : { ...d, [scene.n]: v }))}
+              onApplyAllChange={(on, v) => { // 켜면 지금 값을 바로 모든 장면에. 끄면 이미 들어간 값은 그대로 두고 다음부터 지금 장면만
+                setSizeAll(on)
+                if (on) setSizeDrafts((d) => applyToAll(scenes, d, v))
+              }}
             />
+          )}
+          {/* 자막을 화면에 넣지 않은 영상(서버가 장면의 subtitle 을 보내지 않음): 자막 버튼은 그대로 두고 바꿀 수 없다는 안내만 */}
+          {!sceneRange && sizeOpen && (
+            <div className="subtitle-size" id="subtitle-size">
+              <div className="subtitle-size-bar">
+                <div className="subtitle-size-head"><span className="subtitle-size-title">자막</span></div>
+                <p className="subtitle-size-off">이 영상은 자막이 화면에 들어가 있지 않아 크기와 위치를 바꿀 수 없어요</p>
+              </div>
+            </div>
           )}
 
           <FollowLines key={scene.n}

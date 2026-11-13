@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { estimateDeck } from '../api'
-import { DECK_LENGTH_NOTICE, deckEstimateText, formatBytes, realAutoNotice, validateFile } from '../lib/format'
+import { DECK_LENGTH_NOTICE, deckEstimateText, formatBytes, validateFile } from '../lib/format'
 
 const ESTIMATE_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다 (보통 0.2초 안, 그 전에는 안내 그대로)
 
@@ -42,7 +42,6 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
       <h2 id="upload-title" className="panel-title">PPT 올리기</h2>
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
-      {realAutoNotice(config) && <p className="notice">{realAutoNotice(config)}</p>}
 
       {/* 예상 영상 길이: 문서 화면의 추천 분량처럼 파일 칸 위. 늘 같은 자리에 있고 안내 -> 약 N분 으로 바뀐다 */}
       <p className={`recommend-line is-${lengthTone}`} role="status">{estText ? <><strong>약 {est.minutes}분</strong> 영상으로 만들어져요</> : lengthLine}</p>
