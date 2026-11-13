@@ -72,7 +72,7 @@ LIST_LIMIT = 20
 ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
 DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes", "from_job"}
 RECOMMEND_RATE_FACTOR = 4  # 추천 분량 요청은 IP당 분당 업로드 한도의 이 배수까지 (한도가 0 이면 같이 꺼진다)
-UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs")
+UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs", "/api/doc-recommend", "/api/deck-estimate")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 GLOSSARY_BODY_BYTES = 128 * 1024  # 계정 용어집 한 번에 붙여 넣기 (낱말 500개 여유)
 
@@ -86,7 +86,7 @@ class _TooLarge(Exception):
 
 
 class BodyLimit:
-    """POST /api/jobs, /api/doc-jobs 의 본문 크기를 읽는 도중에 끊는다 (Content-Length 가 없거나 거짓이어도)."""
+    """POST /api/jobs, /api/doc-jobs, /api/doc-recommend, /api/deck-estimate 의 본문 크기를 읽는 도중에 끊는다 (Content-Length 가 없거나 거짓이어도)."""
 
     def __init__(self, app, limit: int) -> None:  # noqa: ANN001
         self.app, self.limit = app, limit
@@ -534,8 +534,12 @@ def create_app(
         """[낡은 씬 다시 만들기]: 저장만 해 둔 읽는 법을 고른 씬에 반영한다 (뒤에서 만들고 202, 진행은 GET /api/jobs/{id} 의 edit)."""
         if request.url.query or not request.headers.get("content-type", "").lower().startswith("application/json"):
             raise ApiError("bad_request")
-        raw = await request.body()
-        targets = pronunciation.parse_scenes(raw)
+        raw = bytearray()
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            raw += part
+            if len(raw) > pronunciation.MAX_BODY_BYTES:
+                raise ApiError("glossary_too_large")
+        targets = pronunciation.parse_scenes(bytes(raw))
 
         def work() -> dict:
             with approve_lock:
@@ -990,10 +994,12 @@ def create_app(
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
-        raw = await request.body()
-        if len(raw) > 1024:
-            raise ApiError("bad_minutes")
-        base, minutes = outline_edit.parse_minutes_request(raw)
+        raw = bytearray()
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            raw += part
+            if len(raw) > 1024:
+                raise ApiError("bad_minutes")
+        base, minutes = outline_edit.parse_minutes_request(bytes(raw))
 
         def work() -> dict:
             with approve_lock:
