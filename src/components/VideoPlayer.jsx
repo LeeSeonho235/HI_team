@@ -53,7 +53,7 @@ const FullIcon = ({ exit }) => (
   </Icon>
 )
 
-export default function VideoPlayer({ videoRef, videoKey, className = 'video', min, max, children, ...videoProps }) {
+export default function VideoPlayer({ videoRef, videoKey, className = 'video', min, max, children, onRetry, onError, ...videoProps }) {
   const wrapRef = useRef(null)
   const barRef = useRef(null)
   const [rate, setRate] = useState(readRate)
@@ -63,6 +63,7 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
   const [dragT, setDragT] = useState(null) // 진행바를 끄는 중이면 그 시각
   const [full, setFull] = useState(false)
   const [tapHidden, setTapHidden] = useState(false) // 손가락으로 눌러 재생바를 숨겼다 (멈춤이어도 숨긴다)
+  const [loadFailed, setLoadFailed] = useState(false) // 영상을 불러오지 못했다 (주소가 만료됐거나 파일이 없다)
   const idleTimer = useRef(null)
   const clickTimer = useRef(null) // 한 번 누름을 0.25초 미루는 타이머
   const armed = useRef(false) // 단축키가 먹는가: 영상·재생바를 마지막으로 눌렀다
@@ -242,6 +243,15 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
     return () => document.removeEventListener('keydown', onKey)
   }, [videoRef])
 
+  // 주소가 바뀌면(새 영상이나 새로 받은 서명 주소) 오류 표시를 지운다
+  useEffect(() => { setLoadFailed(false) }, [videoKey, videoProps.src])
+  function retryLoad() {
+    setLoadFailed(false)
+    if (onRetry) onRetry() // 부모가 주소를 새로 받는다 (서명 주소는 바뀌어 새로 불러온다)
+    const v = videoRef.current
+    if (v) v.load() // 주소가 그대로여도 다시 요청한다
+  }
+
   const shownT = dragT ?? st.t
   const shown = (st.paused && !tapHidden) || active || menu || dragT !== null
   return (
@@ -257,9 +267,16 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
       <video
         key={videoKey} ref={videoRef} className={className} preload="metadata" playsInline {...videoProps}
         onClick={onVideoClick}
+        onError={(e) => { setLoadFailed(true); if (onError) onError(e) }}
       >
         {children}
       </video>
+      {loadFailed && (
+        <div className="player-error" role="alert">
+          <p>영상을 불러오지 못했어요</p>
+          <button type="button" className="primary" onClick={retryLoad}>다시 불러오기</button>
+        </div>
+      )}
 
       {/* 재생바 버튼을 손가락으로 누르는 동안에는 숨지 않게 다시 센다 */}
       <div className="player-bar" onPointerDown={(e) => { if (e.pointerType === 'touch') wake() }}>

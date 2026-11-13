@@ -2833,3 +2833,11 @@ button.ghost.pron-remove {
 .final-saved p {
   margin: 0;
 }
+
+/* 화면 오류 경계 (ErrorBoundary) */
+.app-crash {
+  max-width: 480px;
+  margin: 20vh auto 0;
+  padding: var(--space-5);
+  text-align: center;
+}
