@@ -2052,6 +2052,12 @@ a.pptx-download:hover {
   margin-left: 0;
 }
 
+/* "0:26~0:53" 같은 시간 구간은 중간에서 줄이 바뀌지 않게 (태그가 많으면 태그만 아래 줄로) */
+.scene-edit-tags > .muted {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .mark-tag.is-busy {
   background: var(--color-primary-pale);
   color: var(--color-primary-pressed);
