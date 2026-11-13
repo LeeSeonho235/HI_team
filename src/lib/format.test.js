@@ -125,7 +125,7 @@ test('splitDocFiles: PPT and unsupported formats are separated for the guide', (
 
 test('estimate_exceeded: 하루 한도 소진과 자료가 너무 긴 경우를 나눈다', () => {
   const daily = '오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
-  const long = '자료가 너무 길어요. 장면 12개, 2,500자 이내로 줄여 주세요'
+  const long = '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요'
   assert.equal(errorText('estimate_exceeded', ['daily_chars_exceeded']), daily)
   assert.equal(errorText('estimate_exceeded', ['daily_jobs_exceeded']), daily)
   assert.match(errorText('estimate_exceeded', ['max_scenes_exceeded']), /장면 수.*분량/) // 씬 수 초과는 "자료가 너무 길어요"가 아니라 씬 수·분량으로 안내

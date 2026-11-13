@@ -210,7 +210,7 @@ const ERROR_TEXT = {
 }
 // 소리 있는 영상 한도: 하루 한도(글자, 작업 횟수)를 다 쓴 경우와 자료가 너무 긴 경우(씬 수, 글자 수)를 나눠 안내한다
 const DAILY_LIMIT_TEXT = '오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
-const TOO_LONG_TEXT = '자료가 너무 길어요. 장면 12개, 2,500자 이내로 줄여 주세요'
+const TOO_LONG_TEXT = '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요'
 const TOO_MANY_SCENES_TEXT = '한 번에 만들 수 있는 장면 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요'
 const USER_LIMIT_TEXT = '내 계정으로 오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
 const limitText = (exceeded) => {
