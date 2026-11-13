@@ -2939,3 +2939,4 @@ button.ghost.pron-remove {
 }
 /* 화면에는 안 보이고 읽어 주는 프로그램에만 읽히는 글 (고치는 줄의 칸 이름) */
 .glossary-page .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.glossary-page .glossary-help { margin: 0 0 var(--space-2); padding-left: 1.2em; font-size: 0.9em; }

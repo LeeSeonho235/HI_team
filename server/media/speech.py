@@ -8,7 +8,7 @@
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -83,7 +83,8 @@ def load_phrases(path: Path = DICTIONARY_PATH) -> dict[str, str]:
 # 공통 사전 위에 용어집을 겹쳐 쓴다. 뒤에 겹친 것이 우선한다: 공통 사전 < 계정 용어집 < 이 영상 용어집.
 # 형식은 공통 사전과 같다: {"words": {"ElevenLabs": "일레븐랩스"}, "phrases": {"넣으면": "너으면"}} (둘 다 선택).
 GLOSSARY_FILE = "glossary.json"  # 결과 폴더에 두는 이 영상 용어집 (장면 수정 때도 같은 읽는 법을 쓴다)
-_GLOSSARY_KEYS = frozenset({"words", "phrases"})
+_GLOSSARY_KEYS = frozenset({"words", "phrases", "display"})
+MAX_DISPLAY_CHARS = 60  # 표시 글자 최대 길이 (api.pronunciation.MAX_SAY_CHARS 와 같다)
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,7 @@ class Lexicon:
 
     words: dict[str, str]
     phrases: dict[str, str]
+    display: dict[str, str] = field(default_factory=dict)  # 낱말 -> 표시 글자 (대본·자막 글자를 바꾼다. 음성 표에는 쓰지 않는다. 비어 있으면 예전과 같다)
 
     def digest(self) -> str:
         """내용 지문 (단계 재사용 키). 같은 표면 같은 값."""
@@ -99,14 +101,49 @@ class Lexicon:
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
+def term_kind(w: object) -> str | None:
+    """용어집 낱말이 들어갈 칸: 영어·숫자만이고 영어로 시작하면 "words", 한글이 들어가거나 숫자만이거나 숫자 기호 표기면 "phrases", 아니면 None."""
+    if not isinstance(w, str):
+        return None
+    if _WORD.fullmatch(w):
+        return "words"
+    if (_HANGUL.search(w) or _DIGITS.fullmatch(w) or _NUMTOKEN.fullmatch(w)) and _PHRASE.fullmatch(w) and "{" not in w and "}" not in w:
+        return "phrases"
+    return None
+
+
+def check_display(data: object, words: dict[str, str], phrases: dict[str, str]) -> dict[str, str]:
+    """선택 키 "display": 낱말 -> 표시 글자. 없으면 {}. 읽는 법도 있는 낱말은 표시 글자가 낱말 규칙을 따라야 한다
+    (대본에는 표시 글자가 쓰이므로, 목소리가 그 글자에서도 읽는 법을 찾아야 하기 때문)."""
+    display = data.get("display", {}) if isinstance(data, dict) else None
+    if not isinstance(display, dict):
+        raise PronunciationError('"display" 는 {"낱말": "표시 글자", ...} 형식이어야 합니다')
+    for k, v in display.items():
+        if term_kind(k) is None:
+            raise PronunciationError(f"표시 글자의 낱말 {k!r}: 낱말 규칙(영어로 시작하는 영어·숫자, 또는 한글이 든 구절·숫자·숫자 기호 표기)에 맞지 않습니다")
+        if (not isinstance(v, str) or not v.strip() or v != v.strip() or len(v) > MAX_DISPLAY_CHARS
+                or any(c in v for c in "{}\n\r\t")):  # fmt: skip
+            raise PronunciationError(f"표시 글자 {k!r}: 비어 있지 않고 {MAX_DISPLAY_CHARS}자 이하이며 {{ }} 와 줄바꿈이 없어야 합니다")
+        if (k in words or k in phrases) and term_kind(v) is None:
+            raise PronunciationError(f"{k!r}: 읽는 법과 표시 글자를 함께 쓰려면 표시 글자도 낱말 규칙(영어로 시작하는 영어·숫자, 또는 한글이 든 낱말)을 따라야 합니다")
+    return dict(display)
+
+
 def check_glossary(data: object) -> Lexicon:
-    """용어집 형식 검사. words, phrases 외의 키는 받지 않는다 (오타로 등록이 조용히 빠지지 않게)."""
+    """용어집 형식 검사. words, phrases, display 외의 키는 받지 않는다 (오타로 등록이 조용히 빠지지 않게)."""
     if not isinstance(data, dict):
         raise PronunciationError('용어집은 {"words": {...}, "phrases": {...}} 형식이어야 합니다')
     extra = sorted(set(data) - _GLOSSARY_KEYS)
     if extra:
-        raise PronunciationError(f"용어집에 모르는 키가 있습니다: {', '.join(extra)} (words, phrases 만 됩니다)")
-    return Lexicon(check_dictionary({"words": data.get("words", {})}), check_phrases({"phrases": data.get("phrases", {})}))
+        raise PronunciationError(f"용어집에 모르는 키가 있습니다: {', '.join(extra)} (words, phrases, display 만 됩니다)")
+    words = check_dictionary({"words": data.get("words", {})})
+    phrases = check_phrases({"phrases": data.get("phrases", {})})
+    return Lexicon(words, phrases, check_display(data, words, phrases))
+
+
+def glossary_json(lex: Lexicon) -> dict:
+    """파일에 쓸 모양. 표시 글자가 없으면 예전과 같은 {"words", "phrases"} 뿐이라 파일이 바이트까지 같다."""
+    return {"words": lex.words, "phrases": lex.phrases, **({"display": lex.display} if lex.display else {})}
 
 
 def load_glossary(path: Path) -> Lexicon:
@@ -129,6 +166,14 @@ def build_lexicon(*glossaries: Lexicon | None) -> Lexicon | None:
         words.update(g.words)
         phrases.update(g.phrases)
         explicit.update(g.words)
+    # 표시 글자가 있는 낱말은 대본에 표시 글자로 적히므로, 읽는 법도 그 글자에 붙인다. 직접 등록한 낱말이 우선 (표시 글자 -> 읽는 법은 덮어쓰지 않는다)
+    for g in layers:
+        for w, shown in g.display.items():
+            say = g.words.get(w) or g.phrases.get(w)
+            if say is not None and shown not in g.words and shown not in g.phrases:
+                (words if term_kind(shown) == "words" else phrases)[shown] = say
+                if term_kind(shown) == "words":
+                    explicit.add(shown)
     # 대소문자 묶기: 사람이 등록한 낱말은 ELEVENLABS·elevenlabs·Elevenlabs 에도 적용한다 (공통 사전은 지금처럼 구분: GET 겟, get 그대로).
     # 직접 등록한 표기와 공통 사전의 표기는 덮어쓰지 않는다. 뒤 용어집이 우선.
     for g in layers:
@@ -143,6 +188,12 @@ def job_lexicon(folder: Path) -> Lexicon | None:
     """결과 폴더의 glossary.json 이 있으면 공통 사전에 겹친 표, 없으면 None."""
     path = Path(folder) / GLOSSARY_FILE
     return build_lexicon(load_glossary(path)) if path.is_file() else None
+
+
+def job_display(folder: Path) -> dict[str, str]:
+    """결과 폴더의 glossary.json 의 표시 글자 (낱말 -> 표시 글자). 없거나 비어 있으면 {} (치환 단계를 건너뛴다)."""
+    path = Path(folder) / GLOSSARY_FILE
+    return dict(load_glossary(path).display) if path.is_file() else {}
 
 
 def _alt(w: str) -> str:

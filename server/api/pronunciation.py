@@ -32,10 +32,29 @@ MAX_ENTRIES = 50  # 한 번에 등록·삭제할 낱말 수
 MAX_WORD_CHARS, MAX_SAY_CHARS = 40, 60
 
 
-def parse_entries(raw: bytes, *, allow_account: bool = False, max_entries: int = MAX_ENTRIES, max_bytes: int = MAX_BODY_BYTES,
+def _display_entry(v: dict) -> dict:
+    """{"say", "display"} 값 하나: 모르는 키·문자열이 아닌 값·너무 긴 글은 glossary_invalid. 빈 칸은 None 으로 (둘 다 비면 glossary_invalid)."""
+    if not set(v) <= {"say", "display"}:
+        raise ApiError("glossary_invalid")
+    out: dict[str, str | None] = {}
+    for key, limit in (("say", MAX_SAY_CHARS), ("display", MAX_SAY_CHARS)):  # 표시 글자도 60자
+        x = v.get(key)
+        if x is not None and not isinstance(x, str):
+            raise ApiError("glossary_invalid")
+        x = x.strip() if x is not None else ""
+        if len(x) > limit:
+            raise ApiError("glossary_invalid")
+        out[key] = x or None
+    if not out["say"] and not out["display"]:
+        raise ApiError("glossary_invalid")
+    return out
+
+
+def parse_entries(raw: bytes, *, allow_account: bool = False, allow_display: bool = False, max_entries: int = MAX_ENTRIES, max_bytes: int = MAX_BODY_BYTES,
                   extras: dict | None = None):  # fmt: skip
     """요청 본문 {"entries": {"낱말": "읽는 법" | null}} (allow_account 면 선택 키 "account": true|false 도).
     크기·개수 초과는 glossary_too_large, 모양 오류는 bad_request, 낱말·읽는 법 오류는 glossary_invalid.
+    allow_display: 계정 용어집만 켠다. 값에 {"say": 읽는 법 | null, "display": 표시 글자 | null} 도 받는다 (둘 중 하나는 있어야 한다. 표시 글자는 60자까지).
     extras: 주면 그 안의 선택 키(bool)만 더 받는다 (예: {"rebuild": True}). 본문에 있으면 값을 채워 준다 (없으면 그대로). 돌려주는 것: entries, allow_account 면 (entries, account)."""
     if len(raw) > max_bytes:
         raise ApiError("glossary_too_large")
@@ -60,6 +79,9 @@ def parse_entries(raw: bytes, *, allow_account: bool = False, max_entries: int =
     for k, v in entries.items():
         if not isinstance(k, str) or not k.strip() or len(k) > MAX_WORD_CHARS:
             raise ApiError("glossary_invalid")
+        if allow_display and isinstance(v, dict):
+            out[k.strip()] = _display_entry(v)
+            continue
         if v is not None and (not isinstance(v, str) or not v.strip() or len(v) > MAX_SAY_CHARS):
             raise ApiError("glossary_invalid")
         out[k.strip()] = v.strip() if isinstance(v, str) else None

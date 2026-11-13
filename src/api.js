@@ -209,7 +209,8 @@ export const rebuildStalePronunciation = (jobId, scenes) => (SCENE_EDIT_FAKE
   : request(pronUrl(jobId, '/rebuild'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scenes }),
   }))
-// 계정(회사) 용어집: {glossary: {낱말: 읽는 법}, max_entries}. 로그인이 꺼진 서버는 공용 하나
+// 계정(회사) 용어집: {glossary: {낱말: 읽는 법}, display?: {낱말: 표시 글자}, max_entries} (display 는 있을 때만). 로그인이 꺼진 서버는 공용 하나.
+// 저장 entries 값: "읽는 법"(문자열, 옛 모양) | null(지우기) | {say, display}(둘 다 바꾸기, 비운 칸은 null)
 export const getGlossary = () => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.getGlossary())
   : request('/api/glossary'))
