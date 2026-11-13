@@ -97,6 +97,8 @@ export function validateDocFiles(files, docConfig) {
 const ERROR_TEXT = {
   busy: '다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요',
   cancelled: '취소했어요',
+  bad_name: '영상 제목을 입력해 주세요 (80자까지)',
+  not_renamable: '이 영상은 제목을 바꿀 수 없어요',
   not_cancellable: '지금은 취소할 수 없어요. 화면을 새로고침해 주세요',
   login_required: '로그인이 필요해요',
   invalid_token: '로그인이 만료됐어요. 다시 로그인해 주세요',

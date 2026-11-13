@@ -88,6 +88,10 @@ export const estimateDeck = (file) => {
 const OCR_DEMO = import.meta.env.VITE_SCENE_EDIT_FAKE === '1' && new URLSearchParams(window.location.search).has('ocr-demo')
 export const getOutline = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline`)
   .then((o) => (OCR_DEMO ? { ...o, scanned_files: ['스캔본_보안교육.pdf'] } : o))
+// 영상 제목 저장 (서버가 정리해서 돌려준 이름을 쓴다)
+export const renameJob = (jobId, name) => request(`/api/jobs/${encodeURIComponent(jobId)}/name`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+})
 // 만드는 중인 내 작업 취소 (본문 없음). 대본 수정 중인 작업은 서버가 거절한다 (not_cancellable)
 export const cancelJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
 export const approveJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/approve`, {
