@@ -16,3 +16,8 @@ test('만들기·승인이 busy 로 거절되면 끝나면 다시 누르라고 �
   assert.equal(submitErrorText('bad_extension'), errorText('bad_extension'))
   assert.doesNotMatch(BUSY_RETRY_TEXT, /[0-9a-f]{8}/)
 })
+
+test('제목 저장 실패 문구', () => {
+  assert.match(errorText('bad_name'), /제목을 입력/)
+  assert.match(errorText('not_renamable'), /제목을 바꿀 수 없어요/)
+})

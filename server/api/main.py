@@ -55,6 +55,7 @@ from api.uploads import (
     check_doc_extension,
     check_extension,
     display_name,
+    title_name,
     safe_rmtree,
     save_limited,
     validate_pdf,
@@ -67,6 +68,7 @@ from pipeline.outline_to_video import COPYRIGHT_NOTICE as DOC_NOTICE
 
 log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
+NAME_BODY_MAX_BYTES = 4096  # 제목 저장 본문 (JSON, 80자 + 여유)
 CANCEL_BODY_MAX_BYTES = 1024  # 취소 요청에는 본문이 없다
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
@@ -965,6 +967,34 @@ def create_app(
         res = await run_in_threadpool(work_deck if is_deck else work)
         log.info("%s job %s approved (real)", "deck" if is_deck else "doc", job_id)
         return res
+
+    @app.post("/api/jobs/{job_id}/name")
+    async def rename_job(request: Request, job_id: str):
+        """영상 제목 저장: JSON {"name": 문자열}. display_name 과 같은 정리(제어문자·경로 제거, 80자) 뒤 job.json 의 display_name 만 바꾼다. 예시 작업은 거절."""
+        precheck(request, forms=("application/json",), busy=False, edit=True)
+        d = store.job_dir(job_id)
+        raw = bytearray()
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            raw += part
+            if len(raw) > NAME_BODY_MAX_BYTES:
+                raise ApiError("approve_body_too_large")
+        try:
+            body = json.loads(bytes(raw))
+        except ValueError:
+            raise ApiError("bad_name") from None
+        name = title_name(body.get("name")) if isinstance(body, dict) and isinstance(body.get("name"), str) else ""
+        if not name:
+            raise ApiError("bad_name")
+
+        def work() -> dict:
+            with approve_lock:  # 다른 job.json 쓰기와 겹치지 않게
+                meta = store.meta(d)
+                if store.kind(d) == "example":
+                    raise ApiError("not_renamable")
+                write_json_atomic(d / "job.json", {**meta, "display_name": name})
+            return {"job_id": job_id, "name": name}
+
+        return await run_in_threadpool(work)
 
     @app.post("/api/jobs/{job_id}/cancel", status_code=202)
     async def cancel_job(request: Request, job_id: str):
