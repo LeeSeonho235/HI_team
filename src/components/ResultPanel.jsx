@@ -147,7 +147,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
       </div>
       {isExample && (
         <p>
-          <span className="badge">예시 결과 · 웹이 만든 것이 아님 (진짜 음성, 미리 만든 영상)</span>
+          <span className="badge">예시 영상이에요 (미리 만들어 둔 영상)</span>
         </p>
       )}
 

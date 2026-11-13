@@ -357,7 +357,6 @@ export default function App() {
     select(null)
   }
 
-  const isExample = job && job.kind === 'example'
   const galleryJobs = auth.required ? jobs.filter((j) => j.scope !== 'other') : jobs // 둘러보기: 내 작업과 공개 작업 (다른 사용자의 비공개 작업은 마이페이지, 관리자만)
   const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running', 'review', 'failed'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 첫 화면 "만드는 중인 작업": 로그인이 켜진 서버에서는 내 것만
   const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
@@ -492,7 +491,6 @@ export default function App() {
             ))}
           </div>
         )}
-        {isExample && <p className="muted focus-width">예시 결과를 보는 중이에요 (웹이 만든 영상이 아니에요)</p>}
         {main}
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <UnfinishedJobs jobs={workingJobs} title="만드는 중인 작업" id="working-title" onSelect={select} />}

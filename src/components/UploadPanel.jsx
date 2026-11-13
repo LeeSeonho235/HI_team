@@ -43,7 +43,6 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
       {realAutoNotice(config) && <p className="notice">{realAutoNotice(config)}</p>}
-      {config && config.mode !== 'mock' && <p className="notice">서버 모드: {config.mode}</p>}
 
       {/* 예상 영상 길이: 문서 화면의 추천 분량처럼 파일 칸 위. 늘 같은 자리에 있고 안내 -> 약 N분 으로 바뀐다 */}
       <p className={`recommend-line is-${lengthTone}`} role="status">{estText ? <><strong>약 {est.minutes}분</strong> 영상으로 만들어져요</> : lengthLine}</p>
