@@ -426,7 +426,7 @@ export default function App() {
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
   } else if (glossaryPage) {
-    main = <GlossaryPage />
+    main = <GlossaryPage onBack={startNew} />
   } else if (mypage) {
     main = <MyPage jobs={myJobs} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id) }} />
   } else if (jobId && !job) {

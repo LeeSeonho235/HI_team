@@ -1,7 +1,7 @@
 // 실행: node --test src/lib/glossaryEdit.test.js
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COLUMNS, GLOSSARY_LIMITS, buildEntries, deleteEntries, entryError, glossaryErrorText, saveEntries, sortEntries, wordError } from './glossaryEdit.js'
+import { COLUMNS, GLOSSARY_LIMITS, buildEntries, deleteEntries, entryError, hasUnsaved, glossaryErrorText, saveEntries, sortEntries, wordError } from './glossaryEdit.js'
 
 test('wordError: 영어·한글 구절·숫자 표기는 통과', () => {
   for (const w of ['ElevenLabs', 'GPT4', '넣으면', '엘지 씨엔에스', '2024', 'v2.0', '1:1', '3.5x']) assert.equal(wordError(w), null, w)
@@ -78,4 +78,16 @@ test('glossaryErrorText: 쉬운 말, 모르는 코드는 대체 함수', () => {
 test('COLUMNS: 칸 정의에 key·label 이 있다 (칸을 늘려도 되는 구조)', () => {
   assert.ok(COLUMNS.every((c) => c.key && c.label))
   assert.deepEqual(COLUMNS.map((c) => c.key), ['word', 'display', 'say'])
+})
+
+test('hasUnsaved: 추가 줄에 글이 있거나 고치는 줄이 바뀌었을 때만', () => {
+  const entries = { AI: { say: '에이아이', display: '' } }
+  const empty = { word: '', display: '', say: '' }
+  assert.equal(hasUnsaved(empty, null, empty, entries), false)
+  assert.equal(hasUnsaved({ ...empty, word: '  ' }, null, empty, entries), false)
+  assert.equal(hasUnsaved({ ...empty, word: 'ML' }, null, empty, entries), true)
+  assert.equal(hasUnsaved(empty, 'AI', { word: 'AI', display: '', say: '에이아이' }, entries), false) // 열기만 하고 안 고침
+  assert.equal(hasUnsaved(empty, 'AI', { word: 'AI', display: '', say: '에이' }, entries), true)
+  assert.equal(hasUnsaved(empty, 'AI', { word: 'AI', display: 'X', say: '에이아이' }, entries), true)
+  assert.equal(hasUnsaved(empty, 'GONE', empty, entries), false)
 })
