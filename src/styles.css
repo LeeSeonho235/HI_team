@@ -2836,6 +2836,119 @@ button.ghost.pron-remove {
   margin: var(--space-6) auto 0;
 }
 
+/* 로그인 카드: 가운데, 위에 서비스 이름과 한 줄 설명 */
+.login-card {
+  width: 100%;
+  max-width: 420px;
+  margin: var(--space-6) auto 0;
+  padding: var(--space-6);
+  background: var(--color-surface-card);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.login-brand {
+  text-align: center;
+  margin-bottom: var(--space-2);
+}
+
+.login-brand-name {
+  margin: 0;
+  font-size: var(--font-size-heading-xl);
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.login-brand-sub {
+  margin: var(--space-2) 0 0;
+  color: var(--color-mute);
+}
+
+.google-button,
+.login-submit,
+.login-switch {
+  width: 100%;
+  min-height: 52px;
+}
+
+.google-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  background: #ffffff;
+  color: #3c4043;
+  border: 1px solid var(--color-stone);
+}
+
+.google-button:disabled {
+  background: #ffffff;
+  color: var(--color-ash);
+  opacity: 0.7;
+}
+
+@media (hover: hover) {
+  .google-button:hover:not(:disabled) {
+    background: #f8f9fa;
+  }
+}
+
+.google-button:active:not(:disabled) {
+  background: #eeeeee;
+}
+
+.google-logo {
+  flex: none;
+}
+
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-mute);
+}
+
+.login-divider::before,
+.login-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--color-stone);
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.login-title {
+  margin: 0;
+  font-size: var(--font-size-heading-md);
+}
+
+.login-help,
+.login-error {
+  margin: 0;
+}
+
+.login-form .field {
+  margin-bottom: 0;
+}
+
+.login-form .field input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 52px;
+}
+
+@media (max-width: 479px) {
+  .login-card { padding: var(--space-5) var(--space-4); margin-top: var(--space-4); }
+  .login-brand-name { font-size: 24px; }
+}
+
 .mypage-head {
   margin-bottom: var(--space-5);
 }

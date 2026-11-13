@@ -422,7 +422,7 @@ export default function App() {
 
   let main
   if (needLogin) {
-    main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} />
+    main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} google={Boolean(config && config.auth && config.auth.supabase_url)} />
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
   } else if (glossaryPage) {
