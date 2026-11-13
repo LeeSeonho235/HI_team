@@ -234,8 +234,8 @@ export const editLimitText = (exceeded) => {
 // 진짜 음성 영상의 대본 수정 화면에 보이는 안내 한 줄 (data.real 일 때만, 아니면 null)
 export const realEditNotice = (data) => (data && data.real
   ? (data.limits && data.limits.real_daily_unlimited
-    ? '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들어요'
-    : '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들고, 그만큼 하루 사용량이 줄어요')
+    ? 'AI 목소리로 만든 영상이에요. 고친 장면만 목소리를 다시 만들어요'
+    : 'AI 목소리로 만든 영상이에요. 고친 장면만 목소리를 다시 만들고, 이때 사용량이 들어요')
   : null)
 // 자동으로 소리 있는 영상을 만드는 서버(config.real_auto)일 때만 업로드 화면에 보이는 안내 (없으면 null)
 // 문서 화면의 추천 분량 안내 한 줄. rec: 'loading' | { minutes, points, over } | { minutes: null, reason } | null
@@ -341,3 +341,17 @@ export function lengthHintText(hint) {
   if (!rec) return { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null }
   return { text: `항목이 많아 ${rec}분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.`, minutes: rec, button: `${rec}분으로 바꾸기` }
 }
+
+// 화면 종류(템플릿 id) → 사용자용 이름. 표시에만 쓴다 (데이터·API 는 id 그대로). 모르는 id 는 '일반 화면'
+const SCENE_KIND_NAMES = {
+  section_title: '표지 화면', title_bullets: '글머리 화면', image_focus: '그림 화면', slide_image: '원본 슬라이드 화면',
+  steps: '단계 화면', cards: '카드 화면', big_statement: '한 문장 강조 화면', definition: '용어 정의 화면', checklist: '체크리스트 화면',
+  explain_lines: '설명 화면', explain_fanout: '갈래 설명 화면', explain_table: '표 화면', explain_flow: '흐름 화면',
+  explain_callout: '강조 화면', explain_contrast: '비교 화면', explain_checklist: '확인 목록 화면',
+}
+export const sceneKindName = (id) => SCENE_KIND_NAMES[id] || '일반 화면'
+
+// 목차 편집 화면에 [취소]/[완료]를 누를 곳이 있는가: 전체 편집이거나 학습 목표 박스, 또는 열린 섹션 박스가 하나라도 남아 있으면 있다.
+// 박스 하나만 열어 둔 채 그 섹션을 지우면 없어져서, 편집 화면에서 못 나가고 [영상 만들기]도 못 누른다 (그때는 아래 줄 버튼을 따로 보인다)
+export const outlineEditHasDoneButtons = ({ allOpen, objectivesOpen, sections, openKeys }) => Boolean(
+  allOpen || objectivesOpen || (sections || []).some((s) => openKeys && openKeys.has(s.key)))

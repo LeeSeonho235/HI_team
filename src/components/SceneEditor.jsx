@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence,
 } from '../api'
-import { editLimitText, errorText, realEditNotice, versionedUrl } from '../lib/format'
+import { editLimitText, errorText, realEditNotice, sceneKindName, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
   reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
@@ -31,7 +31,6 @@ const SCENE_END_EARLY = 0.3
 // 따라 읽기 상자: 다음 대사로 올라가는 시간, 직접 스크롤한 뒤 지금 대사로 돌아오기까지 기다리는 시간
 const FOLLOW_SCROLL_MS = 300
 const FOLLOW_HOLD_MS = 2000
-const TEMPLATE_NAMES = { section_title: '표지', cards: '카드', title_bullets: '글머리', steps: '단계', image_focus: '그림', checklist: '체크리스트' }
 
 // 칸 하나: 글 길이에 맞춰 높이가 늘어난다 (높이만 코드가 맞추고 모양은 styles.css)
 function SlotField({ id, value, disabled, onChange, onFocus }) {
@@ -62,7 +61,7 @@ const PAUSE = 'M8 5v14M16 5v14'
 const SPIN = 'M12 3a9 9 0 1 0 9 9'
 
 // 고친 문장 스피커 (상태: lib/sentenceVoice speakerState). 기본·일시정지는 스피커, 만드는 중은 도는 원, 재생 중은 일시정지 아이콘
-const SPEAKER_LABEL = { idle: '고친 문장 들어 보기', loading: '음성 만드는 중', playing: '일시정지', paused: '이어서 듣기' }
+const SPEAKER_LABEL = { idle: '고친 문장 들어 보기', loading: '목소리 만드는 중', playing: '일시정지', paused: '이어서 듣기' }
 function SpeakerIcon({ state }) {
   return (
     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
@@ -467,7 +466,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       .catch((e) => {
         if (!alive.current) return
         setRebuilding(null)
-        setActionError(`읽는 법을 바꾼 씬을 다시 만들지 못했어요 (${errorText(e.code, e.exceeded)})`)
+        setActionError(`읽는 법을 바꾼 장면을 다시 만들지 못했어요 (${errorText(e.code, e.exceeded)})`)
         savedRef.current()
         load(base.keep ?? base.scene ?? null)
       })
@@ -481,7 +480,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           if (rebuilding.kind === 'stale') { // 저장만 해 둔 읽는 법을 아직 안 만든 씬에 반영하는 중: 묶음마다 한 번씩, 다 끝나면 마무리
             if (edit && edit.state === 'failed') {
               setRebuilding(null)
-              setActionError(`읽는 법을 바꾼 씬을 다시 만들지 못했어요. 영상은 그대로예요 (${errorText(edit.error)})`)
+              setActionError(`읽는 법을 바꾼 장면을 다시 만들지 못했어요. 영상은 그대로예요 (${errorText(edit.error)})`)
               savedRef.current()
               load(rebuilding.keep)
               return
@@ -499,7 +498,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           }
           if (rebuilding.kind === 'glossary') { // 읽는 법 바꾸기: 그 낱말이 든 씬들을 서버가 한 번에 다시 만들었다
             setRebuilding(null)
-            if (edit && edit.state === 'failed') setActionError(`읽는 법을 바꾼 씬을 다시 만들지 못했어요. 영상과 읽는 법은 그대로예요 (${errorText(edit.error)})`)
+            if (edit && edit.state === 'failed') setActionError(`읽는 법을 바꾼 장면을 다시 만들지 못했어요. 영상과 읽는 법은 그대로예요 (${errorText(edit.error)})`)
             else setNotice('읽는 법을 바꿨어요. 다시 만든 영상으로 들어 보세요')
             savedRef.current()
             load(rebuilding.keep)
@@ -507,7 +506,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           }
           if (edit && edit.state === 'failed') {
             setRebuilding(null)
-            setActionError(`씬 ${rebuilding.scene}을 다시 만들지 못했어요. 남은 씬도 멈췄어요. 고친 대본은 그대로 있어요 (${errorText(edit.error)})`)
+            setActionError(`장면 ${rebuilding.scene}을 다시 만들지 못했어요. 남은 장면도 멈췄어요. 고친 대본은 그대로 있어요 (${errorText(edit.error)})`)
             savedRef.current()
             load(rebuilding.scene)
             return
@@ -534,7 +533,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             .catch((e) => {
               if (!alive.current) return
               setRebuilding(null)
-              setActionError(`씬 ${next.n}을 다시 만들지 못했어요. 고친 대본은 그대로 있어요 (${errorText(e.code)})`)
+              setActionError(`장면 ${next.n}을 다시 만들지 못했어요. 고친 대본은 그대로 있어요 (${errorText(e.code)})`)
               savedRef.current()
               load(next.n)
             })
@@ -594,7 +593,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   }
   if (!data) return <p className="muted" role="status">대본을 불러오는 중…</p>
   if (!data.editable || !scene) {
-    return stop('대본을 고칠 수 없어요', data.editable ? '고칠 씬이 없어요.' : `${reasonText(data.reason)}.`, (
+    return stop('대본을 고칠 수 없어요', data.editable ? '고칠 장면이 없어요.' : `${reasonText(data.reason)}.`, (
       <button type="button" className="primary" onClick={onClose}>돌아가기</button>
     ))
   }
@@ -702,7 +701,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     setVoiceLoading(null)
     if (clip.mock && !mockNoted.current) {
       mockNoted.current = true
-      setNotice('mock 영상이라 미리듣기 음성은 소리 없이 길이만 재생돼요')
+      setNotice('시험용 영상이라 미리듣기는 소리 없이 길이만 재생돼요')
     }
     if (videoRef.current) videoRef.current.pause()
     setVoicePlaying(id)
@@ -711,7 +710,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         if (voiceToken.current !== token) return
         setVoicePlaying(null)
         setVoicePaused(null)
-        if (!ok) setActionError('음성을 재생하지 못했어요')
+        if (!ok) setActionError('소리를 재생하지 못했어요')
       },
     })
   }
@@ -815,7 +814,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         const first = failed[0]
         if (first.n !== scene.n) showScene(scenes.find((s) => s.n === first.n))
         setCheck({ text: first.script, result: results[pending.indexOf(first)] })
-        if (failed.length > 1) setActionError(`씬 ${failed.map((p) => p.n).join(', ')}에 고칠 곳이 있어요`)
+        if (failed.length > 1) setActionError(`장면 ${failed.map((p) => p.n).join(', ')}에 고칠 곳이 있어요`)
         return
       }
       const blocked = results.map((r) => r.changed && r.tts && editLimitText(r.tts.exceeded)).find(Boolean) // 진짜 음성 영상: 한도 때문에 호출 전에 막힌 씬
@@ -836,7 +835,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       const fresh = stalePlan(sres)
       setStaleRes(sres)
       const withStale = includeStale && fresh.scenes.length > 0
-      const limit = (withStale && fresh.exceeded.length ? `읽는 법이 바뀌는 씬을 함께 만들 수 없어요. ${editLimitText(fresh.exceeded) || '한도를 넘었어요'} 체크를 빼면 고친 씬만 만들 수 있어요` : null)
+      const limit = (withStale && fresh.exceeded.length ? `읽는 법이 바뀌는 장면을 함께 만들 수 없어요. ${editLimitText(fresh.exceeded) || '한도를 넘었어요'} 체크를 빼면 고친 장면만 만들 수 있어요` : null)
         || editsShortText(queue.length, fresh, withStale)
       if (limit) {
         setActionError(limit)
@@ -903,7 +902,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       } else {
         setNotice(pendingDrafts
           ? '읽는 법을 저장했어요. 고친 대본을 [이대로 만들기]로 만들 때 새 읽는 법이 적용돼요'
-          : '읽는 법을 저장했어요. 지금 대본에는 그 낱말이 없어 다시 만들 씬은 없어요')
+          : '읽는 법을 저장했어요. 지금 대본에는 그 낱말이 없어 다시 만들 장면은 없어요')
         getPronunciation(jobId).then((p) => alive.current && setPron(p)).catch(() => {})
         refreshStale()
       }
@@ -929,7 +928,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       }
       const limit = fresh.exceeded.length ? editLimitText(fresh.exceeded) : editsShortText(0, fresh, true)
       if (limit) {
-        setActionError(`읽는 법이 바뀌는 씬을 다시 만들 수 없어요. ${limit}`)
+        setActionError(`읽는 법이 바뀌는 장면을 다시 만들 수 없어요. ${limit}`)
         return
       }
       const ask = splitConfirmText(0, fresh, true)
@@ -965,7 +964,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       <div className="scene-edit-head">
         <div>
           <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
-          <p className="muted">씬 {scenes.length}개 · 총 {formatClock(total)}</p>
+          <p className="muted">장면 {scenes.length}개 · 총 {formatClock(total)}</p>
           {realEditNotice(data) && <p className="muted">{realEditNotice(data)}</p>}
         </div>
         <div className="scene-edit-actions">
@@ -998,7 +997,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       </div>
 
       <div className="scene-edit-body">
-        <ol className="scene-edit-list" aria-label="씬 목록">
+        <ol className="scene-edit-list" aria-label="장면 목록">
           {scenes.map((s) => {
             const draft = allDrafts[s.n]
             const count = editedCount(draft, s.script) // 고친 문장 수 (서버에 저장된 대본과 비교한 아직 만들지 않은 수정)
@@ -1022,9 +1021,9 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         </ol>
 
         <div className="scene-edit-title">
-          <h3 className="outline-heading">씬 {scene.n} · {scene.title}</h3>
+          <h3 className="outline-heading">장면 {scene.n} · {scene.title}</h3>
           <p className="muted">
-            {TEMPLATE_NAMES[scene.template] || scene.template} 화면 · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
+            {sceneKindName(scene.template)} · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
             {slot > 0 && ` · ▶ ${formatClock(cueTime(scene, slot))} ${itemLabel(items, slot)} 강조`}
           </p>
         </div>
@@ -1117,9 +1116,9 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           {rebuilding && (
             <p className="scene-edit-progress" role="status">
               {rebuilding.kind === 'glossary' || rebuilding.kind === 'stale'
-                ? `읽는 법을 바꾼 씬 ${rebuilding.scenes.join(', ')} 다시 만드는 중… ${rebuilding.kind === 'stale' && rebuilding.total > 1 ? `(${rebuilding.done + 1}/${rebuilding.total}) ` : ''}`
-                : rebuilding.scene ? `씬 ${rebuilding.scene} 다시 만드는 중… (${rebuilding.done + 1}/${rebuilding.total}) ` : '다시 만드는 중… '}
-              {Math.max(0, Math.round((nowMs - rebuilding.startedAt) / 1000))}초 (씬마다 30초쯤 걸려요)
+                ? `읽는 법을 바꾼 장면 ${rebuilding.scenes.join(', ')} 다시 만드는 중… ${rebuilding.kind === 'stale' && rebuilding.total > 1 ? `(${rebuilding.done + 1}/${rebuilding.total}) ` : ''}`
+                : rebuilding.scene ? `장면 ${rebuilding.scene} 다시 만드는 중… (${rebuilding.done + 1}/${rebuilding.total}) ` : '다시 만드는 중… '}
+              {Math.max(0, Math.round((nowMs - rebuilding.startedAt) / 1000))}초 (장면마다 30초쯤 걸려요)
             </p>
           )}
           {notice && <p className="scene-edit-notice" role="status">{notice}</p>}

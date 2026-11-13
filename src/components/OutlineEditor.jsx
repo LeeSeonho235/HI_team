@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { saveOutline } from '../api'
-import { errorText, pointMarkLabel, sentenceEnd } from '../lib/format'
+import { errorText, outlineEditHasDoneButtons, pointMarkLabel, sentenceEnd } from '../lib/format'
 import {
   LIMITS, draftFromView, draftMark, draftToBody, dropBlankNew, fieldId, move, newObjective, newPoint, newSection, oneLine, validateDraft,
 } from '../lib/outlineEdit'
@@ -345,7 +345,7 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
       >+ 섹션 추가</button>
 
       {error && <p className="error-text" role="alert">{errorText(error.code)}</p>}
-      {allOpen && (
+      {(allOpen || !outlineEditHasDoneButtons({ allOpen, objectivesOpen, sections: draft.sections, openKeys })) && (
         <div className="actions">
           <button type="button" disabled={saving} onClick={onCancel}>취소</button>
           <button type="button" className="primary" disabled={saving} onClick={save}>
