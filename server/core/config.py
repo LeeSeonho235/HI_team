@@ -48,6 +48,9 @@ class Settings(BaseSettings):
 
     # 렌더: Remotion 동시 작업 수 (Chrome 탭 수). 비우면 min(2, 코어 수). Remotion 기본값(코어의 절반, 최대 8)은 쓰지 않는다
     render_concurrency: int | None = None
+    # 렌더·합치기(ffmpeg) 제한 시간(초). 넘으면 프로세스 그룹째 죽이고 실패 처리. 0 이면 제한 없음
+    render_timeout_sec: int = 600
+    concat_timeout_sec: int = 300
     # 표·도형이 많은 슬라이드를 원본 그림(slide_image 씬)으로 살릴지. 끄면 그런 슬라이드는 예전처럼 건너뛴다 (LibreOffice 렌더를 하지 않음)
     slide_images: bool = True
 

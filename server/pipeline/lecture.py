@@ -27,6 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from core.config import get_settings, resolve_voice
+from core.proc import run_limited
 from media.cues import CueMarkerError, parse_markers
 from media.explainer import is_explainer
 from media.images import ImageRefError, copy_into, resolve_in
@@ -282,7 +283,11 @@ def write_subtitle_files(out_dir: Path, li: int, idxs: list[int], durations: lis
 
 def _remotion(tool: str, args: list[str]) -> subprocess.CompletedProcess:
     cmd = ["npx", "remotion", tool, *args]
-    proc = subprocess.run(cmd, cwd=RENDERER_DIR, capture_output=True, text=True)
+    limit = get_settings().concat_timeout_sec
+    try:
+        proc = run_limited(cmd, cwd=RENDERER_DIR, timeout=limit)
+    except subprocess.TimeoutExpired:
+        raise ConcatError(f"{tool} 가 제한 시간({limit}초)을 넘겨 멈췄어요 (CONCAT_TIMEOUT_SEC): {' '.join(cmd)}") from None
     if proc.returncode != 0:
         raise ConcatError(
             f"{tool} 실패 (exit {proc.returncode}): {' '.join(cmd)}\n"

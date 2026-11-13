@@ -15,6 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from core.config import get_settings, resolve_voice
+from core.proc import run_limited
 from media.cues import ParsedScript, compute_cues, parse_markers
 from media.explainer import check_explainer, describe_warning, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
@@ -188,7 +189,11 @@ def remotion_render(props_path: Path, public_dir: Path, out_mp4: Path) -> None:
         f"--public-dir={public_dir.resolve()}",
         f"--concurrency={render_concurrency()}",
     ]  # fmt: skip
-    proc = subprocess.run(cmd, cwd=RENDERER_DIR, capture_output=True, text=True)
+    limit = get_settings().render_timeout_sec
+    try:
+        proc = run_limited(cmd, cwd=RENDERER_DIR, timeout=limit)
+    except subprocess.TimeoutExpired:
+        raise RenderError(f"렌더가 제한 시간({limit}초)을 넘겨 멈췄어요 (RENDER_TIMEOUT_SEC): {' '.join(cmd)}") from None
     if proc.returncode != 0:
         raise RenderError(
             f"렌더 실패 (exit {proc.returncode}): {' '.join(cmd)}\n"
