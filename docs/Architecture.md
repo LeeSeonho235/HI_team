@@ -1022,6 +1022,7 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 | `RENDER_TIMEOUT_SEC`, `CONCAT_TIMEOUT_SEC` | `600`, `300` | 장면 렌더(Remotion)와 합치기·ffprobe(ffmpeg) 제한 시간(초). 넘기면 자식 프로세스까지 죽이고 `RenderError`/`ConcatError`로 실패한다. 0이면 제한 없음 (`core/config.py` 설정) |
 | `CORS_ORIGINS` | `http://localhost:3007,http://localhost:3008` | 쉼표 구분. `*`가 들어 있으면 서버가 시작되지 않는다 |
 | `WEB_ALLOW_REAL`, `WEB_ADMIN_TOKEN` | 꺼짐, 없음 | **둘 다 있어야** 진짜 실행(`real-estimate`, `real-approve`: 흐름 B는 승인 전 목차, 흐름 A는 끝난 mock PPT 작업)이 열린다. `WEB_REAL_AUTO`가 꺼져 있으면 다른 모든 경로(PPT 업로드, 기존 `approve`)는 값과 무관하게 계속 mock (아래) |
+| `WEB_OUTLINE_AI` | 꺼짐 | 문서 흐름의 목차를 Claude로 만든다 (`doc_flow.ai_outline`). **`WEB_REAL_AUTO`가 켜진 서버에서만** 쓰이고 꺼져 있으면 목차·응답·호출이 예전과 같다(규칙 목차, 호출 0회). 키는 기존 `real_run.load_real_settings` 경로로만 읽고 없으면 규칙 목차(알림 없음). 입력이 `LLM_OUTLINE_MAX_INPUT_CHARS`를 넘으면 호출 전에 멈추고, 호출 실패·형식 오류면 작업을 실패시키지 않고 규칙 목차로 대신하며 목차 화면의 "알아 두세요"에 한 줄 알린다(job.json `outline_ai_fallback`). 호출 사용량은 `ClaudeLLM`이 기존 `cost_log`에 남긴다. 프롬프트(`prompts/outline.md`)는 그대로다 |
 | `WEB_REAL_AUTO`, `REAL_DAILY_JOBS` | 꺼짐, `15` | **웹 공개 데모용 자동 진짜 실행** (아래 "웹의 자동 진짜 실행"). `WEB_ALLOW_REAL`과 `WEB_ADMIN_TOKEN`(내부 해시 키)도 있어야 켜진다. 요청 본문·쿼리로는 켤 수 없다. `REAL_DAILY_JOBS`는 하루 진짜 실행 시작 횟수 상한(자동 모드일 때만 센다) |
 | `REAL_MAX_SCENES`, `REAL_MAX_CHARS` | `12`, `2500` | 진짜 실행 한 번의 씬 수·ElevenLabs 예상 글자 상한 (파이프라인 기본값과 같다. 요청에서 못 바꾼다) |
 | `REAL_ESTIMATE_TIMEOUT_SEC` | `90` | 흐름 A 예상 계산(LibreOffice 포함)의 제한 시간(초). 넘으면 504 `estimate_timeout`(호출 0회) |
