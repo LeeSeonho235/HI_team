@@ -179,22 +179,26 @@
   padding: 0 var(--space-3);
   border: 0;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--color-on-dark) 14%, transparent);
+  background: color-mix(in srgb, var(--color-on-dark) 14%, transparent); /* 어두운 칸 위의 회색 바탕 + 흰 글자 (켜짐·꺼짐은 ✓ 로만 구분) */
   color: var(--color-on-dark);
   font-size: var(--font-size-caption);
   white-space: nowrap;
   cursor: pointer;
 }
 
-.subtitle-size-all:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--color-on-dark) 24%, transparent);
+/* 마우스를 올리면 회색이 조금 밝아진다 (재생바 버튼과 같은 느낌) */
+.subtitle-size-all {
+  transition: background-color 0.15s;
 }
 
-/* 켜져 있으면(기본) 연분홍 바탕 + 버건디 글자 */
-.subtitle-size-all[aria-pressed='true'],
-.subtitle-size-all[aria-pressed='true']:hover:not(:disabled) {
-  background: var(--color-primary-pale);
-  color: var(--color-primary-pressed);
+@media (hover: hover) {
+  .subtitle-size-all:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-on-dark) 26%, transparent);
+  }
+}
+
+.subtitle-size-all:active:not(:disabled) {
+  background: color-mix(in srgb, var(--color-on-dark) 34%, transparent);
 }
 
 .subtitle-size-all:focus-visible {
