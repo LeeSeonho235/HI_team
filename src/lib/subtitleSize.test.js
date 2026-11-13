@@ -97,8 +97,8 @@ test('clampStyle: 크기를 키워 위치가 새 최대를 넘으면 최대로 �
   assert.equal(liftMaxFor(sizeRange({ n: 1, subtitle: { scale: 100, min: 80, max: 140, step: 5, default: 100 } }), 100), 0)
   assert.equal(clampLift(33, r, 100), 30)
   assert.ok(sameStyle(st(100, 5), st(100, 5)) && !sameStyle(st(100, 5), st(100, 0)) && !sameStyle(null, st(100)))
-  assert.equal(liftLabel(0), '맨 아래')
-  assert.equal(liftLabel(20), '위로 20px')
+  assert.equal(liftLabel(0), '0px')
+  assert.equal(liftLabel(20), '20px')
 })
 
 test('sizeEdited: 저장된 모양이 기본과 다르거나 고르는 중인 값이 다르면', () => {
