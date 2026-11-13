@@ -86,6 +86,7 @@ ERROR_MESSAGES = {
     "approve_body_too_large": "요청 내용이 너무 커요.",
     "bad_name": "영상 제목을 입력해 주세요 (80자까지)",
     "not_renamable": "이 영상은 제목을 바꿀 수 없습니다",
+    "not_retryable": "이 작업은 이어서 다시 만들 수 없습니다 (멈춘 작업만 다시 시도할 수 있습니다)",
     "not_cancellable": "지금은 취소할 수 없는 작업입니다 (만드는 중인 작업만 취소할 수 있습니다)",
     # 로그인 (api/auth.py, AUTH_REQUIRED 가 켜졌을 때만)
     "login_required": "로그인이 필요합니다",
@@ -110,7 +111,7 @@ STATUS_CODES = {
     "bad_subtitle": 400,
     "subtitles_not_found": 404,
     "approve_body_too_large": 413,
-    "not_cancellable": 409, "bad_name": 400, "not_renamable": 409,
+    "not_cancellable": 409, "not_retryable": 409, "bad_name": 400, "not_renamable": 409,
     "login_required": 401, "invalid_token": 401, "forbidden": 403,
 }  # fmt: skip
 

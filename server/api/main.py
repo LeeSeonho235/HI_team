@@ -29,6 +29,7 @@ from api import doc_flow
 from api import outline_edit
 from api import pronunciation
 from api.glossary_store import GlossaryStore
+from core import retry_hint
 from api import real_run
 from api import scene_edit
 from api import scene_speak
@@ -69,6 +70,7 @@ from pipeline.outline_to_video import COPYRIGHT_NOTICE as DOC_NOTICE
 log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
 NAME_BODY_MAX_BYTES = 4096  # 제목 저장 본문 (JSON, 80자 + 여유)
+RETRY_BODY_MAX_BYTES = 1024  # 다시 시도 요청에도 본문은 없다
 CANCEL_BODY_MAX_BYTES = 1024  # 취소 요청에는 본문이 없다
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
@@ -370,6 +372,11 @@ def create_app(
         failed_scene = store.failed_scene(d, st)  # 대본 만들기가 실패한 장면 (숫자만)
         if failed_scene:
             body["failed_scene"] = failed_scene
+        retry = meta.get("retry")
+        if isinstance(retry, dict) and isinstance(retry.get("count"), int) and retry["count"] > 0:  # 다시 시도한 작업만 (숫자와 짧은 코드)
+            body["retry_count"] = retry["count"]
+            if isinstance(retry.get("from"), str) and re.fullmatch(r"[a-z_]{1,64}", retry["from"]):
+                body["retry_from"] = retry["from"]
         edit = scene_edit.edit_view(st)  # 씬 수정 진행 (state, scene, error 만. 대본은 없다)
         if edit:
             body["edit"] = edit
@@ -847,7 +854,7 @@ def create_app(
                                     usage=usage, busy=manager.is_busy(), notice=DECK_NOTICE)  # fmt: skip
         return d, pptx, deck, voice, quote
 
-    def start_real_doc(job_id: str, given: str | None) -> dict:
+    def start_real_doc(job_id: str, given: str | None, fresh: frozenset[int] | None = None) -> dict:
         """흐름 B 진짜 실행 시작. given 이 있으면(관리자 승인) 사람이 본 해시와 같을 때만, 없으면(자동 모드) 같은 잠금 안에서 방금 계산한 예상으로 시작한다."""
         with approve_lock:  # 같은 작업의 승인, 목차 저장, 수정과 겹치지 않게. 해시도 이 안에서 다시 계산한다
             d, deck, voice, quote = real_quote(job_id)
@@ -867,7 +874,8 @@ def create_app(
 
                 def run(job_dir: Path, on_progress) -> None:  # noqa: ANN001
                     try:
-                        doc_flow.approve_and_render(job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=deck, real=real)
+                        with retry_hint.use_fresh_scenes(fresh):  # 다시 시도만: 실패했던 장면은 캐시된 같은 응답을 쓰지 않는다 (None 이면 아무것도 안 한다)
+                            doc_flow.approve_and_render(job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=deck, real=real)
                     except BaseException:
                         if not doc_flow.tts_started(job_dir):
                             usage.release(job_id, day)  # 음성 전에 실패하면 환불. 들어간 뒤면 이미 썼을 수 있어 그대로 둔다
@@ -967,6 +975,99 @@ def create_app(
         res = await run_in_threadpool(work_deck if is_deck else work)
         log.info("%s job %s approved (real)", "deck" if is_deck else "doc", job_id)
         return res
+
+    def can_retry(d: Path, st: dict, meta: dict) -> bool:
+        """[다시 시도]로 이어서 만들 수 있는 작업: 멈춘 내가 올린 작업. 관리자가 진짜로 승인했던 작업은 자동 모드가 아니면 다시 승인할 방법이 없어 뺀다."""
+        return (st.get("state") == "failed" and bool(st.get("stages")) and store.kind(d) != "example"
+                and not (store.mode(d) == "real" and not settings.real_auto_enabled()))  # fmt: skip
+
+    @app.post("/api/jobs/{job_id}/retry", status_code=202)
+    async def retry_job(request: Request, job_id: str):
+        """[다시 시도]: 멈춘 작업을 같은 작업 폴더에서 이어서 다시 돌린다 (끝난 단계는 파이프라인이 다시 쓴다). 본문 없음.
+        자동 진짜 실행 서버는 새로 시작할 때와 같은 확인(키, 하루 한도, 예상, 예약)을 다시 거친다. 슬롯이 없으면 busy."""
+        precheck(request, forms=(), busy=False, edit=True)
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > RETRY_BODY_MAX_BYTES:
+            raise ApiError("approve_body_too_large")
+        got = 0
+        async for part in request.stream():
+            got += len(part)
+            if got > RETRY_BODY_MAX_BYTES:
+                raise ApiError("approve_body_too_large")
+        return await run_in_threadpool(retry_work, job_id)
+
+    def retry_work(job_id: str) -> dict:
+        d = store.job_dir(job_id)
+        auto = settings.real_auto_enabled()
+        owner = auth.owner_of(store.meta(d)) if gate else None
+        with approve_lock:
+            st, meta = store.status(d), store.meta(d)
+            if not can_retry(d, st, meta) or manager.is_active(job_id) or (st.get("edit") or {}).get("state") == "running":
+                raise ApiError("not_retryable")
+            if manager.is_busy():
+                raise ApiError("busy")
+            flow = store.flow(d)
+            if auto:  # 새로 시작할 때와 같은 호출 0회 사전 확인 (키, 하루 한도). 문서는 승인에서 횟수를 센다
+                try:
+                    auto_gate(owner, jobs=flow == FLOW_DECK)
+                except ApiError as e:
+                    raise public_exceeded(e) if e.code == "estimate_exceeded" else e from None
+            snap = {n: (d / n).read_bytes() for n in ("status.json", "job.json") if (d / n).is_file()}
+            code = store.failed_code(st)
+            fresh = None
+            if code == "script_gen_failed":  # 실패했던 장면은 캐시된 같은 응답을 되풀이하지 않게 캐시 읽기를 건너뛴다
+                sc = store.failed_scene(d, st)
+                fresh = frozenset({sc["scene_index"]}) if sc else None
+            prev = meta.get("retry") if isinstance(meta.get("retry"), dict) else {}
+            new_meta = {k: v for k, v in meta.items() if k != "real_exceeded"}
+            new_meta["retry"] = {"count": int(prev.get("count", 0) or 0) + 1, **({"from": code} if code else {})}
+
+            def restore() -> None:
+                for n, raw in snap.items():
+                    (d / n).write_bytes(raw)
+
+            def wrapped(work):  # noqa: ANN001, ANN202
+                def run(job_dir: Path, on_progress) -> None:  # noqa: ANN001
+                    with retry_hint.use_fresh_scenes(fresh):
+                        work(job_dir, on_progress)
+
+                return run
+
+            try:
+                write_json_atomic(d / "job.json", new_meta)
+                if flow == FLOW_DECK:
+                    store.reset_deck_for_retry(d)
+                    manager.start(job_id, wrapped(auto_deck_work if auto else manager.deck_work()))
+                    log.info("job %s retried", job_id)
+                    return {"job_id": job_id, "state": "running"}
+                kind = doc_flow.reset_for_retry(d)
+                if kind == "outline":
+                    manager.start(job_id, wrapped(doc_work))
+                    log.info("doc job %s retried (outline)", job_id)
+                    return {"job_id": job_id, "state": "running"}
+                if not auto:
+                    doc_flow.precheck_scenes(d)
+                    doc_flow.claim_review(d)
+                    manager.start(job_id, wrapped(lambda job_dir, on_progress: doc_flow.approve_and_render(
+                        job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=mock_settings())))  # fmt: skip
+                    log.info("doc job %s retried (render)", job_id)
+                    return {"job_id": job_id, "state": "running"}
+            except BaseException:
+                restore()
+                raise
+        # 자동 진짜 실행의 문서 작업: 승인과 같은 길(예상, 상한, 예약, 시작). start_real_doc 이 같은 잠금을 잡으므로 잠금 밖에서 부른다
+        try:
+            res = start_real_doc(job_id, None, fresh)
+        except ApiError as e:
+            with approve_lock:
+                restore()
+            raise public_exceeded(e) if e.code == "estimate_exceeded" else e from None
+        except BaseException:
+            with approve_lock:
+                restore()
+            raise
+        log.info("doc job %s retried (real, auto)", job_id)
+        return {"job_id": job_id, "state": res.get("state", "running")}
 
     @app.post("/api/jobs/{job_id}/name")
     async def rename_job(request: Request, job_id: str):

@@ -9,7 +9,7 @@ const DOING = {
 
 // 진행 영역: 박스 하나에 지금 하는 일(씬 만드는 중… 대본 만드는 중… 영상 만드는 중…)이 차례로 바뀌어 뜨고,
 // 아래 막대가 전체 진행을 채운다 (영상 만들기는 씬 진행만큼 조금씩, 남은 시간 어림도 함께). 실패하면 멈춘 단계와 (아는 오류면) 안내, 오른쪽 아래 [다시 시도]. 오류 식별자는 화면에 보이지 않는다
-export default function ProgressPanel({ job, nowMs, onRetry, onCancel, retryError, disconnected = false }) {
+export default function ProgressPanel({ job, nowMs, onRetry, onNew, onCancel, retryError, disconnected = false }) {
   const [askConfirm, confirmDialog] = useConfirm() // [취소] 확인
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState('')
@@ -20,6 +20,7 @@ export default function ProgressPanel({ job, nowMs, onRetry, onCancel, retryErro
   const failed = job.state === 'failed'
   const code = failureCode(job) || (failed ? 'unknown' : null)
   const cancelled = failed && code === 'cancelled' // 사용자가 취소한 작업: 실패가 아니라 "취소했어요"로 보인다
+  const sameAgain = failed && !cancelled && job.retry_count > 0 && job.retry_from === code // 다시 시도했는데 같은 이유로 또 멈췄다: 막다른 길이 되지 않게 자료를 바꾸거나 새로 만들도록 안내한다
   const elapsed = lectureElapsedMs(job, nowMs)
   // 지금 단계: 진행 중 → 실패한 단계 → 아직 시작 안 한 첫 단계 → (다 끝났으면) 마지막
   let index = stages.findIndex((s) => s.state === 'running')
@@ -55,7 +56,7 @@ export default function ProgressPanel({ job, nowMs, onRetry, onCancel, retryErro
         : ` · 남은 시간 약 ${formatDuration(Math.ceil(remaining / 5) * 5)}`
 
   async function cancel() {
-    if (!(await askConfirm({ title: '만들기를 취소할까요?', text: '지금까지 만든 내용은 사라지고, 다시 시도하면 처음부터 새로 만들어요.', confirmLabel: '취소하기', cancelLabel: '계속 만들기' }))) return
+    if (!(await askConfirm({ title: '만들기를 취소할까요?', text: '나중에 [다시 시도]를 누르면 멈춘 곳부터 이어서 만들어요.', confirmLabel: '취소하기', cancelLabel: '계속 만들기' }))) return
     setCancelling(true)
     setCancelError('')
     try {
@@ -114,11 +115,13 @@ export default function ProgressPanel({ job, nowMs, onRetry, onCancel, retryErro
 
       {failed && (
         <div role="alert">
-          <p className="error-text">다시 시도하면 처음부터 새로 만들어요.</p>
+          <p className="error-text">{sameAgain ? '다시 같은 문제로 멈췄어요. 자료를 바꿔 보세요.' : '다시 시도하면 멈춘 곳부터 이어서 만들어요.'}</p>
           {!cancelled && knownErrorText(code, job.exceeded, job.failed_scene) && <p className="guide">{knownErrorText(code, job.exceeded, job.failed_scene)}</p>}
+          {sameAgain && <p className="guide">[새로 만들기]로 자료를 고쳐서 다시 올리거나, 잠시 뒤 다시 시도해 보세요.</p>}
           {retryError && <p className="error-text">{retryError}</p>}
           <p className="actions progress-retry">
-            <button type="button" className="primary" onClick={onRetry}>다시 시도</button>
+            {onNew && <button type="button" className="ghost" onClick={onNew}>새로 만들기</button>}
+            <button type="button" className={sameAgain ? 'ghost' : 'primary'} onClick={onRetry}>다시 시도</button>
           </p>
         </div>
       )}

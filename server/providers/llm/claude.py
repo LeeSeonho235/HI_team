@@ -23,6 +23,7 @@ from pathlib import Path
 
 from pydantic import SecretStr, ValidationError
 
+from core import retry_hint
 from core.config import REPO_ROOT
 from media import cost_log
 from providers.base import T
@@ -269,7 +270,7 @@ class ClaudeLLM:
         body = self._body(system, prompt, images)
         key = self._cache_key(body, schema.__name__)
         cache_path = self.cache_dir / f"{key}.json"
-        if cache_path.exists():
+        if cache_path.exists() and not retry_hint.skip_cache_read():  # 다시 시도가 실패했던 장면에만 읽기를 건너뛴다 (기본은 그대로)
             try:
                 cached_text = json.loads(cache_path.read_text(encoding="utf-8"))["text"]
                 result = self._validate(cached_text, schema)

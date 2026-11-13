@@ -30,6 +30,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from core import retry_hint
 from core.config import Settings, get_settings
 from media.cue_align import align_markers
 from media.cues import CueMarkerError, parse_markers
@@ -1063,7 +1064,8 @@ def run_script_gen(
             attempts, violations, error = 0, [*soft, *hard, *words], None
         else:
             try:
-                script, attempts, violations = _generate_with_llm(llm, scene, history)
+                with retry_hint.skipping_cache(i in retry_hint.fresh_scenes()):  # 다시 시도가 실패했던 장면에만 캐시 읽기를 건너뛴다 (기본은 빈 집합)
+                    script, attempts, violations = _generate_with_llm(llm, scene, history)
                 error = None
             except LLMError as e:
                 script, attempts, violations, error = "", 0, [], type(e).__name__
