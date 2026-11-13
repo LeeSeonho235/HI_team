@@ -44,6 +44,19 @@ const monthLabel = (key) => {
 // 날짜별은 메뉴 안에서 바로 아래로 달 목록이 펴지고, 달을 고르면 메뉴가 닫히며 칩에 그 달이 보인다 (시간순 · 11월). 따로 뜨는 상자는 없다.
 // 정렬을 바꾸면 목록은 바로 새 순서로 (예전엔 목록 전체가 투명해졌다 다시 떠올랐는데 깜빡이는 느낌이라 뺐다).
 // 카드는 왼쪽→오른쪽, 줄 단위로 놓는다 (눈이 읽는 순서 = 정렬 순서). 썸네일 색은 최신순 순서로 카드마다 정해 두어 자리를 옮겨도 같은 카드로 보인다.
+// 카드 사진: 서버가 만든 썸네일(thumb_url)이 있으면 보여 주고, 없거나 불러오지 못하면 지금의 색 타일 그대로
+function CardThumb({ job, name, tone }) {
+  const [failed, setFailed] = useState(false)
+  const showImg = Boolean(job.thumb_url) && !failed
+  return (
+    <span className={`pin-thumb ${tone}${showImg ? ' has-img' : ''}`}>
+      {showImg && <img className="pin-thumb-img" src={job.thumb_url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />}
+      {FLOW_LABELS[job.flow] && <span className="overlay-pill">{FLOW_LABELS[job.flow]}</span>}
+      <span className="pin-thumb-title">{name}</span>
+    </span>
+  )
+}
+
 export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보기', emptyText = '아직 만든 영상이 없어요' }) {
   const [order, setOrder] = useState('new') // name | new | old | month
   const [menu, setMenu] = useState(false) // [시간순] 메뉴가 열렸다
@@ -179,10 +192,7 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
                   aria-pressed={j.job_id === selectedId}
                   onClick={() => onSelect(j.job_id)}
                 >
-                  <span className={`pin-thumb ${TONES[i % TONES.length]}`}>
-                    {FLOW_LABELS[j.flow] && <span className="overlay-pill">{FLOW_LABELS[j.flow]}</span>}
-                    <span className="pin-thumb-title">{name}</span>
-                  </span>
+                  <CardThumb job={j} name={name} tone={TONES[i % TONES.length]} />
                   <span className="pin-meta">{date}</span>
                 </button>
               </li>

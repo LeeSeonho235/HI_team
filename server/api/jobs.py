@@ -19,6 +19,7 @@ from pathlib import Path
 
 from api import subtitles
 from api.settings import ApiSettings
+from api.thumbnail import thumb_file
 from api.uploads import JOB_ID_RE, ApiError
 from core import proc
 from pipeline import deck_to_video as d2v
@@ -349,7 +350,8 @@ class JobStore:
             if scope and seen is None:
                 continue
             rows.append({**({"scope": seen} if scope else {}), "job_id": job_id, "name": meta.get("display_name", ""), "state": st.get("state"),
-                         "kind": self.kind(d), "mode": self.mode(d), "flow": self.flow(d), "created_at": meta.get("created_at"), "updated_at": st.get("updated_at")})  # fmt: skip
+                         "kind": self.kind(d), "mode": self.mode(d), "flow": self.flow(d), "created_at": meta.get("created_at"), "updated_at": st.get("updated_at"),
+                         **({"thumb_url": f"/api/jobs/{job_id}/thumb"} if thumb_file(d) else {})})  # fmt: skip  (썸네일이 있을 때만 키가 생긴다)
         examples = [r for r in rows if r["kind"] == KIND_EXAMPLE][:limit]
         uploads = [r for r in rows if r["kind"] != KIND_EXAMPLE][:limit]
         return sorted(uploads + examples, key=lambda j: j["created_at"] or "", reverse=True)
@@ -358,8 +360,9 @@ class JobStore:
 class JobManager:
     def __init__(self, settings: ApiSettings, run_fn: RunFn = d2v.run_deck_to_video,
                  video_fn: RunFn = o2v.run_outline_to_video, edit_fn: RunFn = apply_scene_edit, tts_fn: Callable | None = None,
-                 glossary_fn: RunFn = apply_glossary_edit) -> None:  # fmt: skip
+                 glossary_fn: RunFn = apply_glossary_edit, thumb_fn: Callable[[Path], object] | None = None) -> None:  # fmt: skip
         self.settings = settings
+        self.thumb_fn = thumb_fn  # 영상이 완성된 작업의 썸네일 (api/thumbnail.py). 없으면 만들지 않는다 (테스트 기본). 실패해도 작업은 성공이다
         self.tts_fn = tts_fn  # 진짜 음성 수정의 provider 를 만드는 함수(DeckSettings -> TTSProvider). 없으면 api.real_run.make_real_tts. 테스트는 가짜를 넣는다
         self.edit_fn = edit_fn  # 씬 수정 (api/scene_edit.py). 테스트는 가짜 렌더러를 넣은 것을 준다
         self.glossary_fn = glossary_fn  # 읽는 법 수정 (api/pronunciation.py). 테스트는 가짜 렌더러를 넣은 것을 준다
@@ -449,6 +452,11 @@ class JobManager:
                 self.store.mark_failed(job_dir, code or "unexpected_error")
         else:
             log.info("job %s step finished", job_id)
+            if self.thumb_fn is not None and not proc.is_cancelled(job_id) and self.store.status(job_dir).get("state") == "done":
+                try:
+                    self.thumb_fn(job_dir)
+                except Exception as e:  # noqa: BLE001  (썸네일이 작업을 실패시키지 않게)
+                    log.info("job %s thumbnail failed: %s", job_id, type(e).__name__)
         finally:
             if proc.is_cancelled(job_id):
                 self.store.mark_cancelled(job_dir)  # 어떤 코드로 멈췄든 사용자가 취소한 작업은 cancelled 로 남긴다
