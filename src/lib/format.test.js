@@ -216,3 +216,20 @@ test('lengthHintText: 넘칠 때만 안내, 권장 분량이 없으면 버튼 �
     { text: '항목이 많아 3분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.', minutes: 3, button: '3분으로 바꾸기' })
   assert.deepEqual(lengthHintText({ over: true, recommended_minutes: null }), { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null })
 })
+
+test('outlineEditHasDoneButtons: 열어 둔 섹션을 지우면 따로 버튼이 필요하다', async () => {
+  const { outlineEditHasDoneButtons } = await import('./format.js')
+  const open = new Set(['a'])
+  assert.equal(outlineEditHasDoneButtons({ allOpen: false, objectivesOpen: false, sections: [{ key: 'a' }, { key: 'b' }], openKeys: open }), true)
+  assert.equal(outlineEditHasDoneButtons({ allOpen: false, objectivesOpen: false, sections: [{ key: 'b' }], openKeys: open }), false) // 직접 추가한 섹션만 열었다가 지움
+  assert.equal(outlineEditHasDoneButtons({ allOpen: false, objectivesOpen: false, sections: [], openKeys: open }), false)
+  assert.equal(outlineEditHasDoneButtons({ allOpen: true, objectivesOpen: true, sections: [], openKeys: new Set() }), true)
+  assert.equal(outlineEditHasDoneButtons({ allOpen: false, objectivesOpen: true, sections: [], openKeys: new Set() }), true)
+})
+
+test('sceneKindName: 화면 종류 이름, 모르는 id 는 일반 화면', async () => {
+  const { sceneKindName } = await import('./format.js')
+  assert.equal(sceneKindName('explain_lines'), '설명 화면')
+  assert.equal(sceneKindName('nope'), '일반 화면')
+  assert.equal(sceneKindName(undefined), '일반 화면')
+})
