@@ -165,6 +165,13 @@ export async function speakSentence(jobId, n, text) {
   return { bytes: await res.arrayBuffer(), mode: res.headers.get('X-Speak-Mode') || 'real', cached: res.headers.get('X-Speak-Cached') === '1' }
 }
 
+// AI 도우미: 제안(미리보기, 영상은 만들지 않는다)과 적용(202, 진행은 getEditState). 가짜 모드에는 도우미가 없다 (설정 안 됨으로 보인다)
+const assistRequest = (jobId, n, action, body) => (SCENE_EDIT_FAKE
+  ? Promise.reject(new ApiError('assist_not_configured', 503))
+  : request(sceneUrl(jobId, n, action), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
+export const suggestAssist = (jobId, n, prompt) => assistRequest(jobId, n, 'assist', { prompt })
+export const applyAssist = (jobId, n, proposalId) => assistRequest(jobId, n, 'assist/apply', { proposal_id: proposalId })
+
 // 다시 만드는 진행: GET /api/jobs/{id} 의 edit 필드 {state, scene, error} (없으면 null)
 export const getEditState = (jobId) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.getEditState(jobId))

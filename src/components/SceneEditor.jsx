@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence,
 } from '../api'
+import { canAssist } from '../lib/assist'
 import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
@@ -13,6 +14,7 @@ import PronunciationPanel from './PronunciationPanel'
 import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange } from '../lib/subtitleSize'
 import { speakerState, voiceKey } from '../lib/sentenceVoice'
 import { createVoicePlayer, speechClip, wholeClip } from '../lib/voicePlayer'
+import AssistPanel from './AssistPanel'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
 import VideoPlayer from './VideoPlayer'
@@ -475,6 +477,14 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               setNotice('읽는 법을 바꿨어요. 반영된 영상을 들어 보세요')
               load(rebuilding.keep)
             }
+            return
+          }
+          if (rebuilding.kind === 'assist') { // 도우미가 바꾼 장면 하나 (고쳐 둔 대본은 없을 때만 쓸 수 있다)
+            setRebuilding(null)
+            if (edit && edit.state === 'failed') setActionError(`도우미가 바꾼 내용을 만들지 못했어요. 영상은 그대로예요 (${errorText(edit.error)})`)
+            else setNotice('도우미가 바꾼 내용을 반영했어요. 영상을 확인해 보세요')
+            savedRef.current()
+            load(rebuilding.scene)
             return
           }
           if (rebuilding.kind === 'glossary') { // 읽는 법 바꾸기: 그 낱말이 든 씬들을 서버가 한 번에 다시 만들었다
@@ -1015,6 +1025,13 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             {sceneKindName(scene.template)} · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
             {slot > 0 && ` · ▶ ${formatClock(cueTime(scene, slot))} ${itemLabel(items, slot)} 강조`}
           </p>
+          {canAssist(scene) && (
+            <AssistPanel
+              key={scene.n} jobId={jobId} scene={scene} disabled={busy || checking || pendingDrafts}
+              why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
+              onApplied={(n) => { setActionError(''); setNotice(''); setRebuilding({ kind: 'assist', scene: n, scenes: [n], startedAt: Date.now(), queue: [], done: 0, total: 1, keep: n }) }}
+            />
+          )}
         </div>
 
         <div className="scene-edit-main">
