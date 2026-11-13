@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence,
 } from '../api'
-import { editLimitText, errorText, rebuildRemainingText, sceneKindName, versionedUrl } from '../lib/format'
+import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
   reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
@@ -586,6 +586,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const checkFresh = check && check.text === text
   const lecture = data.lectures.find((l) => l.n === scene.lecture) || data.lectures[0]
   const total = data.lectures.reduce((sum, l) => sum + (l.duration_sec || 0), 0)
+  const ranges = sceneRanges(scenes)
   const version = data.edits ? data.edits.history.length : 0 // 다시 만든 뒤 같은 주소의 예전 영상을 쓰지 않게
   // 따라 읽기는 지금 대본(고친 내용 포함)으로. 저장된 대본에 없는 문장은 "수정됨" (아직 음성에 반영 안 됨)
   const timeline = sentenceTimeline(text, scene.duration_sec, scene.cues)
@@ -986,7 +987,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
       <div className="scene-edit-body">
         <ol className="scene-edit-list" aria-label="장면 목록">
-          {scenes.map((s) => {
+          {scenes.map((s, i) => {
             const draft = allDrafts[s.n]
             const count = editedCount(draft, s.script) // 고친 문장 수 (서버에 저장된 대본과 비교한 아직 만들지 않은 수정)
             return (
@@ -995,7 +996,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                 <span className="scene-edit-n">{s.n}</span>
                 <span className="scene-edit-name">{s.title}</span>
                 <span className="scene-edit-tags">
-                  <span className="muted">{formatDuration(s.duration_sec)}</span>
+                  <span className="muted">{ranges[i]}</span>
                   {rebuildingScene(s.n) && <span className="mark-tag is-busy">다시 만드는 중</span>}
                   {unsureCount[s.n] > 0 && <span className="mark-tag is-warn" title="읽는 법 확인이 필요한 낱말이 있어요">발음 확인</span>}
                   {count > 0
