@@ -158,7 +158,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
             {lectures.map((lec, i) => (
               <button key={lec.n} type="button" aria-pressed={lec === lecture} onClick={() => setSelected(i)}>
                 {/* 길이·씬 수만 (섹션 이름은 넣지 않는다). 강의가 여러 개면 구분하려고 몇 강인지 붙인다 */}
-                {lectures.length > 1 && `${lec.n}강 · `}{formatDuration(lec.duration_sec)} · 씬 {lec.scene_count}개
+                {lectures.length > 1 && `${lec.n}강 · `}{formatDuration(lec.duration_sec)} · 장면 {lec.scene_count}개
               </button>
             ))}
           </div>

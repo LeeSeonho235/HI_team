@@ -3,7 +3,7 @@ import { computeStages, failureCode, formatDuration, knownErrorText, lectureElap
 
 const DOING = {
   import: 'PPT 읽는', sources: '문서 읽는', outline: '목차 만드는', review: '목차 확인 기다리는',
-  scenes: '씬 만드는', script: '대본 만드는', lecture: '영상 만드는',
+  scenes: '장면 만드는', script: '대본 만드는', lecture: '영상 만드는',
 }
 
 // 진행 영역: 박스 하나에 지금 하는 일(씬 만드는 중… 대본 만드는 중… 영상 만드는 중…)이 차례로 바뀌어 뜨고,
@@ -72,7 +72,7 @@ export default function ProgressPanel({ job, nowMs, onRetry, retryError, disconn
         {!failed && (
           <p className="progress-detail muted">
             {stages.length}단계 중 {index + 1}단계
-            {now.sceneText && ` · 씬 ${now.sceneText}`}
+            {now.sceneText && ` · 장면 ${now.sceneText}`}
             {timeText}
           </p>
         )}

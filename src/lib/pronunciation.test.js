@@ -32,7 +32,7 @@ test('읽는 법 입력 확인과 안내 문구', () => {
   assert.match(readingError('  '), /적어/)
   assert.match(readingError('{{e1}}'), /\{ \}/)
   assert.match(readingError('가'.repeat(61)), /60자/)
-  assert.match(scenesText([3, 7]), /씬 3, 7/)
+  assert.match(scenesText([3, 7]), /장면 3, 7/)
   assert.match(scenesText([]), /다음부터/)
 })
 
@@ -73,10 +73,10 @@ test('낱말별 이유 문구: 모르는 코드는 건너뛴다', () => {
 test('낡은 씬 계획과 체크박스 문구 (진짜 음성은 글자와 나눔, mock 은 씬 수만)', () => {
   const plan = stalePlan(REAL)
   assert.deepEqual([plan.scenes, plan.chars, plan.batches], [[1, 3, 4], 900, [[1, 3], [4]]])
-  assert.equal(staleLabel(plan), '읽는 법이 바뀌는 씬 3개도 함께 다시 만들기(약 900자) · 2번에 나눠 만들어요')
+  assert.equal(staleLabel(plan), '읽는 법이 바뀌는 장면 3개도 함께 다시 만들기(약 900자) · 2번에 나눠 만들어요')
   const mock = stalePlan({ stale: [2, 5] })
   assert.deepEqual([mock.chars, mock.batches], [null, [[2, 5]]])
-  assert.equal(staleLabel(mock), '읽는 법이 바뀌는 씬 2개도 함께 다시 만들기')
+  assert.equal(staleLabel(mock), '읽는 법이 바뀌는 장면 2개도 함께 다시 만들기')
   assert.equal(staleLabel(stalePlan({ stale: [] })), null)
   assert.equal(staleLabel(stalePlan(null)), null)
 })

@@ -75,7 +75,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     return (
       <div className="pron pron-collapsed">
         <button type="button" className="chip pron-open" aria-expanded="false" onClick={() => toggle(true)}>발음 교정 열기</button>
-        <span className={sceneUnsure.length ? 'pron-summary is-warn' : 'pron-summary muted'}>이 씬: {summary}</span>
+        <span className={sceneUnsure.length ? 'pron-summary is-warn' : 'pron-summary muted'}>이 장면: {summary}</span>
       </div>
     )
   }
@@ -218,7 +218,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
         {fresh && fresh.ok && !(fresh.scenes && fresh.scenes.length) && <p className="pron-note">{scenesText(fresh.scenes)}</p>}
         {fresh && !fresh.ok && <p className="error-text">읽는 법을 확인해 주세요 (영어 낱말은 영어로 시작, 읽는 법은 비워 둘 수 없어요)</p>}
         {limit && <p className="error-text">{limit}</p>}
-        {draftsPending && <p className="muted pron-note">고친 대본이 있어서 읽는 법은 저장만 해요. [이대로 만들기]를 누르면 고친 씬이 새 읽는 법으로 만들어져요.</p>}
+        {draftsPending && <p className="muted pron-note">고친 대본이 있어서 읽는 법은 저장만 해요. [이대로 만들기]를 누르면 고친 장면이 새 읽는 법으로 만들어져요.</p>}
         {fresh && fresh.ok && reasonLines(fresh.reasons).map((t) => <p key={t} className="pron-note is-warn">{t}</p>)}
         {error && <p className="error-text" role="alert">{error}</p>}
         <p className="actions pron-actions">
@@ -230,7 +230,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
 
       {staleScenes.length > 0 && (
         <p className="pron-note is-warn" role="status">
-          읽는 법이 아직 반영되지 않은 씬: {staleScenes.join(', ')}.
+          읽는 법이 아직 반영되지 않은 장면: {staleScenes.join(', ')}.
           {onRebuildStale && (
             <> <button type="button" className="chip" disabled={disabled || saving} onClick={onRebuildStale}>{staleLabel || '지금 다시 만들기'}</button></>
           )}

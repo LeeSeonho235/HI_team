@@ -69,7 +69,7 @@ test('errorText, formatCounts, job hash', () => {
   assert.equal(errorText('weird_code'), '알 수 없는 오류가 났어요. 새로고침하거나 잠시 뒤 다시 시도해 주세요 (코드: weird_code)')
   assert.equal(errorText('script_too_large'), '대본이 너무 길어요')
   assert.equal(errorText('flow_not_supported'), '문서로 만든 영상의 대본 수정은 곧 지원돼요')
-  assert.match(errorText('real_edit_not_supported'), /진짜 음성/)
+  assert.match(errorText('real_edit_not_supported'), /진짜 목소리/)
   assert.match(errorText('not_done'), /만드는 중/)
   const tooWide = '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.'
   assert.equal(errorText('scenes_gen_failed'), tooWide)
@@ -125,10 +125,10 @@ test('splitDocFiles: PPT and unsupported formats are separated for the guide', (
 
 test('estimate_exceeded: 하루 한도 소진과 자료가 너무 긴 경우를 나눈다', () => {
   const daily = '오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
-  const long = '자료가 너무 길어요. 씬 12개, 2,500자 이내로 줄여 주세요'
+  const long = '자료가 너무 길어요. 장면 12개, 2,500자 이내로 줄여 주세요'
   assert.equal(errorText('estimate_exceeded', ['daily_chars_exceeded']), daily)
   assert.equal(errorText('estimate_exceeded', ['daily_jobs_exceeded']), daily)
-  assert.match(errorText('estimate_exceeded', ['max_scenes_exceeded']), /씬 수.*분량/) // 씬 수 초과는 "자료가 너무 길어요"가 아니라 씬 수·분량으로 안내
+  assert.match(errorText('estimate_exceeded', ['max_scenes_exceeded']), /장면 수.*분량/) // 씬 수 초과는 "자료가 너무 길어요"가 아니라 씬 수·분량으로 안내
   assert.equal(errorText('estimate_exceeded', ['max_chars_exceeded']), long)
   assert.equal(errorText('estimate_exceeded', ['max_chars_exceeded', 'daily_chars_exceeded']), daily) // 하루 한도가 하나라도 있으면 내일 안내
   assert.equal(errorText('estimate_exceeded'), long)
@@ -149,10 +149,10 @@ test('진짜 음성 영상의 대본 수정 안내와 한도 문구', () => {
   assert.equal(realEditNotice({ editable: true }), null)
   assert.doesNotMatch(realEditNotice({ real: true, limits: { real_daily_unlimited: true } }), /하루 사용량/) // 하루 한도가 꺼진 서버는 사용량 안내를 숨긴다
   assert.equal(realEditNotice(null), null)
-  assert.match(errorText('edit_chars_exceeded'), /음성 글자 수/)
+  assert.match(errorText('edit_chars_exceeded'), /목소리로 읽을 글자 수/)
   assert.match(errorText('edit_count_exceeded'), /횟수/)
   assert.equal(editLimitText([]), null)
-  assert.match(editLimitText(['edit_chars_exceeded']), /음성 글자 수/)
+  assert.match(editLimitText(['edit_chars_exceeded']), /목소리로 읽을 글자 수/)
   assert.match(editLimitText(['daily_chars_exceeded']), /오늘/)
   assert.match(editLimitText(['edit_count_exceeded', 'daily_chars_exceeded']), /횟수/)
 })
