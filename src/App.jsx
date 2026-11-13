@@ -397,6 +397,7 @@ export default function App() {
         job={job}
         nowMs={nowMs}
         retryError={submitError}
+        disconnected={Boolean(jobError)}
         onRetry={() => (lastSubmit.current ? submit(lastSubmit.current) : startNew())}
       />
     )
