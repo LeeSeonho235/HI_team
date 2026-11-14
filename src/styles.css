@@ -3205,6 +3205,28 @@ button.ghost.pron-remove {
   color: var(--color-error);
 }
 
+/* 되돌리기: 도우미 버튼 바로 아래 (도우미로 바뀐 장면에서만) */
+.assist-undo {
+  margin: var(--space-2) 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.assist-undo-ask {
+  margin: 0;
+  color: var(--color-body);
+  font-size: var(--font-size-small);
+}
+
+/* 관련 없어 보이는 사진: 옅게 알릴 뿐 막지 않는다 */
+.assist-photo-note {
+  margin: var(--space-3) 0 0;
+  color: var(--color-mute);
+  font-size: var(--font-size-small);
+}
+
 .assist-rerender {
   margin: var(--space-3) 0 0;
   color: var(--color-body);

@@ -2,6 +2,7 @@
 // 로그인이 켜진 서버(auth.js)에서는 요청마다 X-Auth-Token 헤더에 access token 을 싣는다 (Authorization 은 사이트 비밀번호가 쓴다). 꺼져 있으면 예전과 같다.
 
 import { getAccessToken, notifyUnauthorized } from './auth'
+import { responseErrorCode } from './lib/format'
 
 export class ApiError extends Error {
   constructor(code, status, exceeded) {
@@ -27,7 +28,7 @@ async function request(path, options) {
     // JSON이 아닌 응답은 아래에서 상태 코드로만 판단한다
   }
   if (res.status === 401 && body && (body.error === 'login_required' || body.error === 'invalid_token')) notifyUnauthorized()
-  if (!res.ok) throw new ApiError((body && body.error) || 'bad_response', res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
+  if (!res.ok) throw new ApiError(responseErrorCode(body, res.status), res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
   return body
 }
 
@@ -152,7 +153,7 @@ async function requestRaw(path, options = {}) {
     // JSON이 아닌 오류 응답은 상태 코드로만
   }
   if (res.status === 401 && body && (body.error === 'login_required' || body.error === 'invalid_token')) notifyUnauthorized()
-  throw new ApiError((body && body.error) || 'bad_response', res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
+  throw new ApiError(responseErrorCode(body, res.status), res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
 }
 
 // 고친 문장 하나 미리듣기 (스피커): {bytes: ArrayBuffer, mode: real|mock, cached}.
@@ -178,6 +179,8 @@ export function suggestAssist(jobId, n, prompt, { image = null, removeImage = fa
   form.append('image', image, image.name)
   return request(sceneUrl(jobId, n, 'assist'), { method: 'POST', body: form })
 }
+// 되돌리기: 도우미 [적용] 직전의 그 장면으로 (202, 진행은 getEditState). 적용 뒤에 직접 고쳤으면 force: true 가 있어야 한다
+export const undoAssist = (jobId, n, force = false) => assistRequest(jobId, n, 'assist/undo', force ? { force: true } : {})
 export const applyAssist = (jobId, n, proposalId) => assistRequest(jobId, n, 'assist/apply', { proposal_id: proposalId })
 
 // 다시 만드는 진행: GET /api/jobs/{id} 의 edit 필드 {state, scene, error} (없으면 null)

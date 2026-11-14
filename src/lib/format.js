@@ -170,6 +170,9 @@ const ERROR_TEXT = {
   assist_image_invalid: '사진을 열 수 없어요. 다른 사진으로 해 보세요',
   assist_no_photo: '이 장면에는 뺄 사진이 없어요',
   assist_photo_count: '사진은 한 장만 올릴 수 있어요',
+  assist_too_long: '도우미 답이 너무 길어서 완성하지 못했어요. 한 번 더 시도해 주세요',
+  assist_undo_none: '되돌릴 도우미 변경이 없어요',
+  assist_undo_changed: '도우미가 바꾼 뒤에 직접 고친 내용이 있어요. 되돌리면 그 내용도 사라져요',
   proposal_not_found: '도우미 제안을 찾을 수 없어요. 다시 요청해 주세요',
   proposal_stale: '그 사이 장면이 바뀌었어요. 도우미에게 다시 요청해 주세요',
   glossary_invalid: '읽는 법을 확인해 주세요. 영어 낱말은 영어로 시작하고, 읽는 법은 비워 둘 수 없어요',
@@ -249,6 +252,9 @@ const limitText = (exceeded) => {
   return codes.includes('max_scenes_exceeded') && !codes.includes('max_chars_exceeded') ? TOO_MANY_SCENES_TEXT : TOO_LONG_TEXT
 }
 // 끝내 모르는 코드: 코드 문자열 대신 문장을 먼저 보여 주고, 알려 줄 수 있게 코드는 괄호에 남긴다
+// 서버가 오류 코드를 주지 않은 실패 응답의 코드. 서버·중간 장치의 5xx 는 "서버 문제"이고, "화면과 서버 버전이 맞지 않을 수 있어요"(bad_response)는
+// 요청·응답 모양이 어긋난 4xx 나 모양이 다른 성공 응답에만 쓴다
+export const responseErrorCode = (body, status) => (body && body.error) || (Number.isInteger(status) && status >= 500 ? 'internal_error' : 'bad_response')
 export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `알 수 없는 오류가 났어요. 새로고침하거나 잠시 뒤 다시 시도해 주세요 (코드: ${code})`)
 // 만들기·승인이 busy(다른 작업이 만드는 중)로 거절됐을 때 화면에 띄우는 문구: 끝나면 다시 누르라고 안내한다 (다른 작업의 내용은 서버가 알려 주지 않는다)
 export const BUSY_RETRY_TEXT = '다른 작업이 만드는 중이에요. 끝나면 다시 눌러 주세요'

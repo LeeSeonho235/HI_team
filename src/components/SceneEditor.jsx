@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence,
 } from '../api'
+import { ASSIST_UNDO_NOTICE } from '../lib/assist'
 import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
@@ -32,6 +33,8 @@ const POLL_MS = 2000
 const SCENE_END_EARLY = 0.3
 // 도우미 적용이 끝났다는 안내: 잘 보이게 영상 바로 위에 띄운다 (다른 안내는 그대로 아래)
 const ASSIST_DONE_NOTICE = '도우미가 바꾼 내용을 반영했어요. 영상을 확인해 보세요'
+// 되돌리기가 끝났다는 안내: 같은 자리(영상 바로 위)에 띄운다
+const isTopNotice = (n) => n === ASSIST_DONE_NOTICE || n === ASSIST_UNDO_NOTICE
 // 따라 읽기 상자: 다음 대사로 올라가는 시간, 직접 스크롤한 뒤 지금 대사로 돌아오기까지 기다리는 시간
 const FOLLOW_SCROLL_MS = 300
 const FOLLOW_HOLD_MS = 2000
@@ -489,8 +492,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           }
           if (rebuilding.kind === 'assist') { // 도우미가 바꾼 장면 하나 (고쳐 둔 대본은 없을 때만 쓸 수 있다)
             setRebuilding(null)
-            if (edit && edit.state === 'failed') setActionError(`도우미가 바꾼 내용을 만들지 못했어요. 영상은 그대로예요 (${errorText(edit.error)})`)
-            else setNotice(ASSIST_DONE_NOTICE)
+            if (edit && edit.state === 'failed') setActionError(`${rebuilding.undo ? '이전 모습으로 되돌리지 못했어요' : '도우미가 바꾼 내용을 만들지 못했어요'}. 영상은 그대로예요 (${errorText(edit.error)})`)
+            else setNotice(rebuilding.undo ? ASSIST_UNDO_NOTICE : ASSIST_DONE_NOTICE)
             savedRef.current()
             load(rebuilding.scene)
             return
@@ -945,6 +948,14 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     }
   }
   const unsureCount = pron ? unsureByScene(pron.unsure) : {}
+  // 도우미 적용·되돌리기를 시작했다: 그 장면으로 이동해 다시 만드는 중을 보이고, 끝나면 그 장면을 잠깐 강조한다
+  function startAssistRebuild(n, undo) {
+    setActionError(''); setNotice('')
+    assistTarget.current = n
+    const t = scenes.find((x) => x.n === n)
+    if (t && t.n !== scene.n) showScene(t)
+    setRebuilding({ kind: 'assist', undo, scene: n, scenes: [n], startedAt: Date.now(), queue: [], done: 0, total: 1, keep: n })
+  }
   const rebuildingScene = (n) => Boolean(rebuilding && (rebuilding.scene === n || (rebuilding.scenes || []).includes(n)))
 
   const result = checkFresh ? check.result : null
@@ -1006,13 +1017,9 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       <AssistPanel
         jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking || pendingDrafts}
         why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
-        onApplied={(n) => {
-          setActionError(''); setNotice('')
-          assistTarget.current = n // 다시 만들기가 끝나면 그 장면을 잠깐 강조한다
-          const t = scenes.find((x) => x.n === n)
-          if (t && t.n !== scene.n) showScene(t) // 적용한 장면으로 이동
-          setRebuilding({ kind: 'assist', scene: n, scenes: [n], startedAt: Date.now(), queue: [], done: 0, total: 1, keep: n })
-        }}
+        undoList={data.assist_undo}
+        onApplied={(n) => startAssistRebuild(n, false)}
+        onUndone={(n) => startAssistRebuild(n, true)}
       />
 
       <div className="scene-edit-body">
@@ -1048,7 +1055,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         </div>
 
         <div className="scene-edit-main">
-          {notice === ASSIST_DONE_NOTICE && <p className="scene-edit-notice is-top" role="status">{notice}</p>}
+          {isTopNotice(notice) && <p className="scene-edit-notice is-top" role="status">{notice}</p>}
           {lecture && (
             <SubtitlePreview
               enabled={sizeEnabled} videoKey={`${lecture.video_url}#${version}`} scale={sceneSize} saved={savedSize(scene)}
@@ -1155,7 +1162,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               {rebuildRemainingText(rebuilding, nowMs)}
             </p>
           )}
-          {notice && notice !== ASSIST_DONE_NOTICE && <p className="scene-edit-notice" role="status">{notice}</p>}
+          {notice && !isTopNotice(notice) && <p className="scene-edit-notice" role="status">{notice}</p>}
           {actionError && <p className="error-text" role="alert">{actionError}</p>}
 
         </div>
