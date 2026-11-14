@@ -1,8 +1,9 @@
 // 실행: npm test  (Node 내장 테스트 러너, 의존성 없음)
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import {
-  computeStages, deckEstimateText, rebuildRemainingText, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
+  computeStages, deckEstimateText, rebuildRemainingText, remainingTimeText, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
   jobHash, sceneRanges, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
 } from './format.js'
 
@@ -188,13 +189,40 @@ test('recommendText: 계산 중·추천·자료가 많을 때, 읽을 글이 없
   assert.equal(recommendText(null), '')
 })
 
-test('rebuildRemainingText: 장면 수 x 30초에서 지난 시간을 빼며 줄어든다, 5초 아래면 곧 끝나요', () => {
+test('remainingTimeText: 해요체 남은 시간, 정확히 분 단위면 0초를 쓰지 않는다, 10초 미만은 곧 끝나요', () => {
+  assert.equal(remainingTimeText(0), '곧 끝나요')
+  assert.equal(remainingTimeText(9), '곧 끝나요')
+  assert.equal(remainingTimeText(9.9), '곧 끝나요')
+  assert.equal(remainingTimeText(10), '약 10초 남았어요')
+  assert.equal(remainingTimeText(40), '약 40초 남았어요')
+  assert.equal(remainingTimeText(60), '약 1분 남았어요')
+  assert.equal(remainingTimeText(145), '약 2분 25초 남았어요')
+  assert.equal(remainingTimeText(180), '약 3분 남았어요')
+  assert.equal(remainingTimeText(142), '약 2분 25초 남았어요') // 5초 단위로 올림
+  assert.equal(remainingTimeText(178), '약 3분 남았어요') // 올림해서 딱 3분이 되어도 0초는 쓰지 않는다
+})
+
+test('remainingTimeText: 계산 전(null·undefined·NaN)은 열심히 작업하고 있어요', () => {
+  assert.equal(remainingTimeText(null), '열심히 작업하고 있어요')
+  assert.equal(remainingTimeText(undefined), '열심히 작업하고 있어요')
+  assert.equal(remainingTimeText(NaN), '열심히 작업하고 있어요')
+})
+
+test('남은 시간 문구는 remainingTimeText 한 곳에서만 만든다 (진행 화면·대본 수정 후 다시 만들기)', () => {
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8')
+  const panel = read('../components/ProgressPanel.jsx')
+  assert.match(panel, /remainingTimeText\(remaining\)/)
+  assert.doesNotMatch(panel, /남은 시간 (약|계산)|곧 끝나요|남았어요/)
+  assert.doesNotMatch(read('../components/SceneEditor.jsx'), /남은 시간 약|곧 끝나요|남았어요/)
+})
+
+test('rebuildRemainingText: 장면 수 x 30초에서 지난 시간을 빼며 줄어든다, 10초 아래면 곧 끝나요', () => {
   const t0 = 1_000_000
-  assert.equal(rebuildRemainingText({ kind: 'glossary', scenes: [3, 5], queue: [], startedAt: t0 }, t0), '남은 시간 약 1분 0초')
-  assert.equal(rebuildRemainingText({ kind: 'glossary', scenes: [3, 5], queue: [], startedAt: t0 }, t0 + 22_000), '남은 시간 약 40초')
+  assert.equal(rebuildRemainingText({ kind: 'glossary', scenes: [3, 5], queue: [], startedAt: t0 }, t0), '약 1분 남았어요')
+  assert.equal(rebuildRemainingText({ kind: 'glossary', scenes: [3, 5], queue: [], startedAt: t0 }, t0 + 22_000), '약 40초 남았어요')
   assert.equal(rebuildRemainingText({ kind: 'glossary', scenes: [3], queue: [], startedAt: t0 }, t0 + 40_000), '곧 끝나요') // 어림보다 오래 걸려도 음수가 되지 않는다
   // 고친 장면 하나씩: 지금 장면 + 뒤 장면 2개 + 낡은 장면 묶음 [4, 6]
-  assert.equal(rebuildRemainingText({ scene: 1, queue: [{ n: 2 }, { n: 7 }], staleBatches: [[4, 6]], startedAt: t0 }, t0 + 10_000), '남은 시간 약 2분 20초')
+  assert.equal(rebuildRemainingText({ scene: 1, queue: [{ n: 2 }, { n: 7 }], staleBatches: [[4, 6]], startedAt: t0 }, t0 + 10_000), '약 2분 20초 남았어요')
   assert.equal(rebuildRemainingText(null, t0), '')
 })
 

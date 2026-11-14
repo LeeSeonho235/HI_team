@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { cardMeta, madeJobs } from '../lib/galleryView'
 
 // 위에는 [가나다순] [시간순] 두 칩만. [시간순]을 누르면 아래로 작은 메뉴가 열려 최신순·오래된 순·날짜별을 고른다
 const TIME_ORDERS = [
@@ -58,7 +59,7 @@ function CardThumb({ job, name, tone }) {
   )
 }
 
-export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보기', emptyText = '아직 만든 영상이 없어요' }) {
+export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보기', emptyText = '아직 만든 영상이 없어요', mode }) {
   const [order, setOrder] = useState('new') // name | new | old | month
   const [menu, setMenu] = useState(false) // [시간순] 메뉴가 열렸다
   const [month, setMonth] = useState('')
@@ -100,7 +101,7 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
       document.removeEventListener('keydown', onKey)
     }
   }, [menu])
-  const made = jobs.filter((j) => j.kind !== 'example' && j.state === 'done').sort((a, b) => time(b) - time(a))
+  const made = madeJobs(jobs, mode).sort((a, b) => time(b) - time(a))
   const months = [...new Set(made.map(monthOf))] // 최신 달부터
   const picked = months.includes(month) ? month : months[0] || ''
   let items = made
@@ -183,6 +184,7 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
           {items.map((j) => {
             const name = j.name || j.job_id.slice(0, 8)
             const date = new Date(time(j)).toLocaleDateString('ko-KR')
+            const meta = cardMeta(j, mode)
             return (
               <li key={j.job_id} className="pin-card">
                 <button
@@ -192,7 +194,12 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
                   onClick={() => onSelect(j.job_id)}
                 >
                   <CardThumb job={j} name={name} tone={CARD_TONE} />
-                  <span className="pin-meta">{date}</span>
+                  <span className="pin-meta">
+                    {date}
+                    {/* 공개 범위 (로그인이 켜진 서버만): 둘러보기는 공개 배지와 만든 사람 이메일(예시는 예시 배지), 마이페이지는 공개/나만 보기 (src/lib/galleryView.js) */}
+                    {meta.badge && <span className={`pin-share pin-share-${meta.badge.tone}`}> · {meta.badge.text}</span>}
+                    {meta.owner && <span className="pin-owner">{meta.owner}</span>}
+                  </span>
                 </button>
               </li>
             )

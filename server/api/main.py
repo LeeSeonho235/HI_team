@@ -27,10 +27,12 @@ from api import deck_estimate
 from api import deck_frames_pptx
 from api import deck_real
 from api import doc_flow
+from api import glossary_speak
 from api import outline_edit
 from api import pronunciation
 from api.glossary_store import GlossaryStore
 from core import retry_hint
+from media.pron_check import hints_for
 from api import real_run
 from api import scene_edit
 from api import scene_assist
@@ -78,6 +80,8 @@ RETRY_BODY_MAX_BYTES = 1024  # 다시 시도 요청에도 본문은 없다
 CANCEL_BODY_MAX_BYTES = 1024  # 취소 요청에는 본문이 없다
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
+GLOSSARY_HINT_WORD_MAX = 40  # 용어 사전 추천 읽는 법: 낱말 글자 수 상한 (용어 사전 낱말과 같다)
+GLOSSARY_HINT_MAX = 5  # 추천은 다섯 개까지
 ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
 DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes", "from_job"}
 RECOMMEND_RATE_FACTOR = 4  # 추천 분량 요청은 IP당 분당 업로드 한도의 이 배수까지 (한도가 0 이면 같이 꺼진다)
@@ -363,11 +367,15 @@ def create_app(
             return False
         return bool(doc_flow.continue_inputs(d))
 
+    def sharing(meta: dict) -> dict:
+        """공개 범위와 만든 사람 이메일 (로그인이 켜진 서버의 목록·상태 응답에만). 만든 사람 이메일은 모두에게 보인다 (결정 2026-11-14)."""
+        return {"visibility": auth.visibility_of(meta), "owner": auth.owner_of(meta)}
+
     @app.get("/api/jobs")
     def list_jobs(request: Request):
         p = who(request)
-        if p:  # 이 사용자에게 보이는 작업만 (mine, public, 관리자는 other 도). 줄마다 scope
-            body = {"jobs": store.recent(LIST_LIMIT, scope=lambda meta: auth.scope_of(meta, p))}
+        if p:  # 이 사용자에게 보이는 작업만 (mine, public, 관리자는 other 도). 줄마다 scope 와 공개 범위, 만든 사람 (docs/visibility/README.md)
+            body = {"jobs": store.recent(LIST_LIMIT, scope=lambda meta: auth.scope_of(meta, p), extra=sharing)}
             return gate.sign_urls(body, p, {})  # 썸네일 주소(<img> 는 헤더를 못 보낸다)에만 서명이 붙는다 (없으면 그대로)
         return {"jobs": store.recent(LIST_LIMIT)}
 
@@ -399,6 +407,8 @@ def create_app(
             body["edit"] = edit
         if can_continue(request, d, meta, flow):  # 참일 때만 필드를 넣는다 (거짓이면 응답이 예전과 같다)
             body["can_continue"] = True
+        if gate and who(request):  # 로그인이 켜진 서버만: 공개 범위, 만든 사람, 이 사용자가 고칠 수 있는지 (꺼져 있으면 응답이 예전과 같다)
+            body.update(sharing(meta), can_edit=auth.can_edit(meta, who(request)))
         if st.get("state") == "done":
             result = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
             if result is None and manager.is_active(job_id):  # 마지막 단계는 끝났지만 결과 파일이 아직 안 쓰였다 (이 서버가 바로 뒤에 쓴다): 아직 만드는 중으로 알린다
@@ -409,6 +419,37 @@ def create_app(
         if gate:  # 영상·자막·PPT 주소에 서명(만료 1시간)을 붙인다. <video> 는 헤더를 못 보낸다
             return gate.sign_urls(body, who(request), meta)
         return body
+
+    @app.post("/api/jobs/{job_id}/visibility")
+    async def set_visibility(request: Request, job_id: str):
+        """공개 범위 바꾸기: JSON {"visibility": "public" | "private"}. 만든 사람과 관리자만 (GET 이 아니라 미들웨어가 can_edit 로 거른다).
+        job.json 의 visibility 만 바꾼다. 예전 방식 owner: "public" 작업을 나만 보기로 바꾸면 owner 를 지워 관리자만 보는 상태가 된다."""
+        if request.url.query or not request.headers.get("content-type", "").lower().startswith("application/json"):
+            raise ApiError("bad_request")
+        raw = await request.body()
+        try:
+            data = json.loads(raw) if len(raw) <= 256 else None
+        except ValueError:
+            data = None
+        value = data.get("visibility") if isinstance(data, dict) and set(data) == {"visibility"} else None
+        if value not in auth.VISIBILITIES:
+            raise ApiError("bad_request")
+        d = store.job_dir(job_id)
+
+        def work() -> dict:
+            with approve_lock:  # job.json 을 읽고 쓰는 다른 요청과 겹치지 않게
+                meta = dict(store.meta(d))
+                if store.kind(d) == KIND_EXAMPLE:
+                    raise ApiError("bad_request")  # 예시는 언제나 공개
+                if value == auth.PRIVATE and meta.get("owner") == auth.PUBLIC:
+                    meta.pop("owner")
+                meta["visibility"] = value
+                write_json_atomic(d / "job.json", meta)
+                return {"visibility": value}
+
+        res = await run_in_threadpool(work)
+        log.info("job %s visibility %s", job_id, value)
+        return res
 
     @app.get("/api/jobs/{job_id}/outline")
     def get_outline(job_id: str):
@@ -708,6 +749,26 @@ def create_app(
         owner = p.email if p else None
         flat = await run_in_threadpool(glossaries.update, owner, entries)
         return {"glossary": flat, **glossary_display(owner), "max_entries": settings.glossary_max_entries}
+
+    @app.get("/api/glossary/hints")
+    def glossary_hints(word: str = ""):
+        """용어 사전의 추천 읽는 법: 발음 교정과 같은 추천(용어 추천 목록 → 한 글자씩 읽기). 저장하지 않는다."""
+        w = word.strip()
+        if not w or len(w) > GLOSSARY_HINT_WORD_MAX or any(c in w for c in "{}\r\n\t"):
+            raise ApiError("glossary_invalid")
+        return {"word": w, "hints": hints_for(w)[:GLOSSARY_HINT_MAX]}
+
+    @app.post("/api/glossary/speak")
+    async def glossary_speak_reading(request: Request):
+        """용어 사전의 읽는 법 미리 듣기: 음성 바이트 (mp3, mock 서버는 무음 wav). 진짜 음성은 하루 사용량에서 차감한다 (api/glossary_speak.py)."""
+        ip = request.client.host if request.client else "unknown"
+        if not speak_limiter.allow(ip):  # 본문을 읽기 전에 (문장 미리듣기와 같은 분당 한도를 함께 쓴다)
+            raise ApiError("rate_limited")
+        text = await read_script(request, glossary_speak.parse_text)
+        p = who(request)
+        res = await run_in_threadpool(glossary_speak.speak, text, p.email if p else None, manager, usage)
+        return Response(content=res.audio, media_type=res.media_type,
+                        headers={"Cache-Control": "no-store", "X-Speak-Mode": res.mode, "X-Speak-Cached": "1" if res.cached else "0"})
 
     # ------------------------------------------------------------ 업로드 -> 실행
     def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True, edit: bool = False) -> None:

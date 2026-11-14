@@ -4,14 +4,14 @@ import { readingError } from './pronunciation.js'
 
 export const GLOSSARY_HASH = '#glossary'
 export const GLOSSARY_LIMITS = { entries: 500, word: 40, say: 60, display: 60 }
-export const SAY_NOTE = '영상 목소리와 글자에 적용돼요. 이미 만든 영상은 다시 만들 때 반영돼요'
+export const SAY_NOTE = '영상 목소리가 낱말을 적어 둔 읽는 법대로 읽어요. 이미 만든 영상은 다시 만들 때 반영돼요'
 
 // 표의 칸. 칸을 더 늘리려면 여기에 한 줄 더하고, 값은 행(row)의 같은 key 로 넣으면 된다.
-// display: 대본·자막 글자를 이 글자로 바꿔 써요 (비우면 안 바뀜). say: 영상 목소리가 읽는 법. 둘 중 하나는 있어야 한다.
+// 화면은 대본 수정의 발음 교정처럼 낱말·읽는 법 두 칸 (발음 단어장). 표시 글자(display)는 화면에서 받지 않지만,
+// 서버에 이미 있는 값은 그대로 읽고 고칠 때도 지우지 않는다 (buildEntries·saveEntries).
 export const COLUMNS = [
-  { key: 'word', label: '낱말', placeholder: '예: 엘지씨엔에스', maxLength: GLOSSARY_LIMITS.word },
-  { key: 'display', label: '표시 글자 (선택)', placeholder: '예: LG CNS', maxLength: GLOSSARY_LIMITS.display, note: '대본과 자막에 이 글자로 바뀌어 써요. 비우면 글자는 그대로예요' },
-  { key: 'say', label: '읽는 법 (선택)', placeholder: '예: 엘지 씨엔에스', maxLength: GLOSSARY_LIMITS.say, note: '영상 목소리에 적용돼요. 비우면 글자(표시 글자)대로 읽어요' },
+  { key: 'word', label: '낱말', placeholder: '예: CNS', maxLength: GLOSSARY_LIMITS.word },
+  { key: 'say', label: '읽는 법', placeholder: '예: 씨엔에스', maxLength: GLOSSARY_LIMITS.say },
 ]
 
 const ENGLISH = /^[A-Za-z][A-Za-z0-9]*$/
@@ -46,7 +46,7 @@ export function displayError(value) {
   return null
 }
 
-// 새로 넣거나 고칠 때 확인: 낱말·표시 글자·읽는 법 규칙, 새 낱말이면 상한. values: {word, display, say}.
+// 새로 넣거나 고칠 때 확인: 읽는 법은 꼭 있어야 한다. 낱말·표시 글자·읽는 법 규칙, 새 낱말이면 상한. values: {word, display, say}.
 // entries: {낱말: {say, display}}. editing: 고치는 중인 원래 낱말(없으면 새로 추가)
 export function entryError(values, entries = {}, editing = null, max = GLOSSARY_LIMITS.entries) {
   const w = (values.word || '').trim()
@@ -54,7 +54,7 @@ export function entryError(values, entries = {}, editing = null, max = GLOSSARY_
   const say = (values.say || '').trim()
   const err = wordError(w) || displayError(values.display) || (say ? readingError(say) : null)
   if (err) return err
-  if (!shown && !say) return '표시 글자나 읽는 법 중 하나는 적어 주세요'
+  if (!say) return '읽는 법을 적어 주세요'
   if (shown && say && !isTermForm(shown)) return '표시 글자와 읽는 법을 함께 쓰려면 표시 글자가 영어(영어로 시작)·숫자, 또는 한글이 들어간 낱말이어야 해요 (예: LG CNS처럼 띄어 쓴 영어는 읽는 법 없이 쓰세요)'
   const exists = Object.prototype.hasOwnProperty.call(entries, w)
   if (exists && w !== editing) return '이미 있는 낱말이에요. 목록에서 [수정]을 눌러 고쳐 주세요'
@@ -87,6 +87,13 @@ export function saveEntries(values, editing = null) {
   out[w] = { say: (values.say || '').trim() || null, display: (values.display || '').trim() || null }
   return out
 }
+// 목록 검색: 낱말이나 읽는 법에 검색어가 들어 있는 줄만 (영어는 대소문자 무시, 앞뒤 빈칸 무시). 검색어가 비면 그대로
+export function filterEntries(rows = [], query = '') {
+  const q = (query || '').trim().toLowerCase()
+  if (!q) return rows
+  return rows.filter((r) => r.word.toLowerCase().includes(q) || (r.say || '').toLowerCase().includes(q))
+}
+
 export const deleteEntries = (word) => ({ [word]: null })
 
 export const LEAVE_TEXT = '저장하지 않은 입력이 있어요. 지금 나가면 그 입력이 사라져요. 나갈까요?'

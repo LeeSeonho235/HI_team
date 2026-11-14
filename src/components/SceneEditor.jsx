@@ -1159,7 +1159,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                 ? `읽는 법을 바꾼 장면 ${rebuilding.scenes.join(', ')} 다시 만드는 중… ${rebuilding.kind === 'stale' && rebuilding.total > 1 ? `(${rebuilding.done + 1}/${rebuilding.total}) ` : ''}`
                 : rebuilding.scene ? `장면 ${rebuilding.scene} 다시 만드는 중… (${rebuilding.done + 1}/${rebuilding.total}) ` : '다시 만드는 중… '}
               {/* 흐른 시간 대신 남은 시간을 줄여 가며 (장면마다 약 30초로 어림) */}
-              {rebuildRemainingText(rebuilding, nowMs)}
+              <span className="nowrap">{rebuildRemainingText(rebuilding, nowMs)}</span>
             </p>
           )}
           {notice && !isTopNotice(notice) && <p className="scene-edit-notice" role="status">{notice}</p>}

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { fetchDownload, renameJob } from '../api'
+import { fetchDownload, renameJob, setVisibility } from '../api'
 import { errorText, formatDuration, versionedUrl } from '../lib/format'
 import SceneEditor from './SceneEditor'
+import ScriptView from './ScriptView'
 import VideoPlayer from './VideoPlayer'
 
 const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
@@ -21,6 +22,9 @@ const clearTitle = (jobId) => { try { window.localStorage.removeItem(titleKey(jo
 // 대본 수정·최종 영상 화면인지는 view/onView 로 App 이 주소(#job=…&view=edit|final)에 남긴다. onView 가 없으면 (main.jsx 미리 보기) 여기서만 기억한다.
 // onDirtyChange: 대본 수정 화면에 만들지 않은 수정이 있는지 (App 의 새로고침 경고)
 // onContinue: [자료 추가해서 새로 만들기] (문서로 만든 내 작업이라 job.can_continue 일 때만 App 이 넘긴다). 받지 못하면 던진다
+// 공개 범위 (docs/visibility/README.md, 로그인이 켜진 서버만 job.visibility 가 온다): 만든 사람·관리자(job.can_edit)는 [나만 보기 | 전체 공개] 토글,
+// 다른 사람은 "전체 공개 · 만든 사람" 표시만. 다른 사람에게는 [대본 수정하기] 대신 [대본 보기](읽기 전용 ScriptView)가 같은 자리(view=edit)에 열린다.
+const PUBLIC_CONFIRM = '전체 공개하면 로그인한 모든 사용자가 이 영상과 자막, 대본, 목차, PPT, 원본 자료를 볼 수 있어요.\n고치기는 계속 나와 관리자만 할 수 있어요.\n\n전체 공개할까요?'
 export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false, view = null, onView, onDirtyChange, onContinue, onRenamed }) {
   const [titleError, setTitleError] = useState('')
   const [continuing, setContinuing] = useState(false)
@@ -45,6 +49,12 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
     if (titleOpen && el) el.setSelectionRange(el.value.length, el.value.length)
   }, [titleOpen])
   const [version, setVersion] = useState(0)
+  const canEdit = job.can_edit !== false // 로그인이 꺼진 서버는 can_edit 가 없다 (예전처럼 누구나 고친다)
+  const sharing = 'visibility' in job // 로그인이 켜진 서버만
+  const [vis, setVis] = useState(job.visibility)
+  const [visSaving, setVisSaving] = useState(false)
+  const [visError, setVisError] = useState('')
+  useEffect(() => { setVis(job.visibility) }, [job.visibility])
   const result = job.result
   const lectures = (result && result.lectures) || []
   // PPT로 만든 영상의 PPT는 영상 화면을 사진으로 넣은 것 (글자는 못 고치고 노트의 대본만 고칠 수 있다)
@@ -53,6 +63,9 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
     : ''
   const lecture = lectures[selected] || lectures[0]
   const isExample = job.kind === 'example'
+  if (editing && !canEdit) {
+    return <ScriptView jobId={job.job_id} title={job.name} onClose={() => setShown(null)} />
+  }
   if (editing) {
     return (
       <SceneEditor
@@ -83,6 +96,21 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
     } catch (e) {
       setTitle(before)
       setTitleError(`제목을 저장하지 못했어요. ${errorText(e.code)}`)
+    }
+  }
+  async function changeVisibility(next) {
+    if (next === vis || visSaving) return
+    if (next === 'public' && !window.confirm(PUBLIC_CONFIRM)) return
+    setVisSaving(true)
+    setVisError('')
+    try {
+      const res = await setVisibility(job.job_id, next)
+      setVis(res.visibility)
+      onRefresh()
+    } catch (e) {
+      setVisError(errorText(e.code))
+    } finally {
+      setVisSaving(false)
     }
   }
   async function startContinue() {
@@ -163,31 +191,52 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
             {titleError && <p className="error-text" role="alert">{titleError}</p>}
           </div>
         )}
-        {/* 고르지 않고도 받을 수 있게: 선택한 강의의 영상 받기 (파일 이름은 최종 영상과 같은 규칙) */}
-        <div className="row">
-          {!final && !isExample && lecture && (
-            <a className="button-link pptx-download" href={videoUrl} download={`${title.trim() || '강의'}_${lecture.n}강.mp4`}
-              title={`영상 받기 (${lecture.n}강)`} aria-label={`영상 받기 (${lecture.n}강)`}>
-              영상
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
-                fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
-              </svg>
-            </a>
-          )}
-          {result && result.pptx && (
-            <a className="button-link pptx-download" href={result.pptx.url} download onClick={downloadPptx}
-              title={pptxLabel} aria-label={pptxBusy ? 'PPT 만드는 중' : pptxLabel} aria-busy={pptxBusy}
-              style={pptxBusy ? { opacity: 0.7, cursor: 'progress' } : undefined}>
-              {pptxBusy ? 'PPT 만드는 중…' : 'PPT'}
-              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
-                fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
-              </svg>
-            </a>
+        {/* 오른쪽 묶음: 위에 받기 버튼, 그 밑에 공개 범위 (오른쪽 끝에 맞춘다) */}
+        <div className="result-head-side">
+          {/* 고르지 않고도 받을 수 있게: 선택한 강의의 영상 받기 (파일 이름은 최종 영상과 같은 규칙) */}
+          <div className="row">
+            {!final && !isExample && lecture && (
+              <a className="button-link pptx-download" href={videoUrl} download={`${title.trim() || '강의'}_${lecture.n}강.mp4`}
+                title={`영상 받기 (${lecture.n}강)`} aria-label={`영상 받기 (${lecture.n}강)`}>
+                영상
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                  fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
+                </svg>
+              </a>
+            )}
+            {result && result.pptx && (
+              <a className="button-link pptx-download" href={result.pptx.url} download onClick={downloadPptx}
+                title={pptxLabel} aria-label={pptxBusy ? 'PPT 만드는 중' : pptxLabel} aria-busy={pptxBusy}
+                style={pptxBusy ? { opacity: 0.7, cursor: 'progress' } : undefined}>
+                {pptxBusy ? 'PPT 만드는 중…' : 'PPT'}
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                  fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
+                </svg>
+              </a>
+            )}
+          </div>
+          {pptxError && <p className="error-text" role="alert">{pptxError}</p>}
+          {sharing && !isExample && (
+          <div className="share-bar">
+            {canEdit ? (
+              <div className="share-toggle" role="group" aria-label="공개 범위">
+                <button type="button" aria-pressed={vis !== 'public'} disabled={visSaving} onClick={() => changeVisibility('private')}>🔒 나만 보기</button>
+                <button type="button" aria-pressed={vis === 'public'} disabled={visSaving} onClick={() => changeVisibility('public')}>🌐 전체 공개</button>
+              </div>
+            ) : (
+              <span className="share-pill">🌐 전체 공개</span>
+            )}
+            <span className="muted share-text">
+              {vis === 'public'
+                ? `만든 사람 ${job.owner || '알 수 없음'}${canEdit ? ' · 모두 볼 수 있어요' : ' · 볼 수만 있어요'}`
+                : '나와 관리자만 볼 수 있어요'}
+            </span>
+            {visError && <span className="error-text" role="alert">공개 범위를 바꾸지 못했어요. {visError}</span>}
+          </div>
           )}
         </div>
-        {pptxError && <p className="error-text" role="alert">{pptxError}</p>}
       </div>
       {isExample && (
         <p>
@@ -212,7 +261,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
           {/* 최종 영상 화면: 영상 아래 오른쪽에 [대본 수정하기] [최종 영상] (제목·안내는 위로 옮김) */}
           {final && (
             <div className="final-foot">
-              {!isExample && (
+              {!isExample && canEdit && (
                 <div className="row final-actions">
                 {/* 최종 영상 화면에서도 대본 수정 화면으로 돌아갈 수 있게: [최종 영상] 왼쪽, 연분홍 */}
                 <button type="button" className="final-edit" onClick={() => setShown('edit')}>대본 수정하기</button>
@@ -248,7 +297,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
               {continuing ? '자료 불러오는 중…' : '자료 추가해서 새로 만들기'}
             </button>
           )}
-          {!isExample && lecture && <button type="button" className="primary result-edit" onClick={() => setShown('edit')}>대본 수정하기</button>}
+          {!isExample && lecture && <button type="button" className="primary result-edit" onClick={() => setShown('edit')}>{canEdit ? '대본 수정하기' : '대본 보기'}</button>}
         </p>
       )}
       {!final && onContinue && !isExample && (

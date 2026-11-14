@@ -336,9 +336,10 @@ class JobStore:
             "lectures": lectures,
         }  # fmt: skip
 
-    def recent(self, limit: int = 20, scope: Callable[[dict], str | None] | None = None) -> list[dict]:
+    def recent(self, limit: int = 20, scope: Callable[[dict], str | None] | None = None, extra: Callable[[dict], dict] | None = None) -> list[dict]:
         """최근 limit 개 + 예시 결과(항상 포함: 최근 업로드가 많아도 밀려나지 않게. 예시는 관리자가 등록한 소수).
-        scope 가 있으면(로그인이 켜진 서버) job.json 으로 이 사용자에게 보이는 작업만 남기고 줄마다 scope(mine|public|other)를 붙인다. 없으면 예전과 같다."""
+        scope 가 있으면(로그인이 켜진 서버) job.json 으로 이 사용자에게 보이는 작업만 남기고 줄마다 scope(mine|public|other)를 붙인다. 없으면 예전과 같다.
+        extra 가 있으면 job.json 으로 만든 칸을 줄마다 더한다 (로그인이 켜진 서버의 visibility, owner)."""
         dirs = []
         for job_id in self.all_ids():
             try:
@@ -354,6 +355,7 @@ class JobStore:
                 continue
             rows.append({**({"scope": seen} if scope else {}), "job_id": job_id, "name": meta.get("display_name", ""), "state": st.get("state"),
                          "kind": self.kind(d), "mode": self.mode(d), "flow": self.flow(d), "created_at": meta.get("created_at"), "updated_at": st.get("updated_at"),
+                         **(extra(meta) if extra else {}),
                          **({"thumb_url": f"/api/jobs/{job_id}/thumb"} if thumb_file(d) else {})})  # fmt: skip  (썸네일이 있을 때만 키가 생긴다)
         examples = [r for r in rows if r["kind"] == KIND_EXAMPLE][:limit]
         uploads = [r for r in rows if r["kind"] != KIND_EXAMPLE][:limit]

@@ -1,0 +1,44 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { browseJobs, cardMeta, madeJobs } from './galleryView.js'
+
+const mine = { job_id: 'a', scope: 'mine', visibility: 'public', owner: 'me@x.com', state: 'done' }
+const mineSecret = { job_id: 'b', scope: 'mine', visibility: 'private', owner: 'me@x.com', state: 'done' }
+const theirs = { job_id: 'c', scope: 'public', visibility: 'public', owner: 'you@x.com', state: 'done' }
+const other = { job_id: 'd', scope: 'other', visibility: 'private', owner: 'z@x.com', state: 'done' }
+const example = { job_id: 'e', scope: 'public', visibility: 'private', kind: 'example', state: 'done' }
+
+const ids = (jobs) => browseJobs(jobs, true).map((j) => j.job_id)
+test('둘러보기: 내 공개 포함', () => assert.deepEqual(ids([mine]), ['a']))
+test('둘러보기: 내 비공개 제외', () => assert.deepEqual(ids([mineSecret]), []))
+test('둘러보기: 남의 공개 포함', () => assert.deepEqual(ids([theirs]), ['c']))
+test('둘러보기: 남의 비공개 제외', () => assert.deepEqual(ids([other, { ...theirs, job_id: 'f', visibility: 'private' }]), []))
+test('둘러보기: 예시 포함', () => assert.deepEqual(ids([example]), ['e']))
+test('둘러보기: 빈 목록', () => assert.deepEqual(ids([]), []))
+test('둘러보기: 섞여 있어도 중복 없이 한 번씩', () => {
+  assert.deepEqual(ids([mine, mineSecret, theirs, other, example, mine, theirs]), ['a', 'c', 'e'])
+})
+test('로그인이 꺼진 서버는 그대로', () => {
+  const jobs = [{ job_id: 'x' }, mine]
+  assert.equal(browseJobs(jobs, false), jobs)
+})
+test('둘러보기 카드: 공개 배지와 이메일, 예시는 예시 배지', () => {
+  assert.deepEqual(cardMeta(theirs, 'browse'), { badge: { text: '🌐 공개', tone: 'public' }, owner: 'you@x.com' })
+  assert.deepEqual(cardMeta(mine, 'browse'), { badge: { text: '🌐 공개', tone: 'public' }, owner: '내 영상' })
+  assert.deepEqual(cardMeta(example, 'browse'), { badge: { text: '예시', tone: 'example' }, owner: null })
+})
+test('마이페이지 카드: 공개/나만 보기 배지, 내 이메일은 안 붙인다', () => {
+  assert.deepEqual(cardMeta(mine, 'mine'), { badge: { text: '🌐 공개', tone: 'public' }, owner: null })
+  assert.deepEqual(cardMeta(mineSecret, 'mine'), { badge: { text: '나만 보기', tone: 'private' }, owner: null })
+  assert.equal(cardMeta(other, 'mine').owner, 'z@x.com') // 관리자가 보는 남의 작업
+})
+test('mode 없음: 예전 동작', () => {
+  assert.equal(cardMeta(mineSecret).badge, null)
+  assert.equal(cardMeta(mineSecret).owner, null)
+  assert.equal(cardMeta(theirs).owner, 'you@x.com')
+})
+test('madeJobs: 다 만든 것만, 예시는 둘러보기에서만', () => {
+  const running = { job_id: 'r', state: 'running' }
+  assert.deepEqual(madeJobs([theirs, example, running], 'browse').map((j) => j.job_id), ['c', 'e'])
+  assert.deepEqual(madeJobs([theirs, example, running], 'mine').map((j) => j.job_id), ['c'])
+})
