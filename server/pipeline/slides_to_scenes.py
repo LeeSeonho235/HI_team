@@ -278,6 +278,18 @@ def label_kind(text: str) -> str | None:
     return "generic" if re.sub(r"\s+", "", t).rstrip(".:：") in GENERIC_LABELS else None
 
 
+def is_label_title(text: str) -> bool:
+    """제목이 번호·소제목 라벨뿐인가: label_kind 이거나 "01 · 정의", "STEP 02 - 개요"처럼 순서 라벨 + 구분 기호 + 글, "SECTION n · 이름".
+
+    라벨은 항목 앞의 표지이지 중심 개념이 아니므로 explain_fanout 가운데 상자(hub)에 쓰지 않는다.
+    """
+    t = norm(text)
+    if label_kind(t) or _LABEL_RE.match(t):
+        return True
+    head = re.split(r"\s*[·•|:：]\s*|\s+[-–—]\s+", t, maxsplit=1)[0]
+    return head != t and label_kind(head) == "ordinal"
+
+
 def _kw_clause_end(w: str) -> bool:
     """절이 끝나는 연결 어미로 끝나는 어절 ("그리고", "올리면", "있어야"). 두 글자 낱말(광고, 보고)은 고/며/면으로 끝나도 아니다."""
     if w.endswith("까지만"):  # 조사 "까지"+"만" (연결 어미 "지만"이 아니다)
@@ -562,6 +574,7 @@ class Cand:
     bullets: list[str]
     shortened: list[dict] = field(default_factory=list)  # {bullet, from_chars, to_chars, method} (scene 번호 없음)
     extra: dict = field(default_factory=dict)  # 설명형 추가 필드 (hub, marks, badge, tone). classic 은 비어 있다
+    trimmed: bool = False  # 설명형: 원문이 한도에 안 맞아 classic 이 줄인 키워드로 만든 후보 (explainer_adjust: shorten_to_fit)
 
 
 @dataclass
@@ -2144,12 +2157,46 @@ def _ex_try(template: str, scene: dict, bullets: list[str], extra: dict, corpus:
     return Cand(template, bullets, [], chk.fields), None
 
 
+TRIM_MIN_CHARS = 4
+_TRIM_BAD_END = ("는", "은", "질", "될", "을", "를", "의", "과", "와", "에", "로")  # 조사·관형형으로 끝나면 문장 중간이 잘린 조각
+
+
+def _trim_ok(originals: list[str], bullets: list[str]) -> bool:
+    """줄인 항목이 설명형 화면에 쓸 만한가: 항목마다 원문 전체이거나, 원문 맨 앞에서 구두점 앞까지의 온전한 조각
+    (TRIM_MIN_CHARS 자 이상, 끊긴 조각이나 조사로 끝나는 말이 아님). 뒤쪽 어절만 남긴 조각(tail_window)은 거절한다."""
+    if len(originals) != len(bullets):
+        return False
+    for o, b in zip(originals, bullets, strict=True):
+        t, b = norm(o), norm(b)
+        if b == t:
+            continue
+        segs = [x.strip() for x in _SEG_SPLIT.split(t)]
+        if not (t.startswith(b) and b in segs and len(b) >= TRIM_MIN_CHARS and not is_fragment_keyword(b) and not b.endswith(_TRIM_BAD_END)):
+            return False
+    return True
+
+
 def _ex_map(classic: str, scene: dict, meta: SceneMeta, corpus: list[str]) -> tuple[list[Cand], list[str]]:
-    """classic 템플릿 하나를 EXPLAINER_MAP 순서로 옮긴다. (맞는 설명형 후보, 안 맞은 이유 코드). 원문은 자르지 않는다."""
+    """classic 템플릿 하나를 EXPLAINER_MAP 순서로 옮긴다. (맞는 설명형 후보, 안 맞은 이유 코드). 원문은 자르지 않는다.
+
+    원문이 한도에 하나도 안 맞고 classic 이 항목을 줄인 씬(shortened)이면, 줄인 키워드(원문의 연속 부분 문자열)로 한 번 더 시도한다.
+    """
+    cands, codes = _ex_map_with(classic, scene, meta, corpus, list(meta.originals))
+    short = next((c for c in meta.cands if c.template == classic and c.bullets != meta.originals), None)
+    if short is not None and not _trim_ok(meta.originals, short.bullets):
+        short = None  # 문장 중간이 잘렸거나 너무 짧은 조각이면 줄이지 않고 classic 으로 둔다
+    if not cands and short is not None and classic not in ("definition", "big_statement") and not meta.table:
+        cands, _ = _ex_map_with(classic, scene, meta, corpus, list(short.bullets))
+        for c in cands:
+            c.shortened, c.trimmed = list(short.shortened), True
+    return cands, codes
+
+
+def _ex_map_with(classic: str, scene: dict, meta: SceneMeta, corpus: list[str], originals: list[str]) -> tuple[list[Cand], list[str]]:
     cands: list[Cand] = []
     codes: list[str] = []
     for target in (("explain_table",) if meta.table else ()) + EXPLAINER_MAP.get(classic, ()):
-        bullets, extra = list(meta.originals), {}
+        bullets, extra = list(originals), {}
         if target == "explain_table" and meta.table:  # O/X 비교표는 행 이름 그대로 표로
             extra = {"columns": list(meta.table[0]), "cells": [list(r) for r in meta.table[1]]}
         elif classic == "definition" and meta.def_line:
@@ -2161,6 +2208,8 @@ def _ex_map(classic: str, scene: dict, meta: SceneMeta, corpus: list[str]) -> tu
         elif classic == "steps":
             bullets = [strip_number_prefix(b)[0] for b in bullets]
         if target == "explain_fanout":
+            if is_label_title(scene["title"]):  # 번호·라벨뿐인 제목은 가운데 상자 글이 아니다 (explain_lines 등으로)
+                continue
             extra = {"hub": scene["title"]}  # 중심 개념 = 슬라이드 제목 (한도에 맞을 때만)
         cand, code = _ex_try(target, scene, bullets, extra, corpus)
         if cand is not None:
@@ -2181,8 +2230,8 @@ def _ex_scene(scene: dict, cand: Cand) -> dict:
 
 def _ex_apply(owner: list[tuple["SlideOutcome", int]], scenes: list[dict], i: int, cand: Cand, how: str | None) -> None:
     oc, j = owner[i]
-    if not is_explainer(scenes[i]["template"]):  # 설명형 글은 줄이지 않았으므로 classic 의 줄인 기록을 지운다
-        oc.shortened = [e for e in oc.shortened if e["scene"] != j]
+    if not is_explainer(scenes[i]["template"]):  # 설명형 글은 줄이지 않았으므로 classic 의 줄인 기록을 지운다 (줄여서 맞춘 후보는 그 기록을 쓴다)
+        oc.shortened = [e for e in oc.shortened if e["scene"] != j] + [{"scene": j, **d} for d in cand.shortened]
     scenes[i] = _ex_scene(scenes[i], cand)
     if how:
         oc.ex_adjust[j] = how
@@ -2214,7 +2263,7 @@ def explainerize(outcomes: list["SlideOutcome"], scenes: list[dict], owner: list
         meta.ex_cands = [c for k, c in enumerate(pool) if all(c.template != d.template for d in pool[:k])]
         oc.ex_rejects[j] = codes
         if primary:
-            _ex_apply(owner, scenes, i, primary[0], None)
+            _ex_apply(owner, scenes, i, primary[0], "shorten_to_fit" if primary[0].trimmed else None)
 
 
 def diversify_explainer(outcomes: list["SlideOutcome"], scenes: list[dict], owner: list[tuple["SlideOutcome", int]]) -> None:
