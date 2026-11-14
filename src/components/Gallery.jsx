@@ -7,8 +7,6 @@ const TIME_ORDERS = [
   { key: 'month', label: '날짜별' },
 ]
 const isTime = (order) => TIME_ORDERS.some((o) => o.key === order)
-// 썸네일은 모두 영상 비율(16:9), 색만 카드마다 돌려 쓴다 (실행마다 같은 결과)
-const TONES = ['tone-1', 'tone-2', 'tone-3', 'tone-4']
 const PLACEHOLDERS = 8
 const FLOW_LABELS = { doc: '문서', deck: 'PPT' } // 무엇으로 만든 영상인지
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -43,11 +41,14 @@ const monthLabel = (key) => {
 // [시간순]을 누르면 메뉴: 최신순(최근에 만든 영상이 위), 오래된 순(그 반대), 날짜별(고른 달의 영상을 위로, 나머지는 최신순으로 그 아래).
 // 날짜별은 메뉴 안에서 바로 아래로 달 목록이 펴지고, 달을 고르면 메뉴가 닫히며 칩에 그 달이 보인다 (시간순 · 11월). 따로 뜨는 상자는 없다.
 // 정렬을 바꾸면 목록은 바로 새 순서로 (예전엔 목록 전체가 투명해졌다 다시 떠올랐는데 깜빡이는 느낌이라 뺐다).
-// 카드는 왼쪽→오른쪽, 줄 단위로 놓는다 (눈이 읽는 순서 = 정렬 순서). 썸네일 색은 최신순 순서로 카드마다 정해 두어 자리를 옮겨도 같은 카드로 보인다.
+// 카드는 왼쪽→오른쪽, 줄 단위로 놓는다 (눈이 읽는 순서 = 정렬 순서). 썸네일 칸은 모두 같은 색 (CARD_TONE).
 // 카드 사진: 서버가 만든 썸네일(thumb_url)이 있으면 보여 주고, 없거나 불러오지 못하면 지금의 색 타일 그대로
+// 11/14 윤서: 화면에서는 사진 없이 한 가지 색 칸이 낫다고 해서 꺼 둔다 (서버 썸네일은 그대로 만든다. 되살리려면 true)
+const SHOW_THUMBS = false
+const CARD_TONE = 'tone-1' // 모든 카드 같은 색 (예전엔 tone-1~4 를 최신순 순서로 카드마다 돌려 썼다)
 function CardThumb({ job, name, tone }) {
   const [failed, setFailed] = useState(false)
-  const showImg = Boolean(job.thumb_url) && !failed
+  const showImg = SHOW_THUMBS && Boolean(job.thumb_url) && !failed
   return (
     <span className={`pin-thumb ${tone}${showImg ? ' has-img' : ''}`}>
       {showImg && <img className="pin-thumb-img" src={job.thumb_url} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />}
@@ -103,7 +104,6 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
   const months = [...new Set(made.map(monthOf))] // 최신 달부터
   const picked = months.includes(month) ? month : months[0] || ''
   let items = made
-  const look = new Map(made.map((j, i) => [j.job_id, i])) // 카드마다 고정된 썸네일 색 번호
   const nameOf = (j) => j.name || j.job_id.slice(0, 8)
   if (order === 'name') items = [...made].sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'ko', { numeric: true }))
   else if (order === 'old') items = [...made].reverse()
@@ -181,7 +181,6 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
       ) : (
         <ul className="gallery-grid">
           {items.map((j) => {
-            const i = look.get(j.job_id)
             const name = j.name || j.job_id.slice(0, 8)
             const date = new Date(time(j)).toLocaleDateString('ko-KR')
             return (
@@ -192,7 +191,7 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
                   aria-pressed={j.job_id === selectedId}
                   onClick={() => onSelect(j.job_id)}
                 >
-                  <CardThumb job={j} name={name} tone={TONES[i % TONES.length]} />
+                  <CardThumb job={j} name={name} tone={CARD_TONE} />
                   <span className="pin-meta">{date}</span>
                 </button>
               </li>

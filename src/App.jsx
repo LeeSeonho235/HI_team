@@ -6,7 +6,6 @@ import Gallery from './components/Gallery'
 import LoginPanel from './components/LoginPanel'
 import GlossaryPage from './components/GlossaryPage'
 import MyPage from './components/MyPage'
-import UnfinishedJobs from './components/UnfinishedJobs'
 import OutlinePanel from './components/OutlinePanel'
 import ProgressPanel from './components/ProgressPanel'
 import TopNav from './components/TopNav'
@@ -394,7 +393,7 @@ export default function App() {
   }
 
   const galleryJobs = auth.required ? jobs.filter((j) => j.scope !== 'other') : jobs // 둘러보기: 내 작업과 공개 작업 (다른 사용자의 비공개 작업은 마이페이지, 관리자만)
-  const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running', 'review', 'failed'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 첫 화면 "만드는 중인 작업": 로그인이 켜진 서버에서는 내 것만
+  const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running', 'review', 'failed'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 만드는 중인 영상: 문서로·PPT로 화면 제목 옆 "작업 중인 영상이 있어요" 알림. 로그인이 켜진 서버에서는 내 것만
   const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
   const mypage = loggedIn && view === 'mine' && !jobId
   const home = !jobId && !needLogin && !mypage && !(loggedIn && forbidden) // 메인(첫 화면)
@@ -464,6 +463,7 @@ export default function App() {
         onBusyRetry={submitError === BUSY_RETRY_TEXT ? busyRetry : null}
         onUsePptx={(f) => { setMode('deck'); setFile(f); setSubmitError('') }}
         continued={continued}
+        hasWorking={workingJobs.length > 0}
       />
     )
   } else {
@@ -480,6 +480,7 @@ export default function App() {
         submitting={submitting}
         submitError={submitError || jobError}
         onBusyRetry={submitError === BUSY_RETRY_TEXT ? busyRetry : null}
+        hasWorking={workingJobs.length > 0}
       />
     )
   }
@@ -544,7 +545,6 @@ export default function App() {
           </div>
         )}
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
-        {home && <UnfinishedJobs jobs={workingJobs} title="만드는 중인 작업" id="working-title" onSelect={select} />}
         {home && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} />}
       </main>
     </>

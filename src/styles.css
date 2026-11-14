@@ -381,7 +381,7 @@ a:focus-visible {
   margin: 40px 0 0; /* 안내 문구와 더 띄운다 */
   padding: 0;
   list-style: none;
-  color: var(--color-mute);
+  color: var(--color-ash);
   font-size: var(--font-size-small);
 }
 
@@ -453,6 +453,31 @@ a:focus-visible {
   color: var(--color-ink);
 }
 
+/* 제목 옆 알림 (문서로·PPT로 화면): 만드는 중인 영상이 있으면 연분홍 알약으로 알리기만 한다 (누르는 기능 없음) */
+.panel-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-4);
+}
+
+.panel-title-row .panel-title {
+  margin: 0;
+}
+
+.working-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 /* ---- UploadPanel ---- */
 .dropzone {
   display: flex;
@@ -520,14 +545,14 @@ a:focus-visible {
   transition: color var(--switch-duration) var(--ease-out-soft);
 }
 
-.mode-switch button.chip[aria-pressed='true'] {
+.mode-switch button.chip[aria-selected='true'] {
   color: var(--color-on-primary);
 }
 
 /* 고르지 않은 쪽에 마우스를 올리면 바탕이 조금 어두워진다 (고른 쪽은 그대로).
    바탕은 바로 바뀌게 둔다: 천천히 빠지면 누를 때 미끄러지는 버건디 위에 회색이 남아 보인다 */
 @media (hover: hover) {
-  .mode-switch button.chip:not([aria-pressed='true']):hover {
+  .mode-switch button.chip:not([aria-selected='true']):hover {
     background: var(--color-surface-pressed);
   }
 }
@@ -580,6 +605,82 @@ a:focus-visible {
 .field-narrow {
   flex: 0 0 auto;
   min-width: 120px;
+}
+
+/* 문서 화면 분량 고르기 (DocPanel 의 MinutesPicker): 칸은 다른 입력 칸과 같은 모양, 메뉴는 갤러리 [시간순] 메뉴(.gallery-menu)를 그대로 쓴다 */
+.field .field-label {
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  color: var(--color-body);
+}
+
+.picker {
+  position: relative;
+}
+
+.picker-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--button-height);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: var(--font-size-base);
+  font-weight: 400;
+  text-align: left;
+  transition: border-color 0.2s var(--ease-out-soft);
+}
+
+.picker-button:active,
+.picker-button:disabled {
+  background: var(--color-canvas); /* 기본 button 의 눌림 회색 대신 칸 모양 그대로 */
+}
+
+.picker-button[aria-expanded='true'] {
+  border-color: var(--color-ink);
+}
+
+.picker-button svg {
+  flex: none;
+  transition: transform 0.2s var(--ease-out-soft);
+}
+
+.picker-button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.picker-button:focus-visible {
+  outline: 4px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.picker-menu {
+  left: 0;
+  right: auto;
+  min-width: 100%;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+/* 추천 분량: 연분홍 글자 (추천 안내 줄과 같은 브랜드색) */
+.picker-rec {
+  margin-left: 4px;
+  color: var(--color-primary);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picker-button,
+  .picker-button svg {
+    transition: none;
+  }
 }
 
 /* 문서 화면: 분량 칸 아래 추천 분량 안내.
