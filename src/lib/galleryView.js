@@ -1,10 +1,18 @@
 // 둘러보기·마이페이지 카드: 어떤 작업을 보여 주고 어떤 배지·이메일을 붙일지 (로그인이 켜진 서버의 scope, visibility, owner 기준)
 
-// 둘러보기: 남이 만든 공개 영상 + 예시. 내 영상(mine)과 관리자에게만 보이는 남의 비공개 작업(other)은 뺀다.
-// 로그인이 꺼진 서버는 그대로 전부.
+// 둘러보기: 남이 만든 공개 영상 + 내 공개 영상 + 예시. 내 비공개 영상과 관리자에게만 보이는 남의 비공개 작업(other)은 뺀다.
+// 같은 job_id는 한 번만. 로그인이 꺼진 서버는 그대로 전부.
 export function browseJobs(jobs, authRequired) {
   if (!authRequired) return jobs
-  return jobs.filter((j) => j.scope === 'public' && (j.kind === 'example' || j.visibility === 'public'))
+  const seen = new Set()
+  return jobs.filter((j) => {
+    const ok =
+      (j.scope === 'public' && (j.kind === 'example' || j.visibility === 'public')) ||
+      (j.scope === 'mine' && j.visibility === 'public')
+    if (!ok || seen.has(j.job_id)) return false
+    seen.add(j.job_id)
+    return true
+  })
 }
 
 // 카드에 그릴 것: { badge: { text, tone } | null, owner: 이메일 | null }
@@ -13,7 +21,7 @@ export function cardMeta(j, mode) {
   const isPublic = j.visibility === 'public'
   if (mode === 'browse') {
     if (j.kind === 'example') return { badge: { text: '예시', tone: 'example' }, owner: null }
-    return { badge: { text: '🌐 공개', tone: 'public' }, owner: j.owner || null }
+    return { badge: { text: '🌐 공개', tone: 'public' }, owner: j.scope === 'mine' ? '내 영상' : j.owner || null }
   }
   if (mode === 'mine') {
     return {
