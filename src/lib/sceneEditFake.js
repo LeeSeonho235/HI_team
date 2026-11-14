@@ -219,3 +219,18 @@ export async function saveGlossary(entries) {
   }
   return glossaryReply()
 }
+
+// 용어 사전의 추천 읽는 법 흉내 (서버는 media/pron_check.hints_for: 용어 추천 목록 → 한 글자씩 읽기)
+const FAKE_HINTS = { cns: ['씨엔에스'], api: ['에이피아이'], ai: ['에이아이'], lg: ['엘지'], elevenlabs: ['일레븐랩스'], aws: ['에이더블유에스'] }
+export async function glossaryHints(word) {
+  await delay(120)
+  const w = (word || '').trim()
+  if (!w || w.length > 40) throw fail('glossary_invalid', 422)
+  return { word: w, hints: FAKE_HINTS[w.toLowerCase()] || [] }
+}
+
+// 용어 사전의 읽는 법 미리 듣기 흉내: 화면이 브라우저 음성으로 읽는다
+export async function speakGlossary(text) {
+  await delay(300)
+  return { speech: text, mode: 'fake' }
+}

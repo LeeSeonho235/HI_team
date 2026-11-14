@@ -129,3 +129,13 @@ def test_each_user_has_their_own_glossary(tmp_path):
         assert c.get("/api/glossary").json()["glossary"] == {}
     with e.client(ALICE) as c:
         assert c.get("/api/glossary").json()["glossary"] == {"ElevenLabs": "일레븐랩스"}
+
+
+def test_glossary_hints(client):
+    """[새 용어 추가]의 추천 읽는 법: 발음 교정과 같은 추천 목록. 저장하지 않는다."""
+    r = client.get("/api/glossary/hints", params={"word": " CNS "})
+    assert r.status_code == 200
+    assert r.json() == {"word": "CNS", "hints": ["씨엔에스"]}
+    assert client.get("/api/glossary").json()["glossary"] == {}  # 저장하지 않음
+    for bad in ["", "   ", "x" * 41, "a{b}"]:
+        assert client.get("/api/glossary/hints", params={"word": bad}).json()["error"] == "glossary_invalid"

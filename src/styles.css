@@ -3127,35 +3127,179 @@ button.ghost.pron-remove {
 }
 
 /* ---- 나만의 용어 사전 (로그인한 사용자 메뉴). 칸 수는 --cols 로 정해 칸이 늘어도 같은 틀 ---- */
-.glossary-page .glossary-note { margin: var(--space-2) 0; }
-.glossary-page .glossary-limits { margin: 0 0 var(--space-4); font-size: 0.9em; }
+/* 화면은 제목 아래 흰 카드 세 개: ① 설명 ② 새 용어 추가 ③ 등록한 용어 */
+.glossary-page { display: flex; flex-direction: column; gap: var(--space-4); }
+.glossary-page > * { margin-top: 0; margin-bottom: 0; }
+.glossary-page .panel-title { margin: 0; }
+.glossary-page .glossary-intro { margin: calc(var(--space-2) * -1) 0 0; }
+
+.glossary-block {
+  background: var(--color-canvas);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius);
+  padding: var(--space-5);
+}
+.glossary-block-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+.glossary-block-count {
+  min-width: 24px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-pale);
+  color: var(--color-primary);
+  font-size: 0.8rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ① 설명: 회색 카드. 예시(낱말 → 읽는 법) 한 줄을 크게, 그 아래 안내와 규칙 */
+.glossary-guide { background: var(--color-surface-card); border-color: transparent; padding: var(--space-4) var(--space-5); }
+.glossary-page .glossary-example {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+}
+.glossary-example-label { font-size: 0.8rem; font-weight: 700; color: var(--color-mute); margin-right: var(--space-1); }
+.glossary-example-word,
+.glossary-example-say {
+  padding: 4px 12px;
+  border-radius: 8px;
+  font-weight: 700;
+  background: var(--color-canvas);
+  border: 1px solid var(--color-hairline);
+  color: var(--color-ink);
+}
+.glossary-example-say { background: var(--color-primary-pale); border-color: transparent; color: var(--color-primary); }
+.glossary-example-arrow { color: var(--color-ash); font-weight: 700; }
+.glossary-page .glossary-note { margin: 0 0 var(--space-1); color: var(--color-body); }
+.glossary-page .glossary-limits { margin: 0; font-size: 0.85rem; }
+
+/* ② 작성 */
 .glossary-grid {
   display: grid;
   grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)) auto;
   gap: var(--space-2) var(--space-3);
   align-items: end;
 }
-.glossary-add { margin-bottom: var(--space-3); }
-.glossary-cell { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.glossary-cell label { font-size: 0.9em; }
-.glossary-cell input { width: 100%; min-width: 0; }
+.glossary-cell { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.glossary-cell label { font-size: var(--font-size-small); font-weight: 600; color: var(--color-body); }
+.glossary-cell input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font: inherit;
+  min-height: var(--button-height);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-stone);
+  border-radius: 12px;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  transition: border-color 0.15s;
+}
+.glossary-cell input::placeholder { color: var(--color-ash); }
+.glossary-cell input:hover:not(:disabled) { border-color: var(--color-ash); }
+.glossary-cell input:focus { border-color: var(--color-primary); outline: none; }
+.glossary-cell input:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 1px; }
+.glossary-cell input:disabled { background: var(--color-surface-card); color: var(--color-ash); }
 .glossary-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
-.glossary-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
-.glossary-list > li { padding: var(--space-2) 0; border-top: 1px solid var(--color-hairline); }
-.glossary-head { font-size: 0.85em; opacity: 0.7; align-items: center; }
-.glossary-list > li.glossary-head { border-top: 0; padding-top: 0; }
-.glossary-row { align-items: center; }
-.glossary-value { overflow-wrap: anywhere; }
+.glossary-add .glossary-actions button { min-width: 96px; }
+.glossary-page .glossary-error { margin: var(--space-3) 0 0; }
+
+/* ▶ 미리 듣기: 동그란 버튼. 듣는 중이면 버건디 */
+.glossary-page .glossary-actions button.glossary-listen {
+  flex: none;
+  width: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0;
+  font-size: 0.8rem;
+  border: 1px solid var(--color-stone);
+  background: var(--color-canvas);
+  color: var(--color-primary);
+}
+.glossary-add .glossary-actions button.glossary-listen { width: 48px; min-width: 48px; height: 48px; min-height: 48px; }
+.glossary-page button.glossary-listen.is-on { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
+.glossary-page button.glossary-listen:disabled { border-color: var(--color-hairline); background: var(--color-canvas); color: var(--color-stone); }
+@media (hover: hover) { .glossary-page button.glossary-listen:hover:not(:disabled):not(.is-on) { background: var(--color-primary-pale); border-color: var(--color-primary-pale-strong, #e8c3d1); } }
+.glossary-page .glossary-voice-note { margin: var(--space-2) 0 0; font-size: 0.85rem; }
+
+/* 추천 읽는 법: 입력칸 아래 칩. 누르면 읽는 법 칸에 들어간다 */
+.glossary-page .glossary-hints { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-3) 0 0; }
+.glossary-hints-label { font-size: var(--font-size-small); font-weight: 700; color: var(--color-mute); }
+.glossary-page .glossary-hint { min-height: 32px; padding: 0 14px; font-size: var(--font-size-small); background: var(--color-primary-pale); color: var(--color-primary); }
+@media (hover: hover) { .glossary-page .glossary-hint:hover:not(:disabled) { background: var(--color-primary-pale-pressed, #efd2dd); } }
+
+/* ③ 내역 머리: 제목 왼쪽, 검색 오른쪽 (좁으면 아래로) */
+.glossary-list-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin: 0 0 var(--space-4); }
+.glossary-list-top .glossary-block-title { margin: 0; }
+.glossary-search {
+  flex: 0 1 260px;
+  min-width: 0;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: var(--font-size-small);
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-stone);
+  border-radius: var(--radius-pill);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+}
+.glossary-search:focus { border-color: var(--color-primary); outline: none; }
+.glossary-search:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 1px; }
+@media (max-width: 640px) { .glossary-search { flex: 1 1 100%; } }
+
+/* ③ 내역: 머리줄은 회색 띠, 줄마다 가는 선, 마우스를 올린 줄은 옅게 */
+.glossary-list-block { padding-bottom: var(--space-3); }
+.glossary-list { list-style: none; margin: 0 calc(var(--space-5) * -1); padding: 0; }
+.glossary-list > li { padding: var(--space-3) var(--space-5); border-top: 1px solid var(--color-hairline); }
+.glossary-head {
+  align-items: center;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--color-mute);
+  letter-spacing: 0;
+}
+.glossary-list > li.glossary-head { border-top: 0; padding-top: var(--space-2); padding-bottom: var(--space-2); background: var(--color-surface-card); }
+.glossary-row { align-items: center; transition: background-color 0.15s; }
+@media (hover: hover) { .glossary-row:hover { background: var(--color-surface-card); } }
+.glossary-value { overflow-wrap: anywhere; color: var(--color-ink); }
+.glossary-value[data-label='낱말'] { font-weight: 600; }
+.glossary-value[data-label='읽는 법'] { color: var(--color-primary); font-weight: 600; }
+.glossary-row .glossary-actions { justify-content: flex-end; }
+.glossary-row .glossary-actions button,
+.glossary-list form .glossary-actions button { min-height: 36px; padding: 0 14px; font-size: var(--font-size-small); }
+.glossary-list form .glossary-cell input { min-height: 40px; }
+.glossary-page .glossary-empty {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-5);
+  border: 1px dashed var(--color-stone);
+  border-radius: 12px;
+  text-align: center;
+}
 @media (max-width: 640px) {
+  .glossary-block { padding: var(--space-4); }
+  .glossary-list { margin: 0 calc(var(--space-4) * -1); }
+  .glossary-list > li { padding: var(--space-3) var(--space-4); }
   .glossary-grid { grid-template-columns: minmax(0, 1fr); }
   .glossary-head { display: none; }
-  .glossary-value::before { content: attr(data-label) ' · '; opacity: 0.65; font-size: 0.85em; }
+  .glossary-value::before { content: attr(data-label) ' · '; color: var(--color-mute); font-weight: 400; font-size: 0.85em; }
+  .glossary-row .glossary-actions { justify-content: flex-start; }
   .glossary-actions button { min-height: 40px; }
 }
 /* 화면에는 안 보이고 읽어 주는 프로그램에만 읽히는 글 (고치는 줄의 칸 이름) */
 .glossary-page .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.glossary-page .glossary-help { margin: 0 0 var(--space-2); padding-left: 1.2em; font-size: 0.9em; }
-.glossary-page .glossary-back { margin: 0 0 var(--space-3); }
+.glossary-page .glossary-back { align-self: flex-start; }
 @media (max-width: 640px) { .glossary-page .glossary-back { min-height: 40px; } }
 
 /* 용어 사전을 보는 동안 보던 화면을 감싸는 틀: 레이아웃에는 끼지 않고 (.app 의 가운데 정렬·간격 그대로) 숨길 때만 쓴다.

@@ -166,6 +166,16 @@ export async function speakSentence(jobId, n, text) {
   return { bytes: await res.arrayBuffer(), mode: res.headers.get('X-Speak-Mode') || 'real', cached: res.headers.get('X-Speak-Cached') === '1' }
 }
 
+// 용어 사전의 읽는 법 미리 듣기 (▶): {bytes: ArrayBuffer, mode: real|mock, cached}. mock 서버는 무음이라 화면이 브라우저 음성으로 대신 읽는다.
+// 가짜 모드는 {speech: 글, mode: 'fake'}
+export async function speakGlossary(text) {
+  if (SCENE_EDIT_FAKE) return fake().then((f) => f.speakGlossary(text)).catch(rethrow)
+  const res = await requestRaw('/api/glossary/speak', {
+    method: 'POST', body: JSON.stringify({ text }), headers: { 'Content-Type': 'application/json' },
+  })
+  return { bytes: await res.arrayBuffer(), mode: res.headers.get('X-Speak-Mode') || 'real', cached: res.headers.get('X-Speak-Cached') === '1' }
+}
+
 // AI 도우미: 제안(미리보기, 영상은 만들지 않는다)과 적용(202, 진행은 getEditState). 가짜 모드에는 도우미가 없다 (설정 안 됨으로 보인다)
 const assistRequest = (jobId, n, action, body) => (SCENE_EDIT_FAKE
   ? Promise.reject(new ApiError('assist_not_configured', 503))
@@ -235,3 +245,7 @@ export const getGlossary = () => (SCENE_EDIT_FAKE
 export const saveGlossary = (entries) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.saveGlossary(entries)).catch(rethrow)
   : postEntries('/api/glossary', entries))
+// 용어 사전 [새 용어 추가]의 추천 읽는 법: {word, hints: [읽기...]} (발음 교정의 추천과 같은 목록, 저장하지 않는다)
+export const getGlossaryHints = (word) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.glossaryHints(word)).catch(rethrow)
+  : request(`/api/glossary/hints?word=${encodeURIComponent(word)}`))
