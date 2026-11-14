@@ -35,7 +35,9 @@ JWKS_TTL_SEC = 600
 JWKS_RETRY_SEC = 30  # 모르는 kid 때문에 공개키를 다시 받는 간격 (가짜 토큰으로 바깥 호출을 부추기지 못하게)
 JWKS_MAX_BYTES = 64 * 1024
 AUDIENCE = "authenticated"
-PUBLIC = "public"  # job.json 의 owner 값: 로그인한 허용 사용자 누구나 볼 수 있다
+PUBLIC = "public"  # job.json 의 visibility 값(예전에는 owner 값): 로그인한 허용 사용자 누구나 볼 수 있다 (docs/visibility/README.md)
+PRIVATE = "private"  # job.json 의 visibility 값: 소유자와 관리자만 (없을 때의 기본)
+VISIBILITIES = (PRIVATE, PUBLIC)
 PUBLIC_PATHS = ("/api/health", "/api/config")
 MEDIA_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})/(?:lectures/[0-9]{1,3}/(?:video|subtitles\.(?:vtt|srt))|deck\.pptx)$")
 JOB_PATH_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})(?:/.*)?$")
@@ -186,9 +188,18 @@ def owner_of(meta: dict) -> str | None:
     return o.lower() if isinstance(o, str) and "@" in o else None
 
 
+def is_public(meta: dict) -> bool:
+    """전체 공개한 작업: visibility 가 public, 또는 예전 방식으로 owner 를 public 으로 덮어쓴 작업."""
+    return meta.get("visibility") == PUBLIC or meta.get("owner") == PUBLIC
+
+
+def visibility_of(meta: dict) -> str:
+    return PUBLIC if is_public(meta) else PRIVATE
+
+
 def can_view(meta: dict, p: Principal) -> bool:
-    """상태, 결과, 영상, 자막: 관리자, 소유자, public 으로 지정한 작업, 등록한 예시."""
-    return p.is_admin or owner_of(meta) == p.email or meta.get("owner") == PUBLIC or meta.get("kind") == "example"
+    """상태, 결과, 영상, 자막: 관리자, 소유자, 전체 공개한 작업, 등록한 예시. (전체 공개한 작업은 check() 에서 GET 전부를 본다)"""
+    return p.is_admin or owner_of(meta) == p.email or is_public(meta) or meta.get("kind") == "example"
 
 
 def can_edit(meta: dict, p: Principal) -> bool:
@@ -200,7 +211,7 @@ def scope_of(meta: dict, p: Principal) -> str | None:
     """목록의 한 줄이 이 사용자에게 어떻게 보이는지: mine | public | other(관리자만) | None(안 보임)."""
     if owner_of(meta) == p.email:
         return "mine"
-    if meta.get("owner") == PUBLIC or meta.get("kind") == "example":
+    if is_public(meta) or meta.get("kind") == "example":
         return "public"
     return "other" if p.is_admin else None
 
@@ -236,14 +247,15 @@ class AuthGate:
         meta = self.job_meta(m.group(1))
         if meta is None:
             return p  # 없는 작업: 엔드포인트가 job_not_found
-        viewing = method == "GET" and (path == f"/api/jobs/{m.group(1)}" or MEDIA_RE.match(path) and not path.endswith("/deck.pptx"))
+        # 보기: 상태와 영상·자막. 전체 공개한 작업은 GET 전부(대본, 목차, 읽는 법, PPT, 원본 자료). 그 밖은 편집 권한
+        viewing = method == "GET" and (is_public(meta) or path == f"/api/jobs/{m.group(1)}" or MEDIA_RE.match(path) and not path.endswith("/deck.pptx"))
         if not (can_view(meta, p) if viewing else can_edit(meta, p)):
             raise ApiError("job_not_found")  # 남의 작업은 있는지도 알려 주지 않는다
         return p
 
     def sign_urls(self, body: object, p: Principal | None, meta: dict) -> object:
-        """응답 안의 영상·자막·PPT 주소(문자열)에 서명을 붙인다. PPT 는 편집 권한이 있을 때만."""
-        pptx_ok = p is not None and can_edit(meta, p)
+        """응답 안의 영상·자막·PPT 주소(문자열)에 서명을 붙인다. PPT 는 편집 권한이 있거나 전체 공개한 작업일 때만."""
+        pptx_ok = p is not None and (can_edit(meta, p) or is_public(meta))
 
         def walk(v: object) -> object:
             if isinstance(v, str) and _SIGNABLE_RE.match(v):

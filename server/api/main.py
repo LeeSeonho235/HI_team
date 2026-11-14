@@ -341,11 +341,15 @@ def create_app(
             return False
         return bool(doc_flow.continue_inputs(d))
 
+    def sharing(meta: dict) -> dict:
+        """공개 범위와 만든 사람 이메일 (로그인이 켜진 서버의 목록·상태 응답에만). 만든 사람 이메일은 모두에게 보인다 (결정 2026-11-14)."""
+        return {"visibility": auth.visibility_of(meta), "owner": auth.owner_of(meta)}
+
     @app.get("/api/jobs")
     def list_jobs(request: Request):
         p = who(request)
-        if p:  # 이 사용자에게 보이는 작업만 (mine, public, 관리자는 other 도). 줄마다 scope
-            return {"jobs": store.recent(LIST_LIMIT, scope=lambda meta: auth.scope_of(meta, p))}
+        if p:  # 이 사용자에게 보이는 작업만 (mine, public, 관리자는 other 도). 줄마다 scope 와 공개 범위, 만든 사람 (docs/visibility/README.md)
+            return {"jobs": store.recent(LIST_LIMIT, scope=lambda meta: auth.scope_of(meta, p), extra=sharing)}
         return {"jobs": store.recent(LIST_LIMIT)}
 
     @app.get("/api/jobs/{job_id}")
@@ -371,12 +375,45 @@ def create_app(
             body["edit"] = edit
         if can_continue(request, d, meta, flow):  # 참일 때만 필드를 넣는다 (거짓이면 응답이 예전과 같다)
             body["can_continue"] = True
+        if gate and who(request):  # 로그인이 켜진 서버만: 공개 범위, 만든 사람, 이 사용자가 고칠 수 있는지 (꺼져 있으면 응답이 예전과 같다)
+            body.update(sharing(meta), can_edit=auth.can_edit(meta, who(request)))
         if st.get("state") == "done":
             body["result"] = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
             subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
         if gate:  # 영상·자막·PPT 주소에 서명(만료 1시간)을 붙인다. <video> 는 헤더를 못 보낸다
             return gate.sign_urls(body, who(request), meta)
         return body
+
+    @app.post("/api/jobs/{job_id}/visibility")
+    async def set_visibility(request: Request, job_id: str):
+        """공개 범위 바꾸기: JSON {"visibility": "public" | "private"}. 만든 사람과 관리자만 (GET 이 아니라 미들웨어가 can_edit 로 거른다).
+        job.json 의 visibility 만 바꾼다. 예전 방식 owner: "public" 작업을 나만 보기로 바꾸면 owner 를 지워 관리자만 보는 상태가 된다."""
+        if request.url.query or not request.headers.get("content-type", "").lower().startswith("application/json"):
+            raise ApiError("bad_request")
+        raw = await request.body()
+        try:
+            data = json.loads(raw) if len(raw) <= 256 else None
+        except ValueError:
+            data = None
+        value = data.get("visibility") if isinstance(data, dict) and set(data) == {"visibility"} else None
+        if value not in auth.VISIBILITIES:
+            raise ApiError("bad_request")
+        d = store.job_dir(job_id)
+
+        def work() -> dict:
+            with approve_lock:  # job.json 을 읽고 쓰는 다른 요청과 겹치지 않게
+                meta = dict(store.meta(d))
+                if store.kind(d) == KIND_EXAMPLE:
+                    raise ApiError("bad_request")  # 예시는 언제나 공개
+                if value == auth.PRIVATE and meta.get("owner") == auth.PUBLIC:
+                    meta.pop("owner")
+                meta["visibility"] = value
+                write_json_atomic(d / "job.json", meta)
+                return {"visibility": value}
+
+        res = await run_in_threadpool(work)
+        log.info("job %s visibility %s", job_id, value)
+        return res
 
     @app.get("/api/jobs/{job_id}/outline")
     def get_outline(job_id: str):

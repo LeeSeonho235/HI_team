@@ -180,7 +180,7 @@ def test_owner_and_admin_get_inputs_others_get_job_not_found(tmp_path):
             assert r.status_code == 401 and r.json()["error"] == "login_required"
 
 
-def test_public_and_example_jobs_hide_inputs_and_button_from_other_users(tmp_path):
+def test_public_jobs_show_inputs_but_not_the_button_and_examples_hide_both(tmp_path):
     e = Env(tmp_path)
     with e.client(ALICE) as c:
         job_id = doc_job(c)
@@ -189,9 +189,8 @@ def test_public_and_example_jobs_hide_inputs_and_button_from_other_users(tmp_pat
     with e.client(BOB) as c:
         body = c.get(f"/api/jobs/{job_id}").json()  # 공개 작업은 볼 수 있지만 버튼은 없다
         assert "can_continue" not in body
-        r = c.get(f"/api/jobs/{job_id}/inputs")
-        assert r.status_code == 404 and r.json()["error"] == "job_not_found"
-        assert c.get(f"/api/jobs/{job_id}/inputs/1").status_code == 404
+        assert c.get(f"/api/jobs/{job_id}/inputs").status_code == 200  # 전체 공개는 원본 자료도 본다 (docs/visibility/README.md)
+        assert c.get(f"/api/jobs/{job_id}/inputs/1").status_code == 200
     with e.client(ADMIN) as c:  # 관리자는 공개 작업도 이어서 만들 수 있다
         assert c.get(f"/api/jobs/{job_id}").json()["can_continue"] is True
     rewrite_meta(e.root, job_id, kind="example", owner="alice@example.com")
