@@ -69,18 +69,18 @@ export default function GlossaryPage({ onBack }) {
     if (await send(deleteEntries(word))) setRemoving(null)
   }
 
-  // 저장하지 않은 입력이 있으면 [메인으로]에서만 한 번 묻는다 (상단 바·브라우저 뒤로가기는 예전 방식 그대로)
+  // 저장하지 않은 입력이 있으면 [뒤로가기]에서만 한 번 묻는다 (상단 바·브라우저 뒤로가기는 예전 방식 그대로).
+  // onBack: 용어 사전을 열기 직전 화면으로 (App 이 정한다. 주소로 바로 들어왔으면 메인)
   function leave() {
     if (hasUnsaved(draft, editing, editValues, glossary || {}) && !window.confirm(LEAVE_TEXT)) return
     onBack()
   }
-  const back = (where) => (onBack ? <button type="button" className="chip glossary-back" onClick={leave} data-where={where}>← 메인으로</button> : null)
 
   const rows = glossary ? sortEntries(glossary) : []
   const style = { '--cols': COLUMNS.length }
   return (
     <section className="panel glossary-page" aria-labelledby="glossary-title" style={style}>
-      {back('top')}
+      {onBack && <button type="button" className="chip glossary-back" onClick={leave}>← 뒤로가기</button>}
       <h2 id="glossary-title" className="panel-title">나만의 용어 사전</h2>
       <p className="muted">자주 쓰는 낱말을 등록해 두면, 앞으로 만드는 영상의 글자와 목소리에 자동으로 쓰여요.</p>
       <p className="glossary-note">{SAY_NOTE}</p>
@@ -141,7 +141,6 @@ export default function GlossaryPage({ onBack }) {
           )))}
         </ul>
       )}
-      {back('bottom')}
     </section>
   )
 }
