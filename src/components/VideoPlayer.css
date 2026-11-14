@@ -15,13 +15,6 @@
   cursor: pointer;
 }
 
-/* 자막 크기 막대가 아래에 붙는 대본 수정 화면: 아래 모서리는 각지게 (SubtitleSize.css 의 .subtitle-preview > .video 와 같은 뜻) */
-.subtitle-preview > .player,
-.subtitle-preview > .player > .video {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
 /* ---------------- 아래 띠 */
 .player-bar {
   position: absolute;
@@ -146,6 +139,11 @@
   font-size: var(--font-size-small);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* 자막 버튼 (대본 수정 화면): 자막 칸이 열려 있으면 옅은 바탕 */
+.player-btn.is-on {
+  background: color-mix(in srgb, var(--color-on-dark) 20%, transparent);
 }
 
 /* 배속이 보통이 아니면 아이콘 옆에 "1.5배" */
@@ -279,4 +277,23 @@
   .player-volume-range {
     transition: none;
   }
+}
+
+/* 영상을 불러오지 못했을 때: 영상 위를 덮는 안내와 [다시 불러오기] */
+.player-error {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  background: var(--color-surface-dark);
+  color: var(--color-on-dark);
+  text-align: center;
+}
+
+.player-error p {
+  margin: 0;
 }

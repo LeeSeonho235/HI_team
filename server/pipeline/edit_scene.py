@@ -511,7 +511,7 @@ def glossary_plan(rd: ResultDir, entries: dict) -> tuple[dict, list[int], Lexico
         old = load_glossary(path) if path.is_file() else Lexicon({}, {})
     except PronunciationError as e:
         raise EditError("result_invalid", f"{GLOSSARY_FILE}: {e}") from None
-    new = {"words": dict(old.words), "phrases": dict(old.phrases)}
+    new = {"words": dict(old.words), "phrases": dict(old.phrases), **({"display": dict(old.display)} if old.display else {})}  # 표시 글자는 그대로 둔다
     for part, items in split_entries(entries).items():
         for k, v in items.items():
             if v is None:

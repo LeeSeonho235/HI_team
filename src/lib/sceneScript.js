@@ -129,7 +129,7 @@ export function formatDuration(sec) {
 // 편집 화면을 열 수 없을 때(editable: false)의 reason → 문구. 같은 코드가 check/edit 오류로도 오므로 errorText 도 이 문구를 쓴다
 export const REASON_TEXT = {
   not_done: '아직 영상을 만드는 중이에요. 다 만든 뒤에 고칠 수 있어요',
-  real_edit_not_supported: '진짜 음성으로 만든 영상은 아직 화면에서 고칠 수 없어요',
+  real_edit_not_supported: '진짜 목소리로 만든 영상은 아직 화면에서 고칠 수 없어요',
   flow_not_supported: '문서로 만든 영상의 대본 수정은 곧 지원돼요',
 }
 export const reasonText = (reason) => REASON_TEXT[reason] || `이 작업은 고칠 수 없어요 (${reason || '이유 없음'})`

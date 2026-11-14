@@ -49,13 +49,29 @@ export function dropBlankNew(draft) {
   }
 }
 
-// 목록에서 i 번째를 delta(-1 위, +1 아래) 만큼 옮긴 새 목록. 끝을 넘으면 그대로.
-export function move(list, i, delta) {
-  const j = i + delta
-  if (j < 0 || j >= list.length) return list
+// 목록의 from 번째를 to 자리로 옮긴 새 목록 (to 는 옮긴 뒤의 자리). 같은 자리거나 범위 밖이면 그대로 (같은 목록을 돌려준다).
+export function moveTo(list, from, to) {
+  const ok = (n) => Number.isInteger(n) && n >= 0 && n < list.length
+  if (!ok(from) || !ok(to) || from === to) return list
   const out = [...list]
-  ;[out[i], out[j]] = [out[j], out[i]]
+  const [item] = out.splice(from, 1)
+  out.splice(to, 0, item)
   return out
+}
+
+// 목록에서 i 번째를 delta(-1 위, +1 아래) 만큼 옮긴 새 목록. 끝을 넘으면 그대로. (화살표 버튼과 드래그가 같은 moveTo 를 쓴다)
+export function move(list, i, delta) {
+  return moveTo(list, i, i + delta)
+}
+
+// 드래그 중 포인터 높이(y)가 카드 가운데선(mids, 위에서 아래 순)들 중 어디 사이인지: 놓일 틈 번호 0..mids.length
+export function dropSlot(mids, y) {
+  return mids.filter((m) => m < y).length
+}
+
+// 틈 번호(slot)에 놓았을 때 옮긴 뒤의 자리 (from 보다 뒤 틈이면 빠진 자리만큼 하나 앞)
+export function slotToIndex(from, slot) {
+  return slot > from ? slot - 1 : slot
 }
 
 // 편집 중 표시: 새로 쓴 항목은 출처 없음, 글을 고쳤거나 전에 고친 항목은 수정됨

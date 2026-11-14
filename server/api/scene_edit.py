@@ -17,7 +17,7 @@ import re
 import uuid
 from pathlib import Path
 
-from api import real_run
+from api import assist_undo, real_run
 from api.doc_flow import VIDEO_DIR
 from api.jobs import EDIT_PENDING_NAME, FLOW_DOC, KIND_EXAMPLE, JobManager, JobStore, now_iso, read_json, write_json_atomic
 from api.settings import ApiSettings
@@ -72,8 +72,8 @@ def reason(store: JobStore, job_dir: Path, real_ok: bool = False) -> str | None:
         return "not_done"  # 흐름 B 의 목차 확인 대기(review)와 승인 뒤 만드는 중(running)도 여기다
     out, layout = target(store, job_dir)
     result = read_json(out / layout.result)
-    if result is None and store.flow(job_dir) == FLOW_DOC:
-        return "not_done"  # 상태가 done 이 된 직후 video_result.json 이 쓰이기 전
+    if result is None:
+        return "not_done"  # 상태가 done 이 된 직후 결과 파일(deck_result.json, video_result.json)이 쓰이기 전
     models = (result or {}).get("models") or {}
     if models.get("tts") != "mock" and not (real_ok and models.get("tts") == "real"):
         return "real_edit_not_supported"
@@ -200,6 +200,9 @@ def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> d
         if settings.real_daily_chars <= 0:
             limits["real_daily_unlimited"] = True  # 하루 한도가 꺼진 서버만 (화면이 "하루 사용량이 줄어요" 안내를 숨긴다)
         extra = {"real": True}
+    undo = assist_undo.listing(rd, cur, cur_in)
+    if undo:  # 도우미로 바뀐 장면만 (없으면 응답 모양은 예전과 같다)
+        extra = {**extra, "assist_undo": undo}
     return {"job_id": job_id, "editable": True, "reason": None, "lectures": lectures, "scenes": scenes,
             "edits": {"count": len(history), "history": history}, "limits": limits, **extra}  # fmt: skip
 
@@ -297,7 +300,7 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
             store.finish_edit_ok(d)
 
     try:
-        manager.start(job_id, work)  # 렌더 슬롯 하나를 쓴다 (가득 차면 busy)
+        manager.start(job_id, work, cancellable=False)  # 렌더 슬롯 하나를 쓴다 (가득 차면 busy)
     except ApiError:  # 슬롯이 없으면 아무 일도 없었던 것으로 (기록과 백업을 되돌린다)
         write_json_atomic(job_dir / "status.json", saved)
         (job_dir / EDIT_PENDING_NAME).unlink(missing_ok=True)

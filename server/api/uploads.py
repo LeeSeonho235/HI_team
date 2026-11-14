@@ -54,19 +54,36 @@ ERROR_MESSAGES = {
     "outline_changed": "그사이 목차가 바뀌었습니다. 목차를 다시 불러온 뒤 고치세요",
     "outline_too_large": "보낸 목차가 너무 큽니다",
     # 대본 수정 (씬 하나, 흐름 A만)
-    "scene_out_of_range": "씬을 찾을 수 없습니다",
+    "scene_out_of_range": "장면을 찾을 수 없습니다",
     "script_invalid": "대본이 규칙에 맞지 않습니다. 검사 결과를 확인하세요",
     "script_too_large": "보낸 대본이 너무 큽니다",
-    "edit_busy": "이 작업의 씬을 이미 다시 만드는 중입니다",
+    "edit_busy": "이 작업의 장면을 이미 다시 만드는 중입니다",
     "not_done": "아직 영상을 만드는 중이라 고칠 수 없습니다",
-    "real_edit_not_supported": "진짜 음성으로 만든 영상은 아직 고칠 수 없습니다",
+    "real_edit_not_supported": "진짜 목소리로 만든 영상은 아직 고칠 수 없습니다",
     "flow_not_supported": "문서로 만든 영상은 아직 고칠 수 없습니다",
-    "edit_chars_exceeded": "한 번에 다시 만들 수 있는 음성 글자 수를 넘었습니다. 대본을 줄이거나 나눠서 고치세요",
-    "edit_count_exceeded": "이 영상은 진짜 음성으로 고칠 수 있는 횟수를 다 썼습니다",
+    "edit_chars_exceeded": "한 번에 다시 만들 수 있는 목소리로 읽을 글자 수를 넘었습니다. 대본을 줄이거나 나눠서 고치세요",
+    "edit_count_exceeded": "이 영상은 진짜 목소리로 고칠 수 있는 횟수를 다 썼습니다",
+    # AI 도우미 (api/scene_assist.py). 제공자·모델 이름은 쓰지 않는다
+    "assist_not_configured": "도우미가 아직 설정되지 않았어요. 관리자에게 문의해 주세요.",
+    "assist_unavailable": "도우미를 지금 쓸 수 없어요. 잠시 뒤에 다시 해 주세요.",
+    "assist_prompt_invalid": "요청은 비어 있지 않게, 200자 이내로 써 주세요.",
+    "assist_invalid": "도우미가 만든 내용이 규칙에 맞지 않았어요. 요청을 조금 바꿔서 다시 해 주세요.",
+    "assist_limit_exceeded": "오늘 도우미를 쓸 수 있는 횟수를 다 썼어요. 내일 다시 해 주세요.",
+    "assist_unsupported": "이 장면은 도우미로 바꿀 수 없어요. (그림이 들어간 장면)",
+    "assist_image_type": "png, jpg, webp 사진만 올릴 수 있어요. 파일 종류를 확인해 주세요.",
+    "assist_image_too_large": "사진이 너무 커요. 20MB 이하 사진을 올려 주세요.",
+    "assist_image_pixels": "사진의 가로·세로 크기가 너무 커요. 더 작은 사진을 올려 주세요.",
+    "assist_image_invalid": "사진을 열 수 없어요. 다른 사진으로 해 보세요.",
+    "assist_no_photo": "이 장면에는 뺄 사진이 없어요.",
+    "assist_too_long": "도우미 답이 너무 길어서 완성하지 못했어요. 한 번 더 시도해 주세요.",
+    "assist_undo_none": "되돌릴 도우미 변경이 없어요.",
+    "assist_undo_changed": "도우미가 바꾼 뒤에 직접 고친 내용이 있어요. 되돌리면 그 내용도 사라져요.",
+    "proposal_not_found": "도우미 제안을 찾을 수 없어요. 다시 요청해 주세요.",
+    "proposal_stale": "그 사이 장면이 바뀌었어요. 도우미에게 다시 요청해 주세요.",
     # 문장 미리듣기 (api/scene_speak.py)
     "speak_too_long": "미리듣기 문장이 너무 깁니다",
-    "speak_limit_exceeded": "이 영상에서 미리듣기로 만들 수 있는 음성 글자를 다 썼습니다",
-    "speak_failed": "미리듣기 음성을 만들지 못했습니다. 잠시 뒤 다시 시도하세요",
+    "speak_limit_exceeded": "이 영상에서 미리듣기로 만들 수 있는 목소리로 읽을 글자를 다 썼습니다",
+    "speak_failed": "미리듣기 목소리를 만들지 못했습니다. 잠시 뒤 다시 시도하세요",
     # 읽는 법(발음) 수정 (api/pronunciation.py)
     "glossary_invalid": "읽는 법 형식이 올바르지 않습니다. 영어 낱말은 영어로 시작하고, 읽는 법은 비워 둘 수 없습니다",
     "glossary_too_large": "한 번에 보낸 낱말이 너무 많거나 큽니다",
@@ -84,6 +101,11 @@ ERROR_MESSAGES = {
     "bad_subtitle": "자막 크기(80~140%, 5% 단위)나 위치(크기에 따라 0~70px, 5px 단위)가 범위를 벗어났습니다 (그림 화면은 100% 이하·위치 0, 자막을 화면에 넣은 영상만)",
     "subtitles_not_found": "자막 파일을 찾을 수 없습니다",
     "approve_body_too_large": "요청 내용이 너무 커요.",
+    "bad_name": "영상 제목을 입력해 주세요 (80자까지)",
+    "not_renamable": "이 영상은 제목을 바꿀 수 없습니다",
+    "thumb_not_found": "썸네일이 없습니다",
+    "not_retryable": "이 작업은 이어서 다시 만들 수 없습니다 (멈춘 작업만 다시 시도할 수 있습니다)",
+    "not_cancellable": "지금은 취소할 수 없는 작업입니다 (만드는 중인 작업만 취소할 수 있습니다)",
     # 로그인 (api/auth.py, AUTH_REQUIRED 가 켜졌을 때만)
     "login_required": "로그인이 필요합니다",
     "invalid_token": "로그인 정보가 올바르지 않거나 만료됐습니다. 다시 로그인하세요",
@@ -100,6 +122,9 @@ STATUS_CODES = {
     "not_done": 409, "real_edit_not_supported": 409, "flow_not_supported": 409,
     "edit_chars_exceeded": 400, "edit_count_exceeded": 400,
     "speak_too_long": 413, "speak_limit_exceeded": 400, "speak_failed": 502,
+    "assist_not_configured": 503, "assist_unavailable": 502, "assist_prompt_invalid": 400, "assist_invalid": 422,
+    "assist_limit_exceeded": 429, "assist_unsupported": 409, "assist_image_type": 400, "assist_image_too_large": 413,
+    "assist_image_pixels": 413, "assist_image_invalid": 400, "assist_no_photo": 409, "assist_too_long": 502, "assist_undo_none": 409, "assist_undo_changed": 409, "proposal_not_found": 404, "proposal_stale": 409,
     "glossary_invalid": 422, "glossary_too_large": 413,
     "real_disabled": 403, "admin_required": 401, "estimate_changed": 409, "estimate_exceeded": 400, "real_not_configured": 503,
     "real_source_invalid": 409, "estimate_timeout": 504, "scenes_gen_failed": 422,
@@ -107,6 +132,7 @@ STATUS_CODES = {
     "bad_subtitle": 400,
     "subtitles_not_found": 404,
     "approve_body_too_large": 413,
+    "not_cancellable": 409, "not_retryable": 409, "thumb_not_found": 404, "bad_name": 400, "not_renamable": 409,
     "login_required": 401, "invalid_token": 401, "forbidden": 403,
 }  # fmt: skip
 
@@ -117,6 +143,13 @@ class ApiError(Exception):
         self.code = code
         self.status = STATUS_CODES[code]
         self.extra = extra or {}  # 응답 본문에 더할 숫자·코드 (estimate_exceeded 의 예상 등)
+
+
+def title_name(raw: str | None) -> str:
+    """영상 제목(사용자가 고친 이름): display_name 과 같은 정리를 거치되 비면 빈 문자열 (기본 이름으로 바꾸지 않는다)."""
+    name = re.split(r"[\\/]", raw or "")[-1]
+    name = "".join(c for c in name if unicodedata.category(c)[0] != "C").strip()
+    return name[:DISPLAY_NAME_MAX]
 
 
 def display_name(raw: str | None) -> str:

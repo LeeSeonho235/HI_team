@@ -2,7 +2,7 @@
 
 원천은 status.json(파이프라인이 단계마다 원자적으로 갱신)이고 job.json 은 표시 이름과 생성 시각만 담는다.
 실행은 스레드 하나(렌더는 이미 Remotion 자식 프로세스라 파이썬 쪽은 기다리기만 한다). 서버는 프로세스 하나만 가정한다.
-API 는 항상 mock 으로만 실행한다: 이 파일이 run_deck_to_video 에 넘기는 인자가 고정돼 있다.
+기본 실행은 mock 이다: 이 파일이 run_deck_to_video 에 넘기는 인자는 mock 으로 고정돼 있다 (자동 진짜 실행과 관리자 진짜 실행은 켰을 때만 api/real_run.py 가 따로 실행한다).
 흐름 B(자료 → 목차 → 영상, job.json 의 flow: "doc")의 폴더와 실행은 api/doc_flow.py.
 """
 
@@ -19,7 +19,9 @@ from pathlib import Path
 
 from api import subtitles
 from api.settings import ApiSettings
+from api.thumbnail import thumb_file
 from api.uploads import JOB_ID_RE, ApiError
+from core import proc
 from pipeline import deck_to_video as d2v
 from pipeline import outline_to_video as o2v
 from pipeline.edit_scene import apply_glossary_edit, apply_scene_edit
@@ -182,6 +184,38 @@ class JobStore:
         st["updated_at"] = now_iso()
         write_json_atomic(job_dir / "status.json", st)
 
+    def mark_cancelled(self, job_dir: Path) -> None:
+        """사용자가 취소한 작업: 진행 중이던 단계를 failed(cancelled)로 남긴다. 파이프라인이 먼저 다른 코드로 failed 를 썼으면 그 코드를 cancelled 로 바꾼다.
+        이미 done 이면 그대로 둔다 (취소가 끝나기 전에 영상이 다 만들어진 경우)."""
+        st = read_json(job_dir / "status.json")
+        if st is None or st.get("state") == "done":
+            return
+        stages = st.get("stages", {})
+        order = list(stages) or list(d2v.STAGES)
+        target = next((s for s in order if stages.get(s, {}).get("state") == "failed"), None)
+        target = target or next((s for s in order if stages.get(s, {}).get("state") == "running"), None)
+        target = target or next((s for s in order if stages.get(s, {}).get("state") == "pending"), order[-1])
+        stages.setdefault(target, {}).update(state="failed", finished_at=now_iso(), error="cancelled")
+        st.update(stage=target, state="failed", updated_at=now_iso())
+        write_json_atomic(job_dir / "status.json", st)
+
+    def failed_code(self, st: dict) -> str | None:
+        """멈춘 단계의 오류 코드 (짧은 식별자만)."""
+        for rec in (st.get("stages") or {}).values():
+            if isinstance(rec, dict) and rec.get("state") == "failed" and isinstance(rec.get("error"), str) and re.fullmatch(r"[a-z_]{1,64}", rec["error"]):
+                return rec["error"]
+        return None
+
+    def reset_deck_for_retry(self, job_dir: Path) -> None:
+        """흐름 A 다시 시도: failed·running 단계를 pending 으로 되돌린다 (끝난 단계는 파이프라인이 inputs_key 로 재사용한다)."""
+        st = read_json(job_dir / "status.json") or {}
+        for rec in (st.get("stages") or {}).values():
+            if isinstance(rec, dict) and rec.get("state") in ("failed", "running"):
+                rec.update(state="pending", error=None, finished_at=None)
+        st.update(state="pending", updated_at=now_iso())
+        st.pop("error", None)
+        write_json_atomic(job_dir / "status.json", st)
+
     def sweep_interrupted(self) -> list[str]:
         """서버 시작 시: running/pending 으로 남은 작업은 이 프로세스가 돌리지 않으므로 failed(interrupted).
         씬 수정(edit.state: running)이 끊긴 작업은 영상이 이미 있으므로 failed 가 아니라 done 으로 되돌린다 (수정만 interrupted)."""
@@ -318,7 +352,8 @@ class JobStore:
                 continue
             rows.append({**({"scope": seen} if scope else {}), "job_id": job_id, "name": meta.get("display_name", ""), "state": st.get("state"),
                          "kind": self.kind(d), "mode": self.mode(d), "flow": self.flow(d), "created_at": meta.get("created_at"), "updated_at": st.get("updated_at"),
-                         **(extra(meta) if extra else {})})  # fmt: skip
+                         **(extra(meta) if extra else {}),
+                         **({"thumb_url": f"/api/jobs/{job_id}/thumb"} if thumb_file(d) else {})})  # fmt: skip  (썸네일이 있을 때만 키가 생긴다)
         examples = [r for r in rows if r["kind"] == KIND_EXAMPLE][:limit]
         uploads = [r for r in rows if r["kind"] != KIND_EXAMPLE][:limit]
         return sorted(uploads + examples, key=lambda j: j["created_at"] or "", reverse=True)
@@ -327,8 +362,9 @@ class JobStore:
 class JobManager:
     def __init__(self, settings: ApiSettings, run_fn: RunFn = d2v.run_deck_to_video,
                  video_fn: RunFn = o2v.run_outline_to_video, edit_fn: RunFn = apply_scene_edit, tts_fn: Callable | None = None,
-                 glossary_fn: RunFn = apply_glossary_edit) -> None:  # fmt: skip
+                 glossary_fn: RunFn = apply_glossary_edit, thumb_fn: Callable[[Path], object] | None = None) -> None:  # fmt: skip
         self.settings = settings
+        self.thumb_fn = thumb_fn  # 영상이 완성된 작업의 썸네일 (api/thumbnail.py). 없으면 만들지 않는다 (테스트 기본). 실패해도 작업은 성공이다
         self.tts_fn = tts_fn  # 진짜 음성 수정의 provider 를 만드는 함수(DeckSettings -> TTSProvider). 없으면 api.real_run.make_real_tts. 테스트는 가짜를 넣는다
         self.edit_fn = edit_fn  # 씬 수정 (api/scene_edit.py). 테스트는 가짜 렌더러를 넣은 것을 준다
         self.glossary_fn = glossary_fn  # 읽는 법 수정 (api/pronunciation.py). 테스트는 가짜 렌더러를 넣은 것을 준다
@@ -337,6 +373,7 @@ class JobManager:
         self.video_fn = video_fn  # 흐름 B 의 승인 뒤 단계
         self._lock = threading.Lock()
         self._active: dict[str, threading.Thread] = {}
+        self._cancellable: set[str] = set()  # 취소할 수 있는 실행 (대본 수정·읽는 법 수정은 빠진다)
         self._progress: dict[str, dict] = {}
 
     # --- 동시 실행 상한 (큐 없음: 가득 차면 busy)
@@ -355,14 +392,29 @@ class JobManager:
         with self._lock:
             return dict(self._progress[job_id]) if job_id in self._progress else None
 
-    def start(self, job_id: str, work: WorkFn | None = None) -> None:
+    def cancel(self, job_id: str) -> bool:
+        """실행 중인 작업을 취소한다: 취소 표시를 세우고 돌고 있는 렌더·ffmpeg 자손을 죽인다 (스레드가 정리하고 슬롯을 놓는다).
+        취소할 수 없는 실행(대본 수정 등)이거나 돌고 있지 않으면 False."""
+        with self._lock:
+            if job_id not in self._active or job_id not in self._cancellable:
+                return False
+        return proc.cancel_group(job_id)
+
+    def start(self, job_id: str, work: WorkFn | None = None, *, cancellable: bool = True) -> None:
         """슬롯을 잡고 스레드를 시작한다. 가득 차 있으면 busy. work 가 없으면 deck 흐름(run_fn)을 돌린다."""
         with self._lock:
             if len(self._active) >= self.settings.max_running_jobs:
                 raise ApiError("busy")
+            proc.open_group(job_id)
+            if cancellable:
+                self._cancellable.add(job_id)
             t = threading.Thread(target=self._guard, args=(job_id, work or self._run_deck), name=f"job-{job_id[:8]}", daemon=True)
             self._active[job_id] = t
         t.start()
+
+    def deck_work(self) -> WorkFn:
+        """흐름 A 의 기본(mock) 실행 함수. 다시 시도가 같은 일을 감싸서 쓴다."""
+        return self._run_deck
 
     def wait_idle(self, timeout: float = 30) -> bool:
         """테스트와 종료 처리용: 실행 중인 스레드가 끝나길 기다린다."""
@@ -388,7 +440,9 @@ class JobManager:
         def on_progress(stage: str, state: str, info: dict) -> None:
             with self._lock:
                 self._progress[job_id] = {"stage": stage, "state": state, **{k: v for k, v in info.items() if isinstance(v, int | bool)}}
+            proc.check_cancelled()  # 단계 사이에서도 취소 표시를 본다
 
+        proc.bind(job_id)
         try:
             work(job_dir, on_progress)
         except BaseException as e:  # noqa: BLE001  (스레드가 조용히 죽지 않게. 메시지는 남기지 않는다)
@@ -400,7 +454,17 @@ class JobManager:
                 self.store.mark_failed(job_dir, code or "unexpected_error")
         else:
             log.info("job %s step finished", job_id)
+            if self.thumb_fn is not None and not proc.is_cancelled(job_id) and self.store.status(job_dir).get("state") == "done":
+                try:
+                    self.thumb_fn(job_dir)
+                except Exception as e:  # noqa: BLE001  (썸네일이 작업을 실패시키지 않게)
+                    log.info("job %s thumbnail failed: %s", job_id, type(e).__name__)
         finally:
+            if proc.is_cancelled(job_id):
+                self.store.mark_cancelled(job_dir)  # 어떤 코드로 멈췄든 사용자가 취소한 작업은 cancelled 로 남긴다
+            proc.bind(None)
+            proc.close_group(job_id)
             with self._lock:
+                self._cancellable.discard(job_id)
                 self._active.pop(job_id, None)
                 self._progress.pop(job_id, None)

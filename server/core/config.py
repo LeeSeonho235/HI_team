@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     # 실제 모드에서만 사용. .env 또는 환경변수 ANTHROPIC_API_KEY / ELEVENLABS_API_KEY.
     anthropic_api_key: SecretStr | None = None
     elevenlabs_api_key: SecretStr | None = None
+    # AI 도우미 (대본 수정 화면). 아래 LLM_* 설정과 따로 둔다 (기존 LLM_MODEL 은 그대로). 키는 .env 의 OPENROUTER_API_KEY 에서만 읽는다
+    openrouter_api_key: SecretStr | None = None
 
     # LLM 안전장치: 모델(개발용 저렴한 모델), 출력 토큰 상한, 한 번 호출의 입력 글자 수 상한
     llm_model: str = "claude-haiku-5-5"
@@ -30,6 +32,12 @@ class Settings(BaseSettings):
     # 목차 -> 장면 단계(pipeline.outline_to_scenes)만 쓰는 상한. 덱 하나를 한 번에 부르고 아이콘 허용 목록이 들어가서 따로 둔다
     llm_scenes_max_input_chars: int = 20000
     llm_scenes_max_tokens: int = 8000
+
+    # AI 도우미: auto = 키가 있으면 호출, 없으면 "설정이 안 됨"으로 거절 / mock = 호출 없이 결정적인 가짜 답 (개발용)
+    assist_provider: Literal["auto", "mock"] = "auto"
+    assist_llm_model: str = "anthropic/claude-haiku-5.5"  # 추정한 이름. 실제 모델 ID 로 바꿔 쓴다
+    assist_max_tokens: int = 1500  # 답 길이 상한
+    assist_max_input_chars: int = 6000  # 한 번 호출의 입력 글자 수 상한 (장면 하나의 문맥만 보낸다)
 
     # TTS 안전장치: 한 번 호출의 글자 수 상한 (넘으면 호출하지 않고 에러)
     tts_max_chars: int = 500
@@ -48,6 +56,9 @@ class Settings(BaseSettings):
 
     # 렌더: Remotion 동시 작업 수 (Chrome 탭 수). 비우면 min(2, 코어 수). Remotion 기본값(코어의 절반, 최대 8)은 쓰지 않는다
     render_concurrency: int | None = None
+    # 렌더·합치기(ffmpeg) 제한 시간(초). 넘으면 프로세스 그룹째 죽이고 실패 처리. 0 이면 제한 없음
+    render_timeout_sec: int = 600
+    concat_timeout_sec: int = 300
     # 표·도형이 많은 슬라이드를 원본 그림(slide_image 씬)으로 살릴지. 끄면 그런 슬라이드는 예전처럼 건너뛴다 (LibreOffice 렌더를 하지 않음)
     slide_images: bool = True
 

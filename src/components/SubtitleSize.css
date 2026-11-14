@@ -1,29 +1,50 @@
 /* 자막 크기 막대와 미리보기 (SubtitleSizeControl.jsx, SubtitlePreview.jsx). 색·간격은 styles.css 의 토큰만 쓴다. */
 
-/* ---------------- 크기 막대: 영상 바로 아래, 페이지 카드와 어울리는 밝은 띠 (영상과 한 덩어리로 보이게 윗변은 영상에 붙인다) */
+/* ---------------- 자막 칸: 재생바의 자막 버튼을 누르면 영상 아래에 따로 열린다. 아래 따라 읽기 칸과 같은 어두운 바탕 */
 .subtitle-size {
   max-width: var(--video-max-width);
-}
-
-/* 막대가 붙는 영상(미리보기로 감싼 영상)은 아래 모서리만 각지게 */
-.subtitle-preview > .video {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
+  margin-top: var(--space-3);
 }
 
 .subtitle-size-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--color-surface-dark);
+  color: var(--color-on-dark);
+  font-size: var(--font-size-small);
+}
+
+/* 한 줄: "자막 [크기·위치 슬라이더] ...... [모든 장면에 적용]". 슬라이더가 줄어들어 한 줄을 지키고, 휴대폰 폭에서만 줄바꿈 */
+.subtitle-size-head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.subtitle-size-title {
+  flex-shrink: 0; /* 칸이 좁아도 '자막'이 세로로 꺾이지 않게 */
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* 자막을 화면에 넣지 않은 영상: 바꿀 수 없다는 안내 한 줄 */
+.subtitle-size-off {
+  margin: 0;
+  color: var(--color-ash);
+}
+
+/* 크기·위치 슬라이더 묶음 ('자막' 글자 바로 옆) */
+.subtitle-size-rows {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-2) var(--space-5);
-  min-height: 44px;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-hairline);
-  border-top: 0;
-  border-radius: 0 0 var(--radius) var(--radius);
-  background: var(--color-canvas);
-  color: var(--color-body);
-  font-size: var(--font-size-small);
 }
 
 /* 크기·위치 한 묶음 (이름, 슬라이더, 값) */
@@ -42,7 +63,7 @@
 }
 
 .subtitle-size-label {
-  color: var(--color-mute);
+  color: var(--color-ash);
   white-space: nowrap;
 }
 
@@ -77,19 +98,19 @@
 .subtitle-size-range::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: var(--radius-pill);
-  background: linear-gradient(to right, var(--color-ink) var(--fill, 0%), var(--color-stone) var(--fill, 0%));
+  background: linear-gradient(to right, var(--color-on-dark) var(--fill, 0%), var(--color-mute) var(--fill, 0%));
 }
 
 .subtitle-size-range::-moz-range-track {
   height: 3px;
   border-radius: var(--radius-pill);
-  background: var(--color-stone);
+  background: var(--color-mute);
 }
 
 .subtitle-size-range::-moz-range-progress {
   height: 3px;
   border-radius: var(--radius-pill);
-  background: var(--color-ink);
+  background: var(--color-on-dark);
 }
 
 .subtitle-size-range::-webkit-slider-thumb {
@@ -98,7 +119,7 @@
   margin-top: -4.5px;
   border: 0;
   border-radius: 50%;
-  background: var(--color-ink);
+  background: var(--color-on-dark);
   transition: transform 0.12s ease;
   -webkit-appearance: none;
 }
@@ -108,7 +129,7 @@
   height: 12px;
   border: 0;
   border-radius: 50%;
-  background: var(--color-ink);
+  background: var(--color-on-dark);
   transition: transform 0.12s ease;
 }
 
@@ -141,37 +162,43 @@
 
 .subtitle-size-value {
   min-width: 3.5em;
-  color: var(--color-ink);
+  color: var(--color-on-dark);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .subtitle-size-value.is-lift {
-  min-width: 5.5em;
-}
-
-.subtitle-size-pending {
-  color: var(--color-mute);
-  font-size: var(--font-size-caption);
-  white-space: nowrap;
+  min-width: 3.5em;
 }
 
 .subtitle-size-all {
+  flex-shrink: 0;
   margin-left: auto;
   min-height: 0;
   height: 30px;
   padding: 0 var(--space-3);
-  border: 1px solid var(--color-hairline);
+  border: 0;
   border-radius: var(--radius-pill);
-  background: var(--color-canvas);
-  color: var(--color-ink);
+  background: color-mix(in srgb, var(--color-on-dark) 14%, transparent); /* 어두운 칸 위의 회색 바탕 + 흰 글자 (켜짐·꺼짐은 ✓ 로만 구분) */
+  color: var(--color-on-dark);
   font-size: var(--font-size-caption);
   white-space: nowrap;
   cursor: pointer;
 }
 
-.subtitle-size-all:hover:not(:disabled) {
-  background: var(--color-surface-card);
+/* 마우스를 올리면 회색이 조금 밝아진다 (재생바 버튼과 같은 느낌) */
+.subtitle-size-all {
+  transition: background-color 0.15s;
+}
+
+@media (hover: hover) {
+  .subtitle-size-all:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-on-dark) 26%, transparent);
+  }
+}
+
+.subtitle-size-all:active:not(:disabled) {
+  background: color-mix(in srgb, var(--color-on-dark) 34%, transparent);
 }
 
 .subtitle-size-all:focus-visible {
@@ -191,12 +218,13 @@
 }
 
 @media (max-width: 560px) {
-  .subtitle-size-bar {
-    gap: var(--space-2) var(--space-3);
+  .subtitle-size-head,
+  .subtitle-size-rows {
+    flex-wrap: wrap;
   }
 
-  .subtitle-size-all {
-    margin-left: 0;
+  .subtitle-size-rows {
+    gap: var(--space-2) var(--space-3);
   }
 }
 

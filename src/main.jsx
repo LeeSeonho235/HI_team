@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import App from './App.jsx'
+import ErrorBoundary from './ErrorBoundary.jsx'
 import ResultPanel from './components/ResultPanel.jsx'
 import SceneEditor from './components/SceneEditor.jsx'
 import TopNav from './components/TopNav.jsx'
@@ -27,6 +28,8 @@ function demo() {
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
+    <ErrorBoundary>
     {DEMO ? <><TopNav onNew={() => window.location.reload()} /><main className="app">{demo()}</main></> : <App />}
+    </ErrorBoundary>
   </StrictMode>,
 )

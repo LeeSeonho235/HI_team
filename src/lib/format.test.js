@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  computeStages, deckEstimateText, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
-  jobHash, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
+  computeStages, deckEstimateText, rebuildRemainingText, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
+  jobHash, sceneRanges, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
 } from './format.js'
 
 const ID = 'a'.repeat(32)
@@ -69,7 +69,7 @@ test('errorText, formatCounts, job hash', () => {
   assert.equal(errorText('weird_code'), '알 수 없는 오류가 났어요. 새로고침하거나 잠시 뒤 다시 시도해 주세요 (코드: weird_code)')
   assert.equal(errorText('script_too_large'), '대본이 너무 길어요')
   assert.equal(errorText('flow_not_supported'), '문서로 만든 영상의 대본 수정은 곧 지원돼요')
-  assert.match(errorText('real_edit_not_supported'), /진짜 음성/)
+  assert.match(errorText('real_edit_not_supported'), /진짜 목소리/)
   assert.match(errorText('not_done'), /만드는 중/)
   const tooWide = '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.'
   assert.equal(errorText('scenes_gen_failed'), tooWide)
@@ -125,10 +125,10 @@ test('splitDocFiles: PPT and unsupported formats are separated for the guide', (
 
 test('estimate_exceeded: 하루 한도 소진과 자료가 너무 긴 경우를 나눈다', () => {
   const daily = '오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
-  const long = '자료가 너무 길어요. 씬 12개, 2,500자 이내로 줄여 주세요'
+  const long = '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요'
   assert.equal(errorText('estimate_exceeded', ['daily_chars_exceeded']), daily)
   assert.equal(errorText('estimate_exceeded', ['daily_jobs_exceeded']), daily)
-  assert.match(errorText('estimate_exceeded', ['max_scenes_exceeded']), /씬 수.*분량/) // 씬 수 초과는 "자료가 너무 길어요"가 아니라 씬 수·분량으로 안내
+  assert.match(errorText('estimate_exceeded', ['max_scenes_exceeded']), /장면 수.*분량/) // 씬 수 초과는 "자료가 너무 길어요"가 아니라 씬 수·분량으로 안내
   assert.equal(errorText('estimate_exceeded', ['max_chars_exceeded']), long)
   assert.equal(errorText('estimate_exceeded', ['max_chars_exceeded', 'daily_chars_exceeded']), daily) // 하루 한도가 하나라도 있으면 내일 안내
   assert.equal(errorText('estimate_exceeded'), long)
@@ -149,10 +149,10 @@ test('진짜 음성 영상의 대본 수정 안내와 한도 문구', () => {
   assert.equal(realEditNotice({ editable: true }), null)
   assert.doesNotMatch(realEditNotice({ real: true, limits: { real_daily_unlimited: true } }), /하루 사용량/) // 하루 한도가 꺼진 서버는 사용량 안내를 숨긴다
   assert.equal(realEditNotice(null), null)
-  assert.match(errorText('edit_chars_exceeded'), /음성 글자 수/)
+  assert.match(errorText('edit_chars_exceeded'), /목소리로 읽을 글자 수/)
   assert.match(errorText('edit_count_exceeded'), /횟수/)
   assert.equal(editLimitText([]), null)
-  assert.match(editLimitText(['edit_chars_exceeded']), /음성 글자 수/)
+  assert.match(editLimitText(['edit_chars_exceeded']), /목소리로 읽을 글자 수/)
   assert.match(editLimitText(['daily_chars_exceeded']), /오늘/)
   assert.match(editLimitText(['edit_count_exceeded', 'daily_chars_exceeded']), /횟수/)
 })
@@ -188,6 +188,16 @@ test('recommendText: 계산 중·추천·자료가 많을 때, 읽을 글이 없
   assert.equal(recommendText(null), '')
 })
 
+test('rebuildRemainingText: 장면 수 x 30초에서 지난 시간을 빼며 줄어든다, 5초 아래면 곧 끝나요', () => {
+  const t0 = 1_000_000
+  assert.equal(rebuildRemainingText({ kind: 'glossary', scenes: [3, 5], queue: [], startedAt: t0 }, t0), '남은 시간 약 1분 0초')
+  assert.equal(rebuildRemainingText({ kind: 'glossary', scenes: [3, 5], queue: [], startedAt: t0 }, t0 + 22_000), '남은 시간 약 40초')
+  assert.equal(rebuildRemainingText({ kind: 'glossary', scenes: [3], queue: [], startedAt: t0 }, t0 + 40_000), '곧 끝나요') // 어림보다 오래 걸려도 음수가 되지 않는다
+  // 고친 장면 하나씩: 지금 장면 + 뒤 장면 2개 + 낡은 장면 묶음 [4, 6]
+  assert.equal(rebuildRemainingText({ scene: 1, queue: [{ n: 2 }, { n: 7 }], staleBatches: [[4, 6]], startedAt: t0 }, t0 + 10_000), '남은 시간 약 2분 20초')
+  assert.equal(rebuildRemainingText(null, t0), '')
+})
+
 test('deckEstimateText: 계산 중·약 몇 분, 어림하지 못했으면 빈 문자열', () => {
   assert.equal(deckEstimateText('loading'), '예상 길이를 계산하고 있어요…')
   assert.equal(deckEstimateText({ slides: 7, minutes: 4 }), '약 4분 영상으로 만들어져요')
@@ -215,4 +225,33 @@ test('lengthHintText: 넘칠 때만 안내, 권장 분량이 없으면 버튼 �
   assert.deepEqual(lengthHintText({ over: true, recommended_minutes: 3 }),
     { text: '항목이 많아 3분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.', minutes: 3, button: '3분으로 바꾸기' })
   assert.deepEqual(lengthHintText({ over: true, recommended_minutes: null }), { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null })
+})
+
+test('outlineEditHasDoneButtons: 열어 둔 섹션을 지우면 따로 버튼이 필요하다', async () => {
+  const { outlineEditHasDoneButtons } = await import('./format.js')
+  const open = new Set(['a'])
+  assert.equal(outlineEditHasDoneButtons({ allOpen: false, objectivesOpen: false, sections: [{ key: 'a' }, { key: 'b' }], openKeys: open }), true)
+  assert.equal(outlineEditHasDoneButtons({ allOpen: false, objectivesOpen: false, sections: [{ key: 'b' }], openKeys: open }), false) // 직접 추가한 섹션만 열었다가 지움
+  assert.equal(outlineEditHasDoneButtons({ allOpen: false, objectivesOpen: false, sections: [], openKeys: open }), false)
+  assert.equal(outlineEditHasDoneButtons({ allOpen: true, objectivesOpen: true, sections: [], openKeys: new Set() }), true)
+  assert.equal(outlineEditHasDoneButtons({ allOpen: false, objectivesOpen: true, sections: [], openKeys: new Set() }), true)
+})
+
+test('sceneKindName: 화면 종류 이름, 모르는 id 는 일반 화면', async () => {
+  const { sceneKindName } = await import('./format.js')
+  assert.equal(sceneKindName('explain_lines'), '설명 화면')
+  assert.equal(sceneKindName('nope'), '일반 화면')
+  assert.equal(sceneKindName(undefined), '일반 화면')
+})
+
+test('sceneRanges: 누적 시간 구간', () => {
+  assert.deepEqual(sceneRanges([]), [])
+  assert.deepEqual(sceneRanges(undefined), [])
+  assert.deepEqual(sceneRanges([{ duration_sec: 26 }]), ['0:00~0:26'])
+  assert.deepEqual(sceneRanges([{ duration_sec: 26 }, { duration_sec: 27 }]), ['0:00~0:26', '0:26~0:53'])
+  assert.deepEqual(sceneRanges([{ duration_sec: 50 }, { duration_sec: 50 }, { duration_sec: 100 }]), ['0:00~0:50', '0:50~1:40', '1:40~3:20'])
+  // 소수점 초: 누적한 뒤 반올림해 앞 장면의 끝과 다음 장면의 시작이 같다
+  assert.deepEqual(sceneRanges([{ duration_sec: 10.4 }, { duration_sec: 10.4 }]), ['0:00~0:10', '0:10~0:21'])
+  assert.deepEqual(sceneRanges([{ duration_sec: 59.6 }, { duration_sec: 0.4 }]), ['0:00~1:00', '1:00~1:00'])
+  assert.deepEqual(sceneRanges([{}, { duration_sec: 5 }]), ['0:00~0:00', '0:00~0:05'])
 })

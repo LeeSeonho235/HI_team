@@ -1,5 +1,5 @@
 // 화면 표시용 순수 함수 (React 없음). 테스트: format.test.js (node --test)
-import { REASON_TEXT } from './sceneScript.js'
+import { REASON_TEXT, formatClock } from './sceneScript.js'
 
 // 흐름마다 단계가 다르다: deck = PPT → 영상, doc = 문서 → 목차 → (확인) → 영상과 PPT
 export const STAGE_ORDERS = {
@@ -9,7 +9,7 @@ export const STAGE_ORDERS = {
 export const STAGE_ORDER = STAGE_ORDERS.deck
 export const STAGE_LABELS = {
   import: 'PPT 읽기', sources: '문서 읽기', outline: '목차 만들기', review: '목차 확인',
-  scenes: '씬 만들기', script: '대본', lecture: '영상 만들기',
+  scenes: '장면 만들기', script: '대본', lecture: '영상 만들기',
 }
 export const STATE_LABELS = { pending: '대기', running: '진행 중', done: '완료', failed: '실패', review: '목차 확인 대기' }
 export const TERMINAL_STATES = ['done', 'failed']
@@ -35,6 +35,30 @@ export function formatDuration(sec) {
   const m = Math.floor(total / 60)
   const s = total % 60
   return m > 0 ? `${m}분 ${s}초` : `${s}초`
+}
+
+// 대본 수정 화면에서 장면을 다시 만드는 동안의 남은 시간 (흐른 시간이 아니라 줄어드는 시간).
+// 장면 하나에 약 REBUILD_SCENE_SEC 초로 어림한다: 지금 단계 장면 수 x 그 시간 - 지금 단계에서 지난 시간 + 뒤에 남은 장면 x 그 시간.
+// rebuilding: SceneEditor 의 {scene, scenes?, queue, staleBatches?, startedAt}. 5초 단위로 올림, 5초 아래면 "곧 끝나요"
+export const REBUILD_SCENE_SEC = 30
+export function rebuildRemainingText(rebuilding, nowMs) {
+  if (!rebuilding) return ''
+  const now = rebuilding.scenes ? rebuilding.scenes.length : 1
+  const later = (rebuilding.queue || []).length + (rebuilding.staleBatches || []).reduce((n, b) => n + b.length, 0)
+  const elapsed = Math.max(0, (nowMs - rebuilding.startedAt) / 1000)
+  const left = Math.max(0, now * REBUILD_SCENE_SEC - elapsed) + later * REBUILD_SCENE_SEC
+  return left < 5 ? '곧 끝나요' : `남은 시간 약 ${formatDuration(Math.ceil(left / 5) * 5)}`
+}
+
+// 장면 목록의 시간 구간: 앞 장면 길이를 누적한 값 ~ 거기에 이 장면 길이를 더한 값 ("0:00~0:26").
+// 길이는 목록이 쓰는 duration_sec 그대로. 누적한 뒤 반올림해서 앞 장면의 끝 = 다음 장면의 시작이 된다
+export function sceneRanges(scenes) {
+  let acc = 0
+  return (scenes || []).map((s) => {
+    const start = acc
+    acc += Number.isFinite(s && s.duration_sec) && s.duration_sec > 0 ? s.duration_sec : 0
+    return `${formatClock(start)}~${formatClock(acc)}`
+  })
 }
 
 // 경과 시간 "m:ss"
@@ -83,6 +107,10 @@ export function validateDocFiles(files, docConfig) {
 // 서버 오류 코드 → 사용자 문구 (모르는 코드는 안내 문장 뒤에 코드를 붙인다)
 const ERROR_TEXT = {
   busy: '다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요',
+  cancelled: '취소했어요',
+  bad_name: '영상 제목을 입력해 주세요 (80자까지)',
+  not_renamable: '이 영상은 제목을 바꿀 수 없어요',
+  not_cancellable: '지금은 취소할 수 없어요. 화면을 새로고침해 주세요',
   login_required: '로그인이 필요해요',
   invalid_token: '로그인이 만료됐어요. 다시 로그인해 주세요',
   forbidden: '이 계정은 사용할 수 없거나 권한이 없어요',
@@ -122,14 +150,31 @@ const ERROR_TEXT = {
   outline_reserved_title: "섹션 제목으로 '학습 목표'는 쓸 수 없어요",
   script_invalid: '만들기 전에 대본을 다시 확인해야 해요. [이대로 만들기]를 다시 눌러 주세요',
   edit_busy: '이 영상을 다시 만드는 중이에요',
-  scene_out_of_range: '씬을 찾을 수 없어요',
+  scene_out_of_range: '장면을 찾을 수 없어요',
   not_editable: '이 작업은 고칠 수 없어요',
   script_too_large: '대본이 너무 길어요',
-  edit_chars_exceeded: '한 번에 다시 만들 수 있는 음성 글자 수를 넘었어요. 대본을 줄이거나 나눠서 고쳐 주세요',
-  edit_count_exceeded: '이 영상은 진짜 음성으로 고칠 수 있는 횟수를 다 썼어요',
+  edit_chars_exceeded: '한 번에 다시 만들 수 있는 목소리로 읽을 글자 수를 넘었어요. 대본을 줄이거나 나눠서 고쳐 주세요',
+  edit_count_exceeded: '이 영상은 진짜 목소리로 고칠 수 있는 횟수를 다 썼어요',
   speak_too_long: '문장이 너무 길어 미리 들을 수 없어요. 문장을 나눠 주세요',
-  speak_limit_exceeded: '이 영상에서 미리 들을 수 있는 음성을 다 썼어요. [이대로 만들기]로 만든 뒤 영상으로 들어 주세요',
-  speak_failed: '음성을 만들지 못했어요. 잠시 뒤에 다시 눌러 주세요',
+  speak_limit_exceeded: '이 영상에서 미리 들어 볼 수 있는 횟수를 다 썼어요. [이대로 만들기]로 만든 뒤 영상으로 들어 주세요',
+  speak_failed: '목소리를 만들지 못했어요. 잠시 뒤에 다시 눌러 주세요',
+  assist_not_configured: '도우미가 아직 설정되지 않았어요. 관리자에게 문의해 주세요',
+  assist_unavailable: '도우미를 지금 쓸 수 없어요. 잠시 뒤에 다시 해 주세요',
+  assist_prompt_invalid: '요청은 비어 있지 않게, 200자 이내로 써 주세요',
+  assist_invalid: '도우미가 만든 내용이 규칙에 맞지 않았어요. 요청을 조금 바꿔서 다시 해 주세요',
+  assist_limit_exceeded: '오늘 도우미를 쓸 수 있는 횟수를 다 썼어요. 내일 다시 해 주세요',
+  assist_unsupported: '이 장면은 도우미로 바꿀 수 없어요 (그림이 들어간 장면)',
+  assist_image_type: 'png, jpg, webp 사진만 올릴 수 있어요. 파일 종류를 확인해 주세요',
+  assist_image_too_large: '사진이 너무 커요. 20MB 이하 사진을 올려 주세요',
+  assist_image_pixels: '사진의 가로·세로 크기가 너무 커요. 더 작은 사진을 올려 주세요',
+  assist_image_invalid: '사진을 열 수 없어요. 다른 사진으로 해 보세요',
+  assist_no_photo: '이 장면에는 뺄 사진이 없어요',
+  assist_photo_count: '사진은 한 장만 올릴 수 있어요',
+  assist_too_long: '도우미 답이 너무 길어서 완성하지 못했어요. 한 번 더 시도해 주세요',
+  assist_undo_none: '되돌릴 도우미 변경이 없어요',
+  assist_undo_changed: '도우미가 바꾼 뒤에 직접 고친 내용이 있어요. 되돌리면 그 내용도 사라져요',
+  proposal_not_found: '도우미 제안을 찾을 수 없어요. 다시 요청해 주세요',
+  proposal_stale: '그 사이 장면이 바뀌었어요. 도우미에게 다시 요청해 주세요',
   glossary_invalid: '읽는 법을 확인해 주세요. 영어 낱말은 영어로 시작하고, 읽는 법은 비워 둘 수 없어요',
   glossary_too_large: '한 번에 보낸 낱말이 너무 많아요',
   real_not_configured: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
@@ -158,7 +203,7 @@ const ERROR_TEXT = {
   real_disabled: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
   estimate_changed: '그사이 예상 사용량이 바뀌었어요. 예상을 다시 확인한 뒤 눌러 주세요',
   real_source_invalid: '이 작업으로는 소리 있는 영상을 만들 수 없어요. 새로고침해서 작업 상태를 확인해 주세요',
-  max_scenes_exceeded: '한 번에 만들 수 있는 씬 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요',
+  max_scenes_exceeded: '한 번에 만들 수 있는 장면 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요',
   max_chars_exceeded: '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요',
   // 만들기 단계가 실패한 경우 (진행 화면의 실패 코드)
   script_gen_failed: '대본을 만들지 못했어요. 잠시 뒤 다시 만들어 주세요',
@@ -174,7 +219,7 @@ const ERROR_TEXT = {
   render_failed: '영상을 그리지 못했어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
   concat_failed: '영상을 하나로 합치지 못했어요. 잠시 뒤 다시 시도하고, 계속되면 관리자에게 알려 주세요',
   lecture_param_invalid: '영상 설정을 서버가 받지 않았어요. 관리자에게 알려 주세요',
-  tts_failed: '음성을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요',
+  tts_failed: '목소리를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요',
   llm_failed: '글을 만드는 AI가 답하지 않았어요. 잠시 뒤 다시 시도해 주세요',
   llm_error: '글을 만드는 AI가 답하지 않았어요. 잠시 뒤 다시 시도해 주세요',
   invalid_json: 'AI가 알아볼 수 없는 답을 줬어요. 잠시 뒤 다시 만들어 주세요',
@@ -197,8 +242,8 @@ const ERROR_TEXT = {
 }
 // 소리 있는 영상 한도: 하루 한도(글자, 작업 횟수)를 다 쓴 경우와 자료가 너무 긴 경우(씬 수, 글자 수)를 나눠 안내한다
 const DAILY_LIMIT_TEXT = '오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
-const TOO_LONG_TEXT = '자료가 너무 길어요. 씬 12개, 2,500자 이내로 줄여 주세요'
-const TOO_MANY_SCENES_TEXT = '한 번에 만들 수 있는 씬 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요'
+const TOO_LONG_TEXT = '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요'
+const TOO_MANY_SCENES_TEXT = '한 번에 만들 수 있는 장면 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요'
 const USER_LIMIT_TEXT = '내 계정으로 오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
 const limitText = (exceeded) => {
   const codes = Array.isArray(exceeded) ? exceeded.map(String) : []
@@ -207,7 +252,13 @@ const limitText = (exceeded) => {
   return codes.includes('max_scenes_exceeded') && !codes.includes('max_chars_exceeded') ? TOO_MANY_SCENES_TEXT : TOO_LONG_TEXT
 }
 // 끝내 모르는 코드: 코드 문자열 대신 문장을 먼저 보여 주고, 알려 줄 수 있게 코드는 괄호에 남긴다
+// 서버가 오류 코드를 주지 않은 실패 응답의 코드. 서버·중간 장치의 5xx 는 "서버 문제"이고, "화면과 서버 버전이 맞지 않을 수 있어요"(bad_response)는
+// 요청·응답 모양이 어긋난 4xx 나 모양이 다른 성공 응답에만 쓴다
+export const responseErrorCode = (body, status) => (body && body.error) || (Number.isInteger(status) && status >= 500 ? 'internal_error' : 'bad_response')
 export const errorText = (code, exceeded) => (code === 'estimate_exceeded' ? limitText(exceeded) : ERROR_TEXT[code] || `알 수 없는 오류가 났어요. 새로고침하거나 잠시 뒤 다시 시도해 주세요 (코드: ${code})`)
+// 만들기·승인이 busy(다른 작업이 만드는 중)로 거절됐을 때 화면에 띄우는 문구: 끝나면 다시 누르라고 안내한다 (다른 작업의 내용은 서버가 알려 주지 않는다)
+export const BUSY_RETRY_TEXT = '다른 작업이 만드는 중이에요. 끝나면 다시 눌러 주세요'
+export const submitErrorText = (code, exceeded) => (code === 'busy' ? BUSY_RETRY_TEXT : errorText(code, exceeded))
 // 사용자 문구가 있는 코드만 (없으면 null): 실패 화면이 식별자 옆에 설명을 붙일 때
 export const knownErrorText = (code, exceeded, failedScene) => (
   code === 'estimate_exceeded' ? limitText(exceeded) : code === 'script_gen_failed' ? scriptFailedText(failedScene) : ERROR_TEXT[code] || null
@@ -234,8 +285,8 @@ export const editLimitText = (exceeded) => {
 // 진짜 음성 영상의 대본 수정 화면에 보이는 안내 한 줄 (data.real 일 때만, 아니면 null)
 export const realEditNotice = (data) => (data && data.real
   ? (data.limits && data.limits.real_daily_unlimited
-    ? '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들어요'
-    : '진짜 음성으로 만든 영상이에요. 고친 씬만 음성을 다시 만들고, 그만큼 하루 사용량이 줄어요')
+    ? 'AI 목소리로 만든 영상이에요. 고친 장면만 목소리를 다시 만들어요'
+    : 'AI 목소리로 만든 영상이에요. 고친 장면만 목소리를 다시 만들고, 이때 사용량이 들어요')
   : null)
 // 자동으로 소리 있는 영상을 만드는 서버(config.real_auto)일 때만 업로드 화면에 보이는 안내 (없으면 null)
 // 문서 화면의 추천 분량 안내 한 줄. rec: 'loading' | { minutes, points, over } | { minutes: null, reason } | null
@@ -341,3 +392,17 @@ export function lengthHintText(hint) {
   if (!rec) return { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null }
   return { text: `항목이 많아 ${rec}분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.`, minutes: rec, button: `${rec}분으로 바꾸기` }
 }
+
+// 화면 종류(템플릿 id) → 사용자용 이름. 표시에만 쓴다 (데이터·API 는 id 그대로). 모르는 id 는 '일반 화면'
+const SCENE_KIND_NAMES = {
+  section_title: '표지 화면', title_bullets: '글머리 화면', image_focus: '그림 화면', slide_image: '원본 슬라이드 화면',
+  steps: '단계 화면', cards: '카드 화면', big_statement: '한 문장 강조 화면', definition: '용어 정의 화면', checklist: '체크리스트 화면',
+  explain_lines: '설명 화면', explain_fanout: '갈래 설명 화면', explain_table: '표 화면', explain_flow: '흐름 화면',
+  explain_callout: '강조 화면', explain_contrast: '비교 화면', explain_checklist: '확인 목록 화면',
+}
+export const sceneKindName = (id) => SCENE_KIND_NAMES[id] || '일반 화면'
+
+// 목차 편집 화면에 [취소]/[완료]를 누를 곳이 있는가: 전체 편집이거나 학습 목표 박스, 또는 열린 섹션 박스가 하나라도 남아 있으면 있다.
+// 박스 하나만 열어 둔 채 그 섹션을 지우면 없어져서, 편집 화면에서 못 나가고 [영상 만들기]도 못 누른다 (그때는 아래 줄 버튼을 따로 보인다)
+export const outlineEditHasDoneButtons = ({ allOpen, objectivesOpen, sections, openKeys }) => Boolean(
+  allOpen || objectivesOpen || (sections || []).some((s) => openKeys && openKeys.has(s.key)))

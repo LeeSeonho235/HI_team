@@ -1,4 +1,4 @@
-"""웹 API (데모용, 인증 없음). 항상 mock 으로만 실행한다. 설계와 안전 규칙: docs/Architecture.md 11-6."""
+"""웹 API. 로그인은 선택(AUTH_REQUIRED), 기본은 mock 실행이고 자동 진짜 실행(WEB_REAL_AUTO)과 관리자 진짜 실행(WEB_ALLOW_REAL)은 켰을 때만. 설계와 안전 규칙: docs/Architecture.md 11-6."""
 
 import json
 import logging
@@ -26,13 +26,19 @@ from api import auth
 from api import deck_estimate
 from api import deck_real
 from api import doc_flow
+from api import glossary_speak
 from api import outline_edit
 from api import pronunciation
 from api.glossary_store import GlossaryStore
+from core import retry_hint
+from media.pron_check import hints_for
 from api import real_run
 from api import scene_edit
+from api import scene_assist
+from media.images import MAX_IMAGE_BYTES
 from api import scene_speak
 from api import subtitles
+from api import thumbnail
 from api import subtitle_size
 from api.jobs import (
     FLOW_DECK,
@@ -55,24 +61,30 @@ from api.uploads import (
     check_doc_extension,
     check_extension,
     display_name,
+    title_name,
     safe_rmtree,
     save_limited,
     validate_pdf,
     validate_pptx,
 )
-from pipeline.outline import DEFAULT_MINUTES, MAX_MINUTES, MIN_MINUTES
+from pipeline.outline import DEFAULT_MINUTES, MAX_MINUTES, MIN_MINUTES, make_outline_llm
 from pipeline.deck_to_video import COPYRIGHT_NOTICE as DECK_NOTICE
 from pipeline.deck_to_video import STAGE_KEYS, DeckSettings
 from pipeline.outline_to_video import COPYRIGHT_NOTICE as DOC_NOTICE
 
 log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
+NAME_BODY_MAX_BYTES = 4096  # 제목 저장 본문 (JSON, 80자 + 여유)
+RETRY_BODY_MAX_BYTES = 1024  # 다시 시도 요청에도 본문은 없다
+CANCEL_BODY_MAX_BYTES = 1024  # 취소 요청에는 본문이 없다
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
+GLOSSARY_HINT_WORD_MAX = 40  # 용어 사전 추천 읽는 법: 낱말 글자 수 상한 (용어 사전 낱말과 같다)
+GLOSSARY_HINT_MAX = 5  # 추천은 다섯 개까지
 ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
 DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes", "from_job"}
 RECOMMEND_RATE_FACTOR = 4  # 추천 분량 요청은 IP당 분당 업로드 한도의 이 배수까지 (한도가 0 이면 같이 꺼진다)
-UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs")
+UPLOAD_PATHS = ("/api/jobs", "/api/doc-jobs", "/api/doc-recommend", "/api/deck-estimate")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 GLOSSARY_BODY_BYTES = 128 * 1024  # 계정 용어집 한 번에 붙여 넣기 (낱말 500개 여유)
 
@@ -86,7 +98,7 @@ class _TooLarge(Exception):
 
 
 class BodyLimit:
-    """POST /api/jobs, /api/doc-jobs 의 본문 크기를 읽는 도중에 끊는다 (Content-Length 가 없거나 거짓이어도)."""
+    """POST /api/jobs, /api/doc-jobs, /api/doc-recommend, /api/deck-estimate 의 본문 크기를 읽는 도중에 끊는다 (Content-Length 가 없거나 거짓이어도)."""
 
     def __init__(self, app, limit: int) -> None:  # noqa: ANN001
         self.app, self.limit = app, limit
@@ -163,12 +175,18 @@ class AuthMiddleware:
 def create_app(
     settings: ApiSettings | None = None, *, manager: JobManager | None = None, clock: Callable[[], float] = time.monotonic,
     gate: auth.AuthGate | None = None, read_llm_factory: Callable[[], object] | None = None,
+    outline_llm_factory: Callable[[], tuple[object, str]] | None = None,
 ) -> FastAPI:
     settings = settings or ApiSettings()
     origins = settings.origins()  # 와일드카드면 여기서 예외 (시작 거절)
-    manager = manager or JobManager(settings)
+    manager = manager or JobManager(settings, thumb_fn=lambda d: make_thumb(d))  # 서버가 직접 만든 관리자만 썸네일을 만든다 (테스트가 주는 manager 는 그대로)
     store = manager.store
+
+    def make_thumb(d: Path) -> None:
+        flow_doc = store.flow(d) == FLOW_DOC
+        thumbnail.make_for_job(d, store.lecture_file(d, 1, *([doc_flow.LECTURE_DIR] if flow_doc else [])))
     limiter = RateLimiter(settings.upload_rate_per_min, clock)
+    edit_limiter = RateLimiter(settings.edit_rate_per_min, clock)
     # 추천 분량: 파일을 넣고 뺄 때마다 부르므로 업로드 한도와 따로 센다 (업로드 한도를 먹으면 정작 만들기가 막힌다)
     recommend_limiter = RateLimiter(settings.upload_rate_per_min * RECOMMEND_RATE_FACTOR, clock)
     speak_limiter = RateLimiter(settings.speak_rate_per_min, clock)  # 대본 수정의 문장 미리듣기 (누를 때마다 음성을 부를 수 있어 따로 센다)
@@ -200,19 +218,19 @@ def create_app(
             extra["estimate"] = {k: v for k, v in extra["estimate"].items() if k != "daily"}
         return ApiError("estimate_exceeded", extra)
 
-    def auto_gate(owner: str | None = None) -> None:
+    def auto_gate(owner: str | None = None, *, jobs: bool = True) -> None:
         """호출 0회 사전 확인: 키·보이스가 없으면 real_not_configured(503), 오늘 글자나 작업 횟수가 이미 찼으면 estimate_exceeded(400).
-        owner(로그인한 사용자)가 있으면 그 사용자의 하루 글자와 시작 횟수도 본다."""
+        owner(로그인한 사용자)가 있으면 그 사용자의 하루 글자와 시작 횟수도 본다. jobs=False 면 시작 횟수는 보지 않는다 (문서 올리기는 목차 확인 대기까지라 횟수는 승인에서 센다)."""
         real_run.load_real_settings()
         day, exceeded = usage.day(), []
         if settings.real_daily_chars > 0 and usage.used(day) >= settings.real_daily_chars:
             exceeded.append("daily_chars_exceeded")
-        if settings.real_daily_jobs > 0 and usage.starts(day) >= settings.real_daily_jobs:
+        if jobs and settings.real_daily_jobs > 0 and usage.starts(day) >= settings.real_daily_jobs:
             exceeded.append("daily_jobs_exceeded")
         if owner:
             if settings.user_daily_chars > 0 and usage.user_used(owner, day) >= settings.user_daily_chars:
                 exceeded.append("user_chars_exceeded")
-            if settings.user_daily_jobs > 0 and usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
+            if jobs and settings.user_daily_jobs > 0 and usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
                 exceeded.append("user_jobs_exceeded")
         if exceeded:
             raise ApiError("estimate_exceeded", {"exceeded": exceeded})
@@ -258,11 +276,18 @@ def create_app(
     def read_daily_left() -> int | None:
         return settings.real_daily_read_pages - usage.read_pages() if settings.real_daily_read_pages > 0 else None
 
+    def outline_llm() -> tuple[object, str]:
+        """목차를 만드는 Claude (WEB_OUTLINE_AI 를 켠 자동 모드 서버만 부른다). 키는 기존 load_real_settings 경로로만 읽고, 없으면 ApiError (호출 0회, 규칙 목차로). outline_llm_factory 는 테스트용 주입."""
+        if outline_llm_factory is not None:
+            return outline_llm_factory()
+        deck, _ = real_run.load_real_settings()
+        return make_outline_llm(deck, deck.llm_model), deck.llm_model
+
     def doc_work(job_dir: Path, on_progress) -> None:  # noqa: ANN001
         """문서 작업의 자료·목차 단계. 자동 모드(WEB_ALLOW_REAL·WEB_REAL_AUTO)이고 WEB_READ_PDF 가 꺼지지 않았을 때만 글자 없는 PDF 를 AI 로 읽는다. 아니면 예전 그대로."""
         reader = (doc_flow.PdfReader(read_llm, read_daily_left, usage.add_read_pages)
                   if settings.real_auto_enabled() and settings.web_read_pdf else None)  # fmt: skip
-        doc_flow.run_until_review(job_dir, on_progress, reader)
+        doc_flow.run_until_review(job_dir, on_progress, reader, outline_llm if settings.outline_ai_enabled() else None)  # 꺼져 있으면 목차는 지금처럼 규칙으로
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -349,7 +374,8 @@ def create_app(
     def list_jobs(request: Request):
         p = who(request)
         if p:  # 이 사용자에게 보이는 작업만 (mine, public, 관리자는 other 도). 줄마다 scope 와 공개 범위, 만든 사람 (docs/visibility/README.md)
-            return {"jobs": store.recent(LIST_LIMIT, scope=lambda meta: auth.scope_of(meta, p), extra=sharing)}
+            body = {"jobs": store.recent(LIST_LIMIT, scope=lambda meta: auth.scope_of(meta, p), extra=sharing)}
+            return gate.sign_urls(body, p, {})  # 썸네일 주소(<img> 는 헤더를 못 보낸다)에만 서명이 붙는다 (없으면 그대로)
         return {"jobs": store.recent(LIST_LIMIT)}
 
     @app.get("/api/jobs/{job_id}")
@@ -370,6 +396,11 @@ def create_app(
         failed_scene = store.failed_scene(d, st)  # 대본 만들기가 실패한 장면 (숫자만)
         if failed_scene:
             body["failed_scene"] = failed_scene
+        retry = meta.get("retry")
+        if isinstance(retry, dict) and isinstance(retry.get("count"), int) and retry["count"] > 0:  # 다시 시도한 작업만 (숫자와 짧은 코드)
+            body["retry_count"] = retry["count"]
+            if isinstance(retry.get("from"), str) and re.fullmatch(r"[a-z_]{1,64}", retry["from"]):
+                body["retry_from"] = retry["from"]
         edit = scene_edit.edit_view(st)  # 씬 수정 진행 (state, scene, error 만. 대본은 없다)
         if edit:
             body["edit"] = edit
@@ -378,8 +409,12 @@ def create_app(
         if gate and who(request):  # 로그인이 켜진 서버만: 공개 범위, 만든 사람, 이 사용자가 고칠 수 있는지 (꺼져 있으면 응답이 예전과 같다)
             body.update(sharing(meta), can_edit=auth.can_edit(meta, who(request)))
         if st.get("state") == "done":
-            body["result"] = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
-            subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
+            result = doc_flow.result_summary(job_id, d) if flow == FLOW_DOC else store.result_summary(job_id, d)
+            if result is None and manager.is_active(job_id):  # 마지막 단계는 끝났지만 결과 파일이 아직 안 쓰였다 (이 서버가 바로 뒤에 쓴다): 아직 만드는 중으로 알린다
+                body["state"] = "running"
+            else:
+                body["result"] = result
+                subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
         if gate:  # 영상·자막·PPT 주소에 서명(만료 1시간)을 붙인다. <video> 는 헤더를 못 보낸다
             return gate.sign_urls(body, who(request), meta)
         return body
@@ -461,6 +496,14 @@ def create_app(
             raise ApiError("job_not_found")
         return FileResponse(found["path"], media_type="application/octet-stream", filename=found["name"])
 
+    @app.get("/api/jobs/{job_id}/thumb")
+    def get_thumb(job_id: str):
+        """둘러보기 카드 썸네일(jpg). 로그인이 켜진 서버에서는 보기 권한(can_view)이 있는 사용자나 서명 주소만 (미들웨어)."""
+        path = thumbnail.thumb_file(store.job_dir(job_id))
+        if path is None:
+            raise ApiError("thumb_not_found")
+        return FileResponse(path, media_type="image/jpeg", content_disposition_type="inline")
+
     @app.get("/api/jobs/{job_id}/lectures/{n}/video")
     def get_video(job_id: str, n: str):
         d = store.job_dir(job_id)
@@ -529,12 +572,90 @@ def create_app(
         return Response(content=res.audio, media_type=res.media_type,
                         headers={"Cache-Control": "no-store", "X-Speak-Mode": res.mode, "X-Speak-Cached": "1" if res.cached else "0"})
 
+    # ------------------------------------------------------------ AI 도우미: 제안(미리보기)과 적용. 제공자·모델 이름은 응답에 나가지 않는다 (api/scene_assist.py)
+    async def read_assist_form(request: Request) -> tuple[str, tuple[bytes, str | None] | None, bool]:
+        """multipart 본문: prompt(글), image(사진 한 장, 선택). 크기는 media.images.MAX_IMAGE_BYTES 를 쓴다. 검사는 scene_assist.prepare_image."""
+        if request.url.query:
+            raise ApiError("unsupported_param")
+        try:
+            length = int(request.headers.get("content-length", ""))
+        except ValueError:
+            raise ApiError("bad_form") from None
+        if length > MAX_IMAGE_BYTES + BODY_OVERHEAD:
+            raise ApiError("assist_image_too_large")
+        try:
+            async with request.form(max_files=1, max_fields=2) as form:
+                keys = [k for k, _ in form.multi_items()]
+                if not set(keys) <= {"prompt", "image"} or len(keys) != len(set(keys)) or "prompt" not in keys:
+                    raise ApiError("unsupported_param")
+                text = form.get("prompt")
+                if not isinstance(text, str):
+                    raise ApiError("bad_form")
+                prompt = scene_assist.parse_prompt(json.dumps({"prompt": text}).encode(), settings.assist_prompt_max_chars)
+                upload = form.get("image")
+                if upload is None:
+                    return prompt, None, False
+                if not isinstance(upload, UploadFile):
+                    raise ApiError("bad_form")
+                data = await upload.read(MAX_IMAGE_BYTES + 1)
+                if len(data) > MAX_IMAGE_BYTES:
+                    raise ApiError("assist_image_too_large")
+                return prompt, (data, upload.filename), False
+        except (MultiPartException, HTTPException):
+            raise ApiError("bad_form") from None
+
+    @app.post("/api/jobs/{job_id}/scenes/{n}/assist")
+    async def assist_suggest(request: Request, job_id: str, n: str):
+        """[도우미에게 부탁하기]: 화면 글과 대본 제안을 만들어 미리보기로 돌려준다. 영상은 만들지 않는다."""
+        ip = request.client.host if request.client else "unknown"
+        if not edit_limiter.allow(ip):
+            raise ApiError("rate_limited")
+        if request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+            prompt, image, remove_image = await read_assist_form(request)  # 사진 한 장을 함께 보내는 요청
+        else:
+            image = None
+            prompt, remove_image = await read_script(request, lambda raw: scene_assist.parse_request(raw, settings.assist_prompt_max_chars))
+        principal = who(request)
+        core = getattr(app.state, "assist_settings_fn", None)  # 테스트용 주입 (없으면 .env 설정)
+        return await run_in_threadpool(
+            scene_assist.suggest, job_id, n, prompt, manager, usage, user=principal.sub if principal else None,
+            core=core() if core else None, llm_factory=getattr(app.state, "assist_llm_fn", None), image=image, remove_image=remove_image,
+        )  # fmt: skip
+
+    @app.post("/api/jobs/{job_id}/scenes/{n}/assist/apply", status_code=202)
+    async def assist_apply(request: Request, job_id: str, n: str):
+        """[적용]: 저장된 제안을 다시 검사하고 그 장면만 다시 만든다. 진행은 GET /api/jobs/{id} 의 edit."""
+        ip = request.client.host if request.client else "unknown"
+        if not edit_limiter.allow(ip):
+            raise ApiError("rate_limited")
+        proposal_id = await read_script(request, scene_assist.parse_apply)
+
+        def work() -> dict:
+            with approve_lock:  # 같은 작업의 다른 수정, 목차 저장과 겹치지 않게
+                return scene_assist.start_apply(job_id, n, proposal_id, manager, usage)
+
+        return await run_in_threadpool(work)
+
+    @app.post("/api/jobs/{job_id}/scenes/{n}/assist/undo", status_code=202)
+    async def assist_undo(request: Request, job_id: str, n: str):
+        """[이전 모습으로 되돌리기]: 도우미 [적용] 직전의 그 장면으로 되돌리고 그 장면만 다시 만든다. 직접 고친 뒤라면 {"force": true} 가 있어야 한다."""
+        ip = request.client.host if request.client else "unknown"
+        if not edit_limiter.allow(ip):
+            raise ApiError("rate_limited")
+        force = await read_script(request, scene_assist.parse_undo)
+
+        def work() -> dict:
+            with approve_lock:  # 같은 작업의 다른 수정, 목차 저장과 겹치지 않게
+                return scene_assist.start_undo(job_id, n, force, manager, usage)
+
+        return await run_in_threadpool(work)
+
     # ------------------------------------------------------------ 읽는 법(발음) 수정: 용어집과 음성 글자 미리보기는 GET .../pronunciation 에서만 나간다
     @app.get("/api/jobs/{job_id}/pronunciation")
     def get_pronunciation(job_id: str):
         return pronunciation.view(job_id, store, settings)
 
-    async def read_entries(request: Request, *, allow_account: bool = False, max_entries: int = pronunciation.MAX_ENTRIES,
+    async def read_entries(request: Request, *, allow_account: bool = False, allow_display: bool = False, max_entries: int = pronunciation.MAX_ENTRIES,
                            max_bytes: int = pronunciation.MAX_BODY_BYTES, extras: dict | None = None):  # fmt: skip
         """본문 {"entries": {...}} (allow_account 면 선택 키 "account": bool 도). allow_account 면 (entries, account) 를 돌려준다."""
         if request.url.query:
@@ -546,7 +667,7 @@ def create_app(
             raw += part
             if len(raw) > max_bytes:
                 raise ApiError("glossary_too_large")
-        return pronunciation.parse_entries(bytes(raw), allow_account=allow_account, max_entries=max_entries, max_bytes=max_bytes, extras=extras)
+        return pronunciation.parse_entries(bytes(raw), allow_account=allow_account, allow_display=allow_display, max_entries=max_entries, max_bytes=max_bytes, extras=extras)
 
     @app.post("/api/jobs/{job_id}/pronunciation/check")
     async def check_pronunciation(request: Request, job_id: str):
@@ -567,8 +688,12 @@ def create_app(
         """[낡은 씬 다시 만들기]: 저장만 해 둔 읽는 법을 고른 씬에 반영한다 (뒤에서 만들고 202, 진행은 GET /api/jobs/{id} 의 edit)."""
         if request.url.query or not request.headers.get("content-type", "").lower().startswith("application/json"):
             raise ApiError("bad_request")
-        raw = await request.body()
-        targets = pronunciation.parse_scenes(raw)
+        raw = bytearray()
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            raw += part
+            if len(raw) > pronunciation.MAX_BODY_BYTES:
+                raise ApiError("glossary_too_large")
+        targets = pronunciation.parse_scenes(bytes(raw))
 
         def work() -> dict:
             with approve_lock:
@@ -596,23 +721,50 @@ def create_app(
         return res
 
     # ------------------------------------------------------------ 계정(회사) 용어집: 한 번 등록하면 다음에 올리는 영상부터 자동 (로그인이 꺼져 있으면 공용 하나)
+    def glossary_display(owner: str | None) -> dict:
+        """표시 글자가 있을 때만 응답에 "display" 를 더한다 (없으면 응답이 예전과 같은 모양이라 옛 화면도 그대로 쓴다)."""
+        d = glossaries.display(owner)
+        return {"display": d} if d else {}
+
     @app.get("/api/glossary")
     def get_glossary(request: Request):
         p = who(request)
-        return {"glossary": glossaries.flat(p.email if p else None), "max_entries": settings.glossary_max_entries}
+        owner = p.email if p else None
+        return {"glossary": glossaries.flat(owner), **glossary_display(owner), "max_entries": settings.glossary_max_entries}
 
     @app.post("/api/glossary")
     async def save_glossary(request: Request):
         """{"entries": {"낱말": "읽는 법" | null}} 를 계정 용어집에 더하거나 지운다 (여러 줄 붙여 넣기·CSV 는 화면이 entries 로 바꿔 보낸다)."""
-        entries = await read_entries(request, max_entries=settings.glossary_max_entries, max_bytes=GLOSSARY_BODY_BYTES)
+        entries = await read_entries(request, allow_display=True, max_entries=settings.glossary_max_entries, max_bytes=GLOSSARY_BODY_BYTES)
         p = who(request)
-        flat = await run_in_threadpool(glossaries.update, p.email if p else None, entries)
-        return {"glossary": flat, "max_entries": settings.glossary_max_entries}
+        owner = p.email if p else None
+        flat = await run_in_threadpool(glossaries.update, owner, entries)
+        return {"glossary": flat, **glossary_display(owner), "max_entries": settings.glossary_max_entries}
+
+    @app.get("/api/glossary/hints")
+    def glossary_hints(word: str = ""):
+        """용어 사전의 추천 읽는 법: 발음 교정과 같은 추천(용어 추천 목록 → 한 글자씩 읽기). 저장하지 않는다."""
+        w = word.strip()
+        if not w or len(w) > GLOSSARY_HINT_WORD_MAX or any(c in w for c in "{}\r\n\t"):
+            raise ApiError("glossary_invalid")
+        return {"word": w, "hints": hints_for(w)[:GLOSSARY_HINT_MAX]}
+
+    @app.post("/api/glossary/speak")
+    async def glossary_speak_reading(request: Request):
+        """용어 사전의 읽는 법 미리 듣기: 음성 바이트 (mp3, mock 서버는 무음 wav). 진짜 음성은 하루 사용량에서 차감한다 (api/glossary_speak.py)."""
+        ip = request.client.host if request.client else "unknown"
+        if not speak_limiter.allow(ip):  # 본문을 읽기 전에 (문장 미리듣기와 같은 분당 한도를 함께 쓴다)
+            raise ApiError("rate_limited")
+        text = await read_script(request, glossary_speak.parse_text)
+        p = who(request)
+        res = await run_in_threadpool(glossary_speak.speak, text, p.email if p else None, manager, usage)
+        return Response(content=res.audio, media_type=res.media_type,
+                        headers={"Cache-Control": "no-store", "X-Speak-Mode": res.mode, "X-Speak-Cached": "1" if res.cached else "0"})
 
     # ------------------------------------------------------------ 업로드 -> 실행
-    def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True) -> None:
+    def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True, edit: bool = False) -> None:
         ip = request.client.host if request.client else "unknown"
-        if not limiter.allow(ip):
+        if not (edit_limiter if edit else limiter).allow(ip):  # edit: 승인·목차 저장·분량 바꾸기는 업로드와 따로 센다
             raise ApiError("rate_limited")
         if request.url.query:  # llm, tts, voice 등 어떤 쿼리도 받지 않는다 (무시가 아니라 거절)
             raise ApiError("unsupported_param")
@@ -671,6 +823,8 @@ def create_app(
         precheck(request, forms=("multipart/form-data", "application/x-www-form-urlencoded"))  # 자료 없이 주제만이면 파일이 없다
         if len(store.all_ids()) >= settings.max_stored_jobs:
             raise ApiError("storage_full")
+        if settings.real_auto_enabled():  # PPT 와 같이 파일을 저장하기 전에: 키가 없거나 오늘 한도가 이미 찼으면 바로 알린다
+            auto_gate(who(request).email if who(request) else None, jobs=False)
         try:
             async with request.form(max_files=doc_flow.MAX_DOC_FILES + 1, max_fields=8) as form:
                 keys = {k for k, _ in form.multi_items()}
@@ -807,7 +961,7 @@ def create_app(
     @app.post("/api/jobs/{job_id}/approve", status_code=202)
     def approve(request: Request, job_id: str, raw: bytes = subtitles.APPROVE_BODY):
         """확인 화면의 "이 목차로 만들기". 본문은 선택: 없거나 {} 이면 자막 off, {"subtitles": ...} 만 받는다. review 대기 중인 흐름 B 작업만."""
-        precheck(request, forms=(), busy=False)  # busy 는 아래 start 가 확인한다 (상태 오류를 먼저 알려 준다)
+        precheck(request, forms=(), busy=False, edit=True)  # busy 는 아래 start 가 확인한다 (상태 오류를 먼저 알려 준다)
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
@@ -870,7 +1024,7 @@ def create_app(
                                     usage=usage, busy=manager.is_busy(), notice=DECK_NOTICE)  # fmt: skip
         return d, pptx, deck, voice, quote
 
-    def start_real_doc(job_id: str, given: str | None) -> dict:
+    def start_real_doc(job_id: str, given: str | None, fresh: frozenset[int] | None = None) -> dict:
         """흐름 B 진짜 실행 시작. given 이 있으면(관리자 승인) 사람이 본 해시와 같을 때만, 없으면(자동 모드) 같은 잠금 안에서 방금 계산한 예상으로 시작한다."""
         with approve_lock:  # 같은 작업의 승인, 목차 저장, 수정과 겹치지 않게. 해시도 이 안에서 다시 계산한다
             d, deck, voice, quote = real_quote(job_id)
@@ -890,7 +1044,8 @@ def create_app(
 
                 def run(job_dir: Path, on_progress) -> None:  # noqa: ANN001
                     try:
-                        doc_flow.approve_and_render(job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=deck, real=real)
+                        with retry_hint.use_fresh_scenes(fresh):  # 다시 시도만: 실패했던 장면은 캐시된 같은 응답을 쓰지 않는다 (None 이면 아무것도 안 한다)
+                            doc_flow.approve_and_render(job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=deck, real=real)
                     except BaseException:
                         if not doc_flow.tts_started(job_dir):
                             usage.release(job_id, day)  # 음성 전에 실패하면 환불. 들어간 뒤면 이미 썼을 수 있어 그대로 둔다
@@ -991,10 +1146,150 @@ def create_app(
         log.info("%s job %s approved (real)", "deck" if is_deck else "doc", job_id)
         return res
 
+    def can_retry(d: Path, st: dict, meta: dict) -> bool:
+        """[다시 시도]로 이어서 만들 수 있는 작업: 멈춘 내가 올린 작업. 관리자가 진짜로 승인했던 작업은 자동 모드가 아니면 다시 승인할 방법이 없어 뺀다."""
+        return (st.get("state") == "failed" and bool(st.get("stages")) and store.kind(d) != "example"
+                and not (store.mode(d) == "real" and not settings.real_auto_enabled()))  # fmt: skip
+
+    @app.post("/api/jobs/{job_id}/retry", status_code=202)
+    async def retry_job(request: Request, job_id: str):
+        """[다시 시도]: 멈춘 작업을 같은 작업 폴더에서 이어서 다시 돌린다 (끝난 단계는 파이프라인이 다시 쓴다). 본문 없음.
+        자동 진짜 실행 서버는 새로 시작할 때와 같은 확인(키, 하루 한도, 예상, 예약)을 다시 거친다. 슬롯이 없으면 busy."""
+        precheck(request, forms=(), busy=False, edit=True)
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > RETRY_BODY_MAX_BYTES:
+            raise ApiError("approve_body_too_large")
+        got = 0
+        async for part in request.stream():
+            got += len(part)
+            if got > RETRY_BODY_MAX_BYTES:
+                raise ApiError("approve_body_too_large")
+        return await run_in_threadpool(retry_work, job_id)
+
+    def retry_work(job_id: str) -> dict:
+        d = store.job_dir(job_id)
+        auto = settings.real_auto_enabled()
+        owner = auth.owner_of(store.meta(d)) if gate else None
+        with approve_lock:
+            st, meta = store.status(d), store.meta(d)
+            if not can_retry(d, st, meta) or manager.is_active(job_id) or (st.get("edit") or {}).get("state") == "running":
+                raise ApiError("not_retryable")
+            if manager.is_busy():
+                raise ApiError("busy")
+            flow = store.flow(d)
+            if auto:  # 새로 시작할 때와 같은 호출 0회 사전 확인 (키, 하루 한도). 문서는 승인에서 횟수를 센다
+                try:
+                    auto_gate(owner, jobs=flow == FLOW_DECK)
+                except ApiError as e:
+                    raise public_exceeded(e) if e.code == "estimate_exceeded" else e from None
+            snap = {n: (d / n).read_bytes() for n in ("status.json", "job.json") if (d / n).is_file()}
+            code = store.failed_code(st)
+            fresh = None
+            if code == "script_gen_failed":  # 실패했던 장면은 캐시된 같은 응답을 되풀이하지 않게 캐시 읽기를 건너뛴다
+                sc = store.failed_scene(d, st)
+                fresh = frozenset({sc["scene_index"]}) if sc else None
+            prev = meta.get("retry") if isinstance(meta.get("retry"), dict) else {}
+            new_meta = {k: v for k, v in meta.items() if k != "real_exceeded"}
+            new_meta["retry"] = {"count": int(prev.get("count", 0) or 0) + 1, **({"from": code} if code else {})}
+
+            def restore() -> None:
+                for n, raw in snap.items():
+                    (d / n).write_bytes(raw)
+
+            def wrapped(work):  # noqa: ANN001, ANN202
+                def run(job_dir: Path, on_progress) -> None:  # noqa: ANN001
+                    with retry_hint.use_fresh_scenes(fresh):
+                        work(job_dir, on_progress)
+
+                return run
+
+            try:
+                write_json_atomic(d / "job.json", new_meta)
+                if flow == FLOW_DECK:
+                    store.reset_deck_for_retry(d)
+                    manager.start(job_id, wrapped(auto_deck_work if auto else manager.deck_work()))
+                    log.info("job %s retried", job_id)
+                    return {"job_id": job_id, "state": "running"}
+                kind = doc_flow.reset_for_retry(d)
+                if kind == "outline":
+                    manager.start(job_id, wrapped(doc_work))
+                    log.info("doc job %s retried (outline)", job_id)
+                    return {"job_id": job_id, "state": "running"}
+                if not auto:
+                    doc_flow.precheck_scenes(d)
+                    doc_flow.claim_review(d)
+                    manager.start(job_id, wrapped(lambda job_dir, on_progress: doc_flow.approve_and_render(
+                        job_dir, on_progress=on_progress, run_video=manager.video_fn, settings=mock_settings())))  # fmt: skip
+                    log.info("doc job %s retried (render)", job_id)
+                    return {"job_id": job_id, "state": "running"}
+            except BaseException:
+                restore()
+                raise
+        # 자동 진짜 실행의 문서 작업: 승인과 같은 길(예상, 상한, 예약, 시작). start_real_doc 이 같은 잠금을 잡으므로 잠금 밖에서 부른다
+        try:
+            res = start_real_doc(job_id, None, fresh)
+        except ApiError as e:
+            with approve_lock:
+                restore()
+            raise public_exceeded(e) if e.code == "estimate_exceeded" else e from None
+        except BaseException:
+            with approve_lock:
+                restore()
+            raise
+        log.info("doc job %s retried (real, auto)", job_id)
+        return {"job_id": job_id, "state": res.get("state", "running")}
+
+    @app.post("/api/jobs/{job_id}/name")
+    async def rename_job(request: Request, job_id: str):
+        """영상 제목 저장: JSON {"name": 문자열}. display_name 과 같은 정리(제어문자·경로 제거, 80자) 뒤 job.json 의 display_name 만 바꾼다. 예시 작업은 거절."""
+        precheck(request, forms=("application/json",), busy=False, edit=True)
+        d = store.job_dir(job_id)
+        raw = bytearray()
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            raw += part
+            if len(raw) > NAME_BODY_MAX_BYTES:
+                raise ApiError("approve_body_too_large")
+        try:
+            body = json.loads(bytes(raw))
+        except ValueError:
+            raise ApiError("bad_name") from None
+        name = title_name(body.get("name")) if isinstance(body, dict) and isinstance(body.get("name"), str) else ""
+        if not name:
+            raise ApiError("bad_name")
+
+        def work() -> dict:
+            with approve_lock:  # 다른 job.json 쓰기와 겹치지 않게
+                meta = store.meta(d)
+                if store.kind(d) == "example":
+                    raise ApiError("not_renamable")
+                write_json_atomic(d / "job.json", {**meta, "display_name": name})
+            return {"job_id": job_id, "name": name}
+
+        return await run_in_threadpool(work)
+
+    @app.post("/api/jobs/{job_id}/cancel", status_code=202)
+    async def cancel_job(request: Request, job_id: str):
+        """[취소]: 만드는 중인 내 작업을 멈춘다 (돌고 있는 렌더·ffmpeg 를 끄고 failed(cancelled) 로 남긴다). 본문은 없다. 대본 수정 중인 작업은 대상이 아니다."""
+        precheck(request, forms=(), busy=False, edit=True)
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > CANCEL_BODY_MAX_BYTES:
+            raise ApiError("approve_body_too_large")
+        got = 0
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            got += len(part)
+            if got > CANCEL_BODY_MAX_BYTES:
+                raise ApiError("approve_body_too_large")
+        d = store.job_dir(job_id)
+        st = store.status(d)
+        if st.get("state") != "running" or (st.get("edit") or {}).get("state") == "running" or not manager.cancel(job_id):
+            raise ApiError("not_cancellable")
+        log.info("job %s cancel requested", job_id)
+        return {"job_id": job_id, "state": "running", "cancelling": True}
+
     @app.put("/api/jobs/{job_id}/outline")
     async def save_outline(request: Request, job_id: str):
         """확인 화면의 "수정하기" 저장. JSON {base_sha256, title, objectives, sections}. review 대기 중인 흐름 B 작업만, 승인은 하지 않는다."""
-        precheck(request, forms=("application/json",), busy=False)
+        precheck(request, forms=("application/json",), busy=False, edit=True)
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
@@ -1019,14 +1314,16 @@ def create_app(
     @app.put("/api/jobs/{job_id}/outline/minutes")
     async def change_outline_minutes(request: Request, job_id: str):
         """목차 확인 화면의 "N분으로 바꾸기". JSON {base_sha256, minutes}. review 대기 중인 흐름 B 작업의 목차 minutes 만 바꾼다 (job.json 은 그대로)."""
-        precheck(request, forms=("application/json",), busy=False)
+        precheck(request, forms=("application/json",), busy=False, edit=True)
         d = store.job_dir(job_id)
         if store.flow(d) != FLOW_DOC:
             raise ApiError("not_in_review")
-        raw = await request.body()
-        if len(raw) > 1024:
-            raise ApiError("bad_minutes")
-        base, minutes = outline_edit.parse_minutes_request(raw)
+        raw = bytearray()
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            raw += part
+            if len(raw) > 1024:
+                raise ApiError("bad_minutes")
+        base, minutes = outline_edit.parse_minutes_request(bytes(raw))
 
         def work() -> dict:
             with approve_lock:

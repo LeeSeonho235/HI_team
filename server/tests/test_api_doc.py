@@ -55,7 +55,12 @@ def review_job(client, **kw):
     r = post_doc(client, **kw)
     assert r.status_code == 202, r.text
     job_id = r.json()["job_id"]
-    return job_id, wait_state(client, job_id, {"review", "failed"})
+    body = wait_state(client, job_id, {"review", "failed"})
+    manager = getattr(client.app.state, "manager", None)  # review 가 보인 뒤에도 이 작업의 스레드가 슬롯을 잠깐 더 쥐고 있다 (다음 요청이 busy 가 되는 간헐 실패)
+    thread = manager and manager._active.get(job_id)  # noqa: SLF001
+    if thread is not None:
+        thread.join(30)
+    return job_id, body
 
 
 # ---------------------------------------------------------------- 성공 흐름
@@ -238,7 +243,9 @@ def test_busy_approve_keeps_review_state(tmp_path):
     app, manager, _ = make(tmp_path, render=FakeRender(gate=gate))
     with TestClient(app) as c:
         first, _ = review_job(c)
+        assert manager.wait_idle()
         second, _ = review_job(c, topic="두 번째 주제")
+        assert manager.wait_idle()
         assert c.post(f"/api/jobs/{first}/approve").status_code == 202
         r = c.post(f"/api/jobs/{second}/approve")
         assert r.status_code == 429 and r.json()["error"] == "busy"

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { approveJob, createDocJob, createJob, getConfig, getContinueForm, getJob, listJobs } from './api'
+import { approveJob, cancelJob, createDocJob, createJob, getConfig, getContinueForm, getJob, listJobs, retryJob } from './api'
 import { getSession, initAuth, sessionEmail, signOut, subscribe } from './auth'
 import DocPanel from './components/DocPanel'
 import Gallery from './components/Gallery'
 import LoginPanel from './components/LoginPanel'
+import GlossaryPage from './components/GlossaryPage'
 import MyPage from './components/MyPage'
 import OutlinePanel from './components/OutlinePanel'
 import ProgressPanel from './components/ProgressPanel'
@@ -11,7 +12,8 @@ import TopNav from './components/TopNav'
 import ResultPanel from './components/ResultPanel'
 import UploadPanel from './components/UploadPanel'
 import { accountKey, clearJobStorage, historyState, isOtherAccountEntry, shouldResetForAccount } from './lib/accountSwitch'
-import { MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash } from './lib/format'
+import { GLOSSARY_HASH } from './lib/glossaryEdit'
+import { BUSY_RETRY_TEXT, MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash, submitErrorText } from './lib/format'
 
 const POLL_MS = 2000
 // 작업을 열거나 만든 직후 이 시간 동안은 더 자주 묻는다: mock 은 목차가 0.1초 안에 끝나는데 2초 간격이면 그만큼 진행 화면에서 기다린다
@@ -51,12 +53,16 @@ export default function App() {
   const [docForm, setDocForm] = useState(() => emptyDocForm())
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
+  const [busyRetry, setBusyRetry] = useState(null) // busy 로 거절됐을 때 [다시 시도]가 다시 보낼 함수 (없으면 null)
   const [approving, setApproving] = useState(false)
   const [jobs, setJobs] = useState([])
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [auth, setAuth] = useState({ ready: false, required: false, session: null }) // 로그인이 꺼진 서버는 required: false 그대로 예전 동작
   const [forbidden, setForbidden] = useState(false) // 로그인은 됐지만 허용 목록에 없는 계정
-  const [view, setView] = useState(() => (parseHash(window.location.hash).view === 'mine' ? 'mine' : 'home')) // home | mine (마이페이지 #mypage, 로그인이 켜진 서버만)
+  const [view, setView] = useState(() => (parseHash(window.location.hash).view === 'mine' ? 'mine' : 'home')) // home | mine (마이페이지 #mypage), 로그인이 켜진 서버만
+  // 나만의 용어 사전 (#glossary): 보던 화면(view·작업) 위에 덮어 보여 준다. 보던 화면은 숨기기만 해서 [← 뒤로가기]로 그대로 돌아온다
+  const [glossaryOpen, setGlossaryOpen] = useState(() => window.location.hash === GLOSSARY_HASH)
+  const glossaryReturn = useRef(null) // 용어 사전을 열 때 보던 화면 {screen, y}: 같은 화면으로 돌아오면 그 스크롤 위치로
   const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
   const continueFromId = useRef(null) // 이어서 만들기로 채운 입력 칸의 이전 작업 id (목차 만들기 요청에 from_job 으로 보낸다)
   const formJobId = useRef(null) // 지금 입력 칸(docForm)으로 만든 작업
@@ -113,6 +119,25 @@ export default function App() {
     if (window.location.hash !== MYPAGE_HASH) window.history.pushState(acctState(true), '', MYPAGE_HASH)
   }
 
+  // 나만의 용어 사전: 보던 화면은 그대로 두고 (작업·대본 수정 내용 유지) 주소 #glossary 에 기록을 남긴다.
+  // glossaryBack 표시: 이 앱 안에서 연 기록이라 [← 뒤로가기]가 history.back() 으로 직전 화면에 갈 수 있다 (주소로 바로 들어오면 없다)
+  function openGlossary() {
+    if (window.location.hash === GLOSSARY_HASH) return
+    glossaryReturn.current = { screen: screenRef.current, y: window.scrollY }
+    setGlossaryOpen(true)
+    window.history.pushState({ ...acctState(true), glossaryBack: true }, '', GLOSSARY_HASH)
+  }
+
+  // [← 뒤로가기]: 직전 화면으로 (아래 popstate 가 용어 사전을 닫는다). 주소로 바로 들어와 직전 화면이 없으면 메인으로
+  function closeGlossary() {
+    if (window.history.state && window.history.state.glossaryBack) {
+      window.history.back()
+      return
+    }
+    setGlossaryOpen(false)
+    startNew()
+  }
+
   // 같은 작업 안에서 화면만 바꾼다 (결과 → 대본 수정 → 최종 영상): 작업을 다시 불러오지 않는다.
   // 대본 수정에 들어갈 때만 기록을 남겨(pushed) 브라우저 뒤로가기가 결과 화면으로 오게 하고, [돌아가기]는 그 기록을 되돌린다.
   // 최종 영상은 대본 수정 기록 자리를 바꿔 쓴다 (뒤로가기 → 결과 화면)
@@ -160,7 +185,7 @@ export default function App() {
     acct.current = next
     setAuth((a) => ({ ...a, session }))
     if (!session) {
-      setJobs([]); setForbidden(false); setView('home')
+      setJobs([]); setForbidden(false); setView('home'); setGlossaryOpen(false)
     }
     if (shouldResetForAccount(prev, next)) {
       setJob(null); setJobError(''); setSubmitError(''); setJobId(null); setJobView(null); setView('home')
@@ -170,7 +195,7 @@ export default function App() {
       lastSubmit.current = null
       clearJobStorage(window.localStorage)
       window.history.replaceState(historyState(next), '', window.location.pathname + window.location.search)
-    } else if (!session && window.location.hash === MYPAGE_HASH) {
+    } else if (!session && (window.location.hash === MYPAGE_HASH || window.location.hash === GLOSSARY_HASH)) {
       window.history.replaceState(historyState(next), '', window.location.pathname + window.location.search)
     }
   }), [])
@@ -188,6 +213,13 @@ export default function App() {
   jobIdRef.current = jobId
   useEffect(() => {
     const onHash = () => {
+      // 용어 사전 주소: 보던 화면(작업·view)은 건드리지 않고 덮어 보여 주기만 한다 (대본 수정 내용이 사라지지 않으니 묻지 않는다)
+      if (window.location.hash === GLOSSARY_HASH && !isOtherAccountEntry(window.history.state, acct.current ?? null)) {
+        glossaryReturn.current = { screen: screenRef.current, y: window.scrollY }
+        setGlossaryOpen(true)
+        return
+      }
+      setGlossaryOpen(false)
       const { jobId: id, view: v } = parseHash(window.location.hash)
       if (v !== 'edit' && !confirmLeave()) {
         window.history.pushState(acctState(true), '', jobHash(jobIdRef.current, 'edit'))
@@ -288,13 +320,15 @@ export default function App() {
   async function submit(send) {
     setSubmitting(true)
     setSubmitError('')
+    setBusyRetry(null)
     try {
       const created = await send()
       lastSubmit.current = send
       select(created.job_id)
       refreshJobs()
     } catch (e) {
-      setSubmitError(errorText(e.code, e.exceeded)) // 429 busy → "다른 작업이 실행 중이에요. 잠시 뒤에 다시 시도해 주세요"
+      setSubmitError(submitErrorText(e.code, e.exceeded)) // 429 busy → "다른 작업이 만드는 중이에요. 끝나면 다시 눌러 주세요" + [다시 시도]
+      if (e.code === 'busy') setBusyRetry(() => () => submit(send))
     } finally {
       setSubmitting(false)
     }
@@ -303,16 +337,46 @@ export default function App() {
   async function approve() {
     setApproving(true)
     setSubmitError('')
+    setBusyRetry(null)
     try {
       await approveJob(job.job_id)
       setJob({ ...job, state: 'running' }) // 폴링을 다시 시작한다 (다음 응답이 실제 단계를 채운다)
       refreshJobs()
     } catch (e) {
-      setSubmitError(errorText(e.code, e.exceeded))
+      setSubmitError(submitErrorText(e.code, e.exceeded))
+      if (e.code === 'busy') setBusyRetry(() => approve)
       if (e.code === 'not_in_review') getJob(job.job_id).then(setJob).catch(() => {})
     } finally {
       setApproving(false)
     }
+  }
+
+  // 실패 화면의 [다시 시도]: 같은 작업에서 멈춘 곳부터 이어서 만든다 (새로고침해도 된다). 이어서 만들 수 없는 작업만 예전처럼 같은 요청을 새로 보낸다
+  async function retry() {
+    setSubmitError('')
+    setBusyRetry(null)
+    try {
+      await retryJob(job.job_id)
+      setJob({ ...job, state: 'running' }) // 폴링을 다시 시작한다 (다음 응답이 실제 단계를 채운다)
+      refreshJobs()
+    } catch (e) {
+      if (e.code === 'not_retryable') {
+        if (lastSubmit.current) submit(lastSubmit.current)
+        else startNew()
+        return
+      }
+      setSubmitError(submitErrorText(e.code, e.exceeded))
+    }
+  }
+
+  async function cancel() {
+    try {
+      await cancelJob(job.job_id)
+    } catch (e) {
+      getJob(job.job_id).then(setJob).catch(() => {}) // 이미 끝났거나 취소됐을 수 있다: 서버의 지금 상태를 다시 읽는다
+      throw e // 화면이 안내 문구를 띄운다 (끝났으면 화면이 바뀌어 사라진다)
+    }
+    getJob(job.job_id).then(setJob).catch(() => {})
   }
 
   function startNew() {
@@ -356,10 +420,11 @@ export default function App() {
     select(null)
   }
 
-  const isExample = job && job.kind === 'example'
   const galleryJobs = auth.required ? jobs.filter((j) => j.scope !== 'other') : jobs // 둘러보기: 내 작업과 공개 작업 (다른 사용자의 비공개 작업은 마이페이지, 관리자만)
+  const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running', 'review', 'failed'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 만드는 중인 영상: 문서로·PPT로 화면 제목 옆 "작업 중인 영상이 있어요" 알림. 로그인이 켜진 서버에서는 내 것만
   const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
   const mypage = loggedIn && view === 'mine' && !jobId
+  const glossaryPage = loggedIn && glossaryOpen // 용어 사전은 로그인한 사람만
 
   // 화면이 바뀌면 맨 위부터 보여 준다 (한 페이지 안에서 내용만 바꾸므로 그대로 두면 이전 화면의 스크롤 위치에서 시작한다).
   // 새로고침도 맨 위부터: 브라우저가 스크롤 위치를 되살리지 않게 한다
@@ -371,10 +436,25 @@ export default function App() {
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [screen])
+  const screenRef = useRef(screen)
+  screenRef.current = screen
+
+  // 용어 사전을 열면 맨 위부터, 숨겨진 화면에서 재생 중인 영상·소리는 멈춘다.
+  // 닫고 같은 화면으로 돌아오면 열기 전 스크롤 위치로 (다른 화면이 되었으면 위의 맨 위로 올리기 그대로)
+  useEffect(() => {
+    if (glossaryPage) {
+      document.querySelectorAll('.app-screen video, .app-screen audio').forEach((m) => { if (!m.paused) m.pause() })
+      window.scrollTo(0, 0)
+      return
+    }
+    const back = glossaryReturn.current
+    glossaryReturn.current = null
+    if (back && back.screen === screenRef.current) window.scrollTo(0, back.y)
+  }, [glossaryPage])
 
   let main
   if (needLogin) {
-    main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} />
+    main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} google={Boolean(config && config.auth && config.auth.supabase_url)} />
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
   } else if (mypage) {
@@ -382,13 +462,14 @@ export default function App() {
   } else if (jobId && !job) {
     main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
   } else if (job && job.state === 'review') {
-    main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onRestart={backToForm} />
+    main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onBusyRetry={submitError === BUSY_RETRY_TEXT ? busyRetry : null} onRestart={backToForm} />
   } else if (job && job.state === 'done') {
     main = (
       <ResultPanel
         key={job.job_id} job={job} onNew={startNew} onRefresh={() => getJob(job.job_id).then(setJob).catch(() => {})}
         view={jobView} onView={openView} onDirtyChange={setEditDirty}
         onContinue={job.can_continue ? () => continueFrom(job) : undefined}
+        onRenamed={(name) => { setJob((j) => (j && j.job_id === job.job_id ? { ...j, name } : j)); refreshJobs() }}
       />
     )
   } else if (job) {
@@ -397,7 +478,10 @@ export default function App() {
         job={job}
         nowMs={nowMs}
         retryError={submitError}
-        onRetry={() => (lastSubmit.current ? submit(lastSubmit.current) : startNew())}
+        onCancel={cancel}
+        disconnected={Boolean(jobError)}
+        onRetry={retry}
+        onNew={startNew}
       />
     )
   } else if (mode === 'doc') {
@@ -417,8 +501,10 @@ export default function App() {
         }}
         submitting={submitting}
         submitError={submitError || jobError}
+        onBusyRetry={submitError === BUSY_RETRY_TEXT ? busyRetry : null}
         onUsePptx={(f) => { setMode('deck'); setFile(f); setSubmitError('') }}
         continued={continued}
+        hasWorking={workingJobs.length > 0}
       />
     )
   } else {
@@ -434,6 +520,8 @@ export default function App() {
         }}
         submitting={submitting}
         submitError={submitError || jobError}
+        onBusyRetry={submitError === BUSY_RETRY_TEXT ? busyRetry : null}
+        hasWorking={workingJobs.length > 0}
       />
     )
   }
@@ -442,12 +530,15 @@ export default function App() {
     <>
       <TopNav
         user={loggedIn ? sessionEmail(auth.session) : null}
-        onNew={() => { if (confirmLeave()) startNew() }}
-        onMine={() => { if (confirmLeave()) openMine() }}
+        onNew={() => { if (confirmLeave()) { setGlossaryOpen(false); startNew() } }}
+        onMine={() => { if (confirmLeave()) { setGlossaryOpen(false); openMine() } }}
+        onGlossary={openGlossary} // 보던 화면을 숨기기만 하므로 "수정한 내용이 사라져요"를 묻지 않는다
         // 로그아웃이 실패하면 (인터넷 끊김 등) 대본 수정 화면에 그대로 남으니, "나가기로 함" 표시를 풀어 다음 새로고침·뒤로가기 때 다시 묻는다
         onSignOut={() => { if (confirmLeave()) signOut().finally(() => { leaveOk.current = false }) }}
       />
       <main className="app">
+        {/* 용어 사전을 보는 동안 보던 화면은 숨기기만 한다 (지우면 대본 수정 중인 내용이 사라진다) */}
+        <div className="app-screen" hidden={glossaryPage}>
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
           <div className="hero">
             <h1 className="hero-title">
@@ -466,11 +557,22 @@ export default function App() {
           </div>
         )}
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
-          <div className="mode-switch rise rise-3" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}>
+          <div
+            className="mode-switch rise rise-3" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}
+            onKeyDown={(e) => { // 좌우 화살표로 탭 옮기기 (Home·End 는 처음과 끝)
+              const at = MODES.findIndex((m) => m.key === mode)
+              const to = { ArrowRight: (at + 1) % MODES.length, ArrowLeft: (at + MODES.length - 1) % MODES.length, Home: 0, End: MODES.length - 1 }[e.key]
+              if (to === undefined) return
+              e.preventDefault()
+              setMode(MODES[to].key)
+              setSubmitError('')
+              e.currentTarget.querySelectorAll('[role="tab"]')[to]?.focus()
+            }}
+          >
             <span className="mode-indicator" aria-hidden="true" />
             {MODES.map((m) => (
               <button
-                key={m.key} type="button" role="tab" className="chip" aria-selected={mode === m.key} aria-pressed={mode === m.key}
+                key={m.key} type="button" role="tab" className="chip" aria-selected={mode === m.key} tabIndex={mode === m.key ? 0 : -1}
                 onClick={() => { setMode(m.key); setSubmitError('') }}
               >
                 {m.label}
@@ -478,10 +580,15 @@ export default function App() {
             ))}
           </div>
         )}
-        {isExample && <p className="muted focus-width">예시 결과를 보는 중입니다 (웹이 만든 영상이 아닙니다)</p>}
         {main}
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} />}
+        </div>
+        {glossaryPage && (
+          <div className="app-screen">
+            <GlossaryPage onBack={closeGlossary} />
+          </div>
+        )}
       </main>
     </>
   )

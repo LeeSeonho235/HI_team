@@ -2,6 +2,7 @@
 // 로그인이 켜진 서버(auth.js)에서는 요청마다 X-Auth-Token 헤더에 access token 을 싣는다 (Authorization 은 사이트 비밀번호가 쓴다). 꺼져 있으면 예전과 같다.
 
 import { getAccessToken, notifyUnauthorized } from './auth'
+import { responseErrorCode } from './lib/format'
 
 export class ApiError extends Error {
   constructor(code, status, exceeded) {
@@ -27,7 +28,7 @@ async function request(path, options) {
     // JSON이 아닌 응답은 아래에서 상태 코드로만 판단한다
   }
   if (res.status === 401 && body && (body.error === 'login_required' || body.error === 'invalid_token')) notifyUnauthorized()
-  if (!res.ok) throw new ApiError((body && body.error) || 'bad_response', res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
+  if (!res.ok) throw new ApiError(responseErrorCode(body, res.status), res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
   return body
 }
 
@@ -88,6 +89,14 @@ export const estimateDeck = (file) => {
 const OCR_DEMO = import.meta.env.VITE_SCENE_EDIT_FAKE === '1' && new URLSearchParams(window.location.search).has('ocr-demo')
 export const getOutline = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/outline`)
   .then((o) => (OCR_DEMO ? { ...o, scanned_files: ['스캔본_보안교육.pdf'] } : o))
+// 멈춘 작업을 같은 작업에서 이어서 다시 만든다 (본문 없음). 이어서 만들 수 없는 작업은 서버가 not_retryable 로 거절한다
+export const retryJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/retry`, { method: 'POST' })
+// 영상 제목 저장 (서버가 정리해서 돌려준 이름을 쓴다)
+export const renameJob = (jobId, name) => request(`/api/jobs/${encodeURIComponent(jobId)}/name`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+})
+// 만드는 중인 내 작업 취소 (본문 없음). 대본 수정 중인 작업은 서버가 거절한다 (not_cancellable)
+export const cancelJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
 export const approveJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/approve`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subtitles: SUBTITLES }),
 })
@@ -144,7 +153,7 @@ async function requestRaw(path, options = {}) {
     // JSON이 아닌 오류 응답은 상태 코드로만
   }
   if (res.status === 401 && body && (body.error === 'login_required' || body.error === 'invalid_token')) notifyUnauthorized()
-  throw new ApiError((body && body.error) || 'bad_response', res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
+  throw new ApiError(responseErrorCode(body, res.status), res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
 }
 
 // 고친 문장 하나 미리듣기 (스피커): {bytes: ArrayBuffer, mode: real|mock, cached}.
@@ -156,6 +165,33 @@ export async function speakSentence(jobId, n, text) {
   })
   return { bytes: await res.arrayBuffer(), mode: res.headers.get('X-Speak-Mode') || 'real', cached: res.headers.get('X-Speak-Cached') === '1' }
 }
+
+// 용어 사전의 읽는 법 미리 듣기 (▶): {bytes: ArrayBuffer, mode: real|mock, cached}. mock 서버는 무음이라 화면이 브라우저 음성으로 대신 읽는다.
+// 가짜 모드는 {speech: 글, mode: 'fake'}
+export async function speakGlossary(text) {
+  if (SCENE_EDIT_FAKE) return fake().then((f) => f.speakGlossary(text)).catch(rethrow)
+  const res = await requestRaw('/api/glossary/speak', {
+    method: 'POST', body: JSON.stringify({ text }), headers: { 'Content-Type': 'application/json' },
+  })
+  return { bytes: await res.arrayBuffer(), mode: res.headers.get('X-Speak-Mode') || 'real', cached: res.headers.get('X-Speak-Cached') === '1' }
+}
+
+// AI 도우미: 제안(미리보기, 영상은 만들지 않는다)과 적용(202, 진행은 getEditState). 가짜 모드에는 도우미가 없다 (설정 안 됨으로 보인다)
+const assistRequest = (jobId, n, action, body) => (SCENE_EDIT_FAKE
+  ? Promise.reject(new ApiError('assist_not_configured', 503))
+  : request(sceneUrl(jobId, n, action), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
+// 사진(File 한 장)이 있으면 multipart (prompt, image), 사진 빼기는 removeImage: true (JSON)
+export function suggestAssist(jobId, n, prompt, { image = null, removeImage = false } = {}) {
+  if (!image) return assistRequest(jobId, n, 'assist', removeImage ? { prompt, remove_image: true } : { prompt })
+  if (SCENE_EDIT_FAKE) return Promise.reject(new ApiError('assist_not_configured', 503))
+  const form = new FormData()
+  form.append('prompt', prompt)
+  form.append('image', image, image.name)
+  return request(sceneUrl(jobId, n, 'assist'), { method: 'POST', body: form })
+}
+// 되돌리기: 도우미 [적용] 직전의 그 장면으로 (202, 진행은 getEditState). 적용 뒤에 직접 고쳤으면 force: true 가 있어야 한다
+export const undoAssist = (jobId, n, force = false) => assistRequest(jobId, n, 'assist/undo', force ? { force: true } : {})
+export const applyAssist = (jobId, n, proposalId) => assistRequest(jobId, n, 'assist/apply', { proposal_id: proposalId })
 
 // 다시 만드는 진행: GET /api/jobs/{id} 의 edit 필드 {state, scene, error} (없으면 null)
 export const getEditState = (jobId) => (SCENE_EDIT_FAKE
@@ -201,7 +237,8 @@ export const rebuildStalePronunciation = (jobId, scenes) => (SCENE_EDIT_FAKE
   : request(pronUrl(jobId, '/rebuild'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scenes }),
   }))
-// 계정(회사) 용어집: {glossary: {낱말: 읽는 법}, max_entries}. 로그인이 꺼진 서버는 공용 하나
+// 계정(회사) 용어집: {glossary: {낱말: 읽는 법}, display?: {낱말: 표시 글자}, max_entries} (display 는 있을 때만). 로그인이 꺼진 서버는 공용 하나.
+// 저장 entries 값: "읽는 법"(문자열, 옛 모양) | null(지우기) | {say, display}(둘 다 바꾸기, 비운 칸은 null)
 export const getGlossary = () => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.getGlossary())
   : request('/api/glossary'))
@@ -213,3 +250,8 @@ export const saveGlossary = (entries) => (SCENE_EDIT_FAKE
 export const setVisibility = (jobId, visibility) => request(`/api/jobs/${encodeURIComponent(jobId)}/visibility`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ visibility }),
 })
+
+// 용어 사전 [새 용어 추가]의 추천 읽는 법: {word, hints: [읽기...]} (발음 교정의 추천과 같은 목록, 저장하지 않는다)
+export const getGlossaryHints = (word) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.glossaryHints(word)).catch(rethrow)
+  : request(`/api/glossary/hints?word=${encodeURIComponent(word)}`))

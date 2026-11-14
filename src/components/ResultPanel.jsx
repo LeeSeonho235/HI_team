@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { setVisibility } from '../api'
+import { renameJob, setVisibility } from '../api'
 import { errorText, formatDuration, versionedUrl } from '../lib/format'
 import SceneEditor from './SceneEditor'
 import ScriptView from './ScriptView'
@@ -9,15 +9,15 @@ const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
 const CHECK = 'M5 12l5 5L20 7'
 const titleKey = (jobId) => `title:${jobId}`
 const readTitle = (jobId) => { try { return window.localStorage.getItem(titleKey(jobId)) } catch { return null } }
-const writeTitle = (jobId, v) => { try { window.localStorage.setItem(titleKey(jobId), v) } catch { /* 저장 못 해도 화면은 그대로 */ } }
+const clearTitle = (jobId) => { try { window.localStorage.removeItem(titleKey(jobId)) } catch { /* 지우지 못해도 화면은 그대로 */ } }
 
 // 결과 영역: 강의 목록, HTML5 video 재생. PPT로 만든 결과도 문서로 만든 결과와 같은 모양 (요약 상자 없음). 예시(kind: example)는 웹이 만든 게 아니라는 배지를 반드시 붙인다.
 // 문서로 만든 작업(flow: doc)은 만든 PPT 받기 링크를 보여 준다.
 // [대본 수정하기]는 이 자리를 페이지 폭의 대본 수정 화면(SceneEditor)으로 바꾼다. 고칠 수 있는지는 그 화면이 서버에 묻는다.
 // 대본 수정 화면에서 [이대로 만들기]가 끝나면 최종 영상 화면이 된다: 모양은 결과 화면과 같고 [대본 수정하기] 자리에 [최종 영상] 받기가 있다.
-// [최종 영상]을 누르면 받기를 시작하고 바로 첫 화면(onNew)으로 간다 (링크의 받기가 먼저 시작되게 조금 뒤에).
-// 최종 영상 화면은 제목이 영상 아래에 작게 있고 연필로 고칠 수 있다 (서버에 이름 바꾸기 API가 없어 화면과 받는 파일 이름에만 쓴다).
-// 고친 제목은 이 브라우저의 localStorage(title:<job id>)에 남겨 새로고침·탭을 닫았다 열어도 그대로 보인다.
+// [최종 영상]을 누르면 받기를 시작하고, 그 자리에 "받기를 시작했어요" 안내와 [새로 만들기]를 보여 준다 (첫 화면으로 보내지 않는다).
+// 최종 영상 화면은 제목이 영상 아래에 작게 있고 연필로 고칠 수 있다. 고친 제목은 서버(POST /api/jobs/{id}/name)에 저장하고, 받는 파일 이름에도 쓴다.
+// 예전에 이 브라우저의 localStorage(title:<job id>)에만 남긴 제목은 서버 저장이 없던 작업의 표시용으로만 읽는다.
 // 씬을 다시 만들면 onRefresh(작업 상태 다시 읽기)를 부르고, 서명 없는 주소는 같으므로 ?v= 를 붙여 새 영상을 받는다 (서명 주소는 exp 가 바뀌어 새 주소).
 // 대본 수정·최종 영상 화면인지는 view/onView 로 App 이 주소(#job=…&view=edit|final)에 남긴다. onView 가 없으면 (main.jsx 미리 보기) 여기서만 기억한다.
 // onDirtyChange: 대본 수정 화면에 만들지 않은 수정이 있는지 (App 의 새로고침 경고)
@@ -25,9 +25,11 @@ const writeTitle = (jobId, v) => { try { window.localStorage.setItem(titleKey(jo
 // 공개 범위 (docs/visibility/README.md, 로그인이 켜진 서버만 job.visibility 가 온다): 만든 사람·관리자(job.can_edit)는 [나만 보기 | 전체 공개] 토글,
 // 다른 사람은 "전체 공개 · 만든 사람" 표시만. 다른 사람에게는 [대본 수정하기] 대신 [대본 보기](읽기 전용 ScriptView)가 같은 자리(view=edit)에 열린다.
 const PUBLIC_CONFIRM = '전체 공개하면 로그인한 모든 사용자가 이 영상과 자막, 대본, 목차, PPT, 원본 자료를 볼 수 있어요.\n고치기는 계속 나와 관리자만 할 수 있어요.\n\n전체 공개할까요?'
-export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false, view = null, onView, onDirtyChange, onContinue }) {
+export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false, view = null, onView, onDirtyChange, onContinue, onRenamed }) {
+  const [titleError, setTitleError] = useState('')
   const [continuing, setContinuing] = useState(false)
   const [continueError, setContinueError] = useState(false)
+  const [saveStarted, setSaveStarted] = useState(false) // [최종 영상]을 눌렀다
   const [selected, setSelected] = useState(0)
   const [localView, setLocalView] = useState(initialFinal ? 'final' : null)
   const shown = onView ? view : localView
@@ -72,12 +74,24 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
     )
   }
   // 빈 제목은 받지 않고 원래대로 둔다
-  function finishTitle() {
-    if (titleDraft.trim()) {
-      setTitle(titleDraft.trim())
-      writeTitle(job.job_id, titleDraft.trim())
-    }
+  // 고친 제목은 서버에 저장한다 (둘러보기·다른 PC 에서도 보이게). 실패하면 원래 제목으로 돌리고 안내한다
+  // 예전에 이 브라우저에만 남긴 제목(localStorage)은 서버 저장이 없던 작업의 표시용으로만 읽는다
+  async function finishTitle() {
+    const next = titleDraft.trim()
     setTitleDraft(null)
+    if (!next || next === title) return
+    const before = title
+    setTitle(next)
+    setTitleError('')
+    try {
+      const saved = await renameJob(job.job_id, next)
+      setTitle(saved.name)
+      clearTitle(job.job_id) // 서버 값이 기준이 된다 (옛 브라우저 값이 나중에 덮어 보이지 않게)
+      if (onRenamed) onRenamed(saved.name)
+    } catch (e) {
+      setTitle(before)
+      setTitleError(`제목을 저장하지 못했어요. ${errorText(e.code)}`)
+    }
   }
   async function changeVisibility(next) {
     if (next === vis || visSaving) return
@@ -147,6 +161,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
               )}
             </div>
             <p className="final-title-hint">영상을 받기 전에 제목을 정해 주세요</p>
+            {titleError && <p className="error-text" role="alert">{titleError}</p>}
           </div>
         )}
         {/* 오른쪽 묶음: 위에 받기 버튼, 그 밑에 공개 범위 (오른쪽 끝에 맞춘다) */}
@@ -196,23 +211,23 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
       </div>
       {isExample && (
         <p>
-          <span className="badge">예시 결과 · 웹이 만든 것이 아님 (진짜 음성, 미리 만든 영상)</span>
+          <span className="badge">예시 영상이에요 (미리 만들어 둔 영상)</span>
         </p>
       )}
 
-      {!lecture && <p className="muted">재생할 강의가 없습니다</p>}
+      {!lecture && <p className="muted">재생할 강의가 없어요</p>}
       {lecture && (
         <>
           <div className="lecture-list" role="group" aria-label="강의 목록">
             {lectures.map((lec, i) => (
               <button key={lec.n} type="button" aria-pressed={lec === lecture} onClick={() => setSelected(i)}>
                 {/* 길이·씬 수만 (섹션 이름은 넣지 않는다). 강의가 여러 개면 구분하려고 몇 강인지 붙인다 */}
-                {lectures.length > 1 && `${lec.n}강 · `}{formatDuration(lec.duration_sec)} · 씬 {lec.scene_count}개
+                {lectures.length > 1 && `${lec.n}강 · `}{formatDuration(lec.duration_sec)} · 장면 {lec.scene_count}개
               </button>
             ))}
           </div>
-          <VideoPlayer videoRef={videoRef} videoKey={videoUrl} src={videoUrl}>
-            이 브라우저는 영상 재생을 지원하지 않습니다.
+          <VideoPlayer videoRef={videoRef} videoKey={videoUrl} src={videoUrl} onRetry={onRefresh}>
+            이 브라우저는 영상 재생을 지원하지 않아요.
           </VideoPlayer>
           {/* 최종 영상 화면: 영상 아래 오른쪽에 [대본 수정하기] [최종 영상] (제목·안내는 위로 옮김) */}
           {final && (
@@ -223,13 +238,19 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
                 <button type="button" className="final-edit" onClick={() => setShown('edit')}>대본 수정하기</button>
                 <a className="button-link result-final" href={videoUrl} download={`${title.trim() || '강의'}_${lecture.n}강.mp4`}
                   aria-label={`최종 영상 받기 (${lecture.n}강)`}
-                  onClick={() => setTimeout(onNew, 100)}>
+                  onClick={() => setSaveStarted(true)}>
                   최종 영상
                   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
                     fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
                   </svg>
                 </a>
+                </div>
+              )}
+              {saveStarted && (
+                <div className="final-saved" role="status">
+                  <p className="muted">받기를 시작했어요. 브라우저의 받은 파일을 확인해 주세요.</p>
+                  <button type="button" className="result-new" onClick={onNew}>새로 만들기</button>
                 </div>
               )}
             </div>

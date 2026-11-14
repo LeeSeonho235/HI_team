@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { recommendDocMinutes } from '../api'
-import { DOC_EXTENSIONS, formatBytes, realAutoNotice, recommendText, splitDocFiles, validateDocFiles } from '../lib/format'
+import { DOC_EXTENSIONS, formatBytes, recommendText, splitDocFiles, validateDocFiles } from '../lib/format'
 
 const RECOMMEND_DELAY_MS = 150 // 파일을 연달아 넣고 뺄 때 마지막 한 번만 묻는다
 const RECOMMEND_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다
 
 // 문서로 만들기 (흐름 B): 문서 파일(1개 이상) + 분량 → "목차 만들기". 주제 칸은 없다: 서버가 문서를 읽고 정한다 (제목은 목차·결과 화면에서 고칠 수 있다)
 // PPT 나 지원하지 않는 형식이 들어오면 목록에 넣지 않고 안내를 띄운다 (PPT 는 "PPT로 만들기"로 옮길 수 있다).
-export default function DocPanel({ config, configError, form, onFormChange, onSubmit, submitting, submitError, onUsePptx, continued = false }) {
+export default function DocPanel({ config, configError, form, onFormChange, onSubmit, submitting, submitError, onBusyRetry, onUsePptx, continued = false, hasWorking = false }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
   const [rejected, setRejected] = useState(null) // { pptx: File[], other: File[] }
@@ -64,19 +64,19 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
 
   return (
     <section className="panel rise rise-3" aria-labelledby="doc-title">
-      <h2 id="doc-title" className="panel-title">문서로 만들기</h2>
+      <div className="panel-title-row">
+        <h2 id="doc-title" className="panel-title">문서로 만들기</h2>
+        {hasWorking && <span className="working-pill">작업 중인 영상이 있어요</span>}
+      </div>
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
       {/* 이어 만들기: 목차는 이전 자료 + 추가 자료로 다시 짜고, 추가 자료에서 온 내용에 "새로 추가" 표시 (이전 목차에서 고친 것은 이어지지 않는다) */}
       {continued && <p className="notice notice-strong" role="status">이전 자료를 불러왔어요. 추가 자료 내용은 목차에 '새로 추가'로 표시돼요.</p>}
-      {realAutoNotice(config) && <p className="notice">{realAutoNotice(config)}</p>}
 
       <div className="field-row">
         <div className="field field-narrow">
-          <label htmlFor="doc-minutes">분량</label>
-          <select id="doc-minutes" value={form.minutes} onChange={(e) => set('minutes', Number(e.target.value))}>
-            {minutes.map((m) => <option key={m} value={m}>{m}분{m === recMinutes ? ' (추천)' : ''}</option>)}
-          </select>
+          <span id="doc-minutes-label" className="field-label">분량</span>
+          <MinutesPicker options={minutes} value={form.minutes} recommended={recMinutes} onChange={(m) => set('minutes', m)} />
         </div>
       </div>
       {/* 늘 그려 두고 높이를 0 ↔ 내용 높이로 부드럽게 펼친다 (갑자기 생기며 아래가 밀리지 않게) */}
@@ -104,8 +104,6 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
           onChange={(e) => { add(e.target.files); e.target.value = '' }}
         />
         {doc && <p className="muted">최대 {doc.max_files}개 · 합계 {doc.max_upload_mb}MB</p>}
-        {/* 스캔본인지는 서버가 문서를 읽을 때에야 알 수 있어 미리 알려만 준다 */}
-        <p className="muted">글자가 그림으로만 들어 있는 PDF는 읽지 못할 수 있어요. 그럴 땐 PPT 파일을 그대로 올리거나 'PDF 내보내기'로 다시 만들어 올려 주세요.</p>
       </div>
 
       {rejected && (
@@ -114,7 +112,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
             <>
               <p className="guide-title">PPT 파일은 문서로 올릴 수 없어요</p>
               <p>
-                {names(rejected.pptx)}은(는) 넣지 않았어요. 슬라이드를 그대로 강의 영상으로 만들려면 <strong>PPT로 만들기</strong>를 쓰세요.
+                {names(rejected.pptx)}은(는) 넣지 않았어요. 슬라이드를 그대로 강의 영상으로 만들려면 <strong>PPT로 만들기</strong>를 써 주세요.
                 {rejected.pptx.some((f) => !f.name.toLowerCase().endsWith('.pptx')) && ' 예전 형식(.ppt)은 PowerPoint에서 .pptx로 저장한 뒤 올려 주세요.'}
                 {rejected.pptx.length > 1 && ' PPT로 만들기는 한 번에 파일 하나만 받아요.'}
               </p>
@@ -147,6 +145,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       )}
       {filesError && <p className="error-text" role="alert">{filesError}</p>}
       {submitError && <p className="error-text" role="alert">{submitError}</p>}
+      {onBusyRetry && <p className="actions busy-retry"><button type="button" className="primary" disabled={submitting} onClick={onBusyRetry}>다시 시도</button></p>}
 
       <div className="actions">
         <button type="button" className="primary" disabled={!canSubmit} onClick={onSubmit}>
@@ -156,6 +155,68 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
     </section>
   )
 }
+
+// 분량 고르기: 브라우저 기본 select 대신 갤러리 [시간순] 메뉴와 같은 모양 (살짝 내려오며 열리고, 고른 것에 체크).
+// 바깥을 누르거나 Esc 면 닫고, 위·아래 화살표로 옮겨 다닌다. 추천 분량에는 연분홍 "추천" 글자를 붙인다
+function MinutesPicker({ options, value, recommended, onChange }) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef(null)
+  const buttonRef = useRef(null)
+  const listRef = useRef(null)
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false) }
+    document.addEventListener('pointerdown', onDown)
+    // 열리면 고른 분량에 초점 (없으면 첫 항목)
+    const items = listRef.current ? [...listRef.current.querySelectorAll('[role="option"]')] : []
+    const at = Math.max(0, options.indexOf(value))
+    if (items[at]) items[at].focus()
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  const close = () => { setOpen(false); if (buttonRef.current) buttonRef.current.focus() }
+  const pick = (m) => { onChange(m); close() }
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); return }
+    if (e.key === 'Tab') { setOpen(false); return }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return
+    e.preventDefault()
+    const items = [...listRef.current.querySelectorAll('[role="option"]')]
+    const now = items.indexOf(document.activeElement)
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+      : Math.min(items.length - 1, Math.max(0, now + (e.key === 'ArrowDown' ? 1 : -1)))
+    if (items[next]) items[next].focus()
+  }
+  return (
+    <div className="picker" ref={wrapRef} onKeyDown={open ? onKey : undefined}>
+      <button ref={buttonRef} id="doc-minutes" type="button" className="picker-button" aria-haspopup="listbox" aria-expanded={open}
+        aria-labelledby="doc-minutes-label doc-minutes" disabled={options.length === 0}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => { if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setOpen(true) } }}>
+        <span>{value}분{value === recommended && <span className="picker-rec"> 추천</span>}</span>
+        <svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" focusable="false">
+          <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      </button>
+      {/* 메뉴는 늘 그려 두고 열고 닫을 때 살짝 내려오며 나타나고 올라가며 사라진다 (갤러리 메뉴와 같은 클래스) */}
+      <div ref={listRef} className={open ? 'gallery-menu picker-menu is-open' : 'gallery-menu picker-menu'} role="listbox" aria-labelledby="doc-minutes-label">
+        {options.map((m) => (
+          <button key={m} type="button" role="option" aria-selected={m === value} aria-checked={m === value} className="gallery-menu-item"
+            tabIndex={open ? 0 : -1} onClick={() => pick(m)}>
+            <span>{m}분{m === recommended && <span className="picker-rec"> 추천</span>}</span>
+            {m === value && <CheckMark />}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+const CheckMark = () => (
+  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
+    fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 12l5 5L20 7" />
+  </svg>
+)
 
 // "자료의 일부만 담겨요"의 "일부"를 진하게 (넘칠 때 문구에만 있다)
 function emphasizePart(line) {

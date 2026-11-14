@@ -20,8 +20,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from core.config import Settings, get_settings, resolve_voice
-from media.speech import GLOSSARY_FILE, PronunciationError, job_lexicon, load_glossary
+from media.speech import GLOSSARY_FILE, PronunciationError, glossary_json, job_display, job_lexicon, load_glossary
 from media.subtitles import SUBTITLE_MODES
+from pipeline.display_terms import apply_display_terms
 from pipeline.import_ import import_pptx
 from pipeline.lecture import (
     DEFAULT_MAX_SECONDS,
@@ -485,16 +486,18 @@ def run_deck_to_video(
     dirs = {s: out_dir / d for s, d in STAGE_DIRS.items()}
     if new_glossary is not None:  # 이 영상 용어집을 결과 폴더에 둔다 (--glossary 없이 다시 돌려도, 장면을 고쳐도 같은 읽는 법)
         (out_dir / GLOSSARY_FILE).write_text(
-            json.dumps({"words": new_glossary.words, "phrases": new_glossary.phrases}, ensure_ascii=False, indent=2) + "\n",
+            json.dumps(glossary_json(new_glossary), ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8")  # fmt: skip
     try:
         lexicon = job_lexicon(out_dir)  # 용어집이 없으면 None (공통 사전만, 예전과 같다)
+        display = job_display(out_dir)  # 나만의 용어 사전의 표시 글자 (없으면 {}: 대본을 건드리지 않는다)
     except PronunciationError as e:
         raise DeckParamError("bad_glossary", f"결과 폴더의 {GLOSSARY_FILE}: {e}") from None
 
     keys = {"import": _key(input_sha)}
     keys["scenes"] = _key(keys["import"], "rules", "explainer") if explainer else _key(keys["import"], "rules")
-    keys["script"] = _key(keys["scenes"], llm_mode, model if llm_mode == "real" else "", allow_length_warning)
+    keys["script"] = _key(keys["scenes"], llm_mode, model if llm_mode == "real" else "", allow_length_warning,
+                         *([json.dumps(display, sort_keys=True, ensure_ascii=False)] if display else []))  # 표시 글자가 있을 때만 키에 더한다 (없으면 예전과 같다)
     keys["lecture"] = _key(keys["script"], tts_mode, voice if tts_mode == "real" else "",
                            *([fp] if (fp := tts_fingerprint(get_settings(), tts_mode)) else []))  # 목소리 설정이 기본이면 키가 예전과 같다
     if subtitles != "off":  # 자막을 켜면 강의 단계만 다시 (음성·클립은 캐시). 끄면 키가 예전과 같다
@@ -629,6 +632,8 @@ def run_deck_to_video(
             llm=llm_proxy if llm_mode == "real" else None, model_label=model if llm_mode == "real" else "mock",
             max_scenes=(max_scenes or None) if llm_mode == "real" else None, say=say, allow_length_warning=allow_length_warning,
         )  # fmt: skip
+        if apply_display_terms(dirs["script"], dirs["scenes"] / "scenes_input.json", display):  # 용어 사전의 표시 글자 (비었으면 아무것도 안 한다)
+            res = _read_json(dirs["script"] / "result.json")
         return {**summarize_script(res), "warning_count": len(res.get("length_warning_scenes", []))}
 
     def read_script() -> dict:

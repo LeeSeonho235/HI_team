@@ -2,16 +2,19 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence,
 } from '../api'
-import { editLimitText, errorText, realEditNotice, versionedUrl } from '../lib/format'
+import { ASSIST_UNDO_NOTICE } from '../lib/assist'
+import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
   reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from '../lib/sceneScript'
 import { editsShortText, splitConfirmText, staleLabel, stalePlan, unsureByScene } from '../lib/pronunciation'
+import ConfirmDialog, { useConfirm } from './ConfirmDialog'
 import PronunciationPanel from './PronunciationPanel'
 import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange } from '../lib/subtitleSize'
 import { speakerState, voiceKey } from '../lib/sentenceVoice'
 import { createVoicePlayer, speechClip, wholeClip } from '../lib/voicePlayer'
+import AssistPanel from './AssistPanel'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
 import VideoPlayer from './VideoPlayer'
@@ -28,10 +31,13 @@ import VideoPlayer from './VideoPlayer'
 const POLL_MS = 2000
 // 씬 끝 처리(다음 씬으로 넘어가기·마지막 씬에서 멈춤)를 조금 일찍: timeupdate 는 0.25초쯤마다 와서 늦으면 다음 씬 첫 화면이 보인다. 씬 끝 0.8초는 말 없는 여백이다
 const SCENE_END_EARLY = 0.3
+// 도우미 적용이 끝났다는 안내: 잘 보이게 영상 바로 위에 띄운다 (다른 안내는 그대로 아래)
+const ASSIST_DONE_NOTICE = '도우미가 바꾼 내용을 반영했어요. 영상을 확인해 보세요'
+// 되돌리기가 끝났다는 안내: 같은 자리(영상 바로 위)에 띄운다
+const isTopNotice = (n) => n === ASSIST_DONE_NOTICE || n === ASSIST_UNDO_NOTICE
 // 따라 읽기 상자: 다음 대사로 올라가는 시간, 직접 스크롤한 뒤 지금 대사로 돌아오기까지 기다리는 시간
 const FOLLOW_SCROLL_MS = 300
 const FOLLOW_HOLD_MS = 2000
-const TEMPLATE_NAMES = { section_title: '표지', cards: '카드', title_bullets: '글머리', steps: '단계', image_focus: '그림', checklist: '체크리스트' }
 
 // 칸 하나: 글 길이에 맞춰 높이가 늘어난다 (높이만 코드가 맞추고 모양은 styles.css)
 function SlotField({ id, value, disabled, onChange, onFocus }) {
@@ -62,7 +68,7 @@ const PAUSE = 'M8 5v14M16 5v14'
 const SPIN = 'M12 3a9 9 0 1 0 9 9'
 
 // 고친 문장 스피커 (상태: lib/sentenceVoice speakerState). 기본·일시정지는 스피커, 만드는 중은 도는 원, 재생 중은 일시정지 아이콘
-const SPEAKER_LABEL = { idle: '고친 문장 들어 보기', loading: '음성 만드는 중', playing: '일시정지', paused: '이어서 듣기' }
+const SPEAKER_LABEL = { idle: '고친 문장 들어 보기', loading: '목소리 만드는 중', playing: '일시정지', paused: '이어서 듣기' }
 function SpeakerIcon({ state }) {
   return (
     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
@@ -90,29 +96,6 @@ function Meter({ children, sub }) {
       <span>{children}</span>
       {sub && <span className="scene-edit-meter-sub">{sub}</span>}
     </li>
-  )
-}
-
-// 돌아가기 확인: 화면 안에 띄우는 상자 (<dialog> 라서 뒤 화면은 막히고 Esc 는 [계속 수정하기]와 같다). 처음 초점은 [계속 수정하기]
-function LeaveConfirm({ onStay, onLeave }) {
-  const ref = useRef(null)
-  useEffect(() => {
-    const d = ref.current
-    if (d && !d.open) d.showModal()
-  }, [])
-  return (
-    <dialog
-      ref={ref} className="leave-confirm" aria-labelledby="leave-confirm-title" aria-describedby="leave-confirm-text"
-      onCancel={(e) => { e.preventDefault(); onStay() }}
-      onClick={(e) => e.target === e.currentTarget && onStay()} // 바깥 어두운 곳을 누르면 닫기
-    >
-      <h3 id="leave-confirm-title" className="leave-confirm-title">수정한 내용이 사라져요</h3>
-      <p id="leave-confirm-text" className="leave-confirm-text">돌아가면 수정한 대본과 자막 크기가 모두 사라져요.</p>
-      <div className="leave-confirm-actions">
-        <button type="button" className="ghost" onClick={onLeave}>버리고 돌아가기</button>
-        <button type="button" className="primary" autoFocus onClick={onStay}>계속 수정하기</button>
-      </div>
-    </dialog>
   )
 }
 
@@ -371,11 +354,14 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const [resetToken, setResetToken] = useState(0) // 바뀌면 발음 교정의 입력줄을 비운다
   const pronRows = useRef({ entries: null, account: null }) // 발음 교정에 적어 두고 아직 저장 안 한 줄 ([이대로 만들기] 때 먼저 저장)
   const [sizeDrafts, setSizeDrafts] = useState({}) // {씬 번호: 고르는 중인 자막 크기 %}: 저장된 값과 같으면 바뀐 게 아니다 (lib/subtitleSize)
+  const [sizeOpen, setSizeOpen] = useState(false) // 자막 크기·위치 칸 (재생바의 자막 버튼으로 열고 닫는다. 장면을 옮겨도 그대로)
+  const [sizeAll, setSizeAll] = useState(true) // [모든 장면에 적용] 켬(기본): 크기·위치를 바꾸면 모든 장면에 같이 들어간다. 끄면 지금 장면만
   const [slot, setSlot] = useState(0) // 영상이 가리키는 칸
   const [wholeError, setWholeError] = useState('') // 전체 대본 칸에서 강조 표시를 건드렸을 때
   const [playT, setPlayT] = useState(-1) // 영상 재생 위치 (강의 기준 초)
   const [picked, setPicked] = useState(null) // {i, t}: 누르거나 고치기 시작한 줄. 영상이 그 자리에 있는 동안은 시간 계산 대신 이 줄을 강조한다
   const [leaving, setLeaving] = useState(false) // 돌아가기 확인 상자를 띄웠는지
+  const [askConfirm, confirmDialog] = useConfirm() // 여러 번에 나눠 만들기 확인
   const [pron, setPron] = useState(null) // 발음 교정 (GET /pronunciation). 불러오지 못하면 null 이고 발음 교정 칸만 안 보인다
   const [live, setLive] = useState(null) // {i, value}: 따라 읽기에서 고치는 중인 줄과 입력 중인 글 (완료 전). 영상 자막·전체 대본·씬 카드에 바로 보인다
   const onLive = useCallback((i, value) => setLive(i >= 0 ? { i, value } : null), [])
@@ -423,6 +409,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     return () => { alive.current = false }
   }, [])
 
+  const assistTarget = useRef(null) // 도우미 적용을 시작한 장면 번호
+  const [flash, setFlash] = useState(null)
   const scenes = data ? data.scenes : []
   const scene = scenes.find((s) => s.n === sel) || scenes[0] || null
   const limits = (data && data.limits) || DEFAULT_LIMITS
@@ -449,6 +437,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       setLoadError('')
       const s = d.scenes.find((x) => x.n === keepScene) || d.scenes[0]
       if (s) showScene(s)
+      if (s && assistTarget.current === s.n) { // 도우미가 바꾼 장면: 목록에서 잠깐 강조한다
+        assistTarget.current = null
+        setFlash(s.n)
+        setTimeout(() => alive.current && setFlash(null), 4000)
+      }
       // 열었을 때 이미 다시 만드는 중이면 끝날 때까지 잠그고 기다린다 (끝나면 결과로 돌아가지 않고 새로 읽는다)
       if (edit && edit.state === 'running') setRebuilding({ scene: edit.scene, startedAt: Date.now(), queue: [], done: 0, total: 1, finish: false })
     })
@@ -467,7 +460,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       .catch((e) => {
         if (!alive.current) return
         setRebuilding(null)
-        setActionError(`읽는 법을 바꾼 씬을 다시 만들지 못했어요 (${errorText(e.code, e.exceeded)})`)
+        setActionError(`읽는 법을 바꾼 장면을 다시 만들지 못했어요 (${errorText(e.code, e.exceeded)})`)
         savedRef.current()
         load(base.keep ?? base.scene ?? null)
       })
@@ -481,7 +474,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           if (rebuilding.kind === 'stale') { // 저장만 해 둔 읽는 법을 아직 안 만든 씬에 반영하는 중: 묶음마다 한 번씩, 다 끝나면 마무리
             if (edit && edit.state === 'failed') {
               setRebuilding(null)
-              setActionError(`읽는 법을 바꾼 씬을 다시 만들지 못했어요. 영상은 그대로예요 (${errorText(edit.error)})`)
+              setActionError(`읽는 법을 바꾼 장면을 다시 만들지 못했어요. 영상은 그대로예요 (${errorText(edit.error)})`)
               savedRef.current()
               load(rebuilding.keep)
               return
@@ -492,22 +485,30 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             savedRef.current()
             if (rebuilding.finish) finishDoneRef.current()
             else {
-              setNotice('읽는 법을 바꿨어요. 다시 만든 영상으로 들어 보세요')
+              setNotice('읽는 법을 바꿨어요. 반영된 영상을 들어 보세요')
               load(rebuilding.keep)
             }
             return
           }
+          if (rebuilding.kind === 'assist') { // 도우미가 바꾼 장면 하나 (고쳐 둔 대본은 없을 때만 쓸 수 있다)
+            setRebuilding(null)
+            if (edit && edit.state === 'failed') setActionError(`${rebuilding.undo ? '이전 모습으로 되돌리지 못했어요' : '도우미가 바꾼 내용을 만들지 못했어요'}. 영상은 그대로예요 (${errorText(edit.error)})`)
+            else setNotice(rebuilding.undo ? ASSIST_UNDO_NOTICE : ASSIST_DONE_NOTICE)
+            savedRef.current()
+            load(rebuilding.scene)
+            return
+          }
           if (rebuilding.kind === 'glossary') { // 읽는 법 바꾸기: 그 낱말이 든 씬들을 서버가 한 번에 다시 만들었다
             setRebuilding(null)
-            if (edit && edit.state === 'failed') setActionError(`읽는 법을 바꾼 씬을 다시 만들지 못했어요. 영상과 읽는 법은 그대로예요 (${errorText(edit.error)})`)
-            else setNotice('읽는 법을 바꿨어요. 다시 만든 영상으로 들어 보세요')
+            if (edit && edit.state === 'failed') setActionError(`읽는 법을 바꾼 장면을 다시 만들지 못했어요. 영상과 읽는 법은 그대로예요 (${errorText(edit.error)})`)
+            else setNotice('읽는 법을 바꿨어요. 반영된 영상을 들어 보세요')
             savedRef.current()
             load(rebuilding.keep)
             return
           }
           if (edit && edit.state === 'failed') {
             setRebuilding(null)
-            setActionError(`씬 ${rebuilding.scene}을 다시 만들지 못했어요. 남은 씬도 멈췄어요. 고친 대본은 그대로 있어요 (${errorText(edit.error)})`)
+            setActionError(`장면 ${rebuilding.scene}을 다시 만들지 못했어요. 남은 장면도 멈췄어요. 고친 대본은 그대로 있어요 (${errorText(edit.error)})`)
             savedRef.current()
             load(rebuilding.scene)
             return
@@ -534,7 +535,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             .catch((e) => {
               if (!alive.current) return
               setRebuilding(null)
-              setActionError(`씬 ${next.n}을 다시 만들지 못했어요. 고친 대본은 그대로 있어요 (${errorText(e.code)})`)
+              setActionError(`장면 ${next.n}을 다시 만들지 못했어요. 고친 대본은 그대로 있어요 (${errorText(e.code)})`)
               savedRef.current()
               load(next.n)
             })
@@ -594,7 +595,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   }
   if (!data) return <p className="muted" role="status">대본을 불러오는 중…</p>
   if (!data.editable || !scene) {
-    return stop('대본을 고칠 수 없어요', data.editable ? '고칠 씬이 없어요.' : `${reasonText(data.reason)}.`, (
+    return stop('대본을 고칠 수 없어요', data.editable ? '고칠 장면이 없어요.' : `${reasonText(data.reason)}.`, (
       <button type="button" className="primary" onClick={onClose}>돌아가기</button>
     ))
   }
@@ -606,6 +607,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const checkFresh = check && check.text === text
   const lecture = data.lectures.find((l) => l.n === scene.lecture) || data.lectures[0]
   const total = data.lectures.reduce((sum, l) => sum + (l.duration_sec || 0), 0)
+  const ranges = sceneRanges(scenes)
   const version = data.edits ? data.edits.history.length : 0 // 다시 만든 뒤 같은 주소의 예전 영상을 쓰지 않게
   // 따라 읽기는 지금 대본(고친 내용 포함)으로. 저장된 대본에 없는 문장은 "수정됨" (아직 음성에 반영 안 됨)
   const timeline = sentenceTimeline(text, scene.duration_sec, scene.cues)
@@ -702,7 +704,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     setVoiceLoading(null)
     if (clip.mock && !mockNoted.current) {
       mockNoted.current = true
-      setNotice('mock 영상이라 미리듣기 음성은 소리 없이 길이만 재생돼요')
+      setNotice('시험용 영상이라 미리듣기는 소리 없이 길이만 재생돼요')
     }
     if (videoRef.current) videoRef.current.pause()
     setVoicePlaying(id)
@@ -711,7 +713,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         if (voiceToken.current !== token) return
         setVoicePlaying(null)
         setVoicePaused(null)
-        if (!ok) setActionError('음성을 재생하지 못했어요')
+        if (!ok) setActionError('소리를 재생하지 못했어요')
       },
     })
   }
@@ -815,7 +817,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         const first = failed[0]
         if (first.n !== scene.n) showScene(scenes.find((s) => s.n === first.n))
         setCheck({ text: first.script, result: results[pending.indexOf(first)] })
-        if (failed.length > 1) setActionError(`씬 ${failed.map((p) => p.n).join(', ')}에 고칠 곳이 있어요`)
+        if (failed.length > 1) setActionError(`장면 ${failed.map((p) => p.n).join(', ')}에 고칠 곳이 있어요`)
         return
       }
       const blocked = results.map((r) => r.changed && r.tts && editLimitText(r.tts.exceeded)).find(Boolean) // 진짜 음성 영상: 한도 때문에 호출 전에 막힌 씬
@@ -836,14 +838,15 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       const fresh = stalePlan(sres)
       setStaleRes(sres)
       const withStale = includeStale && fresh.scenes.length > 0
-      const limit = (withStale && fresh.exceeded.length ? `읽는 법이 바뀌는 씬을 함께 만들 수 없어요. ${editLimitText(fresh.exceeded) || '한도를 넘었어요'} 체크를 빼면 고친 씬만 만들 수 있어요` : null)
+      const limit = (withStale && fresh.exceeded.length ? `읽는 법이 바뀌는 장면을 함께 만들 수 없어요. ${editLimitText(fresh.exceeded) || '한도를 넘었어요'} 체크를 빼면 고친 장면만 만들 수 있어요` : null)
         || editsShortText(queue.length, fresh, withStale)
       if (limit) {
         setActionError(limit)
         return
       }
       const ask = splitConfirmText(queue.length, fresh, withStale, newChars)
-      if (ask && !window.confirm(ask)) return
+      if (ask && !(await askConfirm({ title: '여러 번에 나눠 만들어요', text: ask.replace(/ 시작할까요\?$/, ''), confirmLabel: '시작하기' }))) return
+      if (!alive.current) return
       const [head, ...rest] = queue
       await editScene(jobId, head.n, head.script, head.subtitle)
       if (!alive.current) return
@@ -903,7 +906,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       } else {
         setNotice(pendingDrafts
           ? '읽는 법을 저장했어요. 고친 대본을 [이대로 만들기]로 만들 때 새 읽는 법이 적용돼요'
-          : '읽는 법을 저장했어요. 지금 대본에는 그 낱말이 없어 다시 만들 씬은 없어요')
+          : '읽는 법을 저장했어요. 지금 대본에는 그 낱말이 없어 다시 만들 장면은 없어요')
         getPronunciation(jobId).then((p) => alive.current && setPron(p)).catch(() => {})
         refreshStale()
       }
@@ -929,11 +932,12 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       }
       const limit = fresh.exceeded.length ? editLimitText(fresh.exceeded) : editsShortText(0, fresh, true)
       if (limit) {
-        setActionError(`읽는 법이 바뀌는 씬을 다시 만들 수 없어요. ${limit}`)
+        setActionError(`읽는 법이 바뀌는 장면을 다시 만들 수 없어요. ${limit}`)
         return
       }
       const ask = splitConfirmText(0, fresh, true)
-      if (ask && !window.confirm(ask)) return
+      if (ask && !(await askConfirm({ title: '여러 번에 나눠 만들어요', text: ask.replace(/ 시작할까요\?$/, ''), confirmLabel: '시작하기' }))) return
+      if (!alive.current) return
       const [head, ...more] = fresh.batches
       await rebuildStalePronunciation(jobId, head)
       if (!alive.current) return
@@ -944,6 +948,14 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     }
   }
   const unsureCount = pron ? unsureByScene(pron.unsure) : {}
+  // 도우미 적용·되돌리기를 시작했다: 그 장면으로 이동해 다시 만드는 중을 보이고, 끝나면 그 장면을 잠깐 강조한다
+  function startAssistRebuild(n, undo) {
+    setActionError(''); setNotice('')
+    assistTarget.current = n
+    const t = scenes.find((x) => x.n === n)
+    if (t && t.n !== scene.n) showScene(t)
+    setRebuilding({ kind: 'assist', undo, scene: n, scenes: [n], startedAt: Date.now(), queue: [], done: 0, total: 1, keep: n })
+  }
   const rebuildingScene = (n) => Boolean(rebuilding && (rebuilding.scene === n || (rebuilding.scenes || []).includes(n)))
 
   const result = checkFresh ? check.result : null
@@ -961,12 +973,17 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
   return (
     <section className="panel scene-edit" aria-labelledby="scene-edit-title">
-      {leaving && <LeaveConfirm onStay={() => setLeaving(false)} onLeave={() => { setLeaving(false); onClose() }} />}
+      {leaving && (
+        <ConfirmDialog
+          title="수정한 내용이 사라져요" text="돌아가면 수정한 대본과 자막 크기가 모두 사라져요." confirmLabel="버리고 돌아가기" cancelLabel="계속 수정하기" primary="cancel"
+          onCancel={() => setLeaving(false)} onConfirm={() => { setLeaving(false); onClose() }}
+        />
+      )}
+      {confirmDialog}
       <div className="scene-edit-head">
         <div>
           <h2 id="scene-edit-title" className="panel-title">대본 수정</h2>
-          <p className="muted">씬 {scenes.length}개 · 총 {formatClock(total)}</p>
-          {realEditNotice(data) && <p className="muted">{realEditNotice(data)}</p>}
+          <p className="muted">장면 {scenes.length}개 · 총 {formatClock(total)}</p>
         </div>
         <div className="scene-edit-actions">
           {/* 이전 화면(결과)으로. 고친 대본·자막 크기가 남아 있으면 버릴지 묻는다. 다시 만드는 중에는 남은 씬이 멈추니 막는다 */}
@@ -997,18 +1014,26 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         </div>
       </div>
 
+      <AssistPanel
+        jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking || pendingDrafts}
+        why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
+        undoList={data.assist_undo}
+        onApplied={(n) => startAssistRebuild(n, false)}
+        onUndone={(n) => startAssistRebuild(n, true)}
+      />
+
       <div className="scene-edit-body">
-        <ol className="scene-edit-list" aria-label="씬 목록">
-          {scenes.map((s) => {
+        <ol className="scene-edit-list" aria-label="장면 목록">
+          {scenes.map((s, i) => {
             const draft = allDrafts[s.n]
             const count = editedCount(draft, s.script) // 고친 문장 수 (서버에 저장된 대본과 비교한 아직 만들지 않은 수정)
             return (
             <li key={s.n}>
-              <button type="button" aria-current={s.n === scene.n} disabled={busy || checking} onClick={() => go(s.n)}>
+              <button type="button" className={flash === s.n ? 'is-flash' : undefined} aria-current={s.n === scene.n} disabled={busy || checking} onClick={() => go(s.n)}>
                 <span className="scene-edit-n">{s.n}</span>
                 <span className="scene-edit-name">{s.title}</span>
                 <span className="scene-edit-tags">
-                  <span className="muted">{formatDuration(s.duration_sec)}</span>
+                  <span className="muted">{ranges[i]}</span>
                   {rebuildingScene(s.n) && <span className="mark-tag is-busy">다시 만드는 중</span>}
                   {unsureCount[s.n] > 0 && <span className="mark-tag is-warn" title="읽는 법 확인이 필요한 낱말이 있어요">발음 확인</span>}
                   {count > 0
@@ -1022,14 +1047,15 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         </ol>
 
         <div className="scene-edit-title">
-          <h3 className="outline-heading">씬 {scene.n} · {scene.title}</h3>
+          <h3 className="outline-heading">장면 {scene.n} · {scene.title}</h3>
           <p className="muted">
-            {TEMPLATE_NAMES[scene.template] || scene.template} 화면 · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
+            {sceneKindName(scene.template)} · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
             {slot > 0 && ` · ▶ ${formatClock(cueTime(scene, slot))} ${itemLabel(items, slot)} 강조`}
           </p>
         </div>
 
         <div className="scene-edit-main">
+          {isTopNotice(notice) && <p className="scene-edit-notice is-top" role="status">{notice}</p>}
           {lecture && (
             <SubtitlePreview
               enabled={sizeEnabled} videoKey={`${lecture.video_url}#${version}`} scale={sceneSize} saved={savedSize(scene)}
@@ -1040,6 +1066,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               videoKey={`${lecture.video_url}#${version}`} videoRef={videoRef}
               min={scene.start_sec} max={scene.start_sec + scene.duration_sec - SCENE_END_EARLY - 0.1}
               src={versionedUrl(lecture.video_url, version)}
+              subtitle={{ open: sizeOpen, controls: 'subtitle-size', onToggle: () => setSizeOpen((o) => !o) }}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget
                 const end = scene.start_sec + scene.duration_sec - SCENE_END_EARLY
@@ -1066,17 +1093,29 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                 if (v.currentTime >= scene.start_sec + scene.duration_sec - SCENE_END_EARLY) seek(scene.start_sec)
               }}
             >
-              이 브라우저는 영상 재생을 지원하지 않습니다.
+              이 브라우저는 영상 재생을 지원하지 않아요.
             </VideoPlayer>
             </SubtitlePreview>
           )}
-          {sceneRange && (
+          {sceneRange && sizeOpen && (
             <SubtitleSizeControl
-              value={sceneSize} saved={savedSize(scene)} range={sceneRange} disabled={busy || checking}
+              id="subtitle-size" value={sceneSize} range={sceneRange} applyAll={sizeAll} disabled={busy || checking}
               note={sceneRange.max <= sceneRange.default ? `그림 화면은 그림을 가리지 않게 ${sceneRange.max}%까지만 고를 수 있어요` : null}
-              onChange={(v) => setSizeDrafts((d) => ({ ...d, [scene.n]: v }))}
-              onApplyAll={(v) => setSizeDrafts((d) => applyToAll(scenes, d, v))}
+              onChange={(v) => setSizeDrafts((d) => (sizeAll ? applyToAll(scenes, d, v) : { ...d, [scene.n]: v }))}
+              onApplyAllChange={(on, v) => { // 켜면 지금 값을 바로 모든 장면에. 끄면 이미 들어간 값은 그대로 두고 다음부터 지금 장면만
+                setSizeAll(on)
+                if (on) setSizeDrafts((d) => applyToAll(scenes, d, v))
+              }}
             />
+          )}
+          {/* 자막을 화면에 넣지 않은 영상(서버가 장면의 subtitle 을 보내지 않음): 자막 버튼은 그대로 두고 바꿀 수 없다는 안내만 */}
+          {!sceneRange && sizeOpen && (
+            <div className="subtitle-size" id="subtitle-size">
+              <div className="subtitle-size-bar">
+                <div className="subtitle-size-head"><span className="subtitle-size-title">자막</span></div>
+                <p className="subtitle-size-off">이 영상은 자막이 화면에 들어가 있지 않아 크기와 위치를 바꿀 수 없어요</p>
+              </div>
+            </div>
           )}
 
           <FollowLines key={scene.n}
@@ -1117,12 +1156,13 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           {rebuilding && (
             <p className="scene-edit-progress" role="status">
               {rebuilding.kind === 'glossary' || rebuilding.kind === 'stale'
-                ? `읽는 법을 바꾼 씬 ${rebuilding.scenes.join(', ')} 다시 만드는 중… ${rebuilding.kind === 'stale' && rebuilding.total > 1 ? `(${rebuilding.done + 1}/${rebuilding.total}) ` : ''}`
-                : rebuilding.scene ? `씬 ${rebuilding.scene} 다시 만드는 중… (${rebuilding.done + 1}/${rebuilding.total}) ` : '다시 만드는 중… '}
-              {Math.max(0, Math.round((nowMs - rebuilding.startedAt) / 1000))}초 (씬마다 30초쯤 걸려요)
+                ? `읽는 법을 바꾼 장면 ${rebuilding.scenes.join(', ')} 다시 만드는 중… ${rebuilding.kind === 'stale' && rebuilding.total > 1 ? `(${rebuilding.done + 1}/${rebuilding.total}) ` : ''}`
+                : rebuilding.scene ? `장면 ${rebuilding.scene} 다시 만드는 중… (${rebuilding.done + 1}/${rebuilding.total}) ` : '다시 만드는 중… '}
+              {/* 흐른 시간 대신 남은 시간을 줄여 가며 (장면마다 약 30초로 어림) */}
+              {rebuildRemainingText(rebuilding, nowMs)}
             </p>
           )}
-          {notice && <p className="scene-edit-notice" role="status">{notice}</p>}
+          {notice && !isTopNotice(notice) && <p className="scene-edit-notice" role="status">{notice}</p>}
           {actionError && <p className="error-text" role="alert">{actionError}</p>}
 
         </div>

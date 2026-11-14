@@ -66,6 +66,7 @@ def test_request_cannot_turn_it_on(tmp_path, query):
     e = build(tmp_path)
     with TestClient(e.app) as c:
         doc, _ = review_job(c)
+        assert e.manager.wait_idle()
         key = query.split("=")[0]
         for r in (upload(c, params={key: "1"}), approve(c, doc, params={key: "1"})):
             assert r.status_code == 400 and r.json()["error"] == "unsupported_param"
@@ -241,6 +242,7 @@ def test_missing_keys_or_voice_stops_with_503_and_zero_calls(tmp_path, monkeypat
     e = build(tmp_path, **AUTO)
     with TestClient(e.app) as c:
         doc, _ = review_job(c)
+        assert e.manager.wait_idle()
         monkeypatch.delenv(missing)
         ids = sorted(e.manager.store.all_ids())
         for r in (upload(c), approve(c, doc)):

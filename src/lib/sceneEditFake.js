@@ -78,6 +78,8 @@ function finish(scene, script) {
 // ---- 읽는 법(발음) 수정의 가짜 응답: 공통 사전은 흉내 내지 않고 이 영상 용어집(glossary)만 영어 낱말에 적용한다
 const glossary = {}
 const accountGlossary = {} // 계정(회사) 용어집 흉내
+const accountDisplay = {} // 낱말 -> 표시 글자 (있을 때만 응답에 "display" 를 더한다: 서버와 같다)
+const glossaryReply = () => ({ glossary: { ...accountGlossary }, ...(Object.keys(accountDisplay).length ? { display: { ...accountDisplay } } : {}), max_entries: 500 })
 let stale = [] // 저장만 해 둔 읽는 법이 아직 안 만들어진 씬 번호 (서버의 낡은 씬)
 const TOKEN = /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*(?![A-Za-z0-9])/g
 const LETTERS = { A: '에이', B: '비', C: '씨', D: '디', E: '이', F: '에프', G: '지', H: '에이치', I: '아이', J: '제이', K: '케이', L: '엘', M: '엠', N: '엔', O: '오', P: '피', Q: '큐', R: '알', S: '에스', T: '티', U: '유', V: '브이', W: '더블유', X: '엑스', Y: '와이', Z: '지' }
@@ -199,15 +201,36 @@ export async function rebuildStalePronunciation(jobId, scenes) {
 
 export async function getGlossary() {
   await delay(150)
-  return { glossary: { ...accountGlossary }, max_entries: 500 }
+  return glossaryReply()
 }
 
 export async function saveGlossary(entries) {
   await delay(200)
   for (const [k, v] of Object.entries(entries)) {
-    if (v === null) delete accountGlossary[k]
-    else if (typeof v !== 'string' || !v.trim() || /[{}]/.test(v)) throw fail('glossary_invalid', 422)
+    if (v === null) { delete accountGlossary[k]; delete accountDisplay[k] } else if (typeof v === 'object') {
+      const say = typeof v.say === 'string' ? v.say.trim() : ''
+      const shown = typeof v.display === 'string' ? v.display.trim() : ''
+      if ((!say && !shown) || /[{}]/.test(say + shown) || shown.length > 60) throw fail('glossary_invalid', 422)
+      delete accountGlossary[k]; delete accountDisplay[k]
+      if (say) accountGlossary[k] = say
+      if (shown) accountDisplay[k] = shown
+    } else if (typeof v !== 'string' || !v.trim() || /[{}]/.test(v)) throw fail('glossary_invalid', 422)
     else accountGlossary[k] = v.trim()
   }
-  return { glossary: { ...accountGlossary }, max_entries: 500 }
+  return glossaryReply()
+}
+
+// 용어 사전의 추천 읽는 법 흉내 (서버는 media/pron_check.hints_for: 용어 추천 목록 → 한 글자씩 읽기)
+const FAKE_HINTS = { cns: ['씨엔에스'], api: ['에이피아이'], ai: ['에이아이'], lg: ['엘지'], elevenlabs: ['일레븐랩스'], aws: ['에이더블유에스'] }
+export async function glossaryHints(word) {
+  await delay(120)
+  const w = (word || '').trim()
+  if (!w || w.length > 40) throw fail('glossary_invalid', 422)
+  return { word: w, hints: FAKE_HINTS[w.toLowerCase()] || [] }
+}
+
+// 용어 사전의 읽는 법 미리 듣기 흉내: 화면이 브라우저 음성으로 읽는다
+export async function speakGlossary(text) {
+  await delay(300)
+  return { speech: text, mode: 'fake' }
 }

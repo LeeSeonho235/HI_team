@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { estimateDeck } from '../api'
-import { DECK_LENGTH_NOTICE, deckEstimateText, formatBytes, realAutoNotice, validateFile } from '../lib/format'
+import { DECK_LENGTH_NOTICE, deckEstimateText, formatBytes, validateFile } from '../lib/format'
 
 const ESTIMATE_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다 (보통 0.2초 안, 그 전에는 안내 그대로)
 
 // 업로드 영역: .pptx 선택(드래그 앤 드롭 포함), 즉시 검사, "영상 만들기"
-export default function UploadPanel({ config, configError, file, onFileChange, onSubmit, submitting, submitError }) {
+export default function UploadPanel({ config, configError, file, onFileChange, onSubmit, submitting, submitError, onBusyRetry, hasWorking = false }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
   const fileError = validateFile(file, config)
@@ -39,11 +39,12 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
 
   return (
     <section className="panel rise rise-3" aria-labelledby="upload-title">
-      <h2 id="upload-title" className="panel-title">PPT 올리기</h2>
+      <div className="panel-title-row">
+        <h2 id="upload-title" className="panel-title">PPT 올리기</h2>
+        {hasWorking && <span className="working-pill">작업 중인 영상이 있어요</span>}
+      </div>
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
-      {realAutoNotice(config) && <p className="notice">{realAutoNotice(config)}</p>}
-      {config && config.mode !== 'mock' && <p className="notice">서버 모드: {config.mode}</p>}
 
       {/* 예상 영상 길이: 문서 화면의 추천 분량처럼 파일 칸 위. 늘 같은 자리에 있고 안내 -> 약 N분 으로 바뀐다 */}
       <p className={`recommend-line is-${lengthTone}`} role="status">{estText ? <><strong>약 {est.minutes}분</strong> 영상으로 만들어져요</> : lengthLine}</p>
@@ -82,6 +83,7 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
       )}
       {fileError && <p className="error-text" role="alert">{fileError}</p>}
       {submitError && <p className="error-text" role="alert">{submitError}</p>}
+      {onBusyRetry && <p className="actions busy-retry"><button type="button" className="primary" disabled={submitting} onClick={onBusyRetry}>다시 시도</button></p>}
 
       <div className="actions">
         <button type="button" className="primary" disabled={!file || !!fileError || submitting || !config} onClick={onSubmit}>

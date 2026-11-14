@@ -507,7 +507,7 @@ def mock_outline(topic: str, audience: str | None, b: Budget, sources: Sources) 
         title = _section_title(first) if first else f"{topic} {si + 1}부"
         points = [PointOut(text=_cut(t), sources=[c.id] if c else []) for c, t in group]
         sections.append(SectionOut(title=title, points=points))
-    objectives = [f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections]
+    objectives = list(dict.fromkeys(f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections))  # 제목이 같은 섹션(파일 1개를 나눈 경우)은 같은 문장을 한 번만
     return OutlineOut(title=topic, audience=audience or "입문자", objectives=objectives, sections=sections)
 
 
@@ -689,7 +689,7 @@ def _heading_outline(topic: str, audience: str | None, b: Budget, sources: Sourc
         if pair_lost:
             pairs_dropped.append(heading)
         sections.append(SectionOut(title=heading, points=[PointOut(text=_cut(t), sources=[c.id]) for c, t in picked]))
-    objectives = [f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections]
+    objectives = list(dict.fromkeys(f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections))  # 제목이 같은 섹션(파일 1개를 나눈 경우)은 같은 문장을 한 번만
     out = OutlineOut(title=topic, audience=audience or "입문자", objectives=objectives, sections=sections)
     return out, dropped, pairs_dropped
 
