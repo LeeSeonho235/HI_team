@@ -8,13 +8,15 @@ const theirs = { job_id: 'c', scope: 'public', visibility: 'public', owner: 'you
 const other = { job_id: 'd', scope: 'other', visibility: 'private', owner: 'z@x.com', state: 'done' }
 const example = { job_id: 'e', scope: 'public', visibility: 'private', kind: 'example', state: 'done' }
 
-test('둘러보기: 남의 공개 영상과 예시만, 내 영상은 뺀다', () => {
-  const ids = browseJobs([mine, mineSecret, theirs, other, example], true).map((j) => j.job_id)
-  assert.deepEqual(ids, ['c', 'e'])
-})
-test('둘러보기: 남의 공개도 예시도 없으면 빈 목록', () => {
-  assert.deepEqual(browseJobs([mine, mineSecret, other], true), [])
-  assert.deepEqual(madeJobs(browseJobs([mine], true), 'browse'), [])
+const ids = (jobs) => browseJobs(jobs, true).map((j) => j.job_id)
+test('둘러보기: 내 공개 포함', () => assert.deepEqual(ids([mine]), ['a']))
+test('둘러보기: 내 비공개 제외', () => assert.deepEqual(ids([mineSecret]), []))
+test('둘러보기: 남의 공개 포함', () => assert.deepEqual(ids([theirs]), ['c']))
+test('둘러보기: 남의 비공개 제외', () => assert.deepEqual(ids([other, { ...theirs, job_id: 'f', visibility: 'private' }]), []))
+test('둘러보기: 예시 포함', () => assert.deepEqual(ids([example]), ['e']))
+test('둘러보기: 빈 목록', () => assert.deepEqual(ids([]), []))
+test('둘러보기: 섞여 있어도 중복 없이 한 번씩', () => {
+  assert.deepEqual(ids([mine, mineSecret, theirs, other, example, mine, theirs]), ['a', 'c', 'e'])
 })
 test('로그인이 꺼진 서버는 그대로', () => {
   const jobs = [{ job_id: 'x' }, mine]
@@ -22,6 +24,7 @@ test('로그인이 꺼진 서버는 그대로', () => {
 })
 test('둘러보기 카드: 공개 배지와 이메일, 예시는 예시 배지', () => {
   assert.deepEqual(cardMeta(theirs, 'browse'), { badge: { text: '🌐 공개', tone: 'public' }, owner: 'you@x.com' })
+  assert.deepEqual(cardMeta(mine, 'browse'), { badge: { text: '🌐 공개', tone: 'public' }, owner: '내 영상' })
   assert.deepEqual(cardMeta(example, 'browse'), { badge: { text: '예시', tone: 'example' }, owner: null })
 })
 test('마이페이지 카드: 공개/나만 보기 배지, 내 이메일은 안 붙인다', () => {
