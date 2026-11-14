@@ -5,7 +5,7 @@ import { DECK_LENGTH_NOTICE, deckEstimateText, formatBytes, validateFile } from 
 const ESTIMATE_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다 (보통 0.2초 안, 그 전에는 안내 그대로)
 
 // 업로드 영역: .pptx 선택(드래그 앤 드롭 포함), 즉시 검사, "영상 만들기"
-export default function UploadPanel({ config, configError, file, onFileChange, onSubmit, submitting, submitError, onBusyRetry }) {
+export default function UploadPanel({ config, configError, file, onFileChange, onSubmit, submitting, submitError, onBusyRetry, hasWorking = false }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
   const fileError = validateFile(file, config)
@@ -39,7 +39,10 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
 
   return (
     <section className="panel rise rise-3" aria-labelledby="upload-title">
-      <h2 id="upload-title" className="panel-title">PPT 올리기</h2>
+      <div className="panel-title-row">
+        <h2 id="upload-title" className="panel-title">PPT 올리기</h2>
+        {hasWorking && <span className="working-pill">작업 중인 영상이 있어요</span>}
+      </div>
 
       {configError && <p className="error-text" role="alert">{configError}</p>}
 
