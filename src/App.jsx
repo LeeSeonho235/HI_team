@@ -14,6 +14,7 @@ import ResultPanel from './components/ResultPanel'
 import UploadPanel from './components/UploadPanel'
 import { accountKey, clearJobStorage, historyState, isOtherAccountEntry, shouldResetForAccount } from './lib/accountSwitch'
 import { GLOSSARY_HASH } from './lib/glossaryEdit'
+import { GLOSSARY_SECTION_ID, glossaryAction, scrollToGlossary, showGlossarySection, viewFromHash } from './lib/glossarySection'
 import { BUSY_RETRY_TEXT, MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash, submitErrorText } from './lib/format'
 
 const POLL_MS = 2000
@@ -60,7 +61,9 @@ export default function App() {
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [auth, setAuth] = useState({ ready: false, required: false, session: null }) // 로그인이 꺼진 서버는 required: false 그대로 예전 동작
   const [forbidden, setForbidden] = useState(false) // 로그인은 됐지만 허용 목록에 없는 계정
-  const [view, setView] = useState(() => (parseHash(window.location.hash).view === 'mine' ? 'mine' : window.location.hash === GLOSSARY_HASH ? 'glossary' : 'home')) // home | mine (마이페이지 #mypage) | glossary (나만의 용어 사전 #glossary), 로그인이 켜진 서버만
+  const [view, setView] = useState(() => viewFromHash(window.location.hash, parseHash(window.location.hash).view).view) // home | mine (마이페이지 #mypage), 로그인이 켜진 서버만
+  // 메인 맨 아래 용어 사전 영역으로 내려가기를 기다리는 중 (다른 화면에서 버튼을 눌렀거나 예전 주소 #glossary 로 들어옴). 영역이 그려지면 내려가고 끈다
+  const [glossaryJump, setGlossaryJump] = useState(() => viewFromHash(window.location.hash).jump)
   const lastSubmit = useRef(null) // 다시 시도용: 마지막으로 보낸 요청을 다시 보내는 함수 (새로고침하면 사라진다)
   const continueFromId = useRef(null) // 이어서 만들기로 채운 입력 칸의 이전 작업 id (목차 만들기 요청에 from_job 으로 보낸다)
   const formJobId = useRef(null) // 지금 입력 칸(docForm)으로 만든 작업
@@ -117,15 +120,15 @@ export default function App() {
     if (window.location.hash !== MYPAGE_HASH) window.history.pushState(acctState(true), '', MYPAGE_HASH)
   }
 
-  // 나만의 용어 사전: 마이페이지와 같은 방식 (주소 #glossary)
-  function openGlossary() {
-    setJob(null)
-    setJobError('')
-    setSubmitError('')
-    setJobId(null)
-    setJobView(null)
-    setView('glossary')
-    if (window.location.hash !== GLOSSARY_HASH) window.history.pushState(acctState(true), '', GLOSSARY_HASH)
+  // 나만의 용어 사전: 메인 맨 아래 영역. 메인에 있으면 그 자리로 내려가고, 다른 화면이면 ([로고]처럼) 메인으로 간 뒤 내려간다
+  function openGlossary(visible) {
+    if (glossaryAction(visible) === 'scroll') {
+      scrollToGlossary(document, window)
+      return
+    }
+    if (!confirmLeave()) return
+    startNew()
+    setGlossaryJump(true)
   }
 
   // 같은 작업 안에서 화면만 바꾼다 (결과 → 대본 수정 → 최종 영상): 작업을 다시 불러오지 않는다.
@@ -175,7 +178,7 @@ export default function App() {
     acct.current = next
     setAuth((a) => ({ ...a, session }))
     if (!session) {
-      setJobs([]); setForbidden(false); setView('home')
+      setJobs([]); setForbidden(false); setView('home'); setGlossaryJump(false)
     }
     if (shouldResetForAccount(prev, next)) {
       setJob(null); setJobError(''); setSubmitError(''); setJobId(null); setJobView(null); setView('home')
@@ -224,7 +227,9 @@ export default function App() {
       }
       setJobId(id)
       setJobView(id ? v : null)
-      setView(v === 'mine' ? 'mine' : window.location.hash === GLOSSARY_HASH ? 'glossary' : 'home')
+      const next = viewFromHash(window.location.hash, v)
+      setView(next.view)
+      if (next.jump) setGlossaryJump(true)
     }
     window.addEventListener('popstate', onHash)
     window.addEventListener('hashchange', onHash)
@@ -407,26 +412,32 @@ export default function App() {
   const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running', 'review', 'failed'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 첫 화면 "만드는 중인 작업": 로그인이 켜진 서버에서는 내 것만
   const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
   const mypage = loggedIn && view === 'mine' && !jobId
-  const glossaryPage = loggedIn && view === 'glossary' && !jobId
+  const home = !jobId && !needLogin && !mypage && !(loggedIn && forbidden) // 메인(첫 화면)
+  const glossaryVisible = showGlossarySection({ loggedIn, home })
 
   // 화면이 바뀌면 맨 위부터 보여 준다 (한 페이지 안에서 내용만 바꾸므로 그대로 두면 이전 화면의 스크롤 위치에서 시작한다).
   // 새로고침도 맨 위부터: 브라우저가 스크롤 위치를 되살리지 않게 한다
   const jobScreen = !job ? 'loading' : job.state === 'review' || job.state === 'done' ? job.state : 'progress'
-  const screen = needLogin ? 'login' : mypage ? 'mine' : glossaryPage ? 'glossary' : jobId ? `${jobId}:${jobScreen}:${jobView || ''}` : 'home'
+  const screen = needLogin ? 'login' : mypage ? 'mine' : jobId ? `${jobId}:${jobScreen}:${jobView || ''}` : 'home'
   useEffect(() => {
     if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual'
   }, [])
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [screen])
+  // 용어 사전 영역으로 내려가기: 위의 맨 위로 올리기 다음에 실행되도록 그 뒤에 둔다. 예전 주소(#glossary)는 메인 주소로 바꿔 쓴다
+  useEffect(() => {
+    if (!glossaryJump || !glossaryVisible) return
+    setGlossaryJump(false)
+    if (window.location.hash === GLOSSARY_HASH) window.history.replaceState(acctState(), '', window.location.pathname + window.location.search)
+    scrollToGlossary(document, window)
+  }, [glossaryJump, glossaryVisible])
 
   let main
   if (needLogin) {
     main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} google={Boolean(config && config.auth && config.auth.supabase_url)} />
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
-  } else if (glossaryPage) {
-    main = <GlossaryPage onBack={startNew} />
   } else if (mypage) {
     main = <MyPage jobs={myJobs} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id) }} />
   } else if (jobId && !job) {
@@ -500,12 +511,12 @@ export default function App() {
         user={loggedIn ? sessionEmail(auth.session) : null}
         onNew={() => { if (confirmLeave()) startNew() }}
         onMine={() => { if (confirmLeave()) openMine() }}
-        onGlossary={() => { if (confirmLeave()) openGlossary() }}
+        onGlossary={() => openGlossary(glossaryVisible)}
         // 로그아웃이 실패하면 (인터넷 끊김 등) 대본 수정 화면에 그대로 남으니, "나가기로 함" 표시를 풀어 다음 새로고침·뒤로가기 때 다시 묻는다
         onSignOut={() => { if (confirmLeave()) signOut().finally(() => { leaveOk.current = false }) }}
       />
       <main className="app">
-        {!jobId && !needLogin && !mypage && !glossaryPage && !(loggedIn && forbidden) && (
+        {home && (
           <div className="hero">
             <h1 className="hero-title">
               <span className="rise">문서나 PPT를 올리면,</span>
@@ -522,7 +533,7 @@ export default function App() {
             </ol>
           </div>
         )}
-        {!jobId && !needLogin && !mypage && !glossaryPage && !(loggedIn && forbidden) && (
+        {home && (
           <div
             className="mode-switch rise rise-3" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}
             onKeyDown={(e) => { // 좌우 화살표로 탭 옮기기 (Home·End 는 처음과 끝)
@@ -548,8 +559,14 @@ export default function App() {
         )}
         {main}
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
-        {!jobId && !needLogin && !mypage && !glossaryPage && !(loggedIn && forbidden) && <UnfinishedJobs jobs={workingJobs} title="만드는 중인 작업" id="working-title" onSelect={select} />}
-        {!jobId && !needLogin && !mypage && !glossaryPage && !(loggedIn && forbidden) && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} />}
+        {home && <UnfinishedJobs jobs={workingJobs} title="만드는 중인 작업" id="working-title" onSelect={select} />}
+        {home && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} />}
+        {/* 나만의 용어 사전: 로그인한 사람의 메인 맨 아래. 같은 화면 안이라 [← 메인으로]는 없다 (onBack 을 넘기지 않음) */}
+        {glossaryVisible && (
+          <div id={GLOSSARY_SECTION_ID} className="glossary-section">
+            <GlossaryPage />
+          </div>
+        )}
       </main>
     </>
   )
