@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { renameJob } from '../api'
+import { fetchDownload, renameJob } from '../api'
 import { errorText, formatDuration, versionedUrl } from '../lib/format'
 import SceneEditor from './SceneEditor'
 import VideoPlayer from './VideoPlayer'
@@ -25,6 +25,8 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
   const [titleError, setTitleError] = useState('')
   const [continuing, setContinuing] = useState(false)
   const [continueError, setContinueError] = useState(false)
+  const [pptxBusy, setPptxBusy] = useState(false) // PPT 받는 중 (서버가 만드는 데 몇 초 걸린다: 그동안 또 눌러도 한 번만 받는다)
+  const [pptxError, setPptxError] = useState('')
   const [saveStarted, setSaveStarted] = useState(false) // [최종 영상]을 눌렀다
   const [selected, setSelected] = useState(0)
   const [localView, setLocalView] = useState(initialFinal ? 'final' : null)
@@ -45,9 +47,12 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
   const [version, setVersion] = useState(0)
   const result = job.result
   const lectures = (result && result.lectures) || []
+  // PPT로 만든 영상의 PPT는 영상 화면을 사진으로 넣은 것 (글자는 못 고치고 노트의 대본만 고칠 수 있다)
+  const pptxLabel = result && result.pptx
+    ? (job.flow === 'doc' ? `PPT 받기 (슬라이드 ${result.pptx.slides}장)` : `PPT 받기 (영상 화면 그대로, 노트에 대본 · 슬라이드 ${result.pptx.slides}장)`)
+    : ''
   const lecture = lectures[selected] || lectures[0]
   const isExample = job.kind === 'example'
-  const isDoc = job.flow === 'doc'
   if (editing) {
     return (
       <SceneEditor
@@ -88,6 +93,28 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
     } catch {
       setContinueError(true) // 이 화면에 그대로 남는다 (이전 작업은 읽기만 했으므로 영향 없음)
       setContinuing(false)
+    }
+  }
+  // PPT 받기: 끝까지 받은 뒤 한 번만 저장한다 (파일 이름은 영상과 같은 제목)
+  async function downloadPptx(e) {
+    e.preventDefault()
+    if (pptxBusy) return
+    setPptxBusy(true)
+    setPptxError('')
+    try {
+      const blob = await fetchDownload(result.pptx.url)
+      const href = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = href
+      a.download = `${title.trim() || '강의'}.pptx`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(href), 60000)
+    } catch (err) {
+      setPptxError(`PPT를 받지 못했어요. ${errorText(err.code)}`)
+    } finally {
+      setPptxBusy(false)
     }
   }
   const videoUrl = lecture && versionedUrl(lecture.video_url, version) // 서명 주소에는 ?v= 를 붙이지 않는다 (붙이면 401)
@@ -148,10 +175,11 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
               </svg>
             </a>
           )}
-          {result && isDoc && result.pptx && (
-            <a className="button-link pptx-download" href={result.pptx.url} download
-              title={`PPT 받기 (슬라이드 ${result.pptx.slides}장)`} aria-label={`PPT 받기 (슬라이드 ${result.pptx.slides}장)`}>
-              PPT
+          {result && result.pptx && (
+            <a className="button-link pptx-download" href={result.pptx.url} download onClick={downloadPptx}
+              title={pptxLabel} aria-label={pptxBusy ? 'PPT 만드는 중' : pptxLabel} aria-busy={pptxBusy}
+              style={pptxBusy ? { opacity: 0.7, cursor: 'progress' } : undefined}>
+              {pptxBusy ? 'PPT 만드는 중…' : 'PPT'}
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
                 fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 4v11M7 10l5 5 5-5M5 17v3h14v-3" />
@@ -159,6 +187,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
             </a>
           )}
         </div>
+        {pptxError && <p className="error-text" role="alert">{pptxError}</p>}
       </div>
       {isExample && (
         <p>

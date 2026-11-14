@@ -330,6 +330,9 @@ class JobStore:
             "total_duration_sec": res.get("total_duration_sec"),
             "mode": {"llm": res.get("calls", {}).get("llm", {}).get("mode"), "tts": res.get("calls", {}).get("tts", {}).get("mode")},
             "elapsed_sec": res.get("elapsed_sec"),
+            # PPT 받기: 장면 마지막 화면 + 노트에 대본 (받을 때 만든다, api/deck_frames_pptx.py). 예시 결과는 받지 않는다
+            "pptx": {"slides": sum(lec["scene_count"] for lec in lectures), "url": f"/api/jobs/{job_id}/deck.pptx"}
+            if lectures and self.kind(job_dir) != KIND_EXAMPLE else None,
             "lectures": lectures,
         }  # fmt: skip
 
