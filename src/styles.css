@@ -1642,6 +1642,7 @@ a.pptx-download:hover {
 }
 
 /* 공개 범위 (docs/visibility/README.md): 카드의 공개 표시와 만든 사람 이메일 (긴 이메일은 한 줄로 줄인다) */
+.pin-share-private { color: var(--color-mute); } /* 마이페이지 "나만 보기" */
 .pin-owner {
   display: block;
   overflow: hidden;
