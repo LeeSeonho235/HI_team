@@ -67,6 +67,23 @@ async function fetchInput(jobId, n, name) {
   if (!res.ok) throw new ApiError('bad_response', res.status)
   return new File([await res.blob()], name)
 }
+// 받을 때 서버가 만드는 파일(PPT로 만든 영상의 PPT, 몇 초 걸림)을 끝까지 받아 Blob 으로 돌려준다.
+// <a download> 로 두면 만드는 동안 브라우저에 아무 표시가 없어 여러 번 누르게 되고, 누른 만큼 파일이 생긴다
+export async function fetchDownload(url) {
+  let res
+  try {
+    const token = await getAccessToken()
+    res = await fetch(url, token ? { headers: { 'X-Auth-Token': token } } : undefined)
+  } catch {
+    throw new ApiError('network_error', 0)
+  }
+  if (!res.ok) {
+    let body = null
+    try { body = await res.json() } catch { /* 상태 코드로만 판단 */ }
+    throw new ApiError(responseErrorCode(body, res.status), res.status)
+  }
+  return res.blob()
+}
 export async function getContinueForm(jobId) {
   const info = await request(`/api/jobs/${encodeURIComponent(jobId)}/inputs`)
   const files = await Promise.all((info.files || []).map((f) => fetchInput(jobId, f.n, f.name)))

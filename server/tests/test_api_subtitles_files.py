@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(not GOOD.exists() or not MD.exists(), reason="sa
 
 # GET /api/jobs/{id} 의 result 키 (docs/Architecture.md 11-6). 자막을 끄면 이 키만 있어야 한다
 DECK_RESULT_KEYS = {"slide_count", "scene_count", "skipped_slides", "warning_count", "templates", "themes", "lecture_count",
-                    "total_duration_sec", "mode", "elapsed_sec", "lectures"}  # fmt: skip
+                    "total_duration_sec", "mode", "elapsed_sec", "pptx", "lectures"}  # fmt: skip
 DOC_RESULT_KEYS = {"scene_count", "point_count", "warning_count", "templates", "lecture_count", "total_duration_sec", "mode",
                    "elapsed_sec", "pptx", "lectures"}  # fmt: skip
 LECTURE_KEYS = {"n", "duration_sec", "scene_count", "section_count", "sections", "templates", "warning_count", "video_url"}

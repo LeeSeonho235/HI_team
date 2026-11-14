@@ -24,6 +24,7 @@ from starlette.formparsers import MultiPartException
 
 from api import auth
 from api import deck_estimate
+from api import deck_frames_pptx
 from api import deck_real
 from api import doc_flow
 from api import glossary_speak
@@ -468,8 +469,16 @@ def create_app(
     @app.get("/api/jobs/{job_id}/deck.pptx")
     def get_pptx(job_id: str):
         d = store.job_dir(job_id)
-        if store.flow(d) != FLOW_DOC:
-            raise ApiError("pptx_not_found")
+        if store.flow(d) != FLOW_DOC:  # PPT로 만들기: 장면 마지막 화면 + 노트에 대본 (받을 때 만든다. 영상이 끝난 작업만)
+            if store.kind(d) == KIND_EXAMPLE or store.status(d).get("state") != "done" or manager.is_active(job_id):
+                raise ApiError("pptx_not_found")
+            try:
+                path = deck_frames_pptx.pptx_file(d)
+            except deck_frames_pptx.FramesPptxError as e:
+                log.warning("frames pptx failed for %s: %s", job_id, e)
+                raise ApiError("pptx_failed") from None
+            return FileResponse(path, filename="deck.pptx",
+                                media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation")
         return FileResponse(
             doc_flow.pptx_file(d), filename="deck.pptx",
             media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
