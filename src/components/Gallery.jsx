@@ -192,7 +192,12 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
                   onClick={() => onSelect(j.job_id)}
                 >
                   <CardThumb job={j} name={name} tone={CARD_TONE} />
-                  <span className="pin-meta">{date}</span>
+                  <span className="pin-meta">
+                    {date}
+                    {/* 공개 범위 (로그인이 켜진 서버만 visibility 가 온다): 전체 공개면 표시와 만든 사람 이메일. 관리자에게 보이는 남의 작업도 만든 사람 */}
+                    {j.visibility === 'public' && <span className="pin-share"> · 🌐 공개</span>}
+                    {j.owner && (j.visibility === 'public' || j.scope === 'other') && <span className="pin-owner">{j.owner}</span>}
+                  </span>
                 </button>
               </li>
             )

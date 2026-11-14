@@ -1635,6 +1635,106 @@ a.pptx-download:hover {
   color: var(--color-mute);
 }
 
+/* 공개 범위 (docs/visibility/README.md): 카드의 공개 표시와 만든 사람 이메일 (긴 이메일은 한 줄로 줄인다) */
+.pin-owner {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-caption);
+  color: var(--color-ash);
+}
+
+/* 결과 화면 오른쪽 위 묶음: [영상↓] [PPT↓] 밑에 공개 범위. 둘 다 오른쪽 끝에 맞춘다 */
+.result-head-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  margin-left: auto; /* 좁은 화면에서 제목 아래로 내려가도 오른쪽에 붙게 */
+}
+
+/* [🔒 나만 보기 | 🌐 전체 공개] 토글(만든 사람·관리자) 또는 공개 표시(다른 사람), 그 밑에 설명 한 줄 */
+.share-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+  text-align: right;
+}
+
+.share-toggle {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-card);
+}
+
+.share-toggle button {
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-mute);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+.share-toggle button[aria-pressed='true'] {
+  background: var(--color-canvas);
+  color: var(--color-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.share-pill {
+  display: inline-block;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+.share-text {
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+/* 대본 보기 (읽기 전용, 다른 사람의 전체 공개 영상) */
+.script-view-note {
+  margin: 0 0 var(--space-4);
+}
+
+.script-view-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.script-view-item {
+  padding: var(--space-3) var(--space-4);
+  border-radius: 12px;
+  background: var(--color-surface-card);
+}
+
+.script-view-label {
+  margin: 0 0 var(--space-1);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  color: var(--color-mute);
+}
+
+.script-view-text {
+  margin: 0;
+  line-height: 1.7;
+  color: var(--color-body);
+  white-space: pre-wrap;
+}
+
 /* ---- 반응형 ---- */
 @media (max-width: 1023px) {
   :root { --grid-columns: 3; }

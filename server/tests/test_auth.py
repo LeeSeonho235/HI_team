@@ -221,7 +221,7 @@ def test_upload_records_owner_and_other_users_cannot_see_it(tmp_path):
         assert [j["scope"] for j in c.get("/api/jobs").json()["jobs"]] == ["other"]
 
 
-def test_unowned_jobs_are_admin_only_and_public_jobs_hide_the_script(tmp_path):
+def test_unowned_jobs_are_admin_only_and_legacy_public_jobs_show_everything_but_edits(tmp_path):
     e = Env(tmp_path)
     job_id = made_by(e)
     e.set_owner(job_id, None)
@@ -235,8 +235,8 @@ def test_unowned_jobs_are_admin_only_and_public_jobs_hide_the_script(tmp_path):
         body = c.get(f"/api/jobs/{job_id}").json()
         assert body["state"] == "done" and [j["scope"] for j in c.get("/api/jobs").json()["jobs"]] == ["public"]
         assert c.get(body["result"]["lectures"][0]["video_url"]).status_code == 200  # 영상은 본다
-        assert c.get(f"/api/jobs/{job_id}/scenes").status_code == 404  # 대본은 소유자와 관리자만
-        assert c.get(f"/api/jobs/{job_id}/deck.pptx").status_code == 404
+        assert c.get(f"/api/jobs/{job_id}/scenes").status_code == 200  # 전체 공개는 대본도 본다 (docs/visibility/README.md)
+        assert c.post(f"/api/jobs/{job_id}/scenes/1/check", json={"script": "x"}).status_code == 404  # 고치기는 소유자와 관리자만
         assert c.post(f"/api/jobs/{job_id}/approve").status_code == 404
 
 

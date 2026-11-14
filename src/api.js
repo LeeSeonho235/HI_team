@@ -245,6 +245,12 @@ export const getGlossary = () => (SCENE_EDIT_FAKE
 export const saveGlossary = (entries) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.saveGlossary(entries)).catch(rethrow)
   : postEntries('/api/glossary', entries))
+
+// 공개 범위 (docs/visibility/README.md): 'private'(나만 보기) | 'public'(전체 공개). 만든 사람과 관리자만 바꿀 수 있다 (남은 404)
+export const setVisibility = (jobId, visibility) => request(`/api/jobs/${encodeURIComponent(jobId)}/visibility`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ visibility }),
+})
+
 // 용어 사전 [새 용어 추가]의 추천 읽는 법: {word, hints: [읽기...]} (발음 교정의 추천과 같은 목록, 저장하지 않는다)
 export const getGlossaryHints = (word) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.glossaryHints(word)).catch(rethrow)

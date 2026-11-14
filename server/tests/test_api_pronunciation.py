@@ -129,7 +129,7 @@ def test_glossary_file_is_valid_json_in_result_folder(env):
 
 
 def test_only_owner_and_admin_can_open_or_change_readings(tmp_path):
-    """로그인이 켜진 서버: 읽는 법 화면은 대본 글자를 보여 주므로 대본 수정과 같이 소유자·관리자만 (남의 작업은 404)."""
+    """로그인이 켜진 서버: 읽는 법 화면은 대본 글자를 보여 주므로 대본 수정과 같이 소유자·관리자만 (남의 작업은 404). 전체 공개한 영상은 보기만 된다."""
     from test_auth import ADMIN, ALICE, BOB, Env as AuthEnv, made_by
 
     e = AuthEnv(tmp_path)
@@ -141,7 +141,8 @@ def test_only_owner_and_admin_can_open_or_change_readings(tmp_path):
         assert c.post(url, json={"entries": {"OSI": "오에스아이"}}).status_code == 404
     e.set_owner(job_id, "PUBLIC")
     with e.client(BOB) as c:
-        assert c.get(url).status_code == 404  # 공개 영상도 대본(음성 글자)은 소유자와 관리자만
+        assert c.get(url).status_code == 200  # 전체 공개는 읽는 법도 본다 (docs/visibility/README.md)
+        assert c.post(url, json={"entries": {"OSI": "오에스아이"}}).status_code == 404  # 바꾸기는 소유자와 관리자만
     with e.client(ADMIN) as c:
         assert c.get(url).status_code == 200
     e.set_owner(job_id, ALICE)
