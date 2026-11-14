@@ -26,10 +26,12 @@ from api import auth
 from api import deck_estimate
 from api import deck_real
 from api import doc_flow
+from api import glossary_speak
 from api import outline_edit
 from api import pronunciation
 from api.glossary_store import GlossaryStore
 from core import retry_hint
+from media.pron_check import hints_for
 from api import real_run
 from api import scene_edit
 from api import scene_assist
@@ -77,6 +79,8 @@ RETRY_BODY_MAX_BYTES = 1024  # 다시 시도 요청에도 본문은 없다
 CANCEL_BODY_MAX_BYTES = 1024  # 취소 요청에는 본문이 없다
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
+GLOSSARY_HINT_WORD_MAX = 40  # 용어 사전 추천 읽는 법: 낱말 글자 수 상한 (용어 사전 낱말과 같다)
+GLOSSARY_HINT_MAX = 5  # 추천은 다섯 개까지
 ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
 DOC_FORM_FIELDS = {"files", "topic", "audience", "minutes", "from_job"}
 RECOMMEND_RATE_FACTOR = 4  # 추천 분량 요청은 IP당 분당 업로드 한도의 이 배수까지 (한도가 0 이면 같이 꺼진다)
@@ -699,6 +703,26 @@ def create_app(
         owner = p.email if p else None
         flat = await run_in_threadpool(glossaries.update, owner, entries)
         return {"glossary": flat, **glossary_display(owner), "max_entries": settings.glossary_max_entries}
+
+    @app.get("/api/glossary/hints")
+    def glossary_hints(word: str = ""):
+        """용어 사전의 추천 읽는 법: 발음 교정과 같은 추천(용어 추천 목록 → 한 글자씩 읽기). 저장하지 않는다."""
+        w = word.strip()
+        if not w or len(w) > GLOSSARY_HINT_WORD_MAX or any(c in w for c in "{}\r\n\t"):
+            raise ApiError("glossary_invalid")
+        return {"word": w, "hints": hints_for(w)[:GLOSSARY_HINT_MAX]}
+
+    @app.post("/api/glossary/speak")
+    async def glossary_speak_reading(request: Request):
+        """용어 사전의 읽는 법 미리 듣기: 음성 바이트 (mp3, mock 서버는 무음 wav). 진짜 음성은 하루 사용량에서 차감한다 (api/glossary_speak.py)."""
+        ip = request.client.host if request.client else "unknown"
+        if not speak_limiter.allow(ip):  # 본문을 읽기 전에 (문장 미리듣기와 같은 분당 한도를 함께 쓴다)
+            raise ApiError("rate_limited")
+        text = await read_script(request, glossary_speak.parse_text)
+        p = who(request)
+        res = await run_in_threadpool(glossary_speak.speak, text, p.email if p else None, manager, usage)
+        return Response(content=res.audio, media_type=res.media_type,
+                        headers={"Cache-Control": "no-store", "X-Speak-Mode": res.mode, "X-Speak-Cached": "1" if res.cached else "0"})
 
     # ------------------------------------------------------------ 업로드 -> 실행
     def precheck(request: Request, *, forms: tuple[str, ...] = ("multipart/form-data",), busy: bool = True, edit: bool = False) -> None:

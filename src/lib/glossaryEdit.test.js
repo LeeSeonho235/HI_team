@@ -1,7 +1,7 @@
 // 실행: node --test src/lib/glossaryEdit.test.js
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COLUMNS, GLOSSARY_LIMITS, buildEntries, deleteEntries, entryError, hasUnsaved, glossaryErrorText, saveEntries, sortEntries, wordError } from './glossaryEdit.js'
+import { COLUMNS, GLOSSARY_LIMITS, buildEntries, deleteEntries, filterEntries, entryError, hasUnsaved, glossaryErrorText, saveEntries, sortEntries, wordError } from './glossaryEdit.js'
 
 test('wordError: 영어·한글 구절·숫자 표기는 통과', () => {
   for (const w of ['ElevenLabs', 'GPT4', '넣으면', '엘지 씨엔에스', '2024', 'v2.0', '1:1', '3.5x']) assert.equal(wordError(w), null, w)
@@ -20,7 +20,7 @@ test('wordError: 비었거나 길거나 규칙에 안 맞으면 안내', () => {
 const v = (word, display = '', say = '') => ({ word, display, say })
 const E = (say, display = '') => ({ say, display })
 
-test('entryError: 표시 글자·읽는 법 중 하나는 있어야 하고 각각 규칙을 따른다', () => {
+test('entryError: 읽는 법은 꼭 있어야 하고 각각 규칙을 따른다', () => {
   assert.ok(entryError(v('AI')))
   assert.ok(entryError(v('AI', '', 'x'.repeat(61))))
   assert.ok(entryError(v('AI', '', '에이{아이}')))
@@ -28,8 +28,8 @@ test('entryError: 표시 글자·읽는 법 중 하나는 있어야 하고 각�
   assert.ok(entryError(v('AI', '{x}')))
   assert.ok(entryError(v('AI', ' 앞빈칸')))
   assert.equal(entryError(v('AI', '', '에이아이')), null) // 읽는 법만 (옛 방식)
-  assert.equal(entryError(v('엘지씨엔에스', 'LG CNS')), null) // 표시 글자만 (영어 구절도 됨)
-  assert.equal(entryError(v('AI', 'x'.repeat(60))), null)
+  assert.ok(entryError(v('엘지씨엔에스', 'LG CNS'))) // 표시 글자만으로는 안 됨 (화면은 낱말·읽는 법 두 칸)
+  assert.equal(entryError(v('AI', 'x'.repeat(60), '에이아이')), null)
 })
 
 test('entryError: 읽는 법과 표시 글자를 같이 쓰면 표시 글자도 낱말 규칙 (서버와 같다)', () => {
@@ -77,7 +77,7 @@ test('glossaryErrorText: 쉬운 말, 모르는 코드는 대체 함수', () => {
 
 test('COLUMNS: 칸 정의에 key·label 이 있다 (칸을 늘려도 되는 구조)', () => {
   assert.ok(COLUMNS.every((c) => c.key && c.label))
-  assert.deepEqual(COLUMNS.map((c) => c.key), ['word', 'display', 'say'])
+  assert.deepEqual(COLUMNS.map((c) => c.key), ['word', 'say'])
 })
 
 test('hasUnsaved: 추가 줄에 글이 있거나 고치는 줄이 바뀌었을 때만', () => {
@@ -88,6 +88,13 @@ test('hasUnsaved: 추가 줄에 글이 있거나 고치는 줄이 바뀌었을 �
   assert.equal(hasUnsaved({ ...empty, word: 'ML' }, null, empty, entries), true)
   assert.equal(hasUnsaved(empty, 'AI', { word: 'AI', display: '', say: '에이아이' }, entries), false) // 열기만 하고 안 고침
   assert.equal(hasUnsaved(empty, 'AI', { word: 'AI', display: '', say: '에이' }, entries), true)
-  assert.equal(hasUnsaved(empty, 'AI', { word: 'AI', display: 'X', say: '에이아이' }, entries), true)
   assert.equal(hasUnsaved(empty, 'GONE', empty, entries), false)
+})
+
+test('filterEntries: 낱말·읽는 법 어느 쪽이든, 대소문자 무시, 빈 검색어는 전체', () => {
+  const rows = sortEntries({ CNS: E('씨엔에스'), API: E('에이피아이'), 삼성: E('삼성') })
+  assert.deepEqual(filterEntries(rows, ' cn ').map((r) => r.word), ['CNS'])
+  assert.deepEqual(filterEntries(rows, '에이').map((r) => r.word), ['API'])
+  assert.equal(filterEntries(rows, '').length, 3)
+  assert.equal(filterEntries(rows, '없음').length, 0)
 })
