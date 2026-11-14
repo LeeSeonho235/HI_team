@@ -12,7 +12,7 @@ export default function MyPage({ jobs, email, onSelect }) {
         <h2 id="mypage-title" className="panel-title">마이페이지</h2>
         <p className="muted">{email}{others ? ' · 관리자: 다른 사용자의 작업도 함께 보여요' : ''}</p>
       </section>
-      <Gallery jobs={jobs} onSelect={onSelect} title={others ? '전체 영상' : '내 영상'} emptyText="아직 만든 영상이 없어요" />
+      <Gallery jobs={jobs} onSelect={onSelect} title={others ? '전체 영상' : '내 영상'} emptyText="아직 만든 영상이 없어요" mode="mine" />
       <UnfinishedJobs jobs={unfinished} title="진행 중이거나 끝나지 못한 작업" id="mypage-unfinished-title" onSelect={onSelect} />
     </>
   )

@@ -1,0 +1,33 @@
+// 둘러보기·마이페이지 카드: 어떤 작업을 보여 주고 어떤 배지·이메일을 붙일지 (로그인이 켜진 서버의 scope, visibility, owner 기준)
+
+// 둘러보기: 남이 만든 공개 영상 + 예시. 내 영상(mine)과 관리자에게만 보이는 남의 비공개 작업(other)은 뺀다.
+// 로그인이 꺼진 서버는 그대로 전부.
+export function browseJobs(jobs, authRequired) {
+  if (!authRequired) return jobs
+  return jobs.filter((j) => j.scope === 'public' && (j.kind === 'example' || j.visibility === 'public'))
+}
+
+// 카드에 그릴 것: { badge: { text, tone } | null, owner: 이메일 | null }
+// mode: 'browse' 둘러보기 | 'mine' 마이페이지 | 없음(로그인이 꺼진 서버: 예전과 같다)
+export function cardMeta(j, mode) {
+  const isPublic = j.visibility === 'public'
+  if (mode === 'browse') {
+    if (j.kind === 'example') return { badge: { text: '예시', tone: 'example' }, owner: null }
+    return { badge: { text: '🌐 공개', tone: 'public' }, owner: j.owner || null }
+  }
+  if (mode === 'mine') {
+    return {
+      badge: isPublic ? { text: '🌐 공개', tone: 'public' } : { text: '나만 보기', tone: 'private' },
+      owner: j.scope === 'other' && j.owner ? j.owner : null, // 관리자가 보는 남의 작업만 만든 사람
+    }
+  }
+  return {
+    badge: isPublic ? { text: '🌐 공개', tone: 'public' } : null,
+    owner: j.owner && (isPublic || j.scope === 'other') ? j.owner : null,
+  }
+}
+
+// 갤러리가 카드로 만드는 작업: 다 만든 영상. 예시는 둘러보기에서만 (그 밖에는 예전처럼 뺀다)
+export function madeJobs(jobs, mode) {
+  return jobs.filter((j) => j.state === 'done' && (mode === 'browse' || j.kind !== 'example'))
+}

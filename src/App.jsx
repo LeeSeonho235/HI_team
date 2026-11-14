@@ -6,6 +6,7 @@ import Gallery from './components/Gallery'
 import LoginPanel from './components/LoginPanel'
 import GlossaryPage from './components/GlossaryPage'
 import MyPage from './components/MyPage'
+import { browseJobs } from './lib/galleryView'
 import OutlinePanel from './components/OutlinePanel'
 import ProgressPanel from './components/ProgressPanel'
 import TopNav from './components/TopNav'
@@ -420,7 +421,7 @@ export default function App() {
     select(null)
   }
 
-  const galleryJobs = auth.required ? jobs.filter((j) => j.scope !== 'other') : jobs // 둘러보기: 내 작업과 공개 작업 (다른 사용자의 비공개 작업은 마이페이지, 관리자만)
+  const galleryJobs = browseJobs(jobs, auth.required) // 둘러보기: 남의 공개 영상과 예시 (내 영상은 마이페이지)
   const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running', 'review', 'failed'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 만드는 중인 영상: 문서로·PPT로 화면 제목 옆 "작업 중인 영상이 있어요" 알림. 로그인이 켜진 서버에서는 내 것만
   const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
   const mypage = loggedIn && view === 'mine' && !jobId
@@ -582,7 +583,7 @@ export default function App() {
         )}
         {main}
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
-        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} />}
+        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} mode={auth.required ? 'browse' : undefined} emptyText={auth.required ? '아직 공개된 영상이 없어요' : undefined} />}
         </div>
         {glossaryPage && (
           <div className="app-screen">
