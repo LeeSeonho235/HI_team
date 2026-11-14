@@ -21,6 +21,21 @@ export function promptState(text) {
 
 export const assistErrorText = (code) => errorText(code)
 
+// 되돌리기 (도우미 [적용] 직전의 그 장면으로, 장면마다 1단계). 서버 GET 장면 응답의 assist_undo: [{n, changed}] — 저장본이 있는 장면만 들어 있다
+export const ASSIST_UNDO_LABEL = '이전 모습으로 되돌리기'
+export const ASSIST_UNDO_CONFIRM = '그 뒤에 고친 내용도 사라져요. 되돌릴까요?'
+export const ASSIST_UNDO_NOTICE = '이전 모습으로 되돌렸어요. 영상을 확인해 보세요'
+export const undoInfo = (list, n) => (Array.isArray(list) ? list.find((u) => u && u.n === n) || null : null)
+// 사진이 있는 장면의 [사진 빼기]는 되돌릴 저장본이 없을 때만 (되돌리기가 있으면 그것이 먼저, 사진 빼기는 대체 수단)
+export const showRemovePhoto = (support, info) => Boolean(support && support.kind === 'photo' && !info)
+export const photoHint = (hasUndo) => (hasUndo
+  ? '이 장면에는 사진이 있어요. [이전 모습으로 되돌리기]를 누르거나, 새 사진을 올려 바꿔 주세요'
+  : '이 장면에는 사진이 있어요. [사진 빼기]를 누르거나, 새 사진을 올려 바꿔 주세요')
+
+// 관련 없어 보이는 사진: 서버가 photo_note(선택)를 줄 때만 옅게 알린다 (막지 않는다). AI 가 쓴 글은 보여 주지 않고 정해 둔 문구만
+export const PHOTO_MISMATCH_TEXT = '사진이 이 장면 내용과 달라 보여요. 그래도 적용하시겠어요?'
+export const photoNoteText = (proposal) => (proposal && typeof proposal.photo_note === 'string' && proposal.photo_note.trim() ? PHOTO_MISMATCH_TEXT : '')
+
 // 미리보기의 "이웃 장면" 한 줄: rerender = {scenes, neighbors, estimate_sec}
 export function rerenderText(rerender) {
   const r = rerender || {}

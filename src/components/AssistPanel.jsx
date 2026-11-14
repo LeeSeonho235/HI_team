@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { applyAssist, suggestAssist } from '../api'
-import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_PHOTO_RIGHTS, assistErrorText, noticeLines, previewRows, promptState, rerenderText, validProposal } from '../lib/assist'
+import { applyAssist, suggestAssist, undoAssist } from '../api'
+import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_PHOTO_RIGHTS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, sceneOptionLabel, targetProblem } from '../lib/assistTarget'
 import { sceneKindName } from '../lib/format'
 
@@ -20,8 +20,9 @@ export function SparkleIcon({ size = 18 }) {
 }
 
 // scenes: 서버 scenes 응답의 장면들. currentN: 지금 보고 있는 장면 번호 (대상 장면의 기본값).
+// undoList: 서버가 알려 준 되돌릴 수 있는 장면 [{n, changed}] (도우미로 바뀐 장면). onUndone(n): 되돌리기를 시작했다 (이동·강조는 호출한 쪽이 한다)
 // disabled: 다시 만드는 중이거나 아직 만들지 않은 수정이 있을 때 (why 가 이유). onApplied(n): 적용을 시작했다 (그 장면으로 이동·강조는 호출한 쪽이 한다)
-export default function AssistPanel({ jobId, scenes, currentN, disabled, why, onApplied }) {
+export default function AssistPanel({ jobId, scenes, currentN, disabled, why, onApplied, undoList = [], onUndone = () => {} }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [override, setOverride] = useState(null) // 사용자가 고르거나 요청 글의 번호로 바뀐 대상 (null 이면 지금 보는 장면을 따라간다)
@@ -33,6 +34,9 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
   const [proposal, setProposal] = useState(null)
   const [error, setError] = useState('')
   const [applying, setApplying] = useState(false)
+  const [undoing, setUndoing] = useState(false)
+  const [undoAsk, setUndoAsk] = useState(false) // 그 뒤에 직접 고친 장면: 되돌릴지 한 번 더 묻는 중
+  const [undoError, setUndoError] = useState('')
   const alive = useRef(true)
   const lastParsed = useRef(null)
   const fileInput = useRef(null)
@@ -46,9 +50,10 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
   const ps = promptState(text)
   const parsed = useMemo(() => parseSceneNumber(text, total), [text, total])
   const problem = targetProblem(parsed, total) // 여러 장면·전체·범위 밖: 서버에 보내지 않는다
-  const blocked = disabled || loading || applying
+  const blocked = disabled || loading || applying || undoing
+  const undo = undoInfo(undoList, targetN)
 
-  useEffect(() => { setProposal(null); setError('') }, [targetN]) // 대상이 바뀌면 이전 미리보기는 버린다
+  useEffect(() => { setProposal(null); setError(''); setUndoAsk(false); setUndoError('') }, [targetN]) // 대상이 바뀌면 이전 미리보기는 버린다
 
   useEffect(() => {
     if (!file) { setFileUrl(''); return undefined }
@@ -134,6 +139,29 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
     }
   }
 
+  // [이전 모습으로 되돌리기]: 적용 뒤에 직접 고친 장면(changed)은 먼저 한 번 묻고, 확인하면 force 로 보낸다
+  async function runUndo(force) {
+    if (blocked || !target || !undo) return
+    if (undo.changed && !force) { setUndoAsk(true); return }
+    setUndoing(true)
+    setUndoError('')
+    try {
+      await undoAssist(jobId, target.n, force)
+      if (!alive.current) return
+      const n = target.n
+      setUndoAsk(false)
+      setProposal(null)
+      setError('')
+      onUndone(n)
+    } catch (e) {
+      if (!alive.current) return
+      if (e.code === 'assist_undo_changed' && !force) setUndoAsk(true) // 목록은 낡았고 그 사이 고쳤다: 묻는다
+      else { setUndoAsk(false); setUndoError(assistErrorText(e.code)) }
+    } finally {
+      if (alive.current) setUndoing(false)
+    }
+  }
+
   const discard = () => { setProposal(null); setError('') }
   const rows = proposal ? previewRows(proposal.before, proposal.after, sceneKindName) : []
   const notices = proposal ? noticeLines(proposal) : []
@@ -151,6 +179,24 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
         <SparkleIcon />
         <span>도우미</span>
       </button>
+      {undo && (
+        <div className="assist-undo">
+          {undoAsk ? (
+            <>
+              <p className="assist-undo-ask" role="alert">{ASSIST_UNDO_CONFIRM}</p>
+              <span className="assist-actions">
+                <button type="button" className="ghost" disabled={blocked} onClick={() => setUndoAsk(false)}>취소</button>
+                <button type="button" className="primary" disabled={blocked} onClick={() => runUndo(true)}>{undoing ? '되돌리는 중…' : '되돌리기'}</button>
+              </span>
+            </>
+          ) : (
+            <button type="button" className="ghost assist-undo-btn" disabled={blocked} title={disabled && why ? why : undefined} onClick={() => runUndo(false)}>
+              {undoing ? '되돌리는 중…' : ASSIST_UNDO_LABEL}
+            </button>
+          )}
+          {undoError && <p className="error-text" role="alert">{undoError}</p>}
+        </div>
+      )}
       {open && target && (
         <div className="assist-box" id="assist-box">
           <p className="assist-note">{ASSIST_BASIC}</p>
@@ -206,13 +252,13 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
           </div>
           {fileError && <p className="error-text" role="alert">{fileError}</p>}
           {support.kind === 'none' && <p className="assist-note" role="status">이 장면은 도우미로 바꿀 수 없어요 (원본 슬라이드 그림이 들어간 장면)</p>}
-          {needsPhoto && <p className="assist-note" role="status">이 장면에는 사진이 있어요. [사진 빼기]를 누르거나, 새 사진을 올려 바꿔 주세요</p>}
+          {needsPhoto && <p className="assist-note" role="status">{photoHint(Boolean(undo))}</p>}
           {problem && <p className="error-text" role="alert">{problem}</p>}
 
           <div className="assist-row">
             <span className={`assist-count${ps.over ? ' is-over' : ''}`}>{ps.len}/{ASSIST_MAX_CHARS}자</span>
             <span className="assist-actions">
-              {support.kind === 'photo' && (
+              {showRemovePhoto(support, undo) && (
                 <button type="button" className="ghost" disabled={blocked || Boolean(problem)} onClick={() => ask(true)}>사진 빼기</button>
               )}
               <button type="button" className="primary" disabled={!canAsk} onClick={() => ask(false)}>
@@ -252,6 +298,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
                   {notices.map((n, i) => <li key={i} className={`is-${n.level}`}>{n.text}</li>)}
                 </ul>
               )}
+              {photoNoteText(proposal) && <p className="assist-photo-note" role="note">{photoNoteText(proposal)}</p>}
               <p className="assist-rerender" role="status">{rerenderText(proposal.rerender)}</p>
               <div className="assist-row">
                 <button type="button" className="ghost" disabled={blocked} onClick={discard}>버리기</button>
