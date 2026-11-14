@@ -2593,6 +2593,11 @@ button.ghost.pron-remove {
   color: var(--color-success);
 }
 
+/* 영상 바로 위에 뜨는 안내 (도우미 적용 끝): 위 여백 대신 영상과의 아래 여백 */
+.scene-edit-notice.is-top {
+  margin: 0 0 var(--space-3);
+}
+
 /* 좁은 화면: 씬 목록이 위로 올라가 카드가 줄바꿈된다 (가로 스크롤 없음) */
 @media (max-width: 767px) {
   .scene-edit-body {
@@ -2970,6 +2975,15 @@ button.ghost.pron-remove {
   .top-nav-email { display: none; }
 }
 
+/* [나만의 용어 사전]: 로고 바로 오른쪽 (로그인했을 때만 있다). 남는 자리는 이 버튼 오른쪽으로 가서 계정 칸은 그대로 오른쪽 끝.
+   상단 바 칸 사이는 버튼끼리 간격(8px)과 같게, 로고와 이 버튼 사이는 4px 더해 12px. 버튼 글자는 한 줄 그대로 */
+.top-nav-inner { gap: var(--space-2); }
+.top-nav-glossary {
+  margin: 0 auto 0 var(--space-1);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 /* [최종 영상]을 누른 뒤 그 자리에 보이는 안내와 [새로 만들기] */
 .final-saved {
   display: flex;
@@ -3056,6 +3070,39 @@ button.ghost.pron-remove {
 .glossary-page .glossary-back { margin: 0 0 var(--space-3); }
 .glossary-page > .glossary-back:last-child { margin: var(--space-4) 0 0; }
 @media (max-width: 640px) { .glossary-page .glossary-back { min-height: 40px; } }
+/* 대본 수정 화면 맨 아래 용어 사전 영역: 대본 수정 패널(.panel.scene-edit)과 같은 폭. 내려갈 때 제목이 붙어 있는 상단 바에 가리지 않게 */
+.glossary-section {
+  width: 100%;
+  max-width: var(--page-width);
+  margin-top: var(--space-section);
+  scroll-margin-top: calc(var(--nav-height) + var(--space-4));
+}
+/* 용어 사전 영역은 화면 높이의 60%까지: 안내 문구와 추가 칸은 늘 보이고, 용어 표만 영역 안에서 스크롤된다 (별도 화면 모양은 그대로) */
+.glossary-section .glossary-page {
+  display: flex;
+  flex-direction: column;
+  max-width: none; /* .panel 의 720px 대신 영역 폭(대본 수정 패널과 같음) */
+  max-height: 60vh;
+}
+.glossary-section .glossary-page > * { flex-shrink: 0; }
+.glossary-section .glossary-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* 표의 칸 이름 줄은 스크롤해도 맨 위에 남는다 */
+.glossary-section .glossary-list > li.glossary-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-top: var(--space-2);
+  background: var(--color-surface-card);
+}
+/* 좁은 화면(칸이 세로로 쌓임)이나 낮은 화면(노트북 등): 60% 안에 표 자리가 거의 남지 않으므로, 영역은 늘어나고 표만 화면 높이의 절반까지 */
+@media (max-width: 640px), (max-height: 800px) {
+  .glossary-section .glossary-page { max-height: none; }
+  .glossary-section .glossary-list { max-height: 50vh; }
+}
 
 /* ---- AI 도우미 (대본 수정 화면의 ✦ 버튼, 입력창, 전/후 미리보기) ---- */
 .assist {

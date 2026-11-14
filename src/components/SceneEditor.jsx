@@ -30,6 +30,8 @@ import VideoPlayer from './VideoPlayer'
 const POLL_MS = 2000
 // 씬 끝 처리(다음 씬으로 넘어가기·마지막 씬에서 멈춤)를 조금 일찍: timeupdate 는 0.25초쯤마다 와서 늦으면 다음 씬 첫 화면이 보인다. 씬 끝 0.8초는 말 없는 여백이다
 const SCENE_END_EARLY = 0.3
+// 도우미 적용이 끝났다는 안내: 잘 보이게 영상 바로 위에 띄운다 (다른 안내는 그대로 아래)
+const ASSIST_DONE_NOTICE = '도우미가 바꾼 내용을 반영했어요. 영상을 확인해 보세요'
 // 따라 읽기 상자: 다음 대사로 올라가는 시간, 직접 스크롤한 뒤 지금 대사로 돌아오기까지 기다리는 시간
 const FOLLOW_SCROLL_MS = 300
 const FOLLOW_HOLD_MS = 2000
@@ -488,7 +490,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           if (rebuilding.kind === 'assist') { // 도우미가 바꾼 장면 하나 (고쳐 둔 대본은 없을 때만 쓸 수 있다)
             setRebuilding(null)
             if (edit && edit.state === 'failed') setActionError(`도우미가 바꾼 내용을 만들지 못했어요. 영상은 그대로예요 (${errorText(edit.error)})`)
-            else setNotice('도우미가 바꾼 내용을 반영했어요. 영상을 확인해 보세요')
+            else setNotice(ASSIST_DONE_NOTICE)
             savedRef.current()
             load(rebuilding.scene)
             return
@@ -1046,6 +1048,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         </div>
 
         <div className="scene-edit-main">
+          {notice === ASSIST_DONE_NOTICE && <p className="scene-edit-notice is-top" role="status">{notice}</p>}
           {lecture && (
             <SubtitlePreview
               enabled={sizeEnabled} videoKey={`${lecture.video_url}#${version}`} scale={sceneSize} saved={savedSize(scene)}
@@ -1152,7 +1155,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               {rebuildRemainingText(rebuilding, nowMs)}
             </p>
           )}
-          {notice && <p className="scene-edit-notice" role="status">{notice}</p>}
+          {notice && notice !== ASSIST_DONE_NOTICE && <p className="scene-edit-notice" role="status">{notice}</p>}
           {actionError && <p className="error-text" role="alert">{actionError}</p>}
 
         </div>
