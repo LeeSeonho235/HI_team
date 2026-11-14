@@ -486,6 +486,16 @@ erDiagram
 >
 > **렌더 규칙 (이 서버, 계정 메모리 상한 `memory.high` 5 GiB, `memory.max` 8 GiB)**: Remotion 렌더는 한 번에 하나, `--concurrency=2`, `nice -n 15 ionice -c3`. 시작 전 load ≤ 16 이고 계정 메모리(`memory.current`) ≤ 3.5 GiB 가 될 때까지 기다린다(실측 렌더 중 약 2.3 GiB). 프레임 PNG 는 `/dev/shm`에 쓰고 해시만 남긴 뒤 바로 지운다. 진행은 `tmp/c_check/tr_progress.txt`에 렌더마다 한 줄 남겨 중단돼도 이어서 돌린다. typecheck 와 pytest 는 동시에 돌리지 않는다. `TitleBullets.tsx`, `Root.tsx`, `layouts/`는 diff 0줄. `renderer/src`가 바뀌었으므로 **기존 클립 캐시(`clip.fingerprint`)는 첫 실행에서 한 번 무효화되어 모든 씬이 다시 렌더된다** (의도된 동작, 오류 아님).
 
+#### 렌더러 변경 PR 체크리스트 (클립 캐시 지문, 2026-11-14)
+
+클립 캐시 지문은 `renderer/src` 전체 해시가 아니라 **`renderer/RENDER_EPOCH`**(`src` 밖의 정수 한 줄)와 props·음성·그림으로 만든다(`pipeline/lecture.py`의 `clip_fingerprint`). 그래서 위 회귀 기록의 "`renderer/src`가 바뀌어 클립 캐시가 한 번 무효화된다"는 문장은 이 날짜 이후 적용되지 않는다.
+
+- 기존 템플릿의 **모습이 바뀌면** `RENDER_EPOCH`를 +1 한다. 올리면 기존 작업은 첫 수정 때 **전 장면이 다시 렌더**된다(장면당 약 20~30초).
+- **새 템플릿만 추가**하고 기존 템플릿의 프레임이 그대로면 올리지 않는다. 기존 작업의 클립이 유지된다.
+- 새 요소가 props 에 들어가는 변경은 props.json 이 달라지는 장면의 지문만 바뀐다(epoch 와 무관).
+- 올릴지 말지는 **프레임 해시 회귀 확인**(위 방식, 편집 전후 기준 프레임 비교)으로 정한다: 기존 fixture 의 프레임이 하나라도 바뀌면 올린다. 올리는 것을 깜빡하면 옛 모습의 클립이 남는다.
+- 전환: epoch 가 1 일 때에 한해, 저장된 지문이 "지금 `renderer/src` 기준 옛 방식 지문"이면 맞는 것으로 보고 새 지문으로 고쳐 쓴다(`fingerprint_matches`). 옛 지문이 아직 남아 있는 클립은 `renderer/src`가 바뀌기 전에 한 번 열어 두어야(수정·다시 만들기) 새 지문이 된다. epoch 가 2 이상이면 옛 지문은 받지 않는다.
+
 ```
 renderer/                      # Node + Remotion
 ├─ src/Root.tsx                # Composition 등록: Scene

@@ -4,6 +4,7 @@
 """
 
 import json
+import shutil
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +14,7 @@ from test_api_scene_edit import EditRender
 from test_api_scene_edit_doc import approved, build_doc
 
 from api import assist_undo, scene_assist
+from pipeline import edit_scene as es
 from api.uploads import ERROR_MESSAGES, STATUS_CODES
 from providers.llm.assist_mock import AssistMockLLM
 from providers.llm.claude import LLMTruncatedError
@@ -66,7 +68,7 @@ def test_undo_restores_both_jsons_and_rebuilds_only_that_scene(ctx):
     assert done["edit"] == {"state": "done", "scene": SCENE, "error": None}
     assert env.manager.wait_idle()
     assert [p.read_bytes() for p in (sp, ip)] == before  # 두 json 이 바이트까지 처음과 같다
-    assert sorted(set(env.render.scenes)) == [SCENE]  # 그 장면만 다시 만든다
+    assert sorted(set(env.render.scenes)) == []  # 보관한 클립·지문을 제자리에 두므로 다시 렌더하지 않는다 (클립 보관 전에는 [SCENE]이었음)
     assert env.scenes()["scenes"][SCENE - 1]["template"] == scene_view["template"]
     assert not snap_file(env).exists() and view_undo(ctx) is None  # 저장본은 1단계: 쓰고 나면 없다
     history = env.read(env.video / "edits" / "history.json")["edits"]
@@ -171,6 +173,7 @@ def test_failed_undo_restores_both_jsons_byte_for_byte_and_keeps_the_snapshot(tm
         env = a.env
         do_apply(a)
         after = [p.read_bytes() for p in paths(env)]
+        shutil.rmtree(assist_undo.clips_dir(es.ResultDir(env.video, es.LAYOUT_DOC), SCENE))  # 클립 보관 이전의 옛 저장본처럼: 되돌릴 때 다시 렌더한다
         manager.edit_fn.keywords["render"] = EditRender(fail=True)  # 다시 만들 때 렌더가 실패한다
         assert undo(a).status_code == 202
         done = env.wait_edit(states=("failed",))

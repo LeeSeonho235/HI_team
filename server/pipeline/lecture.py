@@ -337,7 +337,25 @@ def ffmpeg_concat(clips: list[tuple[Path, float]], list_path: Path, out_path: Pa
 # ---------------------------------------------------------------- 렌더 캐시
 
 
+RENDER_EPOCH_FILE = RENDERER_DIR / "RENDER_EPOCH"  # renderer/src 밖의 한 줄짜리 정수 파일
+LEGACY_EPOCH = 1  # 옛 방식(renderer/src 전체 해시) 지문을 맞는 것으로 받아 주는 epoch. 올리면(>1) 옛 지문은 더 받지 않는다
+
+
+def render_epoch() -> int:
+    """렌더러 버전 값. 기존 템플릿의 모습이 바뀌는 PR 에서만 +1 한다 (docs/Architecture.md 7장 체크리스트). 읽을 수 없으면 RenderError."""
+    try:
+        return int(RENDER_EPOCH_FILE.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        raise RenderError(f"렌더러 버전 파일을 읽을 수 없음: {RENDER_EPOCH_FILE}") from None
+
+
 def _renderer_source_hash() -> str:
+    """지문의 렌더러 부분: RENDER_EPOCH 값만 반영한다 (renderer/src 가 바뀌어도 epoch 가 같으면 기존 클립 캐시는 유지)."""
+    return hashlib.sha256(f"render-epoch:{render_epoch()}".encode()).hexdigest()
+
+
+def _legacy_renderer_source_hash() -> str:
+    """옛 방식: renderer/src 전체 파일의 해시. 전환(옛 지문 -> 새 지문)에서만 쓴다."""
     h = hashlib.sha256()
     src = RENDERER_DIR / "src"
     if src.is_dir():
@@ -347,22 +365,50 @@ def _renderer_source_hash() -> str:
     return h.hexdigest()
 
 
+def clip_fingerprint(renderer_hash: str, props_path: Path, public_dir: Path) -> str:
+    h = hashlib.sha256(renderer_hash.encode())
+    h.update(Path(props_path).read_bytes())
+    for f in sorted((Path(public_dir) / "audio").glob("scene.*")):
+        h.update(f.read_bytes())
+    for f in sorted((Path(public_dir) / "images").glob("*")):  # 그림 바이트 (그림이 없으면 지문이 예전과 같다)
+        h.update(f.name.encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()
+
+
+def fingerprint_matches(out_mp4: Path, props_path: Path, public_dir: Path, renderer_hash: str | None = None,
+                        legacy_hash: Callable[[], str] | None = None) -> tuple[bool, str]:
+    """(캐시 적중 여부, 새 지문). 저장된 지문이 새 지문이면 적중. epoch 가 LEGACY_EPOCH 이고 저장된 지문이 '지금 renderer/src 기준 옛 방식 지문'이면
+    그 클립은 지금 렌더러로 만든 것이라 맞는 것으로 보고 파일을 새 지문으로 고쳐 쓴 뒤 적중으로 본다 (전환)."""
+    fp = clip_fingerprint(renderer_hash or _renderer_source_hash(), props_path, public_dir)
+    out_mp4 = Path(out_mp4)
+    fp_path = out_mp4.with_suffix(".fingerprint")
+    if not (out_mp4.is_file() and fp_path.is_file()):
+        return False, fp
+    stored = fp_path.read_text()
+    if stored == fp:
+        return True, fp
+    if render_epoch() == LEGACY_EPOCH and stored == clip_fingerprint((legacy_hash or _legacy_renderer_source_hash)(), props_path, public_dir):
+        fp_path.write_text(fp)
+        return True, fp
+    return False, fp
+
+
 def cached_renderer(render: Renderer) -> tuple[Renderer, dict]:
-    """props.json + 오디오 + 렌더러 소스가 같고 clip.mp4 가 있으면 렌더를 건너뛴다. (래퍼, {out_mp4: 캐시 여부})"""
+    """props.json + 오디오 + 그림 + 렌더러 버전(RENDER_EPOCH)이 같고 clip.mp4 가 있으면 렌더를 건너뛴다. (래퍼, {out_mp4: 캐시 여부})"""
     hits: dict[Path, bool] = {}
     src_hash = _renderer_source_hash()
+    legacy_cache: list[str] = []
+
+    def legacy() -> str:  # 옛 방식 해시는 필요할 때 한 번만 계산한다
+        if not legacy_cache:
+            legacy_cache.append(_legacy_renderer_source_hash())
+        return legacy_cache[0]
 
     def wrapper(props_path: Path, public_dir: Path, out_mp4: Path) -> None:
-        h = hashlib.sha256(src_hash.encode())
-        h.update(Path(props_path).read_bytes())
-        for f in sorted((Path(public_dir) / "audio").glob("scene.*")):
-            h.update(f.read_bytes())
-        for f in sorted((Path(public_dir) / "images").glob("*")):  # 그림 바이트 (그림이 없으면 지문이 예전과 같다)
-            h.update(f.name.encode())
-            h.update(f.read_bytes())
-        fp = h.hexdigest()
+        hit, fp = fingerprint_matches(out_mp4, props_path, public_dir, src_hash, legacy)
         fp_path = Path(out_mp4).with_suffix(".fingerprint")
-        if Path(out_mp4).is_file() and fp_path.is_file() and fp_path.read_text() == fp:
+        if hit:
             hits[Path(out_mp4)] = True
             return
         if fp_path.exists():
