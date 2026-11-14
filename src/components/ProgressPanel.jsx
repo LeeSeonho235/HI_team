@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useConfirm } from './ConfirmDialog'
-import { computeStages, errorText, failureCode, formatDuration, knownErrorText, lectureElapsedMs, readProgressText, stageElapsedMs } from '../lib/format'
+import { computeStages, errorText, failureCode, formatDuration, knownErrorText, lectureElapsedMs, readProgressText, remainingTimeText, stageElapsedMs } from '../lib/format'
 
 const DOING = {
   import: 'PPT 읽는', sources: '문서 읽는', outline: '목차 만드는', review: '목차 확인 기다리는',
@@ -49,11 +49,9 @@ export default function ProgressPanel({ job, nowMs, onRetry, onNew, onCancel, re
   }
   // 대본·씬 단계는 씬 진행을 알려 주지 않는다 (분량이 길면 몇 분 걸린다): 경과 시간을 같이 보여 화면이 멈춘 것처럼 보이지 않게 한다
   const stageElapsed = now.state === 'running' && (now.key === 'script' || now.key === 'scenes' || now.key === 'outline') ? stageElapsedMs(job, now.key, nowMs) : null
-  const timeText = stageElapsed !== null ? ` · ${formatDuration(Math.floor(stageElapsed / 1000))} 지났어요`
+  const timeText = stageElapsed !== null ? `${formatDuration(Math.floor(stageElapsed / 1000))} 지났어요`
     : now.key !== 'lecture' || now.state !== 'running' ? ''
-    : remaining === null ? ' · 남은 시간 계산 중…'
-      : remaining < 5 ? ' · 곧 끝나요'
-        : ` · 남은 시간 약 ${formatDuration(Math.ceil(remaining / 5) * 5)}`
+    : remainingTimeText(remaining)
 
   async function cancel() {
     if (!(await askConfirm({ title: '만들기를 취소할까요?', text: '나중에 [다시 시도]를 누르면 멈춘 곳부터 이어서 만들어요.', confirmLabel: '취소하기', cancelLabel: '계속 만들기' }))) return
@@ -89,9 +87,10 @@ export default function ProgressPanel({ job, nowMs, onRetry, onNew, onCancel, re
         {/* 실패하면 몇 단계인지는 빼고 [다시 시도] 안내만 */}
         {!failed && (
           <p className="progress-detail muted">
-            {stages.length}단계 중 {index + 1}단계
-            {now.sceneText && ` · 장면 ${now.sceneText}`}
-            {timeText}
+            {/* 좁은 화면에서는 덩어리(단계 / 장면 / 남은 시간) 사이에서만 줄이 바뀐다 */}
+            <span className="nowrap">{stages.length}단계 중 {index + 1}단계</span>
+            {now.sceneText && <> <span className="nowrap">· 장면 {now.sceneText}</span></>}
+            {timeText && <> <span className="nowrap">· {timeText}</span></>}
           </p>
         )}
         {/* 상태를 묻다 실패했다 (다음에 묻기가 성공하면 App 이 지운다) */}

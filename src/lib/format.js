@@ -37,9 +37,23 @@ export function formatDuration(sec) {
   return m > 0 ? `${m}분 ${s}초` : `${s}초`
 }
 
+// 남은 시간 문구 (진행 화면·대본 수정 후 다시 만들기가 같이 쓴다). sec: 남은 초, 아직 어림하지 못했으면 null.
+// 5초 단위로 올림해 숫자가 자주 흔들리지 않게 하고, 정확히 분 단위면 "0초"는 쓰지 않는다.
+// null → "열심히 작업하고 있어요" / 10초 미만 → "곧 끝나요" / "약 40초 남았어요" / "약 3분 남았어요" / "약 2분 25초 남았어요"
+export const REMAINING_SOON_SEC = 10
+export function remainingTimeText(sec) {
+  if (sec === null || sec === undefined || !Number.isFinite(sec)) return '열심히 작업하고 있어요'
+  if (sec < REMAINING_SOON_SEC) return '곧 끝나요'
+  const total = Math.ceil(sec / 5) * 5
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  const time = m === 0 ? `${s}초` : s === 0 ? `${m}분` : `${m}분 ${s}초`
+  return `약 ${time} 남았어요`
+}
+
 // 대본 수정 화면에서 장면을 다시 만드는 동안의 남은 시간 (흐른 시간이 아니라 줄어드는 시간).
 // 장면 하나에 약 REBUILD_SCENE_SEC 초로 어림한다: 지금 단계 장면 수 x 그 시간 - 지금 단계에서 지난 시간 + 뒤에 남은 장면 x 그 시간.
-// rebuilding: SceneEditor 의 {scene, scenes?, queue, staleBatches?, startedAt}. 5초 단위로 올림, 5초 아래면 "곧 끝나요"
+// rebuilding: SceneEditor 의 {scene, scenes?, queue, staleBatches?, startedAt}. 문구는 remainingTimeText
 export const REBUILD_SCENE_SEC = 30
 export function rebuildRemainingText(rebuilding, nowMs) {
   if (!rebuilding) return ''
@@ -47,7 +61,7 @@ export function rebuildRemainingText(rebuilding, nowMs) {
   const later = (rebuilding.queue || []).length + (rebuilding.staleBatches || []).reduce((n, b) => n + b.length, 0)
   const elapsed = Math.max(0, (nowMs - rebuilding.startedAt) / 1000)
   const left = Math.max(0, now * REBUILD_SCENE_SEC - elapsed) + later * REBUILD_SCENE_SEC
-  return left < 5 ? '곧 끝나요' : `남은 시간 약 ${formatDuration(Math.ceil(left / 5) * 5)}`
+  return remainingTimeText(left)
 }
 
 // 장면 목록의 시간 구간: 앞 장면 길이를 누적한 값 ~ 거기에 이 장면 길이를 더한 값 ("0:00~0:26").

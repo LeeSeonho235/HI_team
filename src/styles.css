@@ -1270,6 +1270,12 @@ a.pptx-download:hover {
   margin: var(--space-2) 0 var(--space-5);
   font-size: var(--font-size-small);
   font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+}
+
+/* 남은 시간처럼 중간에서 꺾이면 읽기 어려운 짧은 덩어리: 줄이 바뀌면 덩어리째 다음 줄로 */
+.nowrap {
+  white-space: nowrap;
 }
 
 /* 진행 막대: 채워지는 길이는 부드럽게 늘고, 채워진 부분 위로 빛이 계속 지나간다 */
@@ -2685,6 +2691,7 @@ button.ghost.pron-remove {
 }
 
 .scene-edit-progress {
+  word-break: keep-all;
   background: var(--color-primary-pale);
   color: var(--color-primary-pressed);
 }
