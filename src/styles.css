@@ -2593,6 +2593,11 @@ button.ghost.pron-remove {
   color: var(--color-success);
 }
 
+/* 영상 바로 위에 뜨는 안내 (도우미 적용 끝): 위 여백 대신 영상과의 아래 여백 */
+.scene-edit-notice.is-top {
+  margin: 0 0 var(--space-3);
+}
+
 /* 좁은 화면: 씬 목록이 위로 올라가 카드가 줄바꿈된다 (가로 스크롤 없음) */
 @media (max-width: 767px) {
   .scene-edit-body {
