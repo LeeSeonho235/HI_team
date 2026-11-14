@@ -595,6 +595,20 @@ def create_app(
 
         return await run_in_threadpool(work)
 
+    @app.post("/api/jobs/{job_id}/scenes/{n}/assist/undo", status_code=202)
+    async def assist_undo(request: Request, job_id: str, n: str):
+        """[이전 모습으로 되돌리기]: 도우미 [적용] 직전의 그 장면으로 되돌리고 그 장면만 다시 만든다. 직접 고친 뒤라면 {"force": true} 가 있어야 한다."""
+        ip = request.client.host if request.client else "unknown"
+        if not edit_limiter.allow(ip):
+            raise ApiError("rate_limited")
+        force = await read_script(request, scene_assist.parse_undo)
+
+        def work() -> dict:
+            with approve_lock:  # 같은 작업의 다른 수정, 목차 저장과 겹치지 않게
+                return scene_assist.start_undo(job_id, n, force, manager, usage)
+
+        return await run_in_threadpool(work)
+
     # ------------------------------------------------------------ 읽는 법(발음) 수정: 용어집과 음성 글자 미리보기는 GET .../pronunciation 에서만 나간다
     @app.get("/api/jobs/{job_id}/pronunciation")
     def get_pronunciation(job_id: str):

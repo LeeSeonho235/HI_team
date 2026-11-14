@@ -75,6 +75,9 @@ ERROR_MESSAGES = {
     "assist_image_pixels": "사진의 가로·세로 크기가 너무 커요. 더 작은 사진을 올려 주세요.",
     "assist_image_invalid": "사진을 열 수 없어요. 다른 사진으로 해 보세요.",
     "assist_no_photo": "이 장면에는 뺄 사진이 없어요.",
+    "assist_too_long": "도우미 답이 너무 길어서 완성하지 못했어요. 한 번 더 시도해 주세요.",
+    "assist_undo_none": "되돌릴 도우미 변경이 없어요.",
+    "assist_undo_changed": "도우미가 바꾼 뒤에 직접 고친 내용이 있어요. 되돌리면 그 내용도 사라져요.",
     "proposal_not_found": "도우미 제안을 찾을 수 없어요. 다시 요청해 주세요.",
     "proposal_stale": "그 사이 장면이 바뀌었어요. 도우미에게 다시 요청해 주세요.",
     # 문장 미리듣기 (api/scene_speak.py)
@@ -121,7 +124,7 @@ STATUS_CODES = {
     "speak_too_long": 413, "speak_limit_exceeded": 400, "speak_failed": 502,
     "assist_not_configured": 503, "assist_unavailable": 502, "assist_prompt_invalid": 400, "assist_invalid": 422,
     "assist_limit_exceeded": 429, "assist_unsupported": 409, "assist_image_type": 400, "assist_image_too_large": 413,
-    "assist_image_pixels": 413, "assist_image_invalid": 400, "assist_no_photo": 409, "proposal_not_found": 404, "proposal_stale": 409,
+    "assist_image_pixels": 413, "assist_image_invalid": 400, "assist_no_photo": 409, "assist_too_long": 502, "assist_undo_none": 409, "assist_undo_changed": 409, "proposal_not_found": 404, "proposal_stale": 409,
     "glossary_invalid": 422, "glossary_too_large": 413,
     "real_disabled": 403, "admin_required": 401, "estimate_changed": 409, "estimate_exceeded": 400, "real_not_configured": 503,
     "real_source_invalid": 409, "estimate_timeout": 504, "scenes_gen_failed": 422,
