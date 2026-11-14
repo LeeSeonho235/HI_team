@@ -2930,10 +2930,9 @@ button.ghost.pron-remove {
   gap: var(--space-2);
 }
 
-.top-nav-email {
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* 오른쪽 버튼 셋 ([나만의 용어 사전] [마이페이지] [로그아웃]): 글자는 한 줄 그대로 */
+.top-nav-user .chip {
+  flex-shrink: 0;
   white-space: nowrap;
 }
 
@@ -3072,9 +3071,6 @@ button.ghost.pron-remove {
   gap: var(--space-2);
 }
 
-@media (max-width: 640px) {
-  .top-nav-email { display: none; }
-}
 
 /* [최종 영상]을 누른 뒤 그 자리에 보이는 안내와 [새로 만들기] */
 .final-saved {
@@ -3160,8 +3156,12 @@ button.ghost.pron-remove {
 .glossary-page .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .glossary-page .glossary-help { margin: 0 0 var(--space-2); padding-left: 1.2em; font-size: 0.9em; }
 .glossary-page .glossary-back { margin: 0 0 var(--space-3); }
-.glossary-page > .glossary-back:last-child { margin: var(--space-4) 0 0; }
 @media (max-width: 640px) { .glossary-page .glossary-back { min-height: 40px; } }
+
+/* 용어 사전을 보는 동안 보던 화면을 감싸는 틀: 레이아웃에는 끼지 않고 (.app 의 가운데 정렬·간격 그대로) 숨길 때만 쓴다.
+   display: contents 가 hidden 의 기본 display: none 을 덮으므로 숨김을 따로, 더 강하게 적는다 */
+.app-screen { display: contents; }
+.app-screen[hidden] { display: none !important; }
 
 /* ---- AI 도우미 (대본 수정 화면의 ✦ 버튼, 입력창, 전/후 미리보기) ---- */
 .assist {
