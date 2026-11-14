@@ -35,7 +35,7 @@ from pathlib import Path
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
-from api import real_run
+from api import assist_photo_note, assist_undo, real_run
 from api import scene_edit as se
 from api.jobs import JobManager, read_json
 from api.settings import ApiSettings
@@ -54,7 +54,7 @@ from pipeline.scene import remotion_render
 from pipeline.script_gen import Violation, WARNABLE_KINDS
 from providers.base import TTSProvider
 from providers.factory import get_assist_llm
-from providers.llm.claude import LLMConfigError, LLMError
+from providers.llm.claude import LLMConfigError, LLMError, LLMTruncatedError
 
 log = logging.getLogger("api.scene_assist")
 
@@ -108,6 +108,7 @@ class AssistOut(BaseModel):
     icons: list[str | None] | None = None
     marks: list[str | None] | None = None
     labels: list[str] | None = None
+    photo_note: str | None = None  # 사진이 장면과 관련 없어 보일 때만 (선택). 막는 용도가 아니다
 
 
 def _template_lines() -> str:
@@ -177,7 +178,7 @@ def build_prompts(cur: dict, cur_in: dict, request: str, issues: list[str] | Non
     user = f"<scene>{json.dumps(scene, ensure_ascii=False)}</scene>\n<request>{asks}</request>"
     system = SYSTEM
     if photo:
-        system = PHOTO_SYSTEM.format(chars=max_item_chars(IMAGE_TEMPLATE, 0))
+        system = PHOTO_SYSTEM.format(chars=max_item_chars(IMAGE_TEMPLATE, 0)) + assist_photo_note.RULE
     elif remove_photo:
         system = SYSTEM + REMOVE_RULE
     if issues:
@@ -377,6 +378,7 @@ class Built:
         self.issues: list[str] = []  # 다시 물을 때 AI 에게 알려 줄 문장 (본문 없음)
         self.warnings: list[dict] = []
         self.notes: list[str] = []
+        self.photo_note: str | None = None  # 사진이 장면과 관련 없어 보인다는 AI 의 알림 (정리된 글, 없으면 None)
 
     @property
     def ok(self) -> bool:
@@ -485,6 +487,8 @@ def build(raw: AssistOut, cur: dict, cur_in: dict, display: dict[str, str] | Non
     b.warnings += [v.as_dict() for v in after["warnings"]]
     b.warnings += [v.as_dict() for v in after["soft"]]
     b.scene, b.scene_in = scene, scene_in
+    if image:
+        b.photo_note = assist_photo_note.clean(raw.photo_note)
     return b
 
 
@@ -585,6 +589,9 @@ def _llm_error(e: Exception) -> ApiError:
     if isinstance(e, LLMConfigError):
         log.warning("assist not configured: %s", type(e).__name__)
         return ApiError("assist_not_configured")
+    if isinstance(e, LLMTruncatedError):  # 답이 길어서 중간에 끊겼다: 같은 요청을 한 번 더 하면 되는 경우가 많다
+        log.warning("assist llm answer truncated: %s", type(e).__name__)
+        return ApiError("assist_too_long")
     log.warning("assist llm failed: %s status=%s type=%s detail=%s", type(e).__name__, getattr(e, "status", None), getattr(e, "error_type", None), str(e)[:200])
     return ApiError("assist_unavailable")
 
@@ -677,6 +684,8 @@ def suggest(job_id: str, n: str, prompt: str, manager: JobManager, usage: real_r
                          "thumb": photo.thumb if photo else None, "before_thumb": thumb_of(rd.scenes.parent, cur["image"]) if cur.get("image") else None}  # fmt: skip
         body["voice_kept"] = kept
         if photo:
+            if built.photo_note:  # 있을 때만 (없으면 응답 모양은 예전과 같다). 화면은 정해 둔 문구만 보여 준다
+                body["photo_note"] = built.photo_note
             body["notes"] = [*body["notes"], *PHOTO_NOTES]
             if layout is es.LAYOUT_DOC:
                 body["notes"].append("photo_not_in_pptx")  # PPT 받기 파일은 설명형 장면만 담는다 (pipeline/scenes_to_pptx.py)
@@ -737,7 +746,10 @@ def apply_scene_change(
     new, new_in = proposal["new_scene"], proposal["new_input"]
     checked = es.check_script(new["script"], new_in, new)  # 저장된 제안도 적용 직전에 다시 검사한다
     photo_src = proposal.get("image_src")  # 사진이 있는 제안: 제안 폴더의 사진 파일 (load_proposal 이 이름·짝을 확인했다)
-    if new.get("image"):
+    undo = bool(proposal.get("undo"))  # 되돌리기: 저장해 둔 이전 장면이라 템플릿·사진 이름 검사는 하지 않는다 (예전에 규칙을 통과해 만들어진 장면)
+    if undo:
+        pass
+    elif new.get("image"):
         ref = new["image"]
         ok_photo = (new.get("template") == IMAGE_TEMPLATE and photo_src and isinstance(ref, dict) and set(ref) == {"path"}
                     and _IMG_NAME.fullmatch(str(ref["path"]).removeprefix("media/")) and str(ref["path"]).startswith("media/"))  # fmt: skip
@@ -749,6 +761,7 @@ def apply_scene_change(
         "kind": "scene", "scene": scene, "before_chars": es._clean_chars(cur["script"]), "after_chars": es._clean_chars(new["script"]),
         "target_chars": cur_in["target_chars"], "warnings": [v.as_dict() for v in checked["warnings"]], "soft": [v.as_dict() for v in checked["soft"]],
         "template": {"before": cur.get("template"), "after": new["template"]},
+        **({"assist_undo": True} if undo else {}),
     }  # fmt: skip
     if new == cur and new_in == cur_in:
         say(f"씬 {scene}: 바뀐 것이 없어 다시 만들지 않습니다")
@@ -784,7 +797,10 @@ def apply_scene_change(
                                                               "bullets_before": cur.get("bullets"), "bullets_after": new["bullets"]})  # fmt: skip
         es._write_bytes_atomic(pending, input_bytes)  # 서버가 끊겨도 입력 원본을 되돌릴 수 있게
         media_made: Path | None = None  # 이번에 새로 만든 사진 파일 (실패하면 지운다)
-        if photo_src:
+        if undo:
+            if new.get("image"):
+                media_made = _restore_photo(rd.script_dir, Path(photo_src) if photo_src else None, new["image"]["path"])
+        elif photo_src:
             media_made = _place_photo(rd.script_dir, Path(photo_src), new["image"]["path"])
         es._write_bytes_atomic(rd.scenes, new_bytes)
         es._write_bytes_atomic(rd.scenes_input, new_input_bytes)
@@ -799,6 +815,11 @@ def apply_scene_change(
         res = es._relecture(rd, entry, history, new_scenes, restore, {"scene": scene}, f"씬 {scene}", tts, render, probe, concat, voice,
                             es.job_lexicon(rd.out), es.scene_lexicon_for(rd, new_scenes, {scene}))  # fmt: skip
         pending.unlink(missing_ok=True)
+        if not undo and res.get("changed"):  # 이 [적용] 직전 상태를 저장한다 (장면마다 1단계). 저장이 안 돼도 적용은 이미 끝났다
+            try:
+                assist_undo.save(rd, scene, cur, cur_in, new, new_in)
+            except Exception as e:  # noqa: BLE001
+                log.warning("assist undo snapshot not saved: %s", type(e).__name__)
         return res
     finally:
         rd.lock.unlink(missing_ok=True)
@@ -820,6 +841,23 @@ def _place_photo(script_dir: Path, src: Path, ref_path: str) -> Path | None:
             raise es.EditError("result_invalid", "같은 이름의 다른 사진이 이미 있습니다")
         return None
     es._write_bytes_atomic(dest, data)
+    return dest
+
+
+def _restore_photo(script_dir: Path, src: Path | None, ref_path: str) -> Path | None:
+    """되돌릴 장면의 사진이 media/ 에 없으면 저장본의 사진 사본으로 다시 만든다 (있으면 그대로 쓴다). 새로 만들었으면 그 경로(실패 때 지운다)."""
+    media = script_dir / "media"
+    if media.is_symlink() or (media.exists() and not media.is_dir()):
+        raise es.EditError("result_invalid", "3_script/media 가 폴더가 아닙니다")
+    dest = media / ref_path.removeprefix("media/")
+    if dest.parent.resolve() != media.resolve():
+        raise es.EditError("script_invalid", "사진 경로가 맞지 않습니다")
+    if dest.is_file() and not dest.is_symlink():
+        return None
+    if src is None or not src.is_file():
+        raise es.EditError("result_invalid", "이전 사진 파일이 없어 되돌릴 수 없습니다")
+    media.mkdir(exist_ok=True)
+    es._write_bytes_atomic(dest, src.read_bytes())
     return dest
 
 
@@ -847,6 +885,13 @@ def start_apply(job_id: str, n: str, proposal_id: str, manager: JobManager, usag
     proposal = load_proposal(job_dir, proposal_id, int(n))
     if _sha(rd.scenes.read_bytes()) != proposal.get("base_sha"):
         raise ApiError("proposal_stale")
+    return _launch(manager, usage, job_id, job_dir, n, scene, cur_scenes, proposal, lambda d: _drop(_proposal_dir(d), proposal_id))
+
+
+def _launch(manager: JobManager, usage: real_run.Usage | None, job_id: str, job_dir: Path, n: str, scene: dict, cur_scenes: list[dict],
+            proposal: dict, after_ok: Callable[[Path], None]) -> dict:  # fmt: skip
+    """[적용]과 [되돌리기]가 함께 쓰는 시작부: 진짜 음성 글자 예약 -> 수정 기록 시작 -> 뒤에서 그 장면만 다시 만들기."""
+    store = manager.store
     changed = proposal["new_scene"]["script"] != scene["script"]
     voice = se.real_voice(store, job_dir)
     hold, tts_extra = None, {}
@@ -879,7 +924,7 @@ def start_apply(job_id: str, n: str, proposal_id: str, manager: JobManager, usag
             if layout is es.LAYOUT_DOC:
                 se.refresh_pptx(out)
             store.finish_edit_ok(d)
-            _drop(_proposal_dir(d), proposal_id)  # 제안과 사진을 함께 지운다
+            after_ok(d)  # 적용: 제안과 사진을 함께 지운다. 되돌리기: 저장본을 지운다
 
     try:
         manager.start(job_id, work, cancellable=False)
@@ -889,5 +934,43 @@ def start_apply(job_id: str, n: str, proposal_id: str, manager: JobManager, usag
         if hold:
             usage.release(hold[0], hold[1])
         raise
-    log.info("job %s scene %s assist apply started", job_id, n)
+    log.info("job %s scene %s assist %s started", job_id, n, "undo" if proposal.get("undo") else "apply")
     return {"job_id": job_id, "state": "running"}
+
+
+# ---------------------------------------------------------------- 되돌리기: 도우미 [적용] 직전의 장면으로 (장면마다 1단계)
+
+
+def parse_undo(raw: bytes) -> bool:
+    """본문 {} 또는 {"force": true|false} (비어 있어도 된다). 그 밖의 키·모양은 거절. 돌려주는 값: force."""
+    if not raw.strip():
+        return False
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ApiError("bad_request") from None
+    if not isinstance(body, dict) or not set(body) <= {"force"} or ("force" in body and not isinstance(body["force"], bool)):
+        raise ApiError("bad_request")
+    return bool(body.get("force"))
+
+
+def start_undo(job_id: str, n: str, force: bool, manager: JobManager, usage: real_run.Usage | None = None) -> dict:
+    """[이전 모습으로 되돌리기]: 저장본이 있어야 한다 (없으면 assist_undo_none). 도우미 적용 뒤에 그 장면을 직접 고쳤으면 force 가 아닌 한 assist_undo_changed.
+    두 json 을 함께 복원하고 [적용]과 같은 "다시 만드는 중" 흐름으로 그 장면만 다시 만든다 (실패하면 둘 다 바이트 그대로 되돌린다)."""
+    store, settings = manager.store, manager.settings
+    job_dir = store.job_dir(job_id)
+    se.require_editable(store, job_dir, settings.real_auto_enabled())
+    if se.editing(store.status(job_dir)) or manager.is_active(job_id):
+        raise ApiError("edit_busy")
+    out, layout = se.target(store, job_dir)
+    recover_input(es.ResultDir(out, layout), False)
+    rd, cur_scenes, cur_inputs = se._scene_files(store, job_dir)
+    scene, scene_in = se.pick(n, cur_scenes, cur_inputs)
+    snap = assist_undo.load(rd, int(n))
+    if snap is None:
+        raise ApiError("assist_undo_none")
+    if not force and assist_undo.scene_sha(scene, scene_in) != snap["after_sha"]:
+        raise ApiError("assist_undo_changed")
+    proposal = {"new_scene": snap["before"]["scene"], "new_input": snap["before"]["input"], "undo": True, "image_src": snap.get("image_src")}
+    return _launch(manager, usage, job_id, job_dir, n, scene, cur_scenes, proposal,
+                   lambda d: assist_undo.drop(es.ResultDir(*se.target(store, d)), int(n)))  # fmt: skip

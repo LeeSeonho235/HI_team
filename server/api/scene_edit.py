@@ -17,7 +17,7 @@ import re
 import uuid
 from pathlib import Path
 
-from api import real_run
+from api import assist_undo, real_run
 from api.doc_flow import VIDEO_DIR
 from api.jobs import EDIT_PENDING_NAME, FLOW_DOC, KIND_EXAMPLE, JobManager, JobStore, now_iso, read_json, write_json_atomic
 from api.settings import ApiSettings
@@ -200,6 +200,9 @@ def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> d
         if settings.real_daily_chars <= 0:
             limits["real_daily_unlimited"] = True  # 하루 한도가 꺼진 서버만 (화면이 "하루 사용량이 줄어요" 안내를 숨긴다)
         extra = {"real": True}
+    undo = assist_undo.listing(rd, cur, cur_in)
+    if undo:  # 도우미로 바뀐 장면만 (없으면 응답 모양은 예전과 같다)
+        extra = {**extra, "assist_undo": undo}
     return {"job_id": job_id, "editable": True, "reason": None, "lectures": lectures, "scenes": scenes,
             "edits": {"count": len(history), "history": history}, "limits": limits, **extra}  # fmt: skip
 
