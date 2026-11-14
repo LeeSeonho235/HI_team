@@ -46,7 +46,7 @@ from media.explainer import check_explainer, is_explainer
 from media.images import ALLOWED_EXTS as UPLOAD_EXTS
 from media.images import MAX_IMAGE_BYTES, ImageRefError, resolve_in
 from media.subtitles import SubtitleStyleError, check_subtitle
-from media.templates import ALL_EXPLAINER_KEYS, EXPLAINER_DEFAULT_THEME, EXPLAINER_FIELDS, TEMPLATES, check_shape, max_item_chars
+from media.templates import ALL_EXPLAINER_KEYS, DEFAULT_TEMPLATE, EXPLAINER_DEFAULT_THEME, EXPLAINER_FIELDS, TEMPLATES, check_shape, max_item_chars
 from pipeline import edit_scene as es
 from pipeline.display_terms import _kinds, apply_display
 from pipeline.lecture import ffmpeg_concat, probe_media, slide_flags
@@ -812,17 +812,49 @@ def apply_scene_change(
             if media_made:
                 media_made.unlink(missing_ok=True)
 
-        res = es._relecture(rd, entry, history, new_scenes, restore, {"scene": scene}, f"씬 {scene}", tts, render, probe, concat, voice,
-                            es.job_lexicon(rd.out), es.scene_lexicon_for(rd, new_scenes, {scene}))  # fmt: skip
+        clips_kept = False
+        if undo:  # 보관해 둔 클립·지문을 제자리에: 지문이 맞으면 run_lecture 가 렌더를 건너뛴다 (안 맞으면 평소처럼 다시 렌더)
+            try:
+                assist_undo.restore_clips(rd, scene)
+            except Exception as e:  # noqa: BLE001
+                log.warning("assist undo clips not restored: %s", type(e).__name__)
+        else:  # 이 [적용]이 다시 만들기 전의 클립 (그 장면과 전환 표시가 바뀌는 이웃)
+            try:
+                assist_undo.capture_clips(rd, scene, _clip_scenes(scenes, new_scenes, scene))
+                clips_kept = True
+            except Exception as e:  # noqa: BLE001
+                log.warning("assist undo clips not captured: %s", type(e).__name__)
+        try:
+            res = es._relecture(rd, entry, history, new_scenes, restore, {"scene": scene}, f"씬 {scene}", tts, render, probe, concat, voice,
+                                es.job_lexicon(rd.out), es.scene_lexicon_for(rd, new_scenes, {scene}))  # fmt: skip
+        except BaseException:
+            if clips_kept:
+                assist_undo.discard_clips(rd, scene)
+            raise
         pending.unlink(missing_ok=True)
         if not undo and res.get("changed"):  # 이 [적용] 직전 상태를 저장한다 (장면마다 1단계). 저장이 안 돼도 적용은 이미 끝났다
             try:
                 assist_undo.save(rd, scene, cur, cur_in, new, new_in)
+                if clips_kept:
+                    assist_undo.commit_clips(rd, scene)
             except Exception as e:  # noqa: BLE001
                 log.warning("assist undo snapshot not saved: %s", type(e).__name__)
+        if clips_kept:
+            assist_undo.discard_clips(rd, scene)  # commit 했으면 이미 없다
         return res
     finally:
         rd.lock.unlink(missing_ok=True)
+
+
+def _clip_scenes(before: list[dict], after: list[dict], scene: int) -> list[int]:
+    """클립을 보관할 씬 번호(1부터): 그 장면, 그리고 전환 표시(slideIn·slideOut)가 이번 적용으로 바뀌는 이웃."""
+    fb = slide_flags([s.get("template", DEFAULT_TEMPLATE) for s in before])
+    fa = slide_flags([s.get("template", DEFAULT_TEMPLATE) for s in after])
+    out = [scene]
+    for k in (scene - 1, scene + 1):
+        if 1 <= k <= len(before) and fb[k - 1] != fa[k - 1]:
+            out.append(k)
+    return sorted(out)
 
 
 def _place_photo(script_dir: Path, src: Path, ref_path: str) -> Path | None:
