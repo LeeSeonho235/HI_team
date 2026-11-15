@@ -35,6 +35,21 @@ const SCENE_END_EARLY = 0.3
 const ASSIST_DONE_NOTICE = '도우미가 바꾼 내용을 반영했어요. 영상을 확인해 보세요'
 // 되돌리기가 끝났다는 안내: 같은 자리(영상 바로 위)에 띄운다
 const isTopNotice = (n) => n === ASSIST_DONE_NOTICE || n === ASSIST_UNDO_NOTICE
+// 스크롤: 움직임 줄이기를 켠 사용자는 부드럽게 말고 바로 옮긴다
+const scrollPage = (top) => {
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  window.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' })
+}
+// 새로 뜬 오류가 화면 밖이면 그쪽으로 스크롤한다 (이미 다 보이면 그대로). 고정된 상단 바에 가리지 않게 그 아래로 맞춘다.
+// start: 맨 위를 상단 바 바로 아래에, center: 화면 가운데에
+function reveal(el, block) {
+  if (!el) return
+  const nav = document.querySelector('.top-nav')
+  const navBottom = nav ? nav.getBoundingClientRect().bottom : 0
+  const r = el.getBoundingClientRect()
+  if (r.top >= navBottom && r.bottom <= window.innerHeight) return
+  scrollPage(window.scrollY + (block === 'start' ? r.top - navBottom - 12 : r.top - (window.innerHeight - r.height) / 2))
+}
 // 따라 읽기 상자: 다음 대사로 올라가는 시간, 직접 스크롤한 뒤 지금 대사로 돌아오기까지 기다리는 시간
 const FOLLOW_SCROLL_MS = 300
 const FOLLOW_HOLD_MS = 2000
@@ -410,6 +425,21 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   }, [])
 
   const assistTarget = useRef(null) // 도우미 적용을 시작한 장면 번호
+
+  // 다시 만드는 동안은 아래 진행 문구를 보며 기다리므로, 끝나거나 막히면 결과가 화면 밖일 수 있다: 새로 뜬 것으로 스크롤한다.
+  // 도우미 반영(되돌리기) 안내 → 페이지 맨 위 ("대본 수정" 제목부터 안내·영상까지), 오류 문구·빨간 검사 결과 → 그 자리로.
+  // 다른 화면으로 나갔으면 이 화면이 없어 아무 일도 없고, 도우미가 바꾼 장면과 다른 장면을 보고 있으면 올리지 않는다
+  const errorRef = useRef(null)
+  const checksRef = useRef(null)
+  useEffect(() => {
+    if (isTopNotice(notice) && (assistTarget.current === null || assistTarget.current === sel) && window.scrollY > 0) scrollPage(0)
+  }, [notice]) // eslint-disable-line react-hooks/exhaustive-deps -- 안내가 새로 뜰 때만
+  useEffect(() => {
+    if (actionError) reveal(errorRef.current, 'center')
+  }, [actionError])
+  useEffect(() => {
+    if (check && check.result && check.result.changed && !check.result.ok) reveal(checksRef.current, 'start')
+  }, [check])
   const [flash, setFlash] = useState(null)
   const scenes = data ? data.scenes : []
   const scene = scenes.find((s) => s.n === sel) || scenes[0] || null
@@ -1145,7 +1175,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           </ul>
 
           {result && result.changed && !result.ok && (
-            <ul className="scene-edit-checks" aria-label="검사 결과">
+            <ul ref={checksRef} className="scene-edit-checks" aria-label="검사 결과">
               <li className="is-err">이대로는 만들 수 없어요. 빨간 항목을 고친 뒤 다시 눌러 주세요.</li>
               {result.errors.map((v, k) => <li key={`e${k}`} className="is-err">{checkMessage(v)}</li>)}
               {result.warnings.map((v, k) => <li key={`w${k}`} className="is-warn">{checkMessage(v)}</li>)}
@@ -1163,7 +1193,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             </p>
           )}
           {notice && !isTopNotice(notice) && <p className="scene-edit-notice" role="status">{notice}</p>}
-          {actionError && <p className="error-text" role="alert">{actionError}</p>}
+          {actionError && <p ref={errorRef} className="error-text" role="alert">{actionError}</p>}
 
         </div>
       </div>
