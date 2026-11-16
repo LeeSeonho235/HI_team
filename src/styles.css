@@ -296,6 +296,35 @@ a:focus-visible {
   border-bottom: 1px solid var(--color-hairline);
 }
 
+/* 사이트를 처음 열 때: 메뉴 줄(흰 띠·아래 선)은 바로 있고, 그 안의 LG 로고 → 오른쪽 버튼들이 첫 화면 제목처럼 서서히 나타난다.
+   메뉴는 위에 붙어 있는 줄이라 아래에서 떠오르지 않고, 살짝 위에서 내려앉으며 흐릿했다가 선명해진다 (첫 화면 효과와 같은 곡선·길이).
+   메뉴는 화면을 옮겨도 다시 그려지지 않으므로 처음 한 번만 */
+@keyframes nav-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+    filter: blur(var(--rise-blur));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+.top-nav .brand {
+  animation: nav-in var(--rise-duration) var(--ease-out-soft) both;
+}
+
+.top-nav .top-nav-user {
+  animation: nav-in var(--rise-duration) var(--ease-out-soft) var(--rise-stagger) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-nav .brand,
+  .top-nav .top-nav-user { animation: none; }
+}
+
 .top-nav-inner {
   max-width: var(--page-width);
   height: 100%;
