@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, undoAssist } from '../api'
-import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_PHOTO_RIGHTS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
+import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, targetProblem } from '../lib/assistTarget'
 import { sceneKindName } from '../lib/format'
 
@@ -342,7 +342,6 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
             </div>
             <span className={`assist-count${ps.over ? ' is-over' : ''}`}>{ps.len}/{ASSIST_MAX_CHARS}자</span>
           </div>
-          <p className="assist-rights">{ASSIST_PHOTO_RIGHTS}</p>
           {fileError && <p className="error-text" role="alert">{fileError}</p>}
           {support.kind === 'none' && <p className="assist-note" role="status">이 장면은 도우미로 바꿀 수 없어요 (원본 슬라이드 그림이 들어간 장면)</p>}
           {needsPhoto && <p className="assist-note" role="status">{photoHint(Boolean(undo))}</p>}

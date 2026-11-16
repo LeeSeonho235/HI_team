@@ -4145,12 +4145,6 @@ button.ghost.pron-remove {
   background: var(--color-primary-pale);
 }
 
-.assist-rights {
-  margin: var(--space-1) 0 0;
-  color: var(--color-mute);
-  font-size: var(--font-size-small);
-}
-
 /* 입력칸 바로 아래 줄: 왼쪽 이미지 칸, 오른쪽 글자 수 */
 .assist-row.is-count {
   margin-top: var(--space-2);
