@@ -506,7 +506,8 @@ export default function App() {
         form={docForm}
         onFormChange={(f) => { setDocForm(f); setSubmitError('') }}
         onSubmit={() => {
-          const payload = { ...docForm, topic: '', fromJob: continueFromId.current } // 주제 칸이 없어 늘 문서에서 정한다 (이어 만들기로 채워진 이전 주제도 보내지 않는다)
+          const keepsOld = docForm.files.some((x) => continuedFiles.current.has(x)) // 불러온 이전 자료를 다 뺐으면 이어 만들기가 아니라 새 영상: fromJob 을 보내지 않는다
+          const payload = { ...docForm, topic: '', fromJob: keepsOld ? continueFromId.current : null } // 주제 칸이 없어 늘 문서에서 정한다 (이어 만들기로 채워진 이전 주제도 보내지 않는다)
           submit(() => createDocJob(payload).then((created) => {
             writeDocForm(created.job_id, payload)
             formJobId.current = created.job_id
