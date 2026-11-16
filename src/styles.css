@@ -323,7 +323,9 @@ a:focus-visible {
 /* ---- Hero (업로드 화면) ---- */
 .hero {
   text-align: center;
-  padding: calc(var(--space-5) + 6vh) 0 var(--space-5); /* 첫 화면 전체를 메뉴 줄에서 조금 더 띄우고, 아래 입력 칸과도 띄운다 */
+  /* 첫 화면은 두 묶음: 소개(제목·설명·순서)는 촘촘히, 작업([문서로][PPT로]·박스)과는 넓게 띄운다.
+     위 16px + 4vh (+ .app 위 여백 32px), 아래 32px (+ .app 칸 사이 24px = 순서 → 전환 버튼 56px) */
+  padding: calc(var(--space-4) + 4vh) 0 var(--space-6);
 }
 
 /* 아래에서 떠오르며 선명해진다. rise-2, rise-3은 차례로 늦게 */
@@ -349,9 +351,19 @@ a:focus-visible {
   }
 }
 
+/* [문서로]·[PPT로] 버튼으로 바꾼 뒤 새로 그려지는 아래 박스: 첫 화면의 느린 효과(0.8초 기다림 + 1.4초)를 다시 틀지 않고 바로 짧게 */
+@keyframes rise-quick {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+.app[data-mode-switched] .panel.rise {
+  animation: rise-quick 0.55s var(--ease-out-soft) both; /* 0.3초는 휙 지나가서 조금 천천히 */
+  animation-delay: 0s;
+}
+
 /* 움직임 줄이기 설정을 켠 사용자에게는 모션 없이 바로 보여 준다 */
 @media (prefers-reduced-motion: reduce) {
-  .rise { animation: none; }
+  .rise, .app[data-mode-switched] .panel.rise { animation: none; }
 }
 
 .hero-title {
@@ -369,7 +381,7 @@ a:focus-visible {
 }
 
 .hero-sub {
-  margin: var(--space-6) 0 0; /* 제목과 띄운다 */
+  margin: var(--space-4) 0 0; /* 제목과 띄운다: 소개 묶음 안이라 촘촘히 16px */
   color: var(--color-mute);
   font-size: var(--font-size-base);
   line-height: 1.6;
@@ -383,7 +395,7 @@ a:focus-visible {
   justify-content: center;
   align-items: center;
   gap: var(--space-2) 0;
-  margin: 40px 0 0; /* 안내 문구와 더 띄운다 */
+  margin: var(--space-5) 0 0; /* 안내 문구와 띄운다: 소개 묶음 안이라 24px */
   padding: 0;
   list-style: none;
   color: var(--color-ash);
@@ -489,7 +501,7 @@ a:focus-visible {
   flex-direction: column;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-6) var(--space-5);
+  padding: var(--space-5) var(--space-5); /* 위아래 32→24px: 첫 화면이 한 화면에 들어오게 */
   margin-bottom: var(--space-5);
   border: 2px dashed var(--color-stone);
   border-radius: var(--radius);
@@ -673,6 +685,14 @@ a:focus-visible {
   overflow-y: auto;
 }
 
+/* 문서 화면 맨 아래 줄: [분량 4분 ▾] 는 왼쪽 끝, [목차 만들기] 는 오른쪽 끝. 분량 메뉴는 아래가 화면 끝이라 위로 열린다 */
+.doc-actions { align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); }
+.doc-minutes { display: flex; align-items: center; gap: var(--space-2); }
+.doc-minutes .field-label { font-size: var(--font-size-small); font-weight: 600; color: var(--color-body); }
+.doc-minutes .picker { min-width: 120px; }
+.doc-actions .picker-menu { top: auto; bottom: calc(100% + 6px); transform: translateY(4px); }
+.doc-actions .picker-menu.is-open { transform: none; }
+
 /* 추천 분량: 연분홍 글자 (추천 안내 줄과 같은 브랜드색) */
 .picker-rec {
   margin-left: 4px;
@@ -728,6 +748,20 @@ a:focus-visible {
   background: var(--color-canvas);
   color: var(--color-mute);
 }
+
+/* PPT 화면의 예상 길이 줄은 파일 칸 아래: 안내·계산 중일 때는 상자 없이 회색 글만 (파일 칸에 붙여 설명처럼), 길이가 나오면 아래 연분홍 상자 */
+.recommend-line.deck-length { margin-top: calc(var(--space-5) * -1 + var(--space-2)); }
+.recommend-line.deck-length.is-info,
+.recommend-line.deck-length.is-loading {
+  padding: 0 var(--space-1);
+  background: transparent;
+  /* 문서 박스와 같은 높이로: 파일 칸 아래 4px 에 붙이고 아래 여백 없이 (4 + 줄 20px = 문서 박스의 파일 칸 아래 간격 24px).
+     글은 왼쪽, [영상 만들기]는 오른쪽이라 붙어도 겹쳐 보이지 않는다 */
+  margin-top: calc(var(--space-5) * -1 + var(--space-1));
+  margin-bottom: 0;
+  line-height: 20px;
+}
+.recommend-line.deck-length.is-ok { margin-top: 0; }
 
 /* 추천이 나오면 연한 브랜드색 하나로 (자료가 넘쳐도 같은 색, 문구의 "일부"만 진하게) */
 .recommend-line.is-ok {
@@ -3534,6 +3568,17 @@ button.ghost.pron-remove {
 
 /* 용어 사전을 보는 동안 보던 화면을 감싸는 틀: 레이아웃에는 끼지 않고 (.app 의 가운데 정렬·간격 그대로) 숨길 때만 쓴다.
    display: contents 가 hidden 의 기본 display: none 을 덮으므로 숨김을 따로, 더 강하게 적는다 */
+/* 첫 화면 묶음 (App.jsx): 화면 높이에서 메뉴 줄과 .app 위 여백을 뺀 만큼 이상. 그래서 다음 칸(둘러보기)은 화면 아래 밖에서 시작한다.
+   안쪽 배치는 .app 과 같게 (가운데 정렬, 칸 사이 24px). 파일을 넣어 길어지면 그만큼 늘어난다 */
+.home-first {
+  width: 100%;
+  min-height: calc(100vh - var(--nav-height) - var(--space-6));
+  min-height: calc(100dvh - var(--nav-height) - var(--space-6));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+}
 .app-screen { display: contents; }
 .app-screen[hidden] { display: none !important; }
 

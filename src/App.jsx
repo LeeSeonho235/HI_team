@@ -50,6 +50,7 @@ export default function App() {
   const [job, setJob] = useState(null)
   const [jobError, setJobError] = useState('')
   const [mode, setMode] = useState('doc') // 첫 화면은 문서로 만들기
+  const [modeSwitched, setModeSwitched] = useState(false) // [문서로]·[PPT로] 버튼으로 바꿨는지: 바꾼 뒤 아래 박스는 첫 화면의 느린 떠오르기 대신 빠르게 (styles.css .app[data-mode-switched])
   const [file, setFile] = useState(null)
   const [docForm, setDocForm] = useState(() => emptyDocForm())
   const [submitting, setSubmitting] = useState(false)
@@ -381,6 +382,7 @@ export default function App() {
   }
 
   function startNew() {
+    setModeSwitched(false) // 로고: 첫 화면은 처음처럼 (아래 박스가 제목 다음에 천천히)
     continueFromId.current = null
     setContinued(false)
     setView('home')
@@ -426,6 +428,15 @@ export default function App() {
   const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
   const mypage = loggedIn && view === 'mine' && !jobId
   const glossaryPage = loggedIn && glossaryOpen // 용어 사전은 로그인한 사람만
+  const onHome = !jobId && !needLogin && !mypage && !(loggedIn && forbidden) // 첫 화면(제목·[문서로]·[PPT로]·올리기 박스)
+  // 첫 화면이 가려지면(결과·마이페이지로 가거나 용어 사전을 열면) 다시 보일 때 처음처럼 제목 → 아래 박스 순서로 천천히 떠오르게 되돌린다.
+  // 그리는 중에 바로 되돌려야(effect 가 아니라) 돌아온 첫 화면에서 박스가 빠른 효과로 먼저 떠오르는 깜빡임이 없다
+  const showHome = onHome && !glossaryPage
+  const [prevShowHome, setPrevShowHome] = useState(showHome)
+  if (prevShowHome !== showHome) {
+    setPrevShowHome(showHome)
+    if (!showHome) setModeSwitched(false)
+  }
 
   // 화면이 바뀌면 맨 위부터 보여 준다 (한 페이지 안에서 내용만 바꾸므로 그대로 두면 이전 화면의 스크롤 위치에서 시작한다).
   // 새로고침도 맨 위부터: 브라우저가 스크롤 위치를 되살리지 않게 한다
@@ -537,9 +548,12 @@ export default function App() {
         // 로그아웃이 실패하면 (인터넷 끊김 등) 대본 수정 화면에 그대로 남으니, "나가기로 함" 표시를 풀어 다음 새로고침·뒤로가기 때 다시 묻는다
         onSignOut={() => { if (confirmLeave()) signOut().finally(() => { leaveOk.current = false }) }}
       />
-      <main className="app">
+      <main className="app" data-mode-switched={modeSwitched && showHome ? '' : undefined}>
         {/* 용어 사전을 보는 동안 보던 화면은 숨기기만 한다 (지우면 대본 수정 중인 내용이 사라진다) */}
         <div className="app-screen" hidden={glossaryPage}>
+        {/* 첫 화면은 제목·[문서로][PPT로]·박스를 한 화면 높이 이상으로 묶어, 아래 둘러보기는 늘 내려야 보이게 (styles.css .home-first).
+            첫 화면이 아니면 display: contents 인 틀이라 예전 배치 그대로 */}
+        <div className={onHome ? 'home-first' : 'app-screen'}>
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
           <div className="hero">
             <h1 className="hero-title">
@@ -566,6 +580,7 @@ export default function App() {
               if (to === undefined) return
               e.preventDefault()
               setMode(MODES[to].key)
+              setModeSwitched(true)
               setSubmitError('')
               e.currentTarget.querySelectorAll('[role="tab"]')[to]?.focus()
             }}
@@ -574,7 +589,7 @@ export default function App() {
             {MODES.map((m) => (
               <button
                 key={m.key} type="button" role="tab" className="chip" aria-selected={mode === m.key} tabIndex={mode === m.key ? 0 : -1}
-                onClick={() => { setMode(m.key); setSubmitError('') }}
+                onClick={() => { setMode(m.key); setModeSwitched(true); setSubmitError('') }}
               >
                 {m.label}
               </button>
@@ -582,6 +597,7 @@ export default function App() {
           </div>
         )}
         {main}
+        </div>
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
         {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} mode={auth.required ? 'browse' : undefined} emptyText={auth.required ? '아직 공개된 영상이 없어요' : undefined} />}
         </div>
