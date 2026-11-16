@@ -93,6 +93,11 @@
   box-sizing: border-box;
 }
 
+/* 스크롤바 자리를 늘 비워 둔다: 짧은 화면(용어 사전)과 긴 화면(메인)을 오갈 때 스크롤바가 생겼다 없어지며 가운데 정렬된 화면 전체가 옆으로 움직이지 않게 */
+html {
+  scrollbar-gutter: stable;
+}
+
 body {
   margin: 0;
   font-family: var(--font-family);
@@ -3500,6 +3505,18 @@ button.ghost.pron-remove {
 @media (hover: hover) { .glossary-page button.glossary-pager-btn:hover:not(:disabled) { background: var(--color-surface-card); border-color: var(--color-ash); } }
 @media (max-width: 640px) { .glossary-pager { margin: 0 calc(var(--space-4) * -1); } .glossary-page button.glossary-pager-btn { width: 40px; min-width: 40px; height: 40px; min-height: 40px; } }
 /* 방금 추가·수정한 줄: 연분홍으로 나타났다가 2초에 걸쳐 사라진다 */
+/* 용어 사전을 열 때: 뚝 나타나지 않게 박스 전체가 한 번에 살짝 아래에서 떠오르며 선명해진다 (첫 화면 rise 와 같은 느낌, 더 짧고 작게).
+   안쪽 칸을 차례로 늦게 띄우면 [등록한 용어]만 느리게 보여서 한 번에 */
+@keyframes glossary-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+.glossary-page { animation: glossary-in 0.35s var(--ease-out-soft) both; }
+/* 목록을 받아 오는 동안(최대 0.5초)은 숨겨 두고, 받으면 위 효과로 한 번에 뜬다 */
+.glossary-page.is-waiting { visibility: hidden; animation: none; }
+/* 0.5초가 넘게 걸릴 때만 보이는 빈 줄 모양: 회색 막대 (낱말·읽는 법 칸, 버튼 칸) */
+.glossary-skeleton > li > span { display: block; height: 14px; border-radius: 7px; background: var(--color-surface-card); }
+.glossary-skeleton > li > span:first-child { width: 40%; }
+.glossary-skeleton > li > span:nth-child(2) { width: 55%; }
+.glossary-skeleton > li { min-height: 32px; }
+@media (prefers-reduced-motion: reduce) { .glossary-page { animation: none; } }
 @keyframes glossary-flash { from { background: var(--color-primary-pale); } to { background: transparent; } }
 .glossary-row.is-new { animation: glossary-flash 2s var(--ease-out-soft); }
 @media (prefers-reduced-motion: reduce) { .glossary-row.is-new { animation: none; background: var(--color-primary-pale); } }

@@ -22,6 +22,7 @@ export default function GlossaryPage({ onBack }) {
   const [glossary, setGlossary] = useState(null) // {낱말: {say, display}}
   const [max, setMax] = useState(GLOSSARY_LIMITS.entries)
   const [loadError, setLoadError] = useState('')
+  const [waitOver, setWaitOver] = useState(false) // 목록을 0.5초 넘게 못 받으면 기다리지 않고 화면을 띄운다
   const [draft, setDraft] = useState(EMPTY) // 새로 추가할 줄
   const [editing, setEditing] = useState(null) // 고치는 중인 낱말
   const [editValues, setEditValues] = useState(EMPTY)
@@ -41,7 +42,11 @@ export default function GlossaryPage({ onBack }) {
     getGlossary()
       .then((d) => { if (alive.current) { setGlossary(buildEntries(d.glossary, d.display)); setMax(d.max_entries || GLOSSARY_LIMITS.entries) } })
       .catch((e) => alive.current && setLoadError(errorText(e.code)))
+    const t = setTimeout(() => { if (alive.current) setWaitOver(true) }, 500)
+    return () => clearTimeout(t)
   }, [])
+  // 목록을 받아 온 뒤(또는 0.5초 뒤) 박스 전체를 한 번에 띄운다: 화면이 먼저 뜨고 [등록한 용어]만 뒤늦게 채워지면 끊겨 보여서
+  const ready = glossary !== null || Boolean(loadError) || waitOver
 
   // 낱말을 적으면 잠깐 기다렸다가 추천 읽는 법을 받는다 (발음 교정의 추천과 같은 목록). 실패하면 추천 없이 그냥 둔다
   const hintWord = draft.word.trim()
@@ -152,7 +157,7 @@ export default function GlossaryPage({ onBack }) {
   }, [flash])
   const style = { '--cols': COLUMNS.length }
   return (
-    <section className="panel glossary-page" aria-labelledby="glossary-title" style={style}>
+    <section className={`panel glossary-page${ready ? '' : ' is-waiting'}`} aria-labelledby="glossary-title" aria-busy={!glossary && !loadError} style={style}>
       {/* 제목과 [뒤로가기]를 한 줄에: 제목은 왼쪽, 버튼은 오른쪽 */}
       <div className="glossary-title-row">
         <h2 id="glossary-title" className="panel-title">나만의 용어 사전</h2>
@@ -198,6 +203,12 @@ export default function GlossaryPage({ onBack }) {
         </div>
         {allRows.length > 0 && rows.length === 0 && <p className="muted glossary-empty">'{query.trim()}'에 맞는 용어가 없어요.</p>}
         {glossary && allRows.length === 0 && <p className="muted glossary-empty">아직 등록한 용어가 없어요. 위에 낱말과 읽는 법을 적고 [추가]를 눌러 보세요.</p>}
+        {/* 0.5초가 지나도 목록이 안 왔으면 줄 모양만 미리 그려 둔다 (도착하면 그 자리에 바로 채워져 칸 높이가 튀지 않게) */}
+        {!glossary && !loadError && (
+          <ul className="glossary-list glossary-skeleton" aria-hidden="true">
+            {[0, 1, 2].map((i) => <li key={i} className="glossary-grid glossary-row"><span /><span /><span /></li>)}
+          </ul>
+        )}
         {rows.length > 0 && (
           <ul className="glossary-list">
             <li className="glossary-grid glossary-head" aria-hidden="true">
