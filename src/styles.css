@@ -1200,12 +1200,11 @@ button.final-edit:active {
   color: var(--color-ink);
 }
 
-/* 글 칸을 누르면: 사이트 모든 글 칸과 같은 진한 회색 2px 테두리 (버건디는 누르는 버튼에만) */
+/* 글 칸을 누르면: 사이트 모든 글 칸과 같은 진한 회색 1px 테두리 (버건디는 누르는 버튼에만) */
 .final-title input:focus,
 .final-title input:focus-visible {
   outline: none;
   border-color: var(--color-ink);
-  box-shadow: inset 0 0 0 1px var(--color-ink);
 }
 
 /* 제목 아래 작은 안내 */
@@ -1945,7 +1944,6 @@ a.pptx-download:hover {
 .outline-edit-section-head textarea:focus {
   outline: none;
   border-color: var(--color-ink);
-  box-shadow: inset 0 0 0 1px var(--color-ink);
 }
 
 /* 학습 목표·핵심 내용 목록: 글머리표 없이 입력 칸 줄을 쌓는다 */
@@ -2698,7 +2696,6 @@ button.pron-word:disabled {
 .pron-editor .pron-field input:focus-visible {
   outline: none;
   border-color: var(--color-ink);
-  box-shadow: inset 0 0 0 1px var(--color-ink);
 }
 
 /* 낱말·읽는 법 한 쌍: 쌍 사이에 얇은 선 */
@@ -2808,7 +2805,6 @@ button.pron-word:disabled {
 .pron-account-body textarea:focus-visible {
   outline: none;
   border-color: var(--color-ink);
-  box-shadow: inset 0 0 0 1px var(--color-ink);
 }
 
 .pron-bulk-label {
@@ -2893,7 +2889,6 @@ button.ghost.pron-remove {
 .scene-edit-slot textarea:focus-visible {
   outline: none;
   border-color: var(--color-ink);
-  box-shadow: inset 0 0 0 1px var(--color-ink);
 }
 
 .scene-edit-slot textarea:disabled {
@@ -3488,7 +3483,7 @@ button.ghost.pron-remove {
 .glossary-page .glossary-add .glossary-actions button.glossary-listen { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
 .glossary-cell input::placeholder { color: var(--color-ash); }
 .glossary-cell input:hover:not(:disabled) { border-color: var(--color-ash); }
-.glossary-cell input:focus, .glossary-cell input:focus-visible { outline: none; border-color: var(--color-ink); box-shadow: inset 0 0 0 1px var(--color-ink); }
+.glossary-cell input:focus, .glossary-cell input:focus-visible { outline: none; border-color: var(--color-ink); }
 .glossary-cell input:disabled { background: var(--color-surface-card); color: var(--color-ash); }
 .glossary-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .glossary-add .glossary-actions button { min-width: 96px; }
@@ -3561,7 +3556,7 @@ button.ghost.pron-remove {
   background: var(--color-canvas) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2391918c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 14px center / 18px 18px;
   color: var(--color-ink);
 }
-.glossary-search:focus, .glossary-search:focus-visible { outline: none; border-color: var(--color-ink); box-shadow: inset 0 0 0 1px var(--color-ink); }
+.glossary-search:focus, .glossary-search:focus-visible { outline: none; border-color: var(--color-ink); }
 @media (max-width: 640px) { .glossary-search { flex: 1 1 100%; } }
 
 /* ③ 내역: 머리줄은 회색 띠, 줄마다 가는 선. 줄 전체에는 커서 효과를 주지 않고 버튼에만 준다 */
@@ -4082,7 +4077,6 @@ button.ghost.pron-remove {
 
 .assist-composer:focus-within {
   border-color: var(--color-ink);
-  box-shadow: inset 0 0 0 1px var(--color-ink);
 }
 
 /* 이미지 칸: 글 칸 아래 왼쪽의 작은 점선 칸 (글자 수와 같은 줄). 끌어다 놓는 중이면 연분홍 */
