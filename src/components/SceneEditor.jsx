@@ -1016,7 +1016,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           <h2 id="scene-edit-title" className="panel-title">
             대본 수정{title && <span className="scene-edit-video-title"> · 「{title}」</span>}
           </h2>
-          <p className="muted">장면 {scenes.length}개 · 총 {formatClock(total)}</p>
+          {/* 결과 화면 제목 아래 강의 알약(길이 · 장면 수)과 같은 어두운 회색 알약 */}
+          <p className="scene-edit-meta"><span className="info-pill">장면 {scenes.length}개 · 총 {formatClock(total)}</span></p>
         </div>
         <div className="scene-edit-actions">
           {/* 이전 화면(결과)으로. 고친 대본·자막 크기가 남아 있으면 버릴지 묻는다. 다시 만드는 중에는 남은 씬이 멈추니 막는다 */}
