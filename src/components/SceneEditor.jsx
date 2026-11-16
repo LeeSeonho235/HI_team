@@ -795,12 +795,13 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
   // 다른 씬으로: 고친 대본은 drafts 에 남겨 두고 옮긴다 (그 씬을 처음부터 재생)
   // 옮겼으면 true (재생하다 씬 끝에서 다음 씬으로 넘어갈 때 쓴다)
-  function go(target) {
+  // play: 옮긴 뒤 재생할지 (장면 목록을 누르면 재생, 도우미 창에서 장면을 고르면 멈춘 채로)
+  function go(target, play = true) {
     if (busy || checking || target === scene.n) return false
     if (!saveDrafts()) return false
     setNotice('')
     setActionError('')
-    playOnSeek.current = true
+    playOnSeek.current = play
     showScene(scenes.find((s) => s.n === target))
     return true
   }
@@ -1055,6 +1056,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
           undoList={data.assist_undo}
           onApplied={(n) => startAssistRebuild(n, false)}
+          onPickScene={(n) => { // 도우미 창에서 장면을 고르면: 영상은 그 장면 처음에서 멈춘 채로, 장면 목록도 그 장면으로
+            if (videoRef.current) videoRef.current.pause()
+            if (n === scene.n) seek(scene.start_sec)
+            else go(n, false)
+          }}
           onUndone={(n) => startAssistRebuild(n, true)}
         />
         </div>

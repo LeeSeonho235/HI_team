@@ -105,7 +105,8 @@ function ScenePicker({ scenes, value, disabled, onPick }) {
 // scenes: 서버 scenes 응답의 장면들. currentN: 지금 보고 있는 장면 번호 (대상 장면의 기본값).
 // undoList: 서버가 알려 준 되돌릴 수 있는 장면 [{n, changed}] (도우미로 바뀐 장면). onUndone(n): 되돌리기를 시작했다 (이동·강조는 호출한 쪽이 한다)
 // disabled: 다시 만드는 중이거나 아직 만들지 않은 수정이 있을 때 (why 가 이유). onApplied(n): 적용을 시작했다 (그 장면으로 이동·강조는 호출한 쪽이 한다)
-export default function AssistPanel({ jobId, scenes, currentN, disabled, why, onApplied, undoList = [], onUndone = () => {} }) {
+// onPickScene(n): 창 맨 위 [장면 n ▾]에서 장면을 골랐다 (영상·장면 목록을 그 장면으로 옮기는 건 호출한 쪽이 한다)
+export default function AssistPanel({ jobId, scenes, currentN, disabled, why, onApplied, undoList = [], onUndone = () => {}, onPickScene = () => {} }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [override, setOverride] = useState(null) // 사용자가 고르거나 요청 글의 번호로 바뀐 대상 (null 이면 지금 보는 장면을 따라간다)
@@ -301,7 +302,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
           </button>
           {/* 입력란을 맨 위에: "[장면 1 ▾] 어떻게 바꿀까요?" — 장면 번호에 마우스를 올리면 장면 목록이 열려 거기서 바꾼다 */}
           <div className="assist-ask">
-            <ScenePicker scenes={scenes} value={target.n} disabled={blocked} onPick={(n) => { setOverride(n); lastParsed.current = null }} />
+            <ScenePicker scenes={scenes} value={target.n} disabled={blocked} onPick={(n) => { setOverride(n); lastParsed.current = null; onPickScene(n) }} />
             <label className="assist-label" htmlFor="assist-prompt">어떻게 바꿀까요?</label>
             {/* 같은 줄 오른쪽 끝 ([✕] 바로 왼쪽): [사진 빼기] [부탁하기] */}
             <span className="assist-actions">
