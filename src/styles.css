@@ -1050,6 +1050,12 @@ a.button-link {
   margin-bottom: 0;
 }
 
+/* 결과 화면·최종 영상 화면 패널: 메뉴 아래 32px + 16px = 48px.
+   32px 만 두면 첫 화면·마이페이지에서 영상을 눌러 넘어왔을 때 박스가 메뉴에 붙어 올라가 보였다 (첫 화면처럼 + 4vh 는 너무 내려가 보였다) */
+.result-panel {
+  margin-top: var(--space-4);
+}
+
 /* 결과 아래 버튼 줄: 오른쪽 정렬. 아래 여백은 패널 안쪽 여백(32px)만 남겨 위·옆과 맞춘다 */
 .result-actions {
   justify-content: flex-end;
@@ -1691,7 +1697,7 @@ a.pptx-download:hover {
   color: var(--color-ash);
 }
 
-/* 결과 화면 오른쪽 위 묶음: [영상↓] [PPT↓] 밑에 공개 범위. 둘 다 오른쪽 끝에 맞춘다 */
+/* 결과 화면 오른쪽 위 묶음: [영상↓] [PPT↓] (공개 범위는 영상 아래로 옮김) */
 .result-head-side {
   display: flex;
   flex-direction: column;
@@ -1700,36 +1706,112 @@ a.pptx-download:hover {
   margin-left: auto; /* 좁은 화면에서 제목 아래로 내려가도 오른쪽에 붙게 */
 }
 
-/* [🔒 나만 보기 | 🌐 전체 공개] 토글(만든 사람·관리자) 또는 공개 표시(다른 사람), 그 밑에 설명 한 줄 */
+/* 영상 바로 아래 왼쪽: [🔒 나만 보기 | 🌐 전체 공개] 토글(만든 사람·관리자), 그 아래 설명 한 줄.
+   다른 사람의 영상은 공개 알약 아래에 만든 사람 */
 .share-bar {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: var(--space-1);
-  text-align: right;
+  margin-top: var(--space-3);
+  min-width: 0;
 }
 
+/* 영상 아래 줄 (결과 화면·최종 영상 화면): 왼쪽 공개 범위, 오른쪽 버튼들. 공개 범위가 없으면 버튼만 오른쪽.
+   버튼은 토글 줄 높이에 맞춘다 (설명 한 줄은 토글 아래로 내려가 있다) */
+.final-foot-row,
+.result-foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.result-foot-row {
+  margin-top: var(--space-5);
+}
+
+.final-foot-row .share-bar,
+.result-foot-row .share-bar,
+.result-foot-row .result-actions {
+  margin-top: 0;
+}
+
+.result-foot-row .result-actions {
+  margin-left: auto;
+}
+
+.final-foot-row .final-actions {
+  margin-left: auto;
+}
+
+/* 공개 범위 스위치: 첫 화면 [문서로|PPT로](.mode-switch)처럼 미끄러지는 스위치를 작게. 두 칸 너비를 같게 두고,
+   흰 바탕(.share-indicator) 하나가 고른 쪽으로 미끄러진다. 고른 쪽은 흰 바탕 + 진한 글자 */
+/* 바깥 알약은 패널 바탕(--color-surface-card)보다 한 단계 진하게: 같은 색이면 테두리가 안 보여 두 버튼이 묶여 보이지 않는다
+   (첫 화면은 흰 바탕 위 회색 알약이라 같은 대비를 패널 안에서 만든다) */
 .share-toggle {
-  display: inline-flex;
-  padding: 3px;
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  padding: var(--space-1);
   border-radius: var(--radius-pill);
-  background: var(--color-surface-card);
+  background: var(--color-surface-pressed);
 }
 
-.share-toggle button {
-  min-height: 32px;
-  padding: 0 14px;
+.share-indicator {
+  position: absolute;
+  top: var(--space-1);
+  bottom: var(--space-1);
+  left: var(--space-1);
+  width: calc((100% - 2 * var(--space-1)) / 2);
+  border-radius: var(--radius-pill);
+  background: var(--color-canvas);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  transition: transform var(--switch-duration) var(--ease-out-soft);
+}
+
+.share-toggle[data-active='1'] .share-indicator {
+  transform: translateX(100%);
+}
+
+.share-toggle button,
+.share-toggle button:active {
+  position: relative; /* 바탕 위에 글자 */
+  display: flex; /* 그림 글자(🔒 🌐)와 글자를 칸 한가운데에 (위아래·좌우) */
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 16px;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--color-mute);
   font-size: var(--font-size-small);
   font-weight: 600;
+  transition: color var(--switch-duration) var(--ease-out-soft);
 }
 
 .share-toggle button[aria-pressed='true'] {
-  background: var(--color-canvas);
-  color: var(--color-primary);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  color: var(--color-ink); /* 고른 쪽은 흰 바탕 + 진한 글자 (버건디 아님) */
+}
+
+/* 고르지 않은 쪽에 마우스를 올리면 바탕이 조금 어두워진다 (고른 쪽은 그대로, 첫 화면 스위치와 같게) */
+@media (hover: hover) {
+  .share-toggle button:not([aria-pressed='true']):not(:disabled):hover {
+    background: rgba(0, 0, 0, 0.05);
+    color: var(--color-ink);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .share-indicator,
+  .share-toggle button { transition: none; }
+}
+
+/* 스위치 아래 설명: 스위치 왼쪽 끝(영상 왼쪽 선)에 맞춘다. 버튼 글자 시작에 맞춰 들여 쓰면 보이지 않는 선이라 어중간해 보였다 */
+.share-text-under {
+  padding-left: 0;
 }
 
 .share-pill {
@@ -2101,6 +2183,13 @@ a.pptx-download:hover {
 
 .scene-edit-head .panel-title {
   margin-bottom: var(--space-1);
+}
+
+/* 대본 수정 - 「영상 제목」: 제목은 조금 옅게 */
+.scene-edit-video-title {
+  color: var(--color-mute);
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 /* [이대로 만들기]: 결과 화면 버튼과 같은 조금 작은 크기 */

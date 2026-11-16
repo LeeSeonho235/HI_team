@@ -24,7 +24,6 @@ const clearTitle = (jobId) => { try { window.localStorage.removeItem(titleKey(jo
 // onContinue: [자료 추가해서 새로 만들기] (문서로 만든 내 작업이라 job.can_continue 일 때만 App 이 넘긴다). 받지 못하면 던진다
 // 공개 범위 (docs/visibility/README.md, 로그인이 켜진 서버만 job.visibility 가 온다): 만든 사람·관리자(job.can_edit)는 [나만 보기 | 전체 공개] 토글,
 // 다른 사람은 "전체 공개 · 만든 사람" 표시만. 다른 사람에게는 [대본 수정하기] 대신 [대본 보기](읽기 전용 ScriptView)가 같은 자리(view=edit)에 열린다.
-const PUBLIC_CONFIRM = '전체 공개하면 로그인한 모든 사용자가 이 영상과 자막, 대본, 목차, PPT, 원본 자료를 볼 수 있어요.\n고치기는 계속 나와 관리자만 할 수 있어요.\n\n전체 공개할까요?'
 export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false, view = null, onView, onDirtyChange, onContinue, onRenamed }) {
   const [titleError, setTitleError] = useState('')
   const [continuing, setContinuing] = useState(false)
@@ -63,6 +62,30 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
     : ''
   const lecture = lectures[selected] || lectures[0]
   const isExample = job.kind === 'example'
+  // 공개 범위 (로그인이 켜진 서버만): 영상 바로 아래 왼쪽. 제목 줄에 두면 머리 부분이 세 줄이 되어 제목 위아래가 벌어져서 옮겼다
+  const shareBar = sharing && !isExample ? (
+    <div className={canEdit ? 'share-bar' : 'share-bar is-view'}>
+      {canEdit ? (
+        // 첫 화면 [문서로|PPT로]처럼 미끄러지는 스위치 (고른 쪽은 흰 바탕 + 진한 글자). 만든 사람은 공개 범위와 상관없이 그 아래, 스위치 왼쪽 끝에 맞춘다
+        <>
+          <div className="share-toggle" role="group" aria-label="공개 범위" data-active={vis === 'public' ? 1 : 0}>
+            <span className="share-indicator" aria-hidden="true" />
+            <button type="button" aria-pressed={vis !== 'public'} disabled={visSaving} onClick={() => changeVisibility('private')}><span aria-hidden="true">🔒</span>나만 보기</button>
+            <button type="button" aria-pressed={vis === 'public'} disabled={visSaving} onClick={() => changeVisibility('public')}><span aria-hidden="true">🌐</span>전체 공개</button>
+          </div>
+          <span className="muted share-text share-text-under">
+            만든 사람 {job.owner || '알 수 없음'}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="share-pill">🌐 전체 공개</span>
+          <span className="muted share-text">만든 사람 {job.owner || '알 수 없음'}</span>
+        </>
+      )}
+      {visError && <span className="error-text" role="alert">공개 범위를 바꾸지 못했어요. {visError}</span>}
+    </div>
+  ) : null
   if (editing && !canEdit) {
     return <ScriptView jobId={job.job_id} title={job.name} onClose={() => setShown(null)} />
   }
@@ -70,7 +93,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
     return (
       <SceneEditor
         jobId={job.job_id}
-        title={job.name}
+        title={title.trim() || job.name}
         onClose={() => setShown(null)}
         onFinish={() => setShown('final')}
         onSaved={() => { setVersion((v) => v + 1); onRefresh() }}
@@ -100,7 +123,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
   }
   async function changeVisibility(next) {
     if (next === vis || visSaving) return
-    if (next === 'public' && !window.confirm(PUBLIC_CONFIRM)) return
+    // 전체 공개도 묻지 않고 바로 바꾼다 (잘못 눌러도 [🔒 나만 보기]로 바로 되돌릴 수 있다)
     setVisSaving(true)
     setVisError('')
     try {
@@ -191,7 +214,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
             {titleError && <p className="error-text" role="alert">{titleError}</p>}
           </div>
         )}
-        {/* 오른쪽 묶음: 위에 받기 버튼, 그 밑에 공개 범위 (오른쪽 끝에 맞춘다) */}
+        {/* 오른쪽 묶음: 받기 버튼 (공개 범위는 영상 아래로 옮김) */}
         <div className="result-head-side">
           {/* 고르지 않고도 받을 수 있게: 선택한 강의의 영상 받기 (파일 이름은 최종 영상과 같은 규칙) */}
           <div className="row">
@@ -218,24 +241,6 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
             )}
           </div>
           {pptxError && <p className="error-text" role="alert">{pptxError}</p>}
-          {sharing && !isExample && (
-          <div className="share-bar">
-            {canEdit ? (
-              <div className="share-toggle" role="group" aria-label="공개 범위">
-                <button type="button" aria-pressed={vis !== 'public'} disabled={visSaving} onClick={() => changeVisibility('private')}>🔒 나만 보기</button>
-                <button type="button" aria-pressed={vis === 'public'} disabled={visSaving} onClick={() => changeVisibility('public')}>🌐 전체 공개</button>
-              </div>
-            ) : (
-              <span className="share-pill">🌐 전체 공개</span>
-            )}
-            <span className="muted share-text">
-              {vis === 'public'
-                ? `만든 사람 ${job.owner || '알 수 없음'}${canEdit ? ' · 모두 볼 수 있어요' : ' · 볼 수만 있어요'}`
-                : '나와 관리자만 볼 수 있어요'}
-            </span>
-            {visError && <span className="error-text" role="alert">공개 범위를 바꾸지 못했어요. {visError}</span>}
-          </div>
-          )}
         </div>
       </div>
       {isExample && (
@@ -258,9 +263,11 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
           <VideoPlayer videoRef={videoRef} videoKey={videoUrl} src={videoUrl} onRetry={onRefresh}>
             이 브라우저는 영상 재생을 지원하지 않아요.
           </VideoPlayer>
-          {/* 최종 영상 화면: 영상 아래 오른쪽에 [대본 수정하기] [최종 영상] (제목·안내는 위로 옮김) */}
+          {/* 최종 영상 화면: 영상 아래 왼쪽에 공개 범위, 오른쪽에 [대본 수정하기] [최종 영상] (제목·안내는 위로 옮김) */}
           {final && (
             <div className="final-foot">
+              <div className="final-foot-row">
+              {shareBar}
               {!isExample && canEdit && (
                 <div className="row final-actions">
                 {/* 최종 영상 화면에서도 대본 수정 화면으로 돌아갈 수 있게: [최종 영상] 왼쪽, 연분홍 */}
@@ -276,6 +283,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
                 </a>
                 </div>
               )}
+              </div>
               {saveStarted && (
                 <div className="final-saved" role="status">
                   <p className="muted">받기를 시작했어요. 브라우저의 받은 파일을 확인해 주세요.</p>
@@ -288,7 +296,10 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
       )}
 
 
+      {/* 결과 화면 영상 아래 줄: 왼쪽 공개 범위, 오른쪽 버튼들 (공개 범위가 없으면 버튼만 오른쪽) */}
       {!final && (
+        <div className="result-foot-row">
+        {lecture && shareBar}
         <p className="row result-actions">
           {/* [자료 추가해서 새로 만들기]가 있으면 [새로 만들기]는 뺀다 (버튼이 셋이면 많다). 없을 때(PPT·예시 작업)만 남긴다 */}
           {!(onContinue && !isExample) && <button type="button" className="result-new" onClick={onNew}>새로 만들기</button>}
@@ -299,12 +310,10 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
           )}
           {!isExample && lecture && <button type="button" className="primary result-edit" onClick={() => setShown('edit')}>{canEdit ? '대본 수정하기' : '대본 보기'}</button>}
         </p>
+        </div>
       )}
-      {!final && onContinue && !isExample && (
-        <>
-          <p className="muted result-actions-note">이전 영상은 그대로 두고, 새 영상으로 만들어져요. 영상을 만들 때 사용량이 들어요.</p>
-          {continueError && <p className="error-text result-actions-note" role="alert">자료를 불러오지 못했어요. 이전 영상은 그대로 있어요. 잠시 뒤 다시 눌러 주세요.</p>}
-        </>
+      {!final && onContinue && !isExample && continueError && (
+        <p className="error-text result-actions-note" role="alert">자료를 불러오지 못했어요. 이전 영상은 그대로 있어요. 잠시 뒤 다시 눌러 주세요.</p>
       )}
     </section>
   )
