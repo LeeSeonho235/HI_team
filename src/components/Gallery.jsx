@@ -59,8 +59,22 @@ function CardThumb({ job, name, tone }) {
   )
 }
 
-// rise: 첫 화면처럼 아래에서 떠오르며 나타난다 (올리기 박스와 같은 때). intro: 제목 아래 한 줄 안내
+// rise: 스크롤해서 화면에 들어올 때 첫 화면처럼 아래에서 떠오르며 나타난다 (한 번만). intro: 제목 아래 한 줄 안내
 export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보기', emptyText = '아직 만든 영상이 없어요', mode, rise = false, intro = '' }) {
+  // 스크롤해서 둘러보기가 화면에 15% 들어오면 그때 한 번 떠오른다. 관찰할 수 없는 브라우저·움직임 줄이기 설정이면 바로 보인다
+  const revealRef = useRef(null)
+  const [shown, setShown] = useState(!rise)
+  useEffect(() => {
+    if (!rise || shown) return undefined
+    const el = revealRef.current
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!el || reduce || typeof IntersectionObserver === 'undefined') { setShown(true); return undefined }
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) { setShown(true); io.disconnect() }
+    }, { threshold: 0.15 })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [rise, shown])
   const [order, setOrder] = useState('new') // name | new | old | month
   const [menu, setMenu] = useState(false) // [시간순] 메뉴가 열렸다
   const [month, setMonth] = useState('')
@@ -113,7 +127,7 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
 
 
   return (
-    <section className={rise ? 'gallery rise rise-3' : 'gallery'} aria-labelledby="gallery-title">
+    <section ref={revealRef} className={rise ? `gallery reveal${shown ? ' is-in' : ''}` : 'gallery'} aria-labelledby="gallery-title">
       <div className="gallery-head">
         <div className="gallery-title-wrap">
           <h2 id="gallery-title" className="section-title">{title}</h2>
