@@ -4001,10 +4001,16 @@ button.ghost.pron-remove {
   margin-bottom: var(--space-3);
 }
 
+/* [자세히 보기]와 같은 접는 줄: 누를 수 있다는 표시만 (펼치면 아래 알약들과 8px) */
 .assist-examples-title {
-  margin: 0 0 var(--space-2);
+  margin: 0;
   color: var(--color-mute);
   font-size: var(--font-size-small);
+  cursor: pointer;
+}
+
+.assist-examples[open] .assist-examples-title {
+  margin-bottom: var(--space-2);
 }
 
 .assist-chips {

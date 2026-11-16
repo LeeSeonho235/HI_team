@@ -366,8 +366,9 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
             </div>
           )}
 
-          <div className="assist-examples">
-            <p className="assist-examples-title">이렇게 해볼 수 있어요</p>
+          {/* 예시는 [자세히 보기]처럼 접어 둔다 (기본 접힘). 누르면 펼쳐진다 */}
+          <details className="assist-examples">
+            <summary className="assist-examples-title">이렇게 해볼 수 있어요</summary>
             <div className="assist-chips">
               {examples.map((x) => (
                 <button key={x.key} type="button" className="ghost assist-chip" disabled={blocked || !x.enabled} title={x.enabled ? undefined : '먼저 사진을 올려 주세요'} onClick={() => changeText(x.text)}>
@@ -375,7 +376,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
                 </button>
               ))}
             </div>
-          </div>
+          </details>
 
           <p className="assist-note">{ASSIST_BASIC}</p>
           <details className="assist-help">
