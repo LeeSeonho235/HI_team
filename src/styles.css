@@ -2905,12 +2905,6 @@ button.ghost.pron-remove {
   margin-bottom: var(--space-2);
 }
 
-/* 세로선은 알약이 아니라 글자에 맞춘다: 알약 안쪽 여백만큼 왼쪽으로 내밀어 "장면 1 · …" 글자가 아래 줄·영상 왼쪽 선과 같은 곳에서 시작 */
-.scene-edit-pill-heading .info-pill {
-  margin-left: calc(-1 * var(--space-4));
-  max-width: calc(100% + var(--space-4));
-}
-
 .scene-edit-title > .muted {
   margin: 0;
 }
