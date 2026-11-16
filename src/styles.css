@@ -3870,6 +3870,42 @@ button.ghost.pron-remove {
   margin-bottom: var(--space-2);
 }
 
+/* 도우미 창 오른쪽 위 [✕]: 회색 아이콘 버튼 (용어 사전 아이콘 버튼과 같은 크기). 질문 줄은 그만큼 오른쪽을 비운다 */
+.assist-box {
+  position: relative;
+}
+
+.assist-close {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-mute);
+  transition: background-color 0.2s var(--ease-out-soft), color 0.2s var(--ease-out-soft);
+}
+
+@media (hover: hover) {
+  .assist-close:hover {
+    background: var(--color-surface-card);
+    color: var(--color-ink);
+  }
+}
+
+.assist-close:active {
+  background: var(--color-surface-pressed);
+}
+
+.assist-ask {
+  padding-right: 32px;
+}
+
 .assist-ask .assist-label {
   margin: 0;
 }

@@ -110,6 +110,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
   const alive = useRef(true)
   const lastParsed = useRef(null)
   const fileInput = useRef(null)
+  const toggleRef = useRef(null) // [✕]로 닫으면 초점을 [✦ 도우미]로 돌려준다
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => { setOverride(null) }, [currentN]) // 다른 장면을 고르면 대상도 그 장면을 따라간다
 
@@ -242,7 +243,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
   return (
     <section className="assist" aria-label="도우미">
       <button
-        type="button" className="ghost assist-toggle" aria-expanded={open} aria-controls="assist-box"
+        ref={toggleRef} type="button" className="ghost assist-toggle" aria-expanded={open} aria-controls="assist-box"
         aria-label="AI 도우미에게 부탁하기" title={disabled && why ? why : 'AI 도우미에게 장면 하나를 부탁하기'}
         disabled={disabled} onClick={() => setOpen((o) => !o)}
       >
@@ -269,6 +270,14 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
       )}
       {open && target && (
         <div className="assist-box" id="assist-box">
+          {/* 오른쪽 위 [✕]: 도우미 창 닫기 (적던 글·사진·미리보기는 그대로 두어 다시 열면 이어서) */}
+          <button type="button" className="assist-close" aria-label="도우미 창 닫기" title="닫기"
+            onClick={() => { setOpen(false); if (toggleRef.current) toggleRef.current.focus() }}>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+              fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
           {/* 입력란을 맨 위에: "[장면 1 ▾] 어떻게 바꿀까요?" — 장면 번호에 마우스를 올리면 장면 목록이 열려 거기서 바꾼다 */}
           <div className="assist-ask">
             <ScenePicker scenes={scenes} value={target.n} disabled={blocked} onPick={(n) => { setOverride(n); lastParsed.current = null }} />
