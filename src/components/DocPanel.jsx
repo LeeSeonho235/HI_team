@@ -216,7 +216,9 @@ function MinutesPicker({ options, value, recommended, onChange }) {
         aria-labelledby="doc-minutes-label doc-minutes" disabled={options.length === 0}
         onClick={() => setOpen((v) => !v)}
         onKeyDown={(e) => { if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setOpen(true) } }}>
-        <span>{value}분{value === recommended && <span className="picker-rec"> 추천</span>}</span>
+        {/* "추천"은 오른쪽 끝(▾ 바로 왼쪽)에 */}
+        <span>{value}분</span>
+        {value === recommended && <span className="picker-rec">추천</span>}
         <svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" focusable="false">
           <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
         </svg>
@@ -226,8 +228,10 @@ function MinutesPicker({ options, value, recommended, onChange }) {
         {options.map((m) => (
           <button key={m} type="button" role="option" aria-selected={m === value} aria-checked={m === value} className="gallery-menu-item"
             tabIndex={open ? 0 : -1} onClick={() => pick(m)}>
-            <span>{m}분{m === recommended && <span className="picker-rec"> 추천</span>}</span>
-            {m === value && <CheckMark />}
+            {/* "추천"은 오른쪽 끝(✓ 자리 바로 왼쪽)에. ✓ 가 없는 줄도 같은 자리를 비워 두어 "추천" 세로줄이 맞는다 */}
+            <span>{m}분</span>
+            {m === recommended && <span className="picker-rec">추천</span>}
+            {m === value ? <CheckMark /> : <span className="picker-check-space" aria-hidden="true" />}
           </button>
         ))}
       </div>
