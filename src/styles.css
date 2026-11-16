@@ -1408,6 +1408,36 @@ a.pptx-download:hover {
   margin-top: var(--space-section);
 }
 
+/* 첫 화면 둘러보기: 스크롤해서 화면에 들어올 때 첫 화면 효과(아래에서 떠오르며 선명해짐)와 같은 움직임으로 한 번 나타난다 (Gallery.jsx) */
+.gallery.reveal {
+  opacity: 0;
+  transform: translateY(var(--rise-distance));
+  filter: blur(var(--rise-blur));
+  transition: opacity var(--rise-duration) var(--ease-out-soft), transform var(--rise-duration) var(--ease-out-soft), filter var(--rise-duration) var(--ease-out-soft);
+}
+
+.gallery.reveal.is-in {
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gallery.reveal { opacity: 1; transform: none; filter: none; transition: none; }
+}
+
+/* 둘러보기 제목 아래 안내 한 줄 ("전체 공개된 영상을 볼 수 있어요") */
+.gallery-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.gallery-intro {
+  margin: 0;
+}
+
 .gallery-head {
   display: flex;
   flex-wrap: wrap;
@@ -2257,6 +2287,19 @@ a.pptx-download:hover {
   background: #efd2dd; /* 연분홍 버튼을 누를 때와 같은 조금 진한 분홍 */
   box-shadow: inset 0 0 0 1px #efd2dd;
   color: var(--color-primary-pressed);
+}
+
+/* [← 돌아가기] (목차 확인·대본 보기·나만의 용어 사전): 화살표 아이콘 + 글자. 대본 수정 화면의 [돌아가기]와 같은 모양 */
+.back-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-left: 14px; /* 화살표 쪽은 조금 좁게 (눈으로 볼 때 양쪽 여백이 같게) */
+}
+
+.back-icon {
+  flex-shrink: 0;
 }
 
 .scene-edit-head .scene-edit-back svg {

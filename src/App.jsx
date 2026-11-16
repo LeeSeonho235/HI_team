@@ -602,7 +602,8 @@ export default function App() {
         {main}
         </div>
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
-        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} mode={auth.required ? 'browse' : undefined} emptyText={auth.required ? '아직 공개된 영상이 없어요' : undefined} />}
+        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} mode={auth.required ? 'browse' : undefined} emptyText={auth.required ? '아직 공개된 영상이 없어요' : undefined}
+          rise intro={auth.required ? '전체 공개된 영상을 볼 수 있어요' : ''} />}
         </div>
         {glossaryPage && (
           <div className="app-screen">

@@ -18,6 +18,7 @@ import AssistPanel from './AssistPanel'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
 import VideoPlayer from './VideoPlayer'
+import BackIcon from './BackIcon'
 
 // 대본 수정 화면 (결과 화면의 [대본 수정하기]): 여러 씬의 대본을 고쳐 두었다가 [이대로 만들기]로 한꺼번에 다시 만든다. 명세: docs/scene_edit/README.md
 // 대본 본문은 여기서만 불러온다 (GET /scenes). 작업 목록·상태(App)에는 넣지 않는다.
@@ -75,7 +76,6 @@ const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
 const CHECK = 'M5 12l5 5L20 7'
 const RESET = 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5'
 const REMOVE = 'M6 6l12 12M18 6L6 18'
-const BACK = 'M19 12H5M11 18l-6-6 6-6'
 const WARN = 'M12 3L2 20h20L12 3zM12 10v4M12 17h.01'
 const SPEAKER = 'M11 5L6 9H3v6h3l5 4V5z'
 const WAVES = 'M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13'
@@ -1029,10 +1029,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               else onClose()
             }}
           >
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
-              fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d={BACK} />
-            </svg>
+            <BackIcon />
             돌아가기
           </button>
           {plan.scenes.length > 0 && (
