@@ -59,7 +59,8 @@ function CardThumb({ job, name, tone }) {
   )
 }
 
-export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보기', emptyText = '아직 만든 영상이 없어요', mode }) {
+// rise: 첫 화면처럼 아래에서 떠오르며 나타난다 (올리기 박스와 같은 때). intro: 제목 아래 한 줄 안내
+export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보기', emptyText = '아직 만든 영상이 없어요', mode, rise = false, intro = '' }) {
   const [order, setOrder] = useState('new') // name | new | old | month
   const [menu, setMenu] = useState(false) // [시간순] 메뉴가 열렸다
   const [month, setMonth] = useState('')
@@ -112,9 +113,12 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
 
 
   return (
-    <section className="gallery" aria-labelledby="gallery-title">
+    <section className={rise ? 'gallery rise rise-3' : 'gallery'} aria-labelledby="gallery-title">
       <div className="gallery-head">
-        <h2 id="gallery-title" className="section-title">{title}</h2>
+        <div className="gallery-title-wrap">
+          <h2 id="gallery-title" className="section-title">{title}</h2>
+          {intro && <p className="muted gallery-intro">{intro}</p>}
+        </div>
         <div className="row" role="group" aria-label="정렬">
           <button type="button" className="chip" aria-pressed={order === 'name'} onClick={() => pick('name')}>
             가나다순

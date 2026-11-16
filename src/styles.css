@@ -1408,6 +1408,18 @@ a.pptx-download:hover {
   margin-top: var(--space-section);
 }
 
+/* 둘러보기 제목 아래 안내 한 줄 ("전체 공개된 영상을 볼 수 있어요") */
+.gallery-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.gallery-intro {
+  margin: 0;
+}
+
 .gallery-head {
   display: flex;
   flex-wrap: wrap;
