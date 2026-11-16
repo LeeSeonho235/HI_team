@@ -2220,6 +2220,23 @@ a.pptx-download:hover {
   font-size: 15px;
 }
 
+/* [← 돌아가기]: 평소 연분홍 그대로, 마우스를 올리면 선홍(버건디) 바탕 + 흰 글자로 바뀐다. 누르면 조금 더 진하게 */
+.scene-edit-head .scene-edit-back {
+  transition: background-color 0.2s var(--ease-out-soft), color 0.2s var(--ease-out-soft);
+}
+
+@media (hover: hover) {
+  .scene-edit-head .scene-edit-back:hover:not(:disabled) {
+    background: var(--color-primary);
+    color: var(--color-on-primary);
+  }
+}
+
+.scene-edit-head .scene-edit-back:active:not(:disabled) {
+  background: var(--color-primary-pressed);
+  color: var(--color-on-primary);
+}
+
 .scene-edit-head .scene-edit-back svg {
   flex-shrink: 0;
 }
