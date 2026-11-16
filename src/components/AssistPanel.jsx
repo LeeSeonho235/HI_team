@@ -330,7 +330,11 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
                 </div>
               ) : (
                 <button type="button" className="assist-attach" aria-label="이미지 넣기 (png, jpg, webp)" title="이미지 넣기 · 끌어다 놓기 · 붙여넣기" disabled={blocked} onClick={() => fileInput.current && fileInput.current.click()}>
-                  <span aria-hidden="true">📎</span>
+                  {/* 클립 아이콘: 다른 아이콘들(다운로드·연필)처럼 선으로 그린 SVG (이모지 대신) */}
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
+                    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                  </svg>
                   <span>이미지 넣기</span>
                 </button>
               )}
