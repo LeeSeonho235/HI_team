@@ -3865,6 +3865,17 @@ button.ghost.pron-remove {
   margin: var(--space-2) 0 0;
 }
 
+/* "바꿀 수 있는 것:" | 항목들 — 두 칸이라 항목이 줄을 바꿔도 첫 항목과 같은 세로선 (\n 은 줄바꿈으로) */
+.assist-help-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.4em;
+}
+
+.assist-help-line span {
+  white-space: pre-line;
+}
+
 /* 상자 맨 위 질문 줄: "[장면 1 ▾] 어떻게 바꿀까요?" 바로 아래가 입력란 */
 .assist-ask {
   display: flex;

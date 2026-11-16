@@ -19,11 +19,17 @@ export function SparkleIcon({ size = 18 }) {
   )
 }
 
-// [자세히 보기] 안 한 줄: "바꿀 수 있는 것: …"의 앞부분(콜론까지)만 굵게 해서 읽기 쉽게
+// [자세히 보기] 안 한 줄: "바꿀 수 있는 것: …"의 앞부분(콜론까지)만 굵게. 뒷부분은 따로 칸이라
+// 줄이 바뀌어도(\n 또는 폭이 모자랄 때) 첫 항목과 같은 세로선에서 이어진다
 function HelpLine({ text }) {
   const at = text.indexOf(': ')
   if (at < 0) return <p className="assist-note">{text}</p>
-  return <p className="assist-note"><strong>{text.slice(0, at + 1)}</strong>{text.slice(at + 1)}</p>
+  return (
+    <p className="assist-note assist-help-line">
+      <strong>{text.slice(0, at + 1)}</strong>
+      <span>{text.slice(at + 2)}</span>
+    </p>
+  )
 }
 
 // 상자 맨 위 "[장면 1 ▾] 어떻게 바꿀까요?"의 장면 고르기: 마우스를 올리면 버튼이 눌린 모양이 되며 장면 목록이 열린다.
