@@ -69,6 +69,7 @@ export default function App() {
   const continueFromId = useRef(null) // 이어서 만들기로 채운 입력 칸의 이전 작업 id (목차 만들기 요청에 from_job 으로 보낸다)
   const formJobId = useRef(null) // 지금 입력 칸(docForm)으로 만든 작업
   const [continued, setContinued] = useState(false) // 이어서 만들기로 입력 칸을 채워 들어왔는지 (문서 화면 위 안내)
+  const continuedFiles = useRef(new Set()) // 이어서 만들기로 불러온 이전 자료 파일들: 다 빼면 "이전 자료를 불러왔어요" 안내도 감춘다
   const editDirty = useRef(false) // 대본 수정 화면에 아직 만들지 않은 대본·자막 크기가 있는지 (SceneEditor 가 그릴 때마다 알려 준다)
   // 버리고 나가기로 이미 정했는지: 화면이 실제로 바뀌기 전에 SceneEditor 가 다시 그려지며 editDirty 를 true 로 되돌려도 다시 묻지 않는다.
   // SceneEditor 가 사라지거나 고친 게 없어지면 (false 를 알리면) 풀린다
@@ -402,6 +403,7 @@ export default function App() {
     setDocForm({ ...emptyDocForm(config && config.doc ? config.doc.default_minutes : 4), topic: f.topic, ...(f.minutes ? { minutes: f.minutes } : {}), files: f.files })
     formJobId.current = null
     continueFromId.current = fromJob.job_id
+    continuedFiles.current = new Set(f.files)
     lastSubmit.current = null
     setSubmitError('')
     setContinued(true)
@@ -515,7 +517,7 @@ export default function App() {
         submitError={submitError || jobError}
         onBusyRetry={submitError === BUSY_RETRY_TEXT ? busyRetry : null}
         onUsePptx={(f) => { setMode('deck'); setFile(f); setSubmitError('') }}
-        continued={continued}
+        continued={continued && docForm.files.some((x) => continuedFiles.current.has(x))} // 불러온 이전 자료가 하나라도 남아 있을 때만
         hasWorking={workingJobs.length > 0}
       />
     )
