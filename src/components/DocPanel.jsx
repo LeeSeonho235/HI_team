@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { recommendDocMinutes } from '../api'
 import { DOC_EXTENSIONS, formatBytes, recommendText, splitDocFiles, validateDocFiles } from '../lib/format'
+import { REVEAL_DELAY_MS, REVEAL_WAIT_MS, backToTop, revealBelow } from '../lib/revealBelow'
 
 const RECOMMEND_DELAY_MS = 150 // 파일을 연달아 넣고 뺄 때 마지막 한 번만 묻는다
 const RECOMMEND_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다
@@ -10,6 +11,26 @@ const RECOMMEND_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 �
 export default function DocPanel({ config, configError, form, onFormChange, onSubmit, submitting, submitError, onBusyRetry, onUsePptx, continued = false, hasWorking = false }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
+  // 파일을 더 넣어 박스가 길어지면 박스 아래 끝이 보이게 화면을 부드럽게 한 번에 내린다 (뺄 때는 그대로).
+  // 넣은 뒤 추천 줄이 펼쳐지며 또 길어지므로, 추천이 오면(늦으면 REVEAL_WAIT_MS 뒤) 다 펼쳐진 다음 한 번만 잰다
+  const panelRef = useRef(null)
+  const fileCount = form.files.length
+  const prevCount = useRef(fileCount)
+  const reveal = useRef({ pending: false, timer: null })
+  const revealSoon = (delay) => {
+    clearTimeout(reveal.current.timer)
+    reveal.current.timer = setTimeout(() => { reveal.current.pending = false; revealBelow(panelRef.current) }, delay)
+  }
+  useEffect(() => {
+    const grew = fileCount > prevCount.current
+    const emptied = fileCount === 0 && prevCount.current > 0
+    prevCount.current = fileCount
+    if (emptied) { reveal.current.pending = false; clearTimeout(reveal.current.timer); backToTop(); return } // 다 빼면 맨 위로 (여러 개 중 하나만 빼면 그대로)
+    if (!grew) return
+    reveal.current.pending = true
+    revealSoon(REVEAL_WAIT_MS)
+  }, [fileCount]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => clearTimeout(reveal.current.timer), [])
   const [rejected, setRejected] = useState(null) // { pptx: File[], other: File[] }
   const doc = config && config.doc
   const filesError = validateDocFiles(form.files, doc)
@@ -48,6 +69,10 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
   const wasOpen = useRef(false)
   const recInstant = Boolean(recLine) && !wasOpen.current
   useEffect(() => { wasOpen.current = Boolean(recLine) })
+  // 추천이 도착하면(넣은 뒤 기다리는 중일 때만) 추천 줄이 다 펼쳐진 다음 내린다
+  useEffect(() => {
+    if (reveal.current.pending) revealSoon(REVEAL_DELAY_MS)
+  }, [rec, filesError]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (key, value) => onFormChange({ ...form, [key]: value })
   function add(list) {
@@ -63,7 +88,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
   const canSubmit = config && !submitting && form.files.length > 0 && !filesError
 
   return (
-    <section className="panel rise rise-3" aria-labelledby="doc-title">
+    <section className="panel rise rise-3" aria-labelledby="doc-title" ref={panelRef}>
       <div className="panel-title-row">
         <h2 id="doc-title" className="panel-title">문서로 만들기</h2>
         {hasWorking && <span className="working-pill">작업 중인 영상이 있어요</span>}
@@ -72,19 +97,6 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       {configError && <p className="error-text" role="alert">{configError}</p>}
       {/* 이어 만들기: 목차는 이전 자료 + 추가 자료로 다시 짜고, 추가 자료에서 온 내용에 "새로 추가" 표시 (이전 목차에서 고친 것은 이어지지 않는다) */}
       {continued && <p className="notice notice-strong" role="status">이전 자료를 불러왔어요. 추가 자료 내용은 목차에 '새로 추가'로 표시돼요.</p>}
-
-      <div className="field-row">
-        <div className="field field-narrow">
-          <span id="doc-minutes-label" className="field-label">분량</span>
-          <MinutesPicker options={minutes} value={form.minutes} recommended={recMinutes} onChange={(m) => set('minutes', m)} />
-        </div>
-      </div>
-      {/* 늘 그려 두고 높이를 0 ↔ 내용 높이로 부드럽게 펼친다 (갑자기 생기며 아래가 밀리지 않게) */}
-      <div className={`recommend-wrap${recLine ? ' is-open' : ''}`} aria-hidden={!recLine}>
-        <div className="recommend-inner">
-          <p className={`recommend-line is-${shown.tone}${recInstant ? ' is-instant' : ''}`} role="status">{emphasizePart(shown.line)}</p>
-        </div>
-      </div>
 
       <div
         className={`dropzone${dragging ? ' is-active' : ''}`}
@@ -147,7 +159,19 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       {submitError && <p className="error-text" role="alert">{submitError}</p>}
       {onBusyRetry && <p className="actions busy-retry"><button type="button" className="primary" disabled={submitting} onClick={onBusyRetry}>다시 시도</button></p>}
 
-      <div className="actions">
+      {/* 추천 분량 줄: 아래 [분량]·[목차 만들기] 줄 바로 위. 늘 그려 두고 높이를 0 ↔ 내용 높이로 부드럽게 펼친다 (갑자기 생기며 아래가 밀리지 않게) */}
+      <div className={`recommend-wrap${recLine ? ' is-open' : ''}`} aria-hidden={!recLine}>
+        <div className="recommend-inner">
+          <p className={`recommend-line is-${shown.tone}${recInstant ? ' is-instant' : ''}`} role="status">{emphasizePart(shown.line)}</p>
+        </div>
+      </div>
+
+      {/* 분량과 [목차 만들기]를 같은 줄에: 분량은 왼쪽 끝, 버튼은 오른쪽 끝. 메뉴는 위로 열린다 */}
+      <div className="actions doc-actions">
+        <div className="doc-minutes">
+          <span id="doc-minutes-label" className="field-label">분량</span>
+          <MinutesPicker options={minutes} value={form.minutes} recommended={recMinutes} onChange={(m) => set('minutes', m)} />
+        </div>
         <button type="button" className="primary" disabled={!canSubmit} onClick={onSubmit}>
           {submitting ? '올리는 중…' : '목차 만들기'}
         </button>
