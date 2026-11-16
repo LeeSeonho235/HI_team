@@ -46,6 +46,11 @@ test('숫자·기호 표기도 표시하고, 더 긴 표기의 일부는 표시�
   assert.deepEqual(segs.filter((s) => s.kind === 'unsure').map((s) => s.text), ['v2.0', '1:1'])
 })
 
+test('서버처럼 영어 낱말 옆에 -숫자, ~숫자가 붙어도 낱말은 표시한다 (GPT-4, Q1~Q4, 2024-Q1)', () => {
+  const segs = speechSegments({ speech_text: 'GPT-4 모델, Q1~Q4 매출, 2024-Q1 결과, COVID-19', replacements: [] }, ['GPT', 'Q1', 'Q4', 'COVID'])
+  assert.deepEqual(segs.filter((s) => s.kind === 'unsure').map((s) => s.text), ['GPT', 'Q1', 'Q4', 'Q1', 'COVID'])
+})
+
 test('여러 줄을 한 번에: 빈 줄은 건너뛰고, 문제가 있는 줄이 있으면 적용하지 않는다', () => {
   const ok = rowsToEntries([
     { id: 1, word: 'ElevenLabs', say: '일레븐랩스' }, { id: 2, word: ' KPI ', say: ' 케이피아이 ' }, { id: 3, word: '', say: '' },
