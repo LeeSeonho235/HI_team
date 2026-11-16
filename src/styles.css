@@ -3387,8 +3387,27 @@ button.ghost.pron-remove {
   .login-brand-name { font-size: 24px; }
 }
 
-.mypage-head {
-  margin-bottom: var(--space-5);
+/* 마이페이지 머리: 박스 없이 제목 + 이메일 한 줄. 폭 720px 회색 박스로 두면 아래 1200px 갤러리(박스 없음)와
+   폭·모양이 달라 혼자 떠 보였다. 갤러리와 같은 폭·왼쪽 선에 맞춘다 */
+.panel.mypage-head {
+  max-width: none;
+  margin-bottom: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+.mypage-head .panel-title {
+  margin-bottom: var(--space-1);
+}
+
+.mypage-head > .muted {
+  margin: 0;
+}
+
+/* 머리 바로 아래 갤러리: 첫 화면처럼 큰 칸 간격(56px) 대신 붙여서 한 덩어리로 */
+.mypage-head + .gallery {
+  margin-top: var(--space-6);
 }
 
 .mypage-unfinished {
