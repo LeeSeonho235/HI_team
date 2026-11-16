@@ -108,14 +108,15 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
   }
 
   if (!shown) {
+    // 사이트 말투(~해요)로 한 문장. "발음을 확인할 낱말"은 장면 목록의 [발음 확인] 표시와 같은 말
     const summary = [
-      sceneUnsure.length ? `확인이 필요한 낱말 ${sceneUnsure.length}개` : '확인이 필요한 낱말 없음',
-      replacedHere ? `바꾼 낱말 ${replacedHere}개` : null,
+      sceneUnsure.length ? `이 장면에 발음을 확인할 낱말이 ${sceneUnsure.length}개 있어요` : '이 장면은 발음을 확인할 낱말이 없어요',
+      replacedHere ? `바꿔 읽는 낱말 ${replacedHere}개` : null,
     ].filter(Boolean).join(' · ')
     return (
       <div className="pron pron-collapsed" ref={rootRef}>
         <button type="button" className="chip pron-open" aria-expanded="false" onClick={open}>발음 교정 열기</button>
-        <span className={sceneUnsure.length ? 'pron-summary is-warn' : 'pron-summary muted'}>이 장면: {summary}</span>
+        <span className={sceneUnsure.length ? 'pron-summary is-warn' : 'pron-summary muted'}>{summary}</span>
       </div>
     )
   }
