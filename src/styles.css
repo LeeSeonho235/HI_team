@@ -3405,6 +3405,14 @@ button.ghost.pron-remove {
   margin: 0;
 }
 
+/* 마이페이지 안 칸 제목("전체 영상"·"진행 중이거나 끝나지 못한 작업")은 페이지 제목(28px)보다 한 단계 작게 20px.
+   셋 다 28px 이면 위계가 없어 제목만 세 번 크게 반복돼 보였다. 첫 화면 둘러보기 제목은 그대로 */
+.mypage-head ~ .gallery .section-title,
+.mypage-head ~ .mypage-unfinished .section-title {
+  font-size: 20px;
+  letter-spacing: -0.4px;
+}
+
 /* 머리 바로 아래 갤러리: 첫 화면처럼 큰 칸 간격(56px) 대신 붙여서 한 덩어리로 */
 .mypage-head + .gallery {
   margin-top: var(--space-6);
