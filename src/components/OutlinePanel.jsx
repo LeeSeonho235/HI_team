@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { changeOutlineMinutes, getOutline, getOutlineEdit } from '../api'
 import { NEW_SOURCE_LABEL, errorText, lengthHintText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
 import OutlineEditor from './OutlineEditor'
+import BackIcon from './BackIcon'
 
 // 입력 처리 중 조용히 일어난 일의 안내 문구 (서버는 {code, files}만 보낸다)
 const names = (files) => files.map((f) => `'${f}'`).join(', ')
@@ -215,7 +216,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
       {approveError && <p className="error-text" role="alert">{approveError}</p>}
       {onBusyRetry && <p className="actions busy-retry"><button type="button" className="primary" disabled={approving} onClick={onBusyRetry}>다시 시도</button></p>}
       <div className="actions">
-        <button type="button" className="ghost" onClick={onRestart}>돌아가기</button>
+        <button type="button" className="ghost back-button" onClick={onRestart}><BackIcon />돌아가기</button>
         <button type="button" className="primary" disabled={!outline || approving} onClick={onApprove}>
           {approving ? '시작하는 중…' : '영상 만들기'}
         </button>

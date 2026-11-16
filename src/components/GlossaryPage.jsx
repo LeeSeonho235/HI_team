@@ -3,6 +3,7 @@ import { getGlossary, getGlossaryHints, saveGlossary } from '../api'
 import { errorText } from '../lib/format'
 import { readAloud, stopReading } from '../lib/glossarySpeak'
 import { COLUMNS, GLOSSARY_LIMITS, LEAVE_TEXT, PAGE_SIZE, buildEntries, clampPage, pageCount, pageOfWord, deleteEntries, entryError, filterEntries, glossaryErrorText, hasUnsaved, saveEntries, sortEntries } from '../lib/glossaryEdit'
+import BackIcon from './BackIcon'
 
 // 나만의 용어 사전: 낱말 → 읽는 법(목소리) 표 (GET/POST /api/glossary). 로그인한 사용자마다 따로 저장된다.
 // 칸은 lib/glossaryEdit 의 COLUMNS 로 정하고 표 모양은 CSS 변수(--cols)가 따라가서, 칸이 더 늘어도 이 파일의 틀은 그대로다.
@@ -161,7 +162,7 @@ export default function GlossaryPage({ onBack }) {
       {/* 제목과 [뒤로가기]를 한 줄에: 제목은 왼쪽, 버튼은 오른쪽 */}
       <div className="glossary-title-row">
         <h2 id="glossary-title" className="panel-title">나만의 용어 사전</h2>
-        {onBack && <button type="button" className="chip ghost glossary-back" onClick={leave}>← 뒤로가기</button>}
+        {onBack && <button type="button" className="chip ghost glossary-back back-button" onClick={leave}><BackIcon />돌아가기</button>}
       </div>
       <p className="muted glossary-intro">영어나 전문 용어의 발음을 등록해 두면, 앞으로 만드는 영상의 목소리가 그대로 읽어요.</p>
 

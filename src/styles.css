@@ -2259,6 +2259,19 @@ a.pptx-download:hover {
   color: var(--color-primary-pressed);
 }
 
+/* [← 돌아가기] (목차 확인·대본 보기·나만의 용어 사전): 화살표 아이콘 + 글자. 대본 수정 화면의 [돌아가기]와 같은 모양 */
+.back-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding-left: 14px; /* 화살표 쪽은 조금 좁게 (눈으로 볼 때 양쪽 여백이 같게) */
+}
+
+.back-icon {
+  flex-shrink: 0;
+}
+
 .scene-edit-head .scene-edit-back svg {
   flex-shrink: 0;
 }
