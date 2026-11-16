@@ -24,7 +24,7 @@
   --color-primary-pale: #f6e3ea;
   --color-on-primary: #ffffff;
   --color-ink: #111111;
-  --color-field-focus: var(--color-primary); /* 글 칸을 눌렀을 때 테두리 (모든 글 칸 공통, 1px). 진한 회색으로 바꾸려면 var(--color-ink) */
+  --color-field-focus: var(--color-ink); /* 글 칸을 눌렀을 때 테두리 (모든 글 칸 공통, 1px). 버건디(var(--color-primary))와 비교해 보고 검정으로 정함 (11/17) */
   --color-body: #33332e;
   --color-mute: #6b6b66;
   --color-ash: #91918c;
