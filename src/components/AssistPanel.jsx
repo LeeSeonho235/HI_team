@@ -4,8 +4,8 @@ import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_PHOTO_RIGHTS, ASSIS
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, sceneOptionLabel, targetProblem } from '../lib/assistTarget'
 import { sceneKindName } from '../lib/format'
 
-// AI 도우미 (대본 수정 화면의 영상 위쪽): 대상 장면 고르기 → 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기].
-// 특정 장면에 붙어 있지 않다: 대상 장면은 드롭다운이고, 요청 속의 "3번 장면" 같은 말로도 바뀐다. 한 번에 한 장면씩만 다룬다.
+// AI 도우미 (대본 수정 화면의 장면 목록 위): "[n번 장면 ▾]을 어떻게 바꿀까요?" + 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기]. 예시·안내는 상자 맨 아래.
+// 특정 장면에 붙어 있지 않다: 대상 장면은 질문 속 장면 번호 메뉴(ScenePicker)이고, 요청 속의 "3번 장면" 같은 말로도 바뀐다. 한 번에 한 장면씩만 다룬다.
 // 미리보기는 글과 사진 썸네일뿐이다 (영상은 [적용] 뒤에 그 장면만 다시 만든다). 모델·회사 이름은 어디에도 쓰지 않는다.
 // 아이콘은 범용 반짝이 모양을 직접 그린 SVG.
 const SPARKLE = 'M12 2.5l2.3 6.7 6.7 2.3-6.7 2.3L12 20.5l-2.3-6.7L3 11.5l6.7-2.3z M19 3l.8 2.2L22 6l-2.2.8L19 9l-.8-2.2L16 6l2.2-.8z'
@@ -16,6 +16,76 @@ export function SparkleIcon({ size = 18 }) {
     <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable="false" fill="currentColor">
       <path d={SPARKLE} />
     </svg>
+  )
+}
+
+// 상자 맨 위 "[1번 장면 ▾]을 어떻게 바꿀까요?"의 장면 고르기: 마우스를 올리면 버튼이 눌린 모양이 되며 장면 목록이 열린다.
+// 누르거나(터치·키보드) ↓ 로도 연다. 바깥을 누르거나 Esc·Tab, 마우스가 떠나면 닫힌다. 메뉴 모양은 갤러리·분량 메뉴(.gallery-menu)와 같다
+function ScenePicker({ scenes, value, disabled, onPick }) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef(null)
+  const buttonRef = useRef(null)
+  const listRef = useRef(null)
+  const leaveTimer = useRef(null)
+  const focusList = useRef(false) // 누르거나 키보드로 열었을 때만 목록에 초점 (마우스를 올려 연 때는 입력 칸 초점을 뺏지 않는다)
+  useEffect(() => () => clearTimeout(leaveTimer.current), [])
+  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false) }
+    document.addEventListener('pointerdown', onDown)
+    if (focusList.current) {
+      const items = listRef.current ? [...listRef.current.querySelectorAll('[role="option"]')] : []
+      const at = Math.max(0, scenes.findIndex((x) => x.n === value))
+      if (items[at]) items[at].focus()
+    }
+    focusList.current = false
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  const close = () => { setOpen(false); if (buttonRef.current) buttonRef.current.focus() }
+  const pick = (n) => { onPick(n); close() }
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); return }
+    if (e.key === 'Tab') { setOpen(false); return }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return
+    e.preventDefault()
+    const items = [...listRef.current.querySelectorAll('[role="option"]')]
+    const now = items.indexOf(document.activeElement)
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+      : Math.min(items.length - 1, Math.max(0, now + (e.key === 'ArrowDown' ? 1 : -1)))
+    if (items[next]) items[next].focus()
+  }
+  return (
+    <span
+      className="assist-pick" ref={wrapRef} onKeyDown={open ? onKey : undefined}
+      onMouseEnter={() => { clearTimeout(leaveTimer.current); if (!disabled) setOpen(true) }}
+      onMouseLeave={() => { clearTimeout(leaveTimer.current); leaveTimer.current = setTimeout(() => setOpen(false), 150) }}
+    >
+      <button
+        ref={buttonRef} type="button" className="assist-pick-button" aria-haspopup="listbox" aria-expanded={open}
+        aria-label={`대상 장면 ${value}번 (바꾸려면 누르세요)`} disabled={disabled}
+        onClick={() => { focusList.current = !open; setOpen((o) => !o) }}
+        onKeyDown={(e) => { if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); focusList.current = true; setOpen(true) } }}
+      >
+        {value}번 장면
+        <svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" focusable="false">
+          <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      </button>
+      <span ref={listRef} className={open ? 'gallery-menu assist-pick-menu is-open' : 'gallery-menu assist-pick-menu'} role="listbox" aria-label="대상 장면">
+        {scenes.map((x) => (
+          <button key={x.n} type="button" role="option" aria-selected={x.n === value} aria-checked={x.n === value} className="gallery-menu-item"
+            tabIndex={open ? 0 : -1} title={sceneOptionLabel(x)} onClick={() => pick(x.n)}>
+            <span className="assist-pick-label">{sceneOptionLabel(x)}</span>
+            {x.n === value && (
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5 12.5l4.5 4.5L19 7.5" />
+              </svg>
+            )}
+          </button>
+        ))}
+      </span>
+    </span>
   )
 }
 
@@ -199,31 +269,11 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
       )}
       {open && target && (
         <div className="assist-box" id="assist-box">
-          <p className="assist-note">{ASSIST_BASIC}</p>
-          <details className="assist-help">
-            <summary>자세히 보기</summary>
-            <p className="assist-note">{ASSIST_CANT}</p>
-          </details>
-
-          <div className="assist-target">
-            <label className="assist-label" htmlFor="assist-target">대상 장면</label>
-            <select id="assist-target" className="assist-select" value={target.n} disabled={blocked} onChange={(e) => { setOverride(Number(e.target.value)); lastParsed.current = null }}>
-              {scenes.map((s) => <option key={s.n} value={s.n}>{sceneOptionLabel(s)}</option>)}
-            </select>
+          {/* 입력란을 맨 위에: "[1번 장면 ▾]을 어떻게 바꿀까요?" — 장면 번호에 마우스를 올리면 장면 목록이 열려 거기서 바꾼다 */}
+          <div className="assist-ask">
+            <ScenePicker scenes={scenes} value={target.n} disabled={blocked} onPick={(n) => { setOverride(n); lastParsed.current = null }} />
+            <label className="assist-label" htmlFor="assist-prompt">을 어떻게 바꿀까요?</label>
           </div>
-
-          <div className="assist-examples">
-            <p className="assist-examples-title">이렇게 해볼 수 있어요</p>
-            <div className="assist-chips">
-              {examples.map((x) => (
-                <button key={x.key} type="button" className="ghost assist-chip" disabled={blocked || !x.enabled} title={x.enabled ? undefined : '먼저 사진을 올려 주세요'} onClick={() => changeText(x.text)}>
-                  {x.text}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <label className="assist-label" htmlFor="assist-prompt">{target.n}번 장면을 어떻게 바꿀까요?</label>
           <div
             className={`assist-composer${dragging ? ' is-dragging' : ''}${blocked ? ' is-disabled' : ''}`}
             onDragOver={(e) => { e.preventDefault(); if (!blocked) setDragging(true) }}
@@ -306,6 +356,23 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
               </div>
             </div>
           )}
+
+          <div className="assist-examples">
+            <p className="assist-examples-title">이렇게 해볼 수 있어요</p>
+            <div className="assist-chips">
+              {examples.map((x) => (
+                <button key={x.key} type="button" className="ghost assist-chip" disabled={blocked || !x.enabled} title={x.enabled ? undefined : '먼저 사진을 올려 주세요'} onClick={() => changeText(x.text)}>
+                  {x.text}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <p className="assist-note">{ASSIST_BASIC}</p>
+          <details className="assist-help">
+            <summary>자세히 보기</summary>
+            <p className="assist-note">{ASSIST_CANT}</p>
+          </details>
         </div>
       )}
     </section>

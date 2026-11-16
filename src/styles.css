@@ -3861,6 +3861,87 @@ button.ghost.pron-remove {
   margin: var(--space-2) 0 0;
 }
 
+/* 상자 맨 위 질문 줄: "[1번 장면 ▾]을 어떻게 바꿀까요?" 바로 아래가 입력란 */
+.assist-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+
+.assist-ask .assist-label {
+  margin: 0;
+}
+
+.assist-pick {
+  position: relative;
+  display: inline-block;
+}
+
+/* 장면 번호: 옅은 칸. 마우스를 올리거나 열려 있으면 눌린 모양(진한 칸) */
+.assist-pick-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--color-surface-card);
+  color: var(--color-ink);
+  font-size: var(--font-size-base);
+  font-weight: 700;
+  transition: background-color 0.2s var(--ease-out-soft);
+}
+
+.assist-pick-button svg {
+  flex: none;
+  transition: transform 0.2s var(--ease-out-soft);
+}
+
+.assist-pick-button[aria-expanded='true'],
+.assist-pick-button:not(:disabled):active {
+  background: var(--color-surface-pressed);
+}
+
+.assist-pick-button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.assist-pick-button:focus-visible {
+  outline: 4px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.assist-pick-menu {
+  left: 0;
+  right: auto;
+  z-index: 30;
+  width: max-content;
+  min-width: 100%;
+  max-width: 320px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.assist-pick-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 상자 맨 아래로 옮긴 예시·안내: 위 내용과 띄운다 */
+.assist-box .assist-examples {
+  margin-top: var(--space-4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assist-pick-button,
+  .assist-pick-button svg {
+    transition: none;
+  }
+}
+
 .assist-target {
   display: flex;
   align-items: center;
