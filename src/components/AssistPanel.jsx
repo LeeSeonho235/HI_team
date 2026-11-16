@@ -400,9 +400,10 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
             </div>
           </details>
 
-          <p className="assist-note">{ASSIST_BASIC}</p>
+          {/* 할 수 있는 것·안 되는 것은 [자세히 보기] 안에 */}
           <details className="assist-help">
             <summary>자세히 보기</summary>
+            <p className="assist-note">{ASSIST_BASIC}</p>
             <p className="assist-note">{ASSIST_CANT}</p>
           </details>
         </div>
