@@ -93,6 +93,11 @@
   box-sizing: border-box;
 }
 
+/* 스크롤바 자리를 늘 비워 둔다: 짧은 화면(용어 사전)과 긴 화면(메인)을 오갈 때 스크롤바가 생겼다 없어지며 가운데 정렬된 화면 전체가 옆으로 움직이지 않게 */
+html {
+  scrollbar-gutter: stable;
+}
+
 body {
   margin: 0;
   font-family: var(--font-family);
@@ -3042,6 +3047,12 @@ button.ghost.pron-remove {
 .top-nav-user .chip {
   flex-shrink: 0;
   white-space: nowrap;
+  transition: background-color 0.2s var(--ease-out-soft), color 0.2s var(--ease-out-soft);
+}
+
+/* 마우스를 올리면 바탕이 조금 어두워진다 (둘러보기 정렬 칩과 같은 색) */
+@media (hover: hover) {
+  .top-nav-user .chip:hover { background: var(--color-surface-pressed); }
 }
 
 .login-panel {
@@ -3236,7 +3247,8 @@ button.ghost.pron-remove {
 
 /* ---- 나만의 용어 사전 (로그인한 사용자 메뉴). 칸 수는 --cols 로 정해 칸이 늘어도 같은 틀 ---- */
 /* 화면은 제목 아래 흰 카드 세 개: ① 설명 ② 새 용어 추가 ③ 등록한 용어 */
-.glossary-page { display: flex; flex-direction: column; gap: var(--space-4); }
+/* 화면을 내리지 않고 다 보이게 전체를 조금 촘촘히: 바깥 여백 32→24px, 덩어리 사이 16→12px */
+.glossary-page { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-5); }
 .glossary-page > * { margin-top: 0; margin-bottom: 0; }
 .glossary-page .panel-title { margin: 0; }
 .glossary-page .glossary-intro { margin: calc(var(--space-2) * -1) 0 0; }
@@ -3245,20 +3257,27 @@ button.ghost.pron-remove {
   background: var(--color-canvas);
   border: 1px solid var(--color-hairline);
   border-radius: var(--radius);
-  padding: var(--space-5);
+  padding: 20px var(--space-5); /* 위아래만 24→20px (좌우는 목록 줄 끝선과 맞춘 24px 그대로) */
 }
 .glossary-block-title {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin: 0 0 var(--space-4);
+  margin: 0 0 var(--space-3);
   font-size: 1.05rem;
   font-weight: 700;
   color: var(--color-ink);
 }
 .glossary-block-count {
-  min-width: 24px;
-  padding: 2px 8px;
+  display: inline-flex; /* 숫자를 알약 한가운데에: 글줄 높이(1.5)를 물려받지 않고 칸 높이로 가운데 맞춤 */
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 22px;
+  min-width: 36px; /* 한 자리 숫자도 동그라미가 아니라 옆으로 긴 알약 */
+  padding: 0 12px;
+  line-height: 1;
+  transform: translateY(1px); /* 한글 제목 옆에서 숫자가 떠 보이는 것 보정 (글자 아래쪽에 무게가 있는 한글과 눈높이 맞춤) */
   border-radius: var(--radius-pill);
   background: var(--color-primary-pale);
   color: var(--color-primary);
@@ -3267,29 +3286,8 @@ button.ghost.pron-remove {
   font-variant-numeric: tabular-nums;
 }
 
-/* ① 설명: 회색 카드. 예시(낱말 → 읽는 법) 한 줄을 크게, 그 아래 안내와 규칙 */
-.glossary-guide { background: var(--color-surface-card); border-color: transparent; padding: var(--space-4) var(--space-5); }
-.glossary-page .glossary-example {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-3);
-}
-.glossary-example-label { font-size: 0.8rem; font-weight: 700; color: var(--color-mute); margin-right: var(--space-1); }
-.glossary-example-word,
-.glossary-example-say {
-  padding: 4px 12px;
-  border-radius: 8px;
-  font-weight: 700;
-  background: var(--color-canvas);
-  border: 1px solid var(--color-hairline);
-  color: var(--color-ink);
-}
-.glossary-example-say { background: var(--color-primary-pale); border-color: transparent; color: var(--color-primary); }
-.glossary-example-arrow { color: var(--color-ash); font-weight: 700; }
-.glossary-page .glossary-note { margin: 0 0 var(--space-1); color: var(--color-body); }
-.glossary-page .glossary-limits { margin: 0; font-size: 0.85rem; }
+/* 새 용어 추가 칸 아래 글자 수 규칙 */
+.glossary-page .glossary-limits { margin: var(--space-2) 0 0; font-size: 0.85rem; }
 
 /* ② 작성 */
 .glossary-grid {
@@ -3313,6 +3311,9 @@ button.ghost.pron-remove {
   color: var(--color-ink);
   transition: border-color 0.15s;
 }
+.glossary-add .glossary-cell input { min-height: 44px; } /* 추가 칸 48→44px (버튼도 같이) */
+.glossary-add .glossary-actions button { min-height: 44px; }
+.glossary-page .glossary-add .glossary-actions button.glossary-listen { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
 .glossary-cell input::placeholder { color: var(--color-ash); }
 .glossary-cell input:hover:not(:disabled) { border-color: var(--color-ash); }
 .glossary-cell input:focus { border-color: var(--color-primary); outline: none; }
@@ -3322,9 +3323,12 @@ button.ghost.pron-remove {
 .glossary-add .glossary-actions button { min-width: 96px; }
 .glossary-page .glossary-error { margin: var(--space-3) 0 0; }
 
-/* ▶ 미리 듣기: 동그란 버튼. 듣는 중이면 버건디 */
+/* 미리 듣기: 스피커 아이콘의 동그란 버튼. 읽는 법이 주인공이라 연필·휴지통과 같은 회색, 듣는 중에만 진회색으로 눌린 표시 */
 .glossary-page .glossary-actions button.glossary-listen {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 36px;
   min-width: 36px;
   min-height: 36px;
@@ -3333,12 +3337,34 @@ button.ghost.pron-remove {
   font-size: 0.8rem;
   border: 1px solid var(--color-stone);
   background: var(--color-canvas);
-  color: var(--color-primary);
+  color: var(--color-body);
+  transition: background-color 0.2s var(--ease-out-soft), border-color 0.2s var(--ease-out-soft);
 }
-.glossary-add .glossary-actions button.glossary-listen { width: 48px; min-width: 48px; height: 48px; min-height: 48px; }
-.glossary-page button.glossary-listen.is-on { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
+.glossary-page button.glossary-listen.is-on { background: var(--color-body); border-color: var(--color-body); color: var(--color-on-dark); }
 .glossary-page button.glossary-listen:disabled { border-color: var(--color-hairline); background: var(--color-canvas); color: var(--color-stone); }
-@media (hover: hover) { .glossary-page button.glossary-listen:hover:not(:disabled):not(.is-on) { background: var(--color-primary-pale); border-color: var(--color-primary-pale-strong, #e8c3d1); } }
+@media (hover: hover) { .glossary-page button.glossary-listen:hover:not(:disabled):not(.is-on) { background: var(--color-surface-card); border-color: var(--color-ash); } }
+/* [수정] [삭제]: 스피커(듣기) 버튼과 같은 크기의 동그란 아이콘 버튼 (커서를 올리면 "수정"·"삭제" 글자가 뜬다). 삭제는 커서를 올리면 연분홍 */
+.glossary-page .glossary-actions button.glossary-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 1px solid var(--color-stone);
+  background: var(--color-canvas);
+  color: var(--color-body);
+  transition: background-color 0.2s var(--ease-out-soft), color 0.2s var(--ease-out-soft), border-color 0.2s var(--ease-out-soft);
+}
+.glossary-page button.glossary-icon:disabled { border-color: var(--color-hairline); background: var(--color-canvas); color: var(--color-stone); }
+@media (hover: hover) {
+  .glossary-page .glossary-row .glossary-actions button.glossary-icon:hover:not(:disabled) { background: var(--color-surface-card); border-color: var(--color-ash); }
+  .glossary-page .glossary-row .glossary-actions button.glossary-icon-delete:hover:not(:disabled) { background: var(--color-primary-pale); border-color: #e8c3d1; color: var(--color-primary); }
+}
+@media (max-width: 640px) { .glossary-page .glossary-actions button.glossary-icon { width: 40px; min-width: 40px; height: 40px; min-height: 40px; } }
 .glossary-page .glossary-voice-note { margin: var(--space-2) 0 0; font-size: 0.85rem; }
 
 /* 추천 읽는 법: 입력칸 아래 칩. 누르면 읽는 법 칸에 들어간다 */
@@ -3357,20 +3383,33 @@ button.ghost.pron-remove {
   font: inherit;
   font-size: var(--font-size-small);
   min-height: 40px;
-  padding: 0 var(--space-4);
+  padding: 0 var(--space-4) 0 40px; /* 왼쪽은 돋보기 자리 */
   border: 1px solid var(--color-stone);
   border-radius: var(--radius-pill);
-  background: var(--color-canvas);
+  /* 돋보기 아이콘: 왼쪽 안쪽에 회색(--color-ash 와 같은 #91918c) 그림. 글자 칸 구조는 그대로 */
+  background: var(--color-canvas) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2391918c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 14px center / 18px 18px;
   color: var(--color-ink);
 }
 .glossary-search:focus { border-color: var(--color-primary); outline: none; }
 .glossary-search:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 1px; }
 @media (max-width: 640px) { .glossary-search { flex: 1 1 100%; } }
 
-/* ③ 내역: 머리줄은 회색 띠, 줄마다 가는 선, 마우스를 올린 줄은 옅게 */
+/* ③ 내역: 머리줄은 회색 띠, 줄마다 가는 선. 줄 전체에는 커서 효과를 주지 않고 버튼에만 준다 */
 .glossary-list-block { padding-bottom: var(--space-3); }
 .glossary-list { list-style: none; margin: 0 calc(var(--space-5) * -1); padding: 0; }
 .glossary-list > li { padding: var(--space-3) var(--space-5); border-top: 1px solid var(--color-hairline); }
+.glossary-list > li.glossary-row { padding-top: 8px; padding-bottom: 8px; } /* 화면을 내리지 않고 5줄이 다 보이게 촘촘히 (줄 높이 약 48px) */
+/* 줄 안의 동그란 버튼(듣기·수정·삭제)은 32px: 줄을 좁히려고 추가 칸(48px)·화살표(36px)보다 조금 작게 */
+.glossary-page .glossary-row .glossary-actions button.glossary-listen,
+.glossary-page .glossary-row .glossary-actions button.glossary-icon { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
+.glossary-page .glossary-row .glossary-actions { gap: 6px; }
+/* 줄 버튼 안 그림은 작게 (32px 동그라미에 16~18px 그림이면 꽉 차 보였다): 연필·휴지통 14px, 스피커 15px(옆으로 넓은 모양이라 1px 크게) */
+.glossary-page .glossary-row .glossary-actions button.glossary-icon svg { width: 14px; height: 14px; }
+.glossary-page .glossary-row .glossary-actions button.glossary-listen svg { width: 15px; height: 15px; }
+@media (max-width: 640px) {
+  .glossary-page .glossary-row .glossary-actions button.glossary-listen,
+  .glossary-page .glossary-row .glossary-actions button.glossary-icon { width: 40px; min-width: 40px; height: 40px; min-height: 40px; } /* 휴대폰은 누르기 쉽게 그대로 */
+}
 .glossary-head {
   align-items: center;
   font-size: 0.8rem;
@@ -3379,15 +3418,49 @@ button.ghost.pron-remove {
   letter-spacing: 0;
 }
 .glossary-list > li.glossary-head { border-top: 0; padding-top: var(--space-2); padding-bottom: var(--space-2); background: var(--color-surface-card); }
-.glossary-row { align-items: center; transition: background-color 0.15s; }
-@media (hover: hover) { .glossary-row:hover { background: var(--color-surface-card); } }
-.glossary-value { overflow-wrap: anywhere; color: var(--color-ink); }
-.glossary-value[data-label='낱말'] { font-weight: 600; }
-.glossary-value[data-label='읽는 법'] { color: var(--color-primary); font-weight: 600; }
+.glossary-row { align-items: center; }
+/* 가독성: 낱말은 굵은 검정, 읽는 법은 보통 굵기의 진회색 (둘 다 굵은 분홍·검정이면 줄마다 눈이 쉴 곳이 없었다) */
+.glossary-value { overflow-wrap: anywhere; color: var(--color-ink); font-size: 1rem; line-height: 1.4; }
+.glossary-value[data-label='낱말'] { font-weight: 700; }
+.glossary-value[data-label='읽는 법'] { color: var(--color-body); font-weight: 400; }
 .glossary-row .glossary-actions { justify-content: flex-end; }
 .glossary-row .glossary-actions button,
 .glossary-list form .glossary-actions button { min-height: 36px; padding: 0 14px; font-size: var(--font-size-small); }
-.glossary-list form .glossary-cell input { min-height: 40px; }
+/* 줄의 버튼 ([수정] [삭제] [지우기] [그만두기]): 커서를 올리면 바탕이 조금 어두워진다 (스피커 듣기 버튼은 위에서 따로) */
+.glossary-row .glossary-actions button:not(.glossary-listen) { transition: background-color 0.2s var(--ease-out-soft); }
+@media (hover: hover) {
+  .glossary-row .glossary-actions button:not(.glossary-listen):hover:not(:disabled) { background: var(--color-surface-pressed); }
+}
+/* 고치는 줄: 줄이 끊기지 않게 보던 줄과 같은 높이·같은 글자 위치. 바탕만 연회색으로 "고치는 중"을 알리고,
+   입력칸은 낮고(32px) 테두리가 옅으며, 글자가 보던 글자 자리에 그대로 오도록 왼쪽 여백(8px+테두리 1px)만큼 칸을 왼쪽으로 당긴다 */
+.glossary-list > li.is-editing { background: var(--color-surface-card); }
+.glossary-list li.is-editing form { align-items: center; row-gap: 0; }
+.glossary-list li.is-editing .glossary-cell input {
+  min-height: 32px;
+  height: 32px;
+  width: calc(100% + 9px);
+  margin-left: -9px;
+  padding: 0 8px;
+  border-color: var(--color-hairline);
+  border-radius: 8px;
+  font-size: 1rem;
+}
+.glossary-list li.is-editing .glossary-cell[data-col='word'] input { font-weight: 700; }
+.glossary-list li.is-editing .glossary-cell[data-col='say'] input { color: var(--color-body); }
+.glossary-list li.is-editing .glossary-cell input:focus { border-color: var(--color-primary); }
+/* ✓ 저장: 고치는 줄에서만 버건디로 채운 동그라미 (누를 곳이 하나라 눈에 띄게). ✕ 취소는 연필과 같은 흰 동그라미 */
+.glossary-page .glossary-row .glossary-actions button.glossary-icon-save { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
+/* 지울지 묻는 줄: 바탕 연분홍, 휴지통은 버건디로 채운 동그라미(누르면 지워짐), ✕ 는 흰 동그라미 */
+.glossary-list > li.is-removing { background: var(--color-primary-pale); }
+.glossary-page .glossary-row .glossary-actions button.glossary-icon-confirm { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
+.glossary-page .glossary-row .glossary-actions button.glossary-icon-confirm:disabled { opacity: 0.4; }
+@media (hover: hover) { .glossary-page .glossary-row .glossary-actions button.glossary-icon-confirm:hover:not(:disabled) { background: var(--color-primary-pressed); border-color: var(--color-primary-pressed); color: var(--color-on-primary); } }
+.glossary-page .glossary-row .glossary-actions button.glossary-icon-save:disabled { opacity: 0.4; } /* 저장하는 동안 */
+@media (hover: hover) { .glossary-page .glossary-row .glossary-actions button.glossary-icon-save:hover:not(:disabled) { background: var(--color-primary-pressed); border-color: var(--color-primary-pressed); } }
+@media (max-width: 640px) {
+  .glossary-list li.is-editing .glossary-cell input { width: 100%; margin-left: 0; height: 40px; min-height: 40px; }
+  .glossary-list li.is-editing form { row-gap: var(--space-2); }
+}
 .glossary-page .glossary-empty {
   margin: 0 0 var(--space-2);
   padding: var(--space-5);
@@ -3395,8 +3468,22 @@ button.ghost.pron-remove {
   border-radius: 12px;
   text-align: center;
 }
+/* 칸 맞추기: 줄(li)마다 따로 칸 너비를 재면 버튼 칸이 빈 머리줄과 버튼이 있는 줄의 [낱말]·[읽는 법] 칸 너비가 달라져 세로선이 어긋났다.
+   목록 전체가 한 표처럼 칸을 정하고, 줄과 고치는 줄의 form 은 그 칸을 그대로 따른다(subgrid). 버튼 칸은 가장 넓은 줄에 맞춘다 */
+.glossary-list {
+  display: grid;
+  /* 버튼 칸은 동그라미 3개(32px×3 + 사이 6px×2 = 108px) 이상으로 고정: 지울지 묻기·고치기로 버튼이 2개가 되어도 [읽는 법] 세로선이 움직이지 않게 */
+  grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)) minmax(108px, auto);
+  column-gap: var(--space-3);
+}
+.glossary-list > li { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+.glossary-list > li > form { grid-column: 1 / -1; grid-template-columns: subgrid; }
 @media (max-width: 640px) {
   .glossary-block { padding: var(--space-4); }
+  .glossary-list { display: block; } /* 좁은 화면은 칸을 세로로 쌓으니 표 칸 맞추기를 끈다 */
+  .glossary-list > li,
+  .glossary-list > li > form { grid-template-columns: minmax(0, 1fr); }
+  .glossary-list > li.glossary-head { display: none; } /* 위의 li 칸 규칙이 머리줄 숨김을 덮지 않게 */
   .glossary-list { margin: 0 calc(var(--space-4) * -1); }
   .glossary-list > li { padding: var(--space-3) var(--space-4); }
   .glossary-grid { grid-template-columns: minmax(0, 1fr); }
@@ -3405,9 +3492,44 @@ button.ghost.pron-remove {
   .glossary-row .glossary-actions { justify-content: flex-start; }
   .glossary-actions button { min-height: 40px; }
 }
+/* 쪽 넘기기: 목록 아래 가운데 ‹ 1 / 3 ›. 버튼은 줄의 아이콘 버튼과 같은 흰 동그라미 */
+.glossary-pager { display: flex; align-items: center; justify-content: center; gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-hairline); margin: 0 calc(var(--space-5) * -1); }
+.glossary-pager-count { min-width: 56px; text-align: center; font-size: var(--font-size-small); color: var(--color-mute); font-variant-numeric: tabular-nums; }
+.glossary-page button.glossary-pager-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; min-width: 36px; height: 36px; min-height: 36px; padding: 0;
+  border: 1px solid var(--color-stone); background: var(--color-canvas); color: var(--color-body);
+  transition: background-color 0.2s var(--ease-out-soft), border-color 0.2s var(--ease-out-soft);
+}
+.glossary-page button.glossary-pager-btn:disabled { border-color: var(--color-hairline); color: var(--color-stone); }
+@media (hover: hover) { .glossary-page button.glossary-pager-btn:hover:not(:disabled) { background: var(--color-surface-card); border-color: var(--color-ash); } }
+@media (max-width: 640px) { .glossary-pager { margin: 0 calc(var(--space-4) * -1); } .glossary-page button.glossary-pager-btn { width: 40px; min-width: 40px; height: 40px; min-height: 40px; } }
+/* 방금 추가·수정한 줄: 연분홍으로 나타났다가 2초에 걸쳐 사라진다 */
+/* 용어 사전을 열 때: 뚝 나타나지 않게 박스 전체가 한 번에 살짝 아래에서 떠오르며 선명해진다 (첫 화면 rise 와 같은 느낌, 더 짧고 작게).
+   안쪽 칸을 차례로 늦게 띄우면 [등록한 용어]만 느리게 보여서 한 번에 */
+@keyframes glossary-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+.glossary-page { animation: glossary-in 0.35s var(--ease-out-soft) both; }
+/* 목록을 받아 오는 동안(최대 0.5초)은 숨겨 두고, 받으면 위 효과로 한 번에 뜬다 */
+.glossary-page.is-waiting { visibility: hidden; animation: none; }
+/* 0.5초가 넘게 걸릴 때만 보이는 빈 줄 모양: 회색 막대 (낱말·읽는 법 칸, 버튼 칸) */
+.glossary-skeleton > li > span { display: block; height: 14px; border-radius: 7px; background: var(--color-surface-card); }
+.glossary-skeleton > li > span:first-child { width: 40%; }
+.glossary-skeleton > li > span:nth-child(2) { width: 55%; }
+.glossary-skeleton > li { min-height: 32px; }
+@media (prefers-reduced-motion: reduce) { .glossary-page { animation: none; } }
+@keyframes glossary-flash { from { background: var(--color-primary-pale); } to { background: transparent; } }
+.glossary-row.is-new { animation: glossary-flash 2s var(--ease-out-soft); }
+@media (prefers-reduced-motion: reduce) { .glossary-row.is-new { animation: none; background: var(--color-primary-pale); } }
 /* 화면에는 안 보이고 읽어 주는 프로그램에만 읽히는 글 (고치는 줄의 칸 이름) */
 .glossary-page .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.glossary-page .glossary-back { align-self: flex-start; }
+/* 제목 줄: 제목 왼쪽, [뒤로가기] 오른쪽. 버튼 색은 대본 수정의 [돌아가기]와 같은 연분홍(button.ghost, 커서를 올리면 조금 진해짐) */
+.glossary-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.glossary-page .glossary-back { flex-shrink: 0; white-space: nowrap; transition: background-color 0.2s var(--ease-out-soft); }
 @media (max-width: 640px) { .glossary-page .glossary-back { min-height: 40px; } }
 
 /* 용어 사전을 보는 동안 보던 화면을 감싸는 틀: 레이아웃에는 끼지 않고 (.app 의 가운데 정렬·간격 그대로) 숨길 때만 쓴다.

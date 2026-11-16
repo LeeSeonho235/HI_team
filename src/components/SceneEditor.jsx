@@ -11,7 +11,7 @@ import {
 import { editsShortText, splitConfirmText, staleLabel, stalePlan, unsureByScene } from '../lib/pronunciation'
 import ConfirmDialog, { useConfirm } from './ConfirmDialog'
 import PronunciationPanel from './PronunciationPanel'
-import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeEdited, sizeRange } from '../lib/subtitleSize'
+import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeRange } from '../lib/subtitleSize'
 import { speakerState, voiceKey } from '../lib/sentenceVoice'
 import { createVoicePlayer, speechClip, wholeClip } from '../lib/voicePlayer'
 import AssistPanel from './AssistPanel'
@@ -1068,7 +1068,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                   {unsureCount[s.n] > 0 && <span className="mark-tag is-warn" title="읽는 법 확인이 필요한 낱말이 있어요">발음 확인</span>}
                   {count > 0
                     ? <span className="mark-tag is-added">문장 {count}개 고침</span>
-                    : (draft !== undefined || s.edited || sizeEdited(s, sizeDrafts)) && <span className="mark-tag">수정됨</span>}
+                    : (draft !== undefined || s.edited) && <span className="mark-tag">수정됨</span>} {/* 대본을 고친 장면만. 자막 크기·위치는 저장했든 고르는 중이든 표시하지 않는다 ('모든 장면 적용'이면 전부 떠서 뜻이 없어진다) */}
                 </span>
               </button>
             </li>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   FILL_MARGIN, SAFE_TOP, TWEEN_MS, applyToAll, frameSchedule, bandEdges, bandRect, bandStyle, canvasSize, changedSizes, clampLift, clampSize, clampStyle, draftSize, easeOut,
-  fillArea, lerpStyle, liftLabel, liftMaxFor, maxLineChars, mergeEdits, previewText, sameStyle, savedSize, sizeEdited, sizeLabel, sizeRange, videoBox,
+  fillArea, lerpStyle, liftLabel, liftMaxFor, maxLineChars, mergeEdits, previewText, sameStyle, savedSize, sizeLabel, sizeRange, videoBox,
 } from './subtitleSize.js'
 
 // 서버 GET /scenes 와 같은 표: 크기별 위치 최대 floor(138 - 84 x 배율)를 5 단위로 내림. 그림 화면은 모두 0
@@ -99,16 +99,6 @@ test('clampStyle: 크기를 키워 위치가 새 최대를 넘으면 최대로 �
   assert.ok(sameStyle(st(100, 5), st(100, 5)) && !sameStyle(st(100, 5), st(100, 0)) && !sameStyle(null, st(100)))
   assert.equal(liftLabel(0), '0px')
   assert.equal(liftLabel(20), '20px')
-})
-
-test('sizeEdited: 저장된 모양이 기본과 다르거나 고르는 중인 값이 다르면', () => {
-  assert.equal(sizeEdited(scene(1), {}), false)
-  assert.equal(sizeEdited(scene(1, 120), {}), true)
-  assert.equal(sizeEdited(scene(1, 100, 140, 20), {}), true) // 위치만 올린 장면
-  assert.equal(sizeEdited(scene(1), { 1: st(110) }), true)
-  assert.equal(sizeEdited(scene(1), { 1: st(100, 10) }), true)
-  assert.equal(sizeEdited(scene(1, 120), { 1: st(100) }), true) // 기본으로 돌리는 중
-  assert.equal(sizeEdited({ n: 1 }, { 1: st(120) }), false)
 })
 
 test('applyToAll: 크기·위치를 장면마다 범위로 자른다 (그림 화면은 100%, 위치 0)', () => {

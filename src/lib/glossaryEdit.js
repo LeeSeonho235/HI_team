@@ -4,7 +4,6 @@ import { readingError } from './pronunciation.js'
 
 export const GLOSSARY_HASH = '#glossary'
 export const GLOSSARY_LIMITS = { entries: 500, word: 40, say: 60, display: 60 }
-export const SAY_NOTE = '영상 목소리가 낱말을 적어 둔 읽는 법대로 읽어요. 이미 만든 영상은 다시 만들 때 반영돼요'
 
 // 표의 칸. 칸을 더 늘리려면 여기에 한 줄 더하고, 값은 행(row)의 같은 key 로 넣으면 된다.
 // 화면은 대본 수정의 발음 교정처럼 낱말·읽는 법 두 칸 (발음 단어장). 표시 글자(display)는 화면에서 받지 않지만,
@@ -92,6 +91,17 @@ export function filterEntries(rows = [], query = '') {
   const q = (query || '').trim().toLowerCase()
   if (!q) return rows
   return rows.filter((r) => r.word.toLowerCase().includes(q) || (r.say || '').toLowerCase().includes(q))
+}
+
+// 등록한 용어 목록을 쪽으로 나눈다 (‹ 1 / 3 ›). 한 쪽 5개: 화면을 내리지 않고 추가 칸과 목록이 한눈에 보이게. 쪽 번호는 0부터
+export const PAGE_SIZE = 5
+export const pageCount = (n, size = PAGE_SIZE) => Math.max(1, Math.ceil(n / size))
+// 지워서 쪽 수가 줄거나 검색으로 결과가 줄면 마지막 쪽으로 당긴다
+export const clampPage = (page, n, size = PAGE_SIZE) => Math.min(Math.max(0, page), pageCount(n, size) - 1)
+// 낱말이 있는 쪽 (추가·수정한 낱말로 넘어갈 때). 목록에 없으면 null
+export function pageOfWord(rows = [], word, size = PAGE_SIZE) {
+  const i = rows.findIndex((r) => r.word === word)
+  return i < 0 ? null : Math.floor(i / size)
 }
 
 export const deleteEntries = (word) => ({ [word]: null })

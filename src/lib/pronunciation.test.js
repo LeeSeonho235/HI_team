@@ -24,7 +24,12 @@ test('낱말 경계: 더 긴 낱말 안의 같은 글자는 표시하지 않는�
 
 test('빈 입력과 씬별 개수', () => {
   assert.deepEqual(speechSegments(null), [])
-  assert.deepEqual(unsureByScene([{ word: 'A', scenes: [1, 3] }, { word: 'B', scenes: [3] }]), { 1: 1, 3: 2 })
+  // 같은 낱말은 처음 나온 장면에만: A(1·3장면)는 1장면에만, B(3장면에서 처음)는 3장면에
+  assert.deepEqual(unsureByScene([{ word: 'A', scenes: [1, 3] }, { word: 'B', scenes: [3] }]), { 1: 1, 3: 1 })
+  // ai 가 1·2장면, openrouter 가 2장면: 2장면은 openrouter 때문에 뜬다. ai 만 있는 3장면은 안 뜬다
+  assert.deepEqual(unsureByScene([{ word: 'ai', scenes: [1, 2, 3] }, { word: 'openrouter', scenes: [2] }]), { 1: 1, 2: 1 })
+  assert.deepEqual(unsureByScene([{ word: 'ai', scenes: [3, 1] }]), { 1: 1 })
+  assert.deepEqual(unsureByScene([{ word: 'x', scenes: [] }, { word: 'y' }]), {})
 })
 
 test('읽는 법 입력 확인과 안내 문구', () => {

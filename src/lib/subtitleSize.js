@@ -108,14 +108,6 @@ export function changedSizes(scenes, drafts) {
   return out
 }
 
-// "수정됨" 표시: 저장된 모양이 기본(크기 기본·위치 0)과 다르거나, 고르는 중인 모양이 저장된 값과 다르면
-export function sizeEdited(scene, drafts) {
-  const range = sizeRange(scene)
-  if (!range) return false
-  const saved = savedSize(scene)
-  return saved.scale !== range.default || saved.lift !== 0 || !sameStyle(draftSize(scene, drafts), saved)
-}
-
 // [모든 장면에 적용]: 고를 수 있는 모든 장면에 같은 크기·위치 (장면마다 범위로 자른다: 그림 화면은 100% 까지, 위치 0)
 export function applyToAll(scenes, drafts, value) {
   const out = { ...drafts }
