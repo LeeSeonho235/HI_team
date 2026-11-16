@@ -1,7 +1,7 @@
 // 실행: node --test src/lib/glossaryEdit.test.js
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COLUMNS, GLOSSARY_LIMITS, buildEntries, deleteEntries, filterEntries, entryError, hasUnsaved, glossaryErrorText, saveEntries, sortEntries, wordError } from './glossaryEdit.js'
+import { COLUMNS, GLOSSARY_LIMITS, PAGE_SIZE, buildEntries, clampPage, pageCount, pageOfWord, deleteEntries, filterEntries, entryError, hasUnsaved, glossaryErrorText, saveEntries, sortEntries, wordError } from './glossaryEdit.js'
 
 test('wordError: 영어·한글 구절·숫자 표기는 통과', () => {
   for (const w of ['ElevenLabs', 'GPT4', '넣으면', '엘지 씨엔에스', '2024', 'v2.0', '1:1', '3.5x']) assert.equal(wordError(w), null, w)
@@ -97,4 +97,19 @@ test('filterEntries: 낱말·읽는 법 어느 쪽이든, 대소문자 무시, �
   assert.deepEqual(filterEntries(rows, '에이').map((r) => r.word), ['API'])
   assert.equal(filterEntries(rows, '').length, 3)
   assert.equal(filterEntries(rows, '없음').length, 0)
+})
+
+test('쪽 나누기: 쪽 수, 범위 맞추기, 낱말이 있는 쪽', () => {
+  assert.equal(PAGE_SIZE, 5)
+  assert.equal(pageCount(0), 1)
+  assert.equal(pageCount(5), 1)
+  assert.equal(pageCount(6), 2)
+  assert.equal(clampPage(3, 6), 1) // 지워서 쪽이 줄면 마지막 쪽으로
+  assert.equal(clampPage(-1, 5), 0)
+  assert.equal(clampPage(1, 0), 0)
+  const rows = Array.from({ length: 12 }, (_, i) => ({ word: `w${i}` }))
+  assert.equal(pageOfWord(rows, 'w0'), 0)
+  assert.equal(pageOfWord(rows, 'w5'), 1)
+  assert.equal(pageOfWord(rows, 'w11'), 2)
+  assert.equal(pageOfWord(rows, 'nope'), null)
 })
