@@ -122,7 +122,8 @@ export function exampleSentences(n, hasFile) {
   return out
 }
 
-export const assistPlaceholder = (n) => `${n}번 장면을 세 단계로 나눠서 보여 주세요`
+// 입력란 안 회색 안내: 무엇을 적으면 되는지 + 짧은 예 (장면은 위 [장면 n ▾]에서 고르므로 번호는 넣지 않는다). 두 줄
+export const assistPlaceholder = () => '바꾸고 싶은 내용을 자유롭게 적어 주세요\n예: 대본을 더 쉽고 짧게 바꿔 주세요'
 
 // ---------------------------------------------------------------- 사진 파일 검사 (서버의 검사와 같은 한도)
 
