@@ -4028,8 +4028,13 @@ button.ghost.pron-remove {
   font-size: var(--font-size-small);
 }
 
-/* [부탁하기] (같은 줄 [사진 빼기]도): 기본 버튼보다 작게 */
-.assist-row .assist-actions button {
+/* 입력칸 안 사진 줄 오른쪽 [부탁하기] (같은 줄 [사진 빼기]도): 기본 버튼보다 작게 */
+.assist-composer-bar .assist-actions {
+  margin-left: auto;
+  flex: none;
+}
+
+.assist-composer-bar .assist-actions button {
   min-height: 36px;
   padding: 0 16px;
   font-size: var(--font-size-small);
@@ -4124,8 +4129,15 @@ button.ghost.pron-remove {
 }
 
 .assist-rights {
+  min-width: 0;
   color: var(--color-mute);
   font-size: var(--font-size-small);
+}
+
+/* 입력칸 아래 글자 수 줄: 오른쪽 끝, 입력칸에 가깝게 */
+.assist-row.is-count {
+  justify-content: flex-end;
+  margin-top: var(--space-1);
 }
 
 .assist-actions {

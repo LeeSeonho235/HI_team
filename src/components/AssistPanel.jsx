@@ -315,6 +315,15 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
               </button>
               <input ref={fileInput} type="file" accept={PHOTO_ACCEPT} hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
               <span className="assist-rights">{ASSIST_PHOTO_RIGHTS}</span>
+              {/* 입력칸 안 오른쪽 아래: [사진 빼기] [부탁하기] */}
+              <span className="assist-actions">
+                {showRemovePhoto(support, undo) && (
+                  <button type="button" className="ghost" disabled={blocked || Boolean(problem)} onClick={() => ask(true)}>사진 빼기</button>
+                )}
+                <button type="button" className="primary" disabled={!canAsk} onClick={() => ask(false)}>
+                  {loading ? '도우미가 생각하는 중…' : '부탁하기'}
+                </button>
+              </span>
             </div>
           </div>
           {fileError && <p className="error-text" role="alert">{fileError}</p>}
@@ -322,16 +331,9 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
           {needsPhoto && <p className="assist-note" role="status">{photoHint(Boolean(undo))}</p>}
           {problem && <p className="error-text" role="alert">{problem}</p>}
 
-          <div className="assist-row">
+          {/* 글자 수는 입력칸 아래 오른쪽 ([부탁하기]는 입력칸 안 사진 줄 오른쪽으로 올림) */}
+          <div className="assist-row is-count">
             <span className={`assist-count${ps.over ? ' is-over' : ''}`}>{ps.len}/{ASSIST_MAX_CHARS}자</span>
-            <span className="assist-actions">
-              {showRemovePhoto(support, undo) && (
-                <button type="button" className="ghost" disabled={blocked || Boolean(problem)} onClick={() => ask(true)}>사진 빼기</button>
-              )}
-              <button type="button" className="primary" disabled={!canAsk} onClick={() => ask(false)}>
-                {loading ? '도우미가 생각하는 중…' : '부탁하기'}
-              </button>
-            </span>
           </div>
           {error && <p className="error-text" role="alert">{error}</p>}
 
