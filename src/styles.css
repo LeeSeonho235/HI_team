@@ -3741,10 +3741,13 @@ button.ghost.pron-remove {
   font-weight: 600;
 }
 
+/* 입력란: 손으로 크기 조절은 막고, 글이 늘면 높이가 따라 늘어난다 (AssistPanel.jsx). 아주 길면 200px 에서 멈추고 칸 안에서 스크롤 */
 .assist-input {
   width: 100%;
   box-sizing: border-box;
-  resize: vertical;
+  resize: none;
+  max-height: 200px;
+  overflow-y: auto;
   font: inherit;
 }
 

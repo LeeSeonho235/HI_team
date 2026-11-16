@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, undoAssist } from '../api'
 import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_PHOTO_RIGHTS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, targetProblem } from '../lib/assistTarget'
@@ -110,6 +110,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
   const alive = useRef(true)
   const lastParsed = useRef(null)
   const fileInput = useRef(null)
+  const inputRef = useRef(null) // 입력란: 글이 늘면 높이도 늘어난다 (손으로 크기 조절은 막음)
   const toggleRef = useRef(null) // [✕]로 닫으면 초점을 [✦ 도우미]로 돌려준다
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => { setOverride(null) }, [currentN]) // 다른 장면을 고르면 대상도 그 장면을 따라간다
@@ -124,7 +125,14 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
   const blocked = disabled || loading || applying || undoing
   const undo = undoInfo(undoList, targetN)
 
-  useEffect(() => { setProposal(null); setError(''); setUndoAsk(false); setUndoError('') }, [targetN]) // 대상이 바뀌면 이전 미리보기는 버린다
+  useEffect(() => { setProposal(null); setError(''); setUndoAsk(false); setUndoError('') }, [targetN])
+  // 입력란 높이를 글에 맞춘다: 한 번 줄였다가 내용 높이(scrollHeight)로. 너무 길면 CSS max-height 에서 멈추고 칸 안에서 스크롤
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [text, open]) // 대상이 바뀌면 이전 미리보기는 버린다
 
   useEffect(() => {
     if (!file) { setFileUrl(''); return undefined }
@@ -297,7 +305,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
               </div>
             )}
             <textarea
-              id="assist-prompt" className="assist-input" rows={2} value={text} placeholder={assistPlaceholder(target.n)}
+              ref={inputRef} id="assist-prompt" className="assist-input" rows={2} value={text} placeholder={assistPlaceholder(target.n)}
               disabled={blocked} onChange={(e) => changeText(e.target.value)} onPaste={onPaste}
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canAsk) ask() }}
             />
