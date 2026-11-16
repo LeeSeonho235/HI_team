@@ -1088,7 +1088,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         </ol>
 
         <div className="scene-edit-title">
-          <h3 className="outline-heading">장면 {scene.n} · {scene.title}</h3>
+          {/* 결과 화면 제목 아래 강의 알약(길이 · 장면 수)과 같은 어두운 회색 알약 (위아래는 조금 좁게) */}
+          <h3 className="outline-heading scene-edit-pill-heading"><span className="info-pill" title={`장면 ${scene.n} · ${scene.title}`}>장면 {scene.n} · {scene.title}</span></h3>
           <p className="muted">
             {sceneKindName(scene.template)} · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
             {slot > 0 && ` · ▶ ${formatClock(cueTime(scene, slot))} ${itemLabel(items, slot)} 강조`}
