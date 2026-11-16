@@ -22,7 +22,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
   const [askConfirm, confirmDialog] = useConfirm() // 용어 사전에서도 지우기 확인
   const [shown, setShown] = useState(readOpen) // 펼침 (기본 접힘: 대본 수정 화면을 간단하게)
   const [rows, setRows] = useState(() => [newRow()]) // 낱말·읽는 법 줄들 (한 번에 적용)
-  const [account, setAccount] = useState({}) // 계정 용어집 = 나의 용어 사전 (목록의 "용어 사전" 표시)
+  const [account, setAccount] = useState({}) // 계정 용어집 = 나만의 용어 사전 (목록의 "용어 사전" 표시)
   const [check, setCheck] = useState(null) // {key, result}
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -117,7 +117,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
 
   async function remove(w) {
     const inAll = account[w] !== undefined
-    if (inAll && !(await askConfirm({ title: '용어 사전에서도 지울까요?', text: `${w}은(는) 나의 용어 사전에 들어 있어요. 지우면 다음 영상부터도 적용되지 않아요.`, confirmLabel: '지우기' }))) return
+    if (inAll && !(await askConfirm({ title: '용어 사전에서도 지울까요?', text: `${w}은(는) 나만의 용어 사전에 들어 있어요. 지우면 다음 영상부터도 적용되지 않아요.`, confirmLabel: '지우기' }))) return
     apply({ [w]: null }, inAll ? { [w]: null } : null)
   }
 
@@ -192,7 +192,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
                     onChange={(e) => setRow(r.id, { say: e.target.value })}
                     onKeyDown={(e) => { if (e.key === 'Enter' && canApply) apply(entries, accountEntries) }} />
                 </label>
-                <label className="pron-all-one" title="체크하면 나의 용어 사전에 들어가서 다음에 만드는 영상도 이렇게 읽어요">
+                <label className="pron-all-one" title="체크하면 나만의 용어 사전에 들어가서 다음에 만드는 영상도 이렇게 읽어요">
                   <input type="checkbox" checked={r.all} disabled={saving || disabled} onChange={(e) => setRow(r.id, { all: e.target.checked })} />
                   용어 사전에 추가
                 </label>
