@@ -35,10 +35,16 @@ export function speechSegments(scene, unsureWords = []) {
   return out
 }
 
-// 씬 번호 -> 그 씬에 있는 확인 필요 낱말 수 (씬 목록의 ⚠ 표시)
+// 씬 번호 -> 그 씬에서 처음 나오는 확인 필요 낱말 수 (씬 목록의 "발음 확인" 표시)
+// 같은 낱말은 처음 나온 장면에만 센다: 읽는 법을 한 번 고치면 모든 장면에 함께 바뀌므로 뒤 장면에 또 띄우지 않는다.
+// 뒤 장면에 그 장면에서 처음 나오는 다른 낱말이 있으면 그 장면에도 뜬다
 export function unsureByScene(unsure = []) {
   const counts = {}
-  for (const u of unsure) for (const n of u.scenes || []) counts[n] = (counts[n] || 0) + 1
+  for (const u of unsure) {
+    if (!u.scenes || u.scenes.length === 0) continue
+    const first = Math.min(...u.scenes)
+    counts[first] = (counts[first] || 0) + 1
+  }
   return counts
 }
 
