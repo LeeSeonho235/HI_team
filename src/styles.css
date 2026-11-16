@@ -3456,6 +3456,23 @@ button.ghost.pron-remove {
   letter-spacing: -0.6px;
 }
 
+/* 마이페이지에 들어오면: 첫 화면과 같은 움직임(아래에서 떠오르며 선명해짐, 같은 곡선)으로 머리 → 영상(정렬 버튼 포함) → 끝나지 못한 작업 차례로.
+   페이지를 옮길 때마다 보는 화면이라 첫 화면(1.4초)보다 짧게 1초, 차례 간격 0.15초 */
+.panel.mypage-head,
+.mypage-head ~ .gallery,
+.mypage-head ~ .mypage-unfinished {
+  animation: rise 1s var(--ease-out-soft) both;
+}
+
+.mypage-head ~ .gallery { animation-delay: 0.15s; }
+.mypage-head ~ .mypage-unfinished { animation-delay: 0.3s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .panel.mypage-head,
+  .mypage-head ~ .gallery,
+  .mypage-head ~ .mypage-unfinished { animation: none; }
+}
+
 /* 머리 바로 아래 갤러리: 첫 화면처럼 큰 칸 간격(56px) 대신 붙여서 한 덩어리로 */
 .mypage-head + .gallery {
   margin-top: var(--space-6);
