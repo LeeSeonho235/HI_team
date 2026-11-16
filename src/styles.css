@@ -678,11 +678,6 @@ a:focus-visible {
   outline-offset: 2px;
 }
 
-.picker-check-space {
-  flex: none;
-  width: 16px; /* ✓ 아이콘과 같은 폭 */
-}
-
 .picker-menu {
   left: 0;
   right: auto;
@@ -700,12 +695,19 @@ a:focus-visible {
 .doc-actions .picker-menu.is-open { transform: none; }
 
 /* 추천 분량: 연분홍 글자 (추천 안내 줄과 같은 브랜드색) */
-/* "추천": 분량 칸·메뉴 줄의 오른쪽 끝으로 민다 (▾ 또는 ✓ 바로 왼쪽) */
+/* 추천 분량: "추천" 글자 없이 분량 글자를 버건디로 (분량 칸과 메뉴 둘 다). 화면 낭독기용 "추천"은 .picker-sr 로 숨긴다 */
 .picker-rec {
-  margin-left: auto;
   color: var(--color-primary);
-  font-size: var(--font-size-small);
-  font-weight: 600;
+  font-weight: 700;
+}
+
+.picker-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: reduce) {

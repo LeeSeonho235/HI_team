@@ -181,7 +181,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
 }
 
 // 분량 고르기: 브라우저 기본 select 대신 갤러리 [시간순] 메뉴와 같은 모양 (살짝 내려오며 열리고, 고른 것에 체크).
-// 바깥을 누르거나 Esc 면 닫고, 위·아래 화살표로 옮겨 다닌다. 추천 분량에는 연분홍 "추천" 글자를 붙인다
+// 바깥을 누르거나 Esc 면 닫고, 위·아래 화살표로 옮겨 다닌다. 추천 분량은 "추천" 글자 없이 버건디 글자로 보인다
 function MinutesPicker({ options, value, recommended, onChange }) {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef(null)
@@ -216,9 +216,8 @@ function MinutesPicker({ options, value, recommended, onChange }) {
         aria-labelledby="doc-minutes-label doc-minutes" disabled={options.length === 0}
         onClick={() => setOpen((v) => !v)}
         onKeyDown={(e) => { if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setOpen(true) } }}>
-        {/* "추천"은 오른쪽 끝(▾ 바로 왼쪽)에 */}
-        <span>{value}분</span>
-        {value === recommended && <span className="picker-rec">추천</span>}
+        {/* 추천 분량은 "추천" 글자 대신 버건디 글자로 (화면 낭독기에는 "추천"을 읽어 준다) */}
+        <span className={value === recommended ? 'picker-rec' : undefined}>{value}분{value === recommended && <span className="picker-sr"> 추천</span>}</span>
         <svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" focusable="false">
           <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
         </svg>
@@ -228,10 +227,8 @@ function MinutesPicker({ options, value, recommended, onChange }) {
         {options.map((m) => (
           <button key={m} type="button" role="option" aria-selected={m === value} aria-checked={m === value} className="gallery-menu-item"
             tabIndex={open ? 0 : -1} onClick={() => pick(m)}>
-            {/* "추천"은 오른쪽 끝(✓ 자리 바로 왼쪽)에. ✓ 가 없는 줄도 같은 자리를 비워 두어 "추천" 세로줄이 맞는다 */}
-            <span>{m}분</span>
-            {m === recommended && <span className="picker-rec">추천</span>}
-            {m === value ? <CheckMark /> : <span className="picker-check-space" aria-hidden="true" />}
+            <span className={m === recommended ? 'picker-rec' : undefined}>{m}분{m === recommended && <span className="picker-sr"> 추천</span>}</span>
+            {m === value && <CheckMark />}
           </button>
         ))}
       </div>
