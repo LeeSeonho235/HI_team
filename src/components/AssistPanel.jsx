@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, undoAssist } from '../api'
 import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_PHOTO_RIGHTS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
-import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, sceneOptionLabel, targetProblem } from '../lib/assistTarget'
+import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, targetProblem } from '../lib/assistTarget'
 import { sceneKindName } from '../lib/format'
 
-// AI 도우미 (대본 수정 화면의 장면 목록 위): "[n번 장면 ▾]을 어떻게 바꿀까요?" + 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기]. 예시·안내는 상자 맨 아래.
+// AI 도우미 (대본 수정 화면의 장면 목록 위): "[장면 n ▾]을/를 어떻게 바꿀까요?" + 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기]. 예시·안내는 상자 맨 아래.
 // 특정 장면에 붙어 있지 않다: 대상 장면은 질문 속 장면 번호 메뉴(ScenePicker)이고, 요청 속의 "3번 장면" 같은 말로도 바뀐다. 한 번에 한 장면씩만 다룬다.
 // 미리보기는 글과 사진 썸네일뿐이다 (영상은 [적용] 뒤에 그 장면만 다시 만든다). 모델·회사 이름은 어디에도 쓰지 않는다.
 // 아이콘은 범용 반짝이 모양을 직접 그린 SVG.
@@ -19,7 +19,10 @@ export function SparkleIcon({ size = 18 }) {
   )
 }
 
-// 상자 맨 위 "[1번 장면 ▾]을 어떻게 바꿀까요?"의 장면 고르기: 마우스를 올리면 버튼이 눌린 모양이 되며 장면 목록이 열린다.
+// 장면 번호 뒤 조사: 읽을 때 끝소리에 받침이 없으면(2 이, 4 사, 5 오, 9 구) "를", 있으면 "을" (10 십, 100 백 처럼 0 으로 끝나도 받침)
+const objectParticle = (n) => ('2459'.includes(String(n).slice(-1)) ? '를' : '을')
+
+// 상자 맨 위 "[장면 1 ▾]을 어떻게 바꿀까요?"의 장면 고르기: 마우스를 올리면 버튼이 눌린 모양이 되며 장면 목록이 열린다.
 // 누르거나(터치·키보드) ↓ 로도 연다. 바깥을 누르거나 Esc·Tab, 마우스가 떠나면 닫힌다. 메뉴 모양은 갤러리·분량 메뉴(.gallery-menu)와 같다
 function ScenePicker({ scenes, value, disabled, onPick }) {
   const [open, setOpen] = useState(false)
@@ -63,11 +66,11 @@ function ScenePicker({ scenes, value, disabled, onPick }) {
     >
       <button
         ref={buttonRef} type="button" className="assist-pick-button" aria-haspopup="listbox" aria-expanded={open}
-        aria-label={`대상 장면 ${value}번 (바꾸려면 누르세요)`} disabled={disabled}
+        aria-label={`대상 장면 ${value} (바꾸려면 누르세요)`} disabled={disabled}
         onClick={() => { focusList.current = !open; setOpen((o) => !o) }}
         onKeyDown={(e) => { if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); focusList.current = true; setOpen(true) } }}
       >
-        {value}번 장면
+        장면 {value}
         <svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" focusable="false">
           <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
         </svg>
@@ -75,8 +78,8 @@ function ScenePicker({ scenes, value, disabled, onPick }) {
       <span ref={listRef} className={open ? 'gallery-menu assist-pick-menu is-open' : 'gallery-menu assist-pick-menu'} role="listbox" aria-label="대상 장면">
         {scenes.map((x) => (
           <button key={x.n} type="button" role="option" aria-selected={x.n === value} aria-checked={x.n === value} className="gallery-menu-item"
-            tabIndex={open ? 0 : -1} title={sceneOptionLabel(x)} onClick={() => pick(x.n)}>
-            <span className="assist-pick-label">{sceneOptionLabel(x)}</span>
+            tabIndex={open ? 0 : -1} title={`장면 ${x.n} · ${x.title}`} onClick={() => pick(x.n)}>
+            <span className="assist-pick-label">장면 {x.n} · {x.title}</span>
             {x.n === value && (
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M5 12.5l4.5 4.5L19 7.5" />
@@ -269,10 +272,10 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
       )}
       {open && target && (
         <div className="assist-box" id="assist-box">
-          {/* 입력란을 맨 위에: "[1번 장면 ▾]을 어떻게 바꿀까요?" — 장면 번호에 마우스를 올리면 장면 목록이 열려 거기서 바꾼다 */}
+          {/* 입력란을 맨 위에: "[장면 1 ▾]을 어떻게 바꿀까요?" — 장면 번호에 마우스를 올리면 장면 목록이 열려 거기서 바꾼다 */}
           <div className="assist-ask">
             <ScenePicker scenes={scenes} value={target.n} disabled={blocked} onPick={(n) => { setOverride(n); lastParsed.current = null }} />
-            <label className="assist-label" htmlFor="assist-prompt">을 어떻게 바꿀까요?</label>
+            <label className="assist-label" htmlFor="assist-prompt">{objectParticle(target.n)} 어떻게 바꿀까요?</label>
           </div>
           <div
             className={`assist-composer${dragging ? ' is-dragging' : ''}${blocked ? ' is-disabled' : ''}`}
