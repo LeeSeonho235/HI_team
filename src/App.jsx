@@ -544,6 +544,7 @@ export default function App() {
   return (
     <>
       <TopNav
+        ready={auth.ready}
         user={loggedIn ? sessionEmail(auth.session) : null}
         onNew={() => { if (confirmLeave()) { setGlossaryOpen(false); startNew() } }}
         onMine={() => { if (confirmLeave()) { setGlossaryOpen(false); openMine() } }}
