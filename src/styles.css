@@ -3817,7 +3817,13 @@ button.ghost.pron-remove {
   justify-content: space-between;
   gap: var(--space-3);
 }
-.glossary-page .glossary-back { flex-shrink: 0; white-space: nowrap; transition: background-color 0.2s var(--ease-out-soft); }
+.glossary-page .glossary-back { flex-shrink: 0; white-space: nowrap; transition: background-color 0.2s var(--ease-out-soft), color 0.2s var(--ease-out-soft), box-shadow 0.2s var(--ease-out-soft); }
+/* [← 돌아가기]: 대본 수정 화면과 같게 — 평소엔 패널 바탕 회색 + 얇은 테두리 + 진한 글자, 마우스를 올리면 연분홍 + 버건디 글자, 누르면 조금 진한 분홍 */
+.glossary-page .glossary-back { background: var(--color-surface-card); box-shadow: inset 0 0 0 1px var(--color-stone); color: var(--color-ink); }
+@media (hover: hover) {
+  .glossary-page .glossary-back:hover:not(:disabled) { background: var(--color-primary-pale); box-shadow: inset 0 0 0 1px var(--color-primary-pale); color: var(--color-primary-pressed); }
+}
+.glossary-page .glossary-back:active:not(:disabled) { background: #efd2dd; box-shadow: inset 0 0 0 1px #efd2dd; color: var(--color-primary-pressed); }
 @media (max-width: 640px) { .glossary-page .glossary-back { min-height: 40px; } }
 
 /* 용어 사전을 보는 동안 보던 화면을 감싸는 틀: 레이아웃에는 끼지 않고 (.app 의 가운데 정렬·간격 그대로) 숨길 때만 쓴다.
