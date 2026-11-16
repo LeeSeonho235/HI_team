@@ -300,41 +300,52 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
               </button>
             </span>
           </div>
+          {/* 글 쓰는 칸 (사진을 끌어다 놓거나 붙여넣어도 아래 사진 칸에 들어간다) */}
           <div
-            className={`assist-composer${dragging ? ' is-dragging' : ''}${blocked ? ' is-disabled' : ''}`}
+            className={`assist-composer${blocked ? ' is-disabled' : ''}`}
             onDragOver={(e) => { e.preventDefault(); if (!blocked) setDragging(true) }}
             onDragLeave={() => setDragging(false)}
             onDrop={onDrop}
           >
-            {file && (
-              <div className="assist-attached">
-                <img src={fileUrl} alt="올린 사진 미리보기" className="assist-thumb" />
-                <span className="assist-file-name">{file.name}</span>
-                <button type="button" className="assist-remove" aria-label="사진 지우기" disabled={blocked} onClick={clearFile}>×</button>
-              </div>
-            )}
             <textarea
               ref={inputRef} id="assist-prompt" className="assist-input" rows={2} value={text} placeholder={assistPlaceholder(target.n)}
               disabled={blocked} onChange={(e) => changeText(e.target.value)} onPaste={onPaste}
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canAsk) ask() }}
             />
-            <div className="assist-composer-bar">
+          </div>
+          {/* 글자 수는 입력칸 바로 아래 오른쪽 ([부탁하기]는 맨 위 질문 줄 오른쪽) */}
+          <div className="assist-row is-count">
+            <span className={`assist-count${ps.over ? ' is-over' : ''}`}>{ps.len}/{ASSIST_MAX_CHARS}자</span>
+          </div>
+
+          {/* 사진 칸: 글 칸과 따로 (점선 칸). 누르거나 끌어다 놓거나 붙여넣기. 올린 사진은 이 칸에 보인다 */}
+          <div
+            className={`assist-photo${dragging ? ' is-dragging' : ''}${blocked ? ' is-disabled' : ''}`}
+            onDragOver={(e) => { e.preventDefault(); if (!blocked) setDragging(true) }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={onDrop}
+          >
+            {file ? (
+              <div className="assist-attached">
+                <img src={fileUrl} alt="올린 사진 미리보기" className="assist-thumb" />
+                <span className="assist-file-name">{file.name}</span>
+                <button type="button" className="assist-remove" aria-label="사진 지우기" disabled={blocked} onClick={clearFile}>×</button>
+              </div>
+            ) : (
               <button type="button" className="assist-attach" aria-label="사진 올리기 (png, jpg, webp)" title="사진 올리기 · 끌어다 놓기 · 붙여넣기" disabled={blocked} onClick={() => fileInput.current && fileInput.current.click()}>
                 <span aria-hidden="true">📎</span>
+                <span>사진 넣기</span>
+                <span className="assist-attach-sub">끌어다 놓거나 붙여넣어도 돼요</span>
               </button>
-              <input ref={fileInput} type="file" accept={PHOTO_ACCEPT} hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
-              <span className="assist-rights">{ASSIST_PHOTO_RIGHTS}</span>
-            </div>
+            )}
+            <input ref={fileInput} type="file" accept={PHOTO_ACCEPT} hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
           </div>
+          <p className="assist-rights">{ASSIST_PHOTO_RIGHTS}</p>
           {fileError && <p className="error-text" role="alert">{fileError}</p>}
           {support.kind === 'none' && <p className="assist-note" role="status">이 장면은 도우미로 바꿀 수 없어요 (원본 슬라이드 그림이 들어간 장면)</p>}
           {needsPhoto && <p className="assist-note" role="status">{photoHint(Boolean(undo))}</p>}
           {problem && <p className="error-text" role="alert">{problem}</p>}
 
-          {/* 글자 수는 입력칸 아래 오른쪽 ([부탁하기]는 맨 위 질문 줄 오른쪽) */}
-          <div className="assist-row is-count">
-            <span className={`assist-count${ps.over ? ' is-over' : ''}`}>{ps.len}/{ASSIST_MAX_CHARS}자</span>
-          </div>
           {error && <p className="error-text" role="alert">{error}</p>}
 
           {proposal && (
