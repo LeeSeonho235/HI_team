@@ -3963,7 +3963,7 @@ button.ghost.pron-remove {
   display: inline-block;
 }
 
-/* 장면 번호: 옅은 칸. 마우스를 올리거나 열려 있으면 눌린 모양(진한 칸) */
+/* 장면 번호: 옅은 칸. 누르면 장면 목록이 열리고, 열려 있거나 마우스를 올리면 조금 진한 칸 */
 .assist-pick-button {
   display: inline-flex;
   align-items: center;
@@ -3986,6 +3986,12 @@ button.ghost.pron-remove {
 .assist-pick-button[aria-expanded='true'],
 .assist-pick-button:not(:disabled):active {
   background: var(--color-surface-pressed);
+}
+
+@media (hover: hover) {
+  .assist-pick-button:not(:disabled):hover {
+    background: var(--color-surface-pressed);
+  }
 }
 
 .assist-pick-button[aria-expanded='true'] svg {

@@ -32,16 +32,14 @@ function HelpLine({ text }) {
   )
 }
 
-// 상자 맨 위 "[장면 1 ▾] 어떻게 바꿀까요?"의 장면 고르기: 마우스를 올리면 버튼이 눌린 모양이 되며 장면 목록이 열린다.
-// 누르거나(터치·키보드) ↓ 로도 연다. 바깥을 누르거나 Esc·Tab, 마우스가 떠나면 닫힌다. 메뉴 모양은 갤러리·분량 메뉴(.gallery-menu)와 같다
+// 상자 맨 위 "[장면 1 ▾] 어떻게 바꿀까요?"의 장면 고르기: 누르면(또는 ↓ 키) 장면 목록이 열린다 (마우스를 올리기만 해서는 안 열린다).
+// 바깥을 누르거나 Esc·Tab, 다시 누르면 닫힌다. 메뉴 모양은 갤러리·분량 메뉴(.gallery-menu)와 같다
 function ScenePicker({ scenes, value, disabled, onPick }) {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef(null)
   const buttonRef = useRef(null)
   const listRef = useRef(null)
-  const leaveTimer = useRef(null)
-  const focusList = useRef(false) // 누르거나 키보드로 열었을 때만 목록에 초점 (마우스를 올려 연 때는 입력 칸 초점을 뺏지 않는다)
-  useEffect(() => () => clearTimeout(leaveTimer.current), [])
+  const focusList = useRef(false) // 열면 고른 장면에 초점 (키보드로 바로 위아래 이동)
   useEffect(() => { if (disabled) setOpen(false) }, [disabled])
   useEffect(() => {
     if (!open) return undefined
@@ -69,11 +67,7 @@ function ScenePicker({ scenes, value, disabled, onPick }) {
     if (items[next]) items[next].focus()
   }
   return (
-    <span
-      className="assist-pick" ref={wrapRef} onKeyDown={open ? onKey : undefined}
-      onMouseEnter={() => { clearTimeout(leaveTimer.current); if (!disabled) setOpen(true) }}
-      onMouseLeave={() => { clearTimeout(leaveTimer.current); leaveTimer.current = setTimeout(() => setOpen(false), 150) }}
-    >
+    <span className="assist-pick" ref={wrapRef} onKeyDown={open ? onKey : undefined}>
       <button
         ref={buttonRef} type="button" className="assist-pick-button" aria-haspopup="listbox" aria-expanded={open}
         aria-label={`대상 장면 ${value} (바꾸려면 누르세요)`} disabled={disabled}
@@ -300,7 +294,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>
           </button>
-          {/* 입력란을 맨 위에: "[장면 1 ▾] 어떻게 바꿀까요?" — 장면 번호에 마우스를 올리면 장면 목록이 열려 거기서 바꾼다 */}
+          {/* 입력란을 맨 위에: "[장면 1 ▾] 어떻게 바꿀까요?" — 장면 번호를 누르면 장면 목록이 열려 거기서 바꾼다 */}
           <div className="assist-ask">
             <ScenePicker scenes={scenes} value={target.n} disabled={blocked} onPick={(n) => { setOverride(n); lastParsed.current = null; onPickScene(n) }} />
             <label className="assist-label" htmlFor="assist-prompt">어떻게 바꿀까요?</label>
