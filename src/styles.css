@@ -2220,8 +2220,10 @@ a.pptx-download:hover {
   font-size: 15px;
 }
 
-/* [← 돌아가기]: 평소 연분홍 그대로, 마우스를 올리면 선홍(버건디) 바탕 + 흰 글자로 바뀐다. 누르면 조금 더 진하게 */
+/* [← 돌아가기]: 평소엔 패널 바탕과 같은 회색(글자만 보이는 버튼), 마우스를 올리면 선홍(버건디) 바탕 + 흰 글자. 누르면 조금 더 진하게 */
 .scene-edit-head .scene-edit-back {
+  background: var(--color-surface-card);
+  color: var(--color-ink);
   transition: background-color 0.2s var(--ease-out-soft), color 0.2s var(--ease-out-soft);
 }
 
