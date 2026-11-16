@@ -19,10 +19,10 @@ const focusSay = (id) => setTimeout(() => { const el = document.getElementById(`
 // draftsPending: 고친 대본이 있다 (적용하기는 저장만 하고 [이대로 만들기]가 고친 씬에 함께 적용한다). onRows: 아직 저장 안 한 입력줄(entries, accountEntries)을 부모에 알린다
 // (부모가 [이대로 만들기] 때 먼저 저장). resetToken 이 바뀌면 입력줄을 비운다. staleScenes: 저장만 해 두고 아직 안 만든 씬 (onRebuildStale: 지금 만들기)
 export default function PronunciationPanel({ pron, sceneN, disabled, draftsPending, onCheck, onSave, onRows, resetToken, staleScenes = [], staleLabel, onRebuildStale }) {
-  const [askConfirm, confirmDialog] = useConfirm() // 모든 영상에서 지우기 확인
+  const [askConfirm, confirmDialog] = useConfirm() // 용어 사전에서도 지우기 확인
   const [shown, setShown] = useState(readOpen) // 펼침 (기본 접힘: 대본 수정 화면을 간단하게)
   const [rows, setRows] = useState(() => [newRow()]) // 낱말·읽는 법 줄들 (한 번에 적용)
-  const [account, setAccount] = useState({}) // 계정 용어집 (목록의 "모든 영상" 표시)
+  const [account, setAccount] = useState({}) // 계정 용어집 = 나의 용어 사전 (목록의 "용어 사전" 표시)
   const [check, setCheck] = useState(null) // {key, result}
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -117,7 +117,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
 
   async function remove(w) {
     const inAll = account[w] !== undefined
-    if (inAll && !(await askConfirm({ title: '모든 영상에서 지울까요?', text: `${w}은(는) 모든 영상에 적용돼 있어요. 지우면 다음 영상부터도 적용되지 않아요.`, confirmLabel: '지우기' }))) return
+    if (inAll && !(await askConfirm({ title: '용어 사전에서도 지울까요?', text: `${w}은(는) 나의 용어 사전에 들어 있어요. 지우면 다음 영상부터도 적용되지 않아요.`, confirmLabel: '지우기' }))) return
     apply({ [w]: null }, inAll ? { [w]: null } : null)
   }
 
@@ -163,9 +163,9 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
                   <span className="pron-word">{w}</span>
                   <span className="muted" aria-hidden="true">→</span>
                   <span className="pron-word is-replaced">{s}</span>
-                  {/* 모든 영상에 적용한 낱말은 "모든 영상", 이 영상에만 적용한 낱말은 그 낱말이 든 장면 (없으면 칸을 맞추려고 빈 칸) */}
+                  {/* 용어 사전에 추가한 낱말은 "용어 사전", 이 영상에만 적용한 낱말은 그 낱말이 든 장면 (없으면 칸을 맞추려고 빈 칸) */}
                   {account[w] !== undefined
-                    ? <span className="mark-tag">모든 영상</span>
+                    ? <span className="mark-tag">용어 사전</span>
                     : sceneTagText(scenesWithWord(pron, w))
                       ? <span className="mark-tag">{sceneTagText(scenesWithWord(pron, w))}</span>
                       : <span aria-hidden="true" />}
@@ -194,7 +194,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
                 </label>
                 <label className="pron-all-one" title="체크하면 나의 용어 사전에 들어가서 다음에 만드는 영상도 이렇게 읽어요">
                   <input type="checkbox" checked={r.all} disabled={saving || disabled} onChange={(e) => setRow(r.id, { all: e.target.checked })} />
-                  용어 사전에 추가하기
+                  용어 사전에 추가
                 </label>
               </div>
               {hints.length > 0 && (
@@ -211,8 +211,8 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
         })}
         <p className="pron-add">
           <button type="button" className="ghost" disabled={saving || disabled || rows.length >= MAX_ROWS} onClick={addRow}>+ 낱말 추가</button>
-          {/* [+ 낱말 추가] 옆: 줄마다 있는 "용어 사전에 추가하기"의 뜻 */}
-          <span className="muted pron-add-note">[용어 사전에 추가하기]를 체크한 낱말은 다음에 만드는 영상도 자동으로 이렇게 읽어요.</span>
+          {/* [+ 낱말 추가] 옆: 줄마다 있는 "용어 사전에 추가"의 뜻 */}
+          <span className="muted pron-add-note">[용어 사전에 추가]를 체크한 낱말은 다음에 만드는 영상도 자동으로 이렇게 읽어요.</span>
         </p>
         {/* 다시 만들 장면 안내("씬 N의 목소리를 다시 만들어요")는 띄우지 않는다. 대본에 그 낱말이 없을 때의 안내만 */}
         {fresh && fresh.ok && !(fresh.scenes && fresh.scenes.length) && <p className="pron-note">{scenesText(fresh.scenes)}</p>}

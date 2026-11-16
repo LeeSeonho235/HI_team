@@ -833,7 +833,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         }
         await savePronunciation(jobId, rows.entries, false, false)
         if (rows.account && Object.keys(rows.account).length) {
-          await saveGlossary(rows.account).catch((e) => alive.current && setActionError(`읽는 법은 저장했지만 모든 영상 저장은 못 했어요 (${errorText(e.code)})`))
+          await saveGlossary(rows.account).catch((e) => alive.current && setActionError(`읽는 법은 저장했지만 용어 사전 저장은 못 했어요 (${errorText(e.code)})`))
         }
         if (!alive.current) return
         pronRows.current = { entries: null, account: null }
@@ -927,7 +927,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         try {
           await saveGlossary(accountEntries)
         } catch (e) {
-          setActionError(`이 영상에는 적용했지만 모든 영상 저장은 못 했어요 (${errorText(e.code)})`)
+          setActionError(`이 영상에는 적용했지만 용어 사전 저장은 못 했어요 (${errorText(e.code)})`)
         }
       }
       if (!alive.current) return null
