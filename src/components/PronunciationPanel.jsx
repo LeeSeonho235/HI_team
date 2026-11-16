@@ -192,9 +192,9 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
                     onChange={(e) => setRow(r.id, { say: e.target.value })}
                     onKeyDown={(e) => { if (e.key === 'Enter' && canApply) apply(entries, accountEntries) }} />
                 </label>
-                <label className="pron-all-one" title="체크하면 다음에 만드는 영상도 이렇게 읽어요">
+                <label className="pron-all-one" title="체크하면 나의 용어 사전에 들어가서 다음에 만드는 영상도 이렇게 읽어요">
                   <input type="checkbox" checked={r.all} disabled={saving || disabled} onChange={(e) => setRow(r.id, { all: e.target.checked })} />
-                  모든 영상에 적용
+                  용어 사전에 추가하기
                 </label>
               </div>
               {hints.length > 0 && (
@@ -211,8 +211,8 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
         })}
         <p className="pron-add">
           <button type="button" className="ghost" disabled={saving || disabled || rows.length >= MAX_ROWS} onClick={addRow}>+ 낱말 추가</button>
-          {/* [+ 낱말 추가] 옆: 줄마다 있는 "모든 영상에 적용"의 뜻 */}
-          <span className="muted pron-add-note">[모든 영상에 적용]을 체크한 낱말은 다음에 만드는 영상도 자동으로 이렇게 읽어요.</span>
+          {/* [+ 낱말 추가] 옆: 줄마다 있는 "용어 사전에 추가하기"의 뜻 */}
+          <span className="muted pron-add-note">[용어 사전에 추가하기]를 체크한 낱말은 다음에 만드는 영상도 자동으로 이렇게 읽어요.</span>
         </p>
         {/* 다시 만들 장면 안내("씬 N의 목소리를 다시 만들어요")는 띄우지 않는다. 대본에 그 낱말이 없을 때의 안내만 */}
         {fresh && fresh.ok && !(fresh.scenes && fresh.scenes.length) && <p className="pron-note">{scenesText(fresh.scenes)}</p>}
