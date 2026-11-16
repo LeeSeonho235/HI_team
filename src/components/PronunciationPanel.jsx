@@ -13,7 +13,8 @@ import { MAX_ROWS, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesW
 const CHECK_DELAY_MS = 400
 const OPEN_KEY = 'pron-panel-open' // 펼친 상태 기억 (이 브라우저만, 읽지 못하면 접힌 채로)
 const FOLD_MS = 300 // 펼치고 접는 시간 (높이가 부드럽게 바뀐다)
-const NAV_SPACE = 64 + 16 // 위 메뉴 줄 + 여백: 펼친 칸이 화면보다 길면 칸 위끝을 여기까지만 올린다
+const NAV_SPACE = 64 + 8 // 위 메뉴 줄 + 여백: 펼친 칸이 화면보다 길면 칸 위끝을 여기까지만 올린다
+const OPEN_BELOW = 80 // 펼친 칸 아래로 이만큼 더 보이게 내린다 (16px 는 덜 내려가 보였다)
 const reduceMotion = () => typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const readOpen = () => { try { return window.localStorage.getItem(OPEN_KEY) === '1' } catch { return false } }
 const writeOpen = (v) => { try { window.localStorage.setItem(OPEN_KEY, v ? '1' : '0') } catch { /* 저장 못 해도 화면은 그대로 */ } }
@@ -81,7 +82,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     fold.current = null
     const to = el.offsetHeight
     const r = el.getBoundingClientRect()
-    const by = Math.min(r.top + to + 16 - window.innerHeight, r.top - NAV_SPACE)
+    const by = Math.min(r.top + to + OPEN_BELOW - window.innerHeight, r.top - NAV_SPACE)
     if (by > 0) smoothScrollTo(window.scrollY + by)
     if (reduceMotion() || !el.animate) return
     el.style.overflow = 'hidden'
