@@ -60,7 +60,7 @@ test('대상 장면 드롭다운 문구와 예시 문장은 번호가 들어간�
   assert.equal(exampleSentences(2, true).find((e) => e.key === 'photo').text, '2번 장면에 이 사진을 넣어 주세요')
   assert.equal(exampleSentences(2, true).find((e) => e.key === 'photo').enabled, true)
   for (const e of exampleSentences(4, true)) assert.equal(parseSceneNumber(e.text, 8).n, 4, e.text) // 예시를 누르면 대상 장면이 그대로다
-  assert.equal(assistPlaceholder(), '바꾸고 싶은 내용을 자유롭게 적어 주세요\n예: 대본을 더 쉽고 짧게 바꿔 주세요')
+  assert.equal(assistPlaceholder(), '바꾸고 싶은 내용을 자유롭게 적어 주세요')
 })
 
 test('장면 종류별로 도우미가 할 수 있는 일', () => {
