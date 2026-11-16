@@ -3857,6 +3857,7 @@ button.ghost.pron-remove {
 }
 
 .assist-help summary {
+  color: var(--color-mute); /* [이렇게 해볼 수 있어요]와 같은 색 */
   cursor: pointer;
 }
 
