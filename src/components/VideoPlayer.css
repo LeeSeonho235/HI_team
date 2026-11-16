@@ -6,7 +6,9 @@
   max-width: var(--video-max-width);
   overflow: hidden;
   border-radius: var(--radius);
-  background: var(--color-surface-dark);
+  /* 바탕은 투명: 검은 바탕을 여기 깔면 둥근 모서리를 자를 때 흐린 가장자리로 비쳐 꼭짓점에 검은 곡선이 보였다.
+     로딩 전·위아래 빈 곳의 검은색은 영상(.video) 자체 바탕이 맡는다 (styles.css .video) */
+  background: transparent;
   isolation: isolate; /* 재생바가 자막 미리보기(SubtitlePreview) 위로 올라가지 않게 */
   color: var(--color-on-dark);
 }
