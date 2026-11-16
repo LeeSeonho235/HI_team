@@ -108,10 +108,11 @@ export function assistSupport(scene) {
 
 // ---------------------------------------------------------------- 예시 문장 (번호는 지금 대상 장면)
 
+// 화면 순서: 두 개씩 짝 — [단계별로][더 쉽게] / [표로][더 짧게] / [숫자 강조][사진] (도우미 창 폭에서 한 줄에 둘씩)
 export const EXAMPLE_ACTIONS = [
   { key: 'steps', text: '단계별로 보여 주세요', josa: '을' },
-  { key: 'table', text: '표(비교)로 바꿔 주세요', josa: '을' },
   { key: 'easy', text: '더 쉽게 써 주세요', josa: '을' },
+  { key: 'table', text: '표(비교)로 바꿔 주세요', josa: '을' },
   { key: 'short', text: '더 짧게 해 주세요', josa: '을' },
   { key: 'number', text: '숫자를 크게 강조해 주세요', josa: '의' },
 ]
