@@ -2295,31 +2295,36 @@ a.pptx-download:hover {
 .scene-edit-title {
   grid-column: 1;
   grid-row: 1;
-  display: flex; /* 왼쪽 제목·설명, 오른쪽 끝 [✦ 도우미] */
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--space-3);
+}
+
+/* [✦ 도우미]: 오른쪽 칸 맨 위 (장면 목록 위, 장면 제목과 같은 줄). 버튼은 목록 폭에 꽉 차게, 되돌리기는 그 아래.
+   상자는 버튼 아래에 떠서 열린다: 오른쪽 끝을 목록에 맞추고 폭 440px 라 왼쪽으로 영상 오른쪽 일부만 덮는다.
+   되돌리려면 커밋을 revert (메모: assist-popover-revert) */
+.scene-edit-assist {
+  grid-column: 2;
+  grid-row: 1;
   min-width: 0;
 }
 
-/* 장면 제목 줄의 도우미: 버튼(맨 오른쪽)과 되돌리기를 한 줄로, 상자는 버튼 아래에 떠서 열린다 (영상을 밀지 않는다).
-   되돌리려면 이 칸과 SceneEditor.jsx 의 <AssistPanel> 자리를 커밋 8458028 로 (메모: assist-popover-revert) */
-.scene-edit-title .assist {
+.scene-edit-assist .assist {
   position: relative;
-  flex-shrink: 0;
   margin-top: 0;
-  display: flex;
-  flex-direction: row-reverse;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 
-.scene-edit-title .assist-undo {
-  margin: 0;
+.scene-edit-assist .assist-toggle {
+  width: 100%;
+  justify-content: center;
 }
 
-.scene-edit-title .assist-box {
+.scene-edit-assist .assist-undo {
+  margin-top: var(--space-2);
+}
+
+.scene-edit-assist .assist-undo-btn {
+  width: 100%;
+}
+
+.scene-edit-assist .assist-box {
   position: absolute;
   top: calc(100% + var(--space-2));
   right: 0;
@@ -2842,7 +2847,7 @@ button.ghost.pron-remove {
   margin-top: 0;
 }
 
-.scene-edit-title > div > .muted {
+.scene-edit-title > .muted {
   margin: 0;
 }
 
@@ -2973,6 +2978,7 @@ button.ghost.pron-remove {
   .scene-edit-body {
     grid-template-columns: minmax(0, 1fr);
   }
+  .scene-edit-assist,
   .scene-edit-title,
   .scene-edit-list,
   .scene-edit-main {

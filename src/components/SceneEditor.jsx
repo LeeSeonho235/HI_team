@@ -1047,6 +1047,17 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       </div>
 
       <div className="scene-edit-body">
+        {/* [✦ 도우미]: 오른쪽 칸 맨 위(장면 목록 위, 장면 제목과 같은 높이)에 목록 폭으로. 상자는 그 아래 목록 위로 떠서 열려 영상을 밀지 않는다.
+            좁은 화면에서는 목록 바로 위 (styles.css .scene-edit-assist) */}
+        <div className="scene-edit-assist">
+        <AssistPanel
+          jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking || pendingDrafts}
+          why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
+          undoList={data.assist_undo}
+          onApplied={(n) => startAssistRebuild(n, false)}
+          onUndone={(n) => startAssistRebuild(n, true)}
+        />
+        </div>
         <ol className="scene-edit-list" aria-label="장면 목록">
           {scenes.map((s, i) => {
             const draft = allDrafts[s.n]
@@ -1070,22 +1081,12 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           })}
         </ol>
 
-        {/* 장면 제목 줄: 왼쪽 제목·설명, 오른쪽 끝 [✦ 도우미]. 도우미 상자는 버튼 아래에 떠서 열려 영상을 밀지 않는다 (styles.css .scene-edit-title .assist) */}
         <div className="scene-edit-title">
-          <div>
-            <h3 className="outline-heading">장면 {scene.n} · {scene.title}</h3>
-            <p className="muted">
-              {sceneKindName(scene.template)} · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
-              {slot > 0 && ` · ▶ ${formatClock(cueTime(scene, slot))} ${itemLabel(items, slot)} 강조`}
-            </p>
-          </div>
-          <AssistPanel
-            jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking || pendingDrafts}
-            why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
-            undoList={data.assist_undo}
-            onApplied={(n) => startAssistRebuild(n, false)}
-            onUndone={(n) => startAssistRebuild(n, true)}
-          />
+          <h3 className="outline-heading">장면 {scene.n} · {scene.title}</h3>
+          <p className="muted">
+            {sceneKindName(scene.template)} · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
+            {slot > 0 && ` · ▶ ${formatClock(cueTime(scene, slot))} ${itemLabel(items, slot)} 강조`}
+          </p>
         </div>
 
         <div className="scene-edit-main">
