@@ -424,7 +424,7 @@ export default function App() {
   }
 
   const galleryJobs = browseJobs(jobs, auth.required) // 둘러보기: 남의 공개 영상과 예시 (내 영상은 마이페이지)
-  const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running', 'review', 'failed'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 만드는 중인 영상: 문서로·PPT로 화면 제목 옆 "작업 중인 영상이 있어요" 알림. 로그인이 켜진 서버에서는 내 것만
+  const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 실제로 만들고 있는 영상만 (대본 확인 대기·실패는 뺌): 문서로·PPT로 화면 제목 옆 "작업 중인 영상이 있어요" 알림. 로그인이 켜진 서버에서는 내 것만
   const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
   const mypage = loggedIn && view === 'mine' && !jobId
   const glossaryPage = loggedIn && glossaryOpen // 용어 사전은 로그인한 사람만

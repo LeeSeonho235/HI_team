@@ -1,13 +1,18 @@
 // 발음 교정 화면의 계산 (화면 그리기와 떨어진 순수 함수): 음성 글자를 바뀐 낱말·확인 필요 낱말·일반 글로 나눈다.
 // 서버 계약: GET /api/jobs/{id}/pronunciation 의 scenes[].speech_text, replacements[].speech([시작, 끝]), unsure[].word
 
-const escape = (w) => w.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
-// 확인 필요 낱말(영어 낱말, v2.0·1:1 같은 숫자·기호 표기)을 서버(media/pron_check.py)와 같은 경계로 찾는 패턴: 긴 낱말 먼저,
-// 앞뒤가 영어·숫자가 아니고 뒤에 ".숫자"·":숫자" 같은 이어지는 표기가 없을 때만
-function unsurePattern(words) {
-  const list = [...new Set(words)].filter(Boolean).sort((a, b) => b.length - a.length)
-  if (!list.length) return null
-  return new RegExp(`(?<![A-Za-z0-9])(?<![0-9][.:/~-])(?:${list.map(escape).join('|')})(?![A-Za-z0-9])(?![.:/~-][0-9])`, 'g')
+// 확인 필요 낱말을 찾는 경계는 서버(media/pron_check.py 의 _TOKEN, _NUMBER)와 똑같이 둔다: 서버가 센 낱말은 화면에도 모두 노랗게 보여야 한다.
+// 숫자·기호 표기(v2.0, 1:1, 3x)를 먼저 찾고, 영어 낱말은 그 표기 안에서 시작하면 건너뛴다 (v2.0 의 v2). GPT-4 의 GPT, Q1~Q4 의 Q1·Q4 는 낱말로 센다
+const TOKEN = /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*(?![A-Za-z0-9])/g
+const NUMBER = /(?<![A-Za-z0-9.])(?:[vV][0-9]+(?:\.[0-9]+)+|[0-9]+(?:\.[0-9]+)?[xX×]|[0-9]+(?:[:/~][0-9]+)+)(?![A-Za-z0-9])(?![.:/~-][0-9])/g
+
+// 글 안의 낱말·숫자 표기 [{start, end, text}] (서버가 세는 것과 같은 조각, 앞에서부터)
+function speechTokens(text) {
+  const numbers = [...text.matchAll(NUMBER)].map((m) => ({ start: m.index, end: m.index + m[0].length, text: m[0] }))
+  const words = [...text.matchAll(TOKEN)]
+    .filter((m) => !numbers.some((n) => n.start <= m.index && m.index < n.end))
+    .map((m) => ({ start: m.index, end: m.index + m[0].length, text: m[0] }))
+  return [...numbers, ...words].sort((a, b) => a.start - b.start)
 }
 
 // [{text, kind: 'plain' | 'replaced' | 'unsure', word?, say?}]. replaced 는 사전·용어집으로 바꾼 낱말(say 가 화면에 보이는 글), unsure 는 확인 필요 낱말
@@ -16,11 +21,9 @@ export function speechSegments(scene, unsureWords = []) {
   const text = scene.speech_text
   const marks = (scene.replacements || [])
     .map((r) => ({ start: r.speech[0], end: r.speech[1], kind: 'replaced', word: r.word, say: r.say }))
-  const pattern = unsurePattern(unsureWords)
-  for (const m of pattern ? text.matchAll(pattern) : []) {
-    const start = m.index
-    const end = start + m[0].length
-    if (!marks.some((r) => start < r.end && r.start < end)) marks.push({ start, end, kind: 'unsure', word: m[0] })
+  const wanted = new Set(unsureWords.filter(Boolean))
+  for (const { start, end, text: w } of wanted.size ? speechTokens(text) : []) {
+    if (wanted.has(w) && !marks.some((r) => start < r.end && r.start < end)) marks.push({ start, end, kind: 'unsure', word: w })
   }
   marks.sort((a, b) => a.start - b.start)
   const out = []
