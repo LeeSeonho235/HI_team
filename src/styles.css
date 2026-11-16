@@ -296,6 +296,27 @@ a:focus-visible {
   border-bottom: 1px solid var(--color-hairline);
 }
 
+/* 사이트를 처음 열 때: 메뉴 줄(흰 띠·아래 선)은 바로 있고, 그 안의 LG 로고와 오른쪽 버튼들이 함께, 첫 화면 제목·박스가 다 올라오기 시작한 뒤(가장 늦게) 제자리에서 서서히 나타난다.
+   움직이면(위에서 내려앉기) 아래 첫 화면이 떠오르는 것과 겹쳐 정신없어서, 메뉴는 자리 이동 없이 투명 → 또렷하게만.
+   메뉴는 화면을 옮겨도 다시 그려지지 않으므로 처음 한 번만 */
+@keyframes nav-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.top-nav .brand {
+  animation: nav-in var(--rise-duration) var(--ease-out-soft) calc(var(--rise-stagger) * 3) both; /* 오른쪽 버튼들과 함께, 파일 넣는 박스(0.8초)보다 뒤 1.2초에 */
+}
+
+.top-nav .top-nav-user {
+  animation: nav-in var(--rise-duration) var(--ease-out-soft) calc(var(--rise-stagger) * 3) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-nav .brand,
+  .top-nav .top-nav-user { animation: none; }
+}
+
 .top-nav-inner {
   max-width: var(--page-width);
   height: 100%;
@@ -3456,6 +3477,23 @@ button.ghost.pron-remove {
   letter-spacing: -0.6px;
 }
 
+/* 마이페이지에 들어오면: 첫 화면과 같은 움직임(아래에서 떠오르며 선명해짐, 같은 곡선)으로 머리 → 영상(정렬 버튼 포함) → 끝나지 못한 작업 차례로.
+   페이지를 옮길 때마다 보는 화면이라 첫 화면(1.4초)보다 짧게 1초, 차례 간격 0.15초 */
+.panel.mypage-head,
+.mypage-head ~ .gallery,
+.mypage-head ~ .mypage-unfinished {
+  animation: rise 1s var(--ease-out-soft) both;
+}
+
+.mypage-head ~ .gallery { animation-delay: 0.15s; }
+.mypage-head ~ .mypage-unfinished { animation-delay: 0.3s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .panel.mypage-head,
+  .mypage-head ~ .gallery,
+  .mypage-head ~ .mypage-unfinished { animation: none; }
+}
+
 /* 머리 바로 아래 갤러리: 첫 화면처럼 큰 칸 간격(56px) 대신 붙여서 한 덩어리로 */
 .mypage-head + .gallery {
   margin-top: var(--space-6);
@@ -3795,8 +3833,8 @@ button.ghost.pron-remove {
 /* 방금 추가·수정한 줄: 연분홍으로 나타났다가 2초에 걸쳐 사라진다 */
 /* 용어 사전을 열 때: 뚝 나타나지 않게 박스 전체가 한 번에 살짝 아래에서 떠오르며 선명해진다 (첫 화면 rise 와 같은 느낌, 더 짧고 작게).
    안쪽 칸을 차례로 늦게 띄우면 [등록한 용어]만 느리게 보여서 한 번에 */
-@keyframes glossary-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-.glossary-page { animation: glossary-in 0.35s var(--ease-out-soft) both; }
+/* 용어 사전 화면이 나타날 때: 마이페이지와 같은 효과·길이 (첫 화면 rise, 1초) */
+.glossary-page { animation: rise 1s var(--ease-out-soft) both; }
 /* 목록을 받아 오는 동안(최대 0.5초)은 숨겨 두고, 받으면 위 효과로 한 번에 뜬다 */
 .glossary-page.is-waiting { visibility: hidden; animation: none; }
 /* 0.5초가 넘게 걸릴 때만 보이는 빈 줄 모양: 회색 막대 (낱말·읽는 법 칸, 버튼 칸) */
