@@ -3880,7 +3880,7 @@ button.ghost.pron-remove {
 
 .assist-close {
   position: absolute;
-  top: var(--space-2);
+  top: calc(var(--space-4) + 2px); /* 질문 줄(높이 36px, [부탁하기])과 가운데를 맞춘다 */
   right: var(--space-2);
   display: inline-flex;
   align-items: center;
@@ -4028,13 +4028,13 @@ button.ghost.pron-remove {
   font-size: var(--font-size-small);
 }
 
-/* 입력칸 안 사진 줄 오른쪽 [부탁하기] (같은 줄 [사진 빼기]도): 기본 버튼보다 작게 */
-.assist-composer-bar .assist-actions {
+/* 질문 줄 오른쪽 끝([✕] 왼쪽) [부탁하기] (같은 줄 [사진 빼기]도): 기본 버튼보다 작게 */
+.assist-ask .assist-actions {
   margin-left: auto;
   flex: none;
 }
 
-.assist-composer-bar .assist-actions button {
+.assist-ask .assist-actions button {
   min-height: 36px;
   padding: 0 16px;
   font-size: var(--font-size-small);
