@@ -2305,25 +2305,6 @@ a.pptx-download:hover {
   margin: 0;
 }
 
-/* 누르지 않는 정보 알약: 결과 화면 강의 알약(.lecture-list button, 고른 상태)과 같은 모양 — 어두운 회색 바탕 + 흰 글자 */
-.info-pill {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--chip-height);
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-pill);
-  background: var(--color-body);
-  color: var(--color-on-dark);
-  font-size: var(--font-size-small);
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.scene-edit-meta {
-  margin: 0;
-}
-
 .scene-edit-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
