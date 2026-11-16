@@ -4014,6 +4014,15 @@ button.ghost.pron-remove {
 }
 
 .assist-chip {
+  min-height: 32px; /* 기본 버튼(48px)보다 낮은 알약 */
+  padding: 0 12px;
+  font-size: var(--font-size-small);
+}
+
+/* [부탁하기] (같은 줄 [사진 빼기]도): 기본 버튼보다 작게 */
+.assist-row .assist-actions button {
+  min-height: 36px;
+  padding: 0 16px;
   font-size: var(--font-size-small);
 }
 
