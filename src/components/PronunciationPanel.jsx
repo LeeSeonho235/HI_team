@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getGlossary } from '../api'
 import { editLimitText } from '../lib/format'
 import { useConfirm } from './ConfirmDialog'
+import { smoothScrollTo } from '../lib/revealBelow'
 import { MAX_ROWS, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesWithWord, speechSegments } from '../lib/pronunciation'
 
 // 발음 교정 (대본 수정 화면의 씬 아래, 기본 접힘): 목소리가 실제로 읽는 글을 보여 주고, 낱말의 읽는 법을 정한다.
@@ -10,6 +11,9 @@ import { MAX_ROWS, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesW
 // 파란 글: 사전·용어집으로 바꿔 읽는 낱말 / 노란 글: 읽는 법 확인이 필요한 낱말 (서버 media/pron_check.py, 추천 읽기는 참고용)
 const CHECK_DELAY_MS = 400
 const OPEN_KEY = 'pron-panel-open' // 펼친 상태 기억 (이 브라우저만, 읽지 못하면 접힌 채로)
+const FOLD_MS = 300 // 펼치고 접는 시간 (높이가 부드럽게 바뀐다)
+const NAV_SPACE = 64 + 16 // 위 메뉴 줄 + 여백: 펼친 칸이 화면보다 길면 칸 위끝을 여기까지만 올린다
+const reduceMotion = () => typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const readOpen = () => { try { return window.localStorage.getItem(OPEN_KEY) === '1' } catch { return false } }
 const writeOpen = (v) => { try { window.localStorage.setItem(OPEN_KEY, v ? '1' : '0') } catch { /* 저장 못 해도 화면은 그대로 */ } }
 let nextId = 1
@@ -26,6 +30,9 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
   const [check, setCheck] = useState(null) // {key, result}
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const rootRef = useRef(null) // 접힌 줄이든 펼친 칸이든 지금 보이는 바깥 칸
+  const fold = useRef(null) // 펼치는 중이면 {from: 접힌 줄 높이}, 접는 중이면 'closing'
+  const collapsedH = useRef(56) // 접힌 줄 높이 (접을 때 이 높이까지 줄인다)
 
   const glossary = pron ? pron.glossary : {}
   const unsure = pron ? pron.unsure : []
@@ -61,11 +68,44 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     }
   }, [key, onCheck])
 
+  // [발음 교정 열기]: 접힌 줄 높이에서 펼친 칸 높이까지 부드럽게 늘리고, 동시에 펼친 칸이 보이게 화면을 내린다
+  // (칸이 화면보다 길면 칸 위끝이 메뉴 아래에 오도록만). 움직임 줄이기 설정이면 바로 바뀌고 스크롤만 한다
+  useLayoutEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    if (!shown) { collapsedH.current = el.offsetHeight || collapsedH.current; return }
+    const pending = fold.current
+    if (!pending || pending === 'closing') return
+    fold.current = null
+    const to = el.offsetHeight
+    const r = el.getBoundingClientRect()
+    const by = Math.min(r.top + to + 16 - window.innerHeight, r.top - NAV_SPACE)
+    if (by > 0) smoothScrollTo(window.scrollY + by)
+    if (reduceMotion() || !el.animate) return
+    el.style.overflow = 'hidden'
+    const anim = el.animate([{ height: `${pending.from}px`, opacity: 0.4 }, { height: `${to}px`, opacity: 1 }], { duration: FOLD_MS, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
+    anim.onfinish = anim.oncancel = () => { el.style.overflow = '' }
+  }, [shown])
+
   if (!pron || !pron.editable || !scene) return null
 
   const sceneUnsure = unsure.filter((u) => u.scenes.includes(sceneN))
   const replacedHere = new Set(scene.replacements.map((r) => r.word)).size
   const toggle = (v) => { setShown(v); writeOpen(v) }
+  const open = () => {
+    fold.current = { from: rootRef.current ? rootRef.current.offsetHeight : collapsedH.current }
+    toggle(true)
+  }
+  // [접기]: 펼친 칸 높이에서 접힌 줄 높이까지 부드럽게 줄인 뒤 접힌 줄로 바꾼다
+  const close = () => {
+    const el = rootRef.current
+    if (fold.current === 'closing') return
+    if (!el || reduceMotion() || !el.animate) { toggle(false); return }
+    fold.current = 'closing'
+    el.style.overflow = 'hidden'
+    const anim = el.animate([{ height: `${el.offsetHeight}px`, opacity: 1 }, { height: `${collapsedH.current}px`, opacity: 0.4 }], { duration: FOLD_MS, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' })
+    anim.onfinish = () => { fold.current = null; toggle(false); anim.cancel(); el.style.overflow = '' }
+  }
 
   if (!shown) {
     const summary = [
@@ -73,8 +113,8 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
       replacedHere ? `바꾼 낱말 ${replacedHere}개` : null,
     ].filter(Boolean).join(' · ')
     return (
-      <div className="pron pron-collapsed">
-        <button type="button" className="chip pron-open" aria-expanded="false" onClick={() => toggle(true)}>발음 교정 열기</button>
+      <div className="pron pron-collapsed" ref={rootRef}>
+        <button type="button" className="chip pron-open" aria-expanded="false" onClick={open}>발음 교정 열기</button>
         <span className={sceneUnsure.length ? 'pron-summary is-warn' : 'pron-summary muted'}>이 장면: {summary}</span>
       </div>
     )
@@ -131,11 +171,11 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
   const registered = Object.entries(glossary)
 
   return (
-    <section className="pron" aria-labelledby="pron-title">
+    <section className="pron" aria-labelledby="pron-title" ref={rootRef}>
       {confirmDialog}
       <div className="pron-head">
         <h4 id="pron-title" className="pron-title">목소리가 읽는 글</h4>
-        <button type="button" className="ghost pron-remove" aria-expanded="true" onClick={() => toggle(false)}>접기</button>
+        <button type="button" className="ghost pron-remove" aria-expanded="true" onClick={close}>접기</button>
       </div>
       <p className="pron-speech">
         {/* 파란 글(바꾼 낱말)·노란 글(확인이 필요한 낱말)을 누르면 아래 칸에 채워진다 (파란 글은 읽는 법을 다시 고칠 때) */}
