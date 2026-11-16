@@ -2891,7 +2891,7 @@ button.ghost.pron-remove {
   border-radius: var(--radius-pill);
   background: var(--color-body);
   color: var(--color-on-dark);
-  font-size: var(--font-size-base); /* 14px 는 원래 제목(18px)보다 너무 작아 보여 16px */
+  font-size: var(--font-size-small);
   font-weight: 600;
   line-height: 32px;
   overflow: hidden;
