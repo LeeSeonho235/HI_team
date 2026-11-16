@@ -3861,11 +3861,12 @@ button.ghost.pron-remove {
   margin: var(--space-2) 0 0;
 }
 
-/* 상자 맨 위 질문 줄: "[1번 장면 ▾]을 어떻게 바꿀까요?" 바로 아래가 입력란 */
+/* 상자 맨 위 질문 줄: "[장면 1 ▾] 어떻게 바꿀까요?" 바로 아래가 입력란 */
 .assist-ask {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 6px; /* [장면 1 ▾] 와 "어떻게 바꿀까요?" 사이 */
   margin-bottom: var(--space-2);
 }
 

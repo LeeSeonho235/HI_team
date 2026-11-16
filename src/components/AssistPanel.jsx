@@ -4,7 +4,7 @@ import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_PHOTO_RIGHTS, ASSIS
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, targetProblem } from '../lib/assistTarget'
 import { sceneKindName } from '../lib/format'
 
-// AI 도우미 (대본 수정 화면의 장면 목록 위): "[장면 n ▾]을/를 어떻게 바꿀까요?" + 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기]. 예시·안내는 상자 맨 아래.
+// AI 도우미 (대본 수정 화면의 장면 목록 위): "[장면 n ▾] 어떻게 바꿀까요?" + 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기]. 예시·안내는 상자 맨 아래.
 // 특정 장면에 붙어 있지 않다: 대상 장면은 질문 속 장면 번호 메뉴(ScenePicker)이고, 요청 속의 "3번 장면" 같은 말로도 바뀐다. 한 번에 한 장면씩만 다룬다.
 // 미리보기는 글과 사진 썸네일뿐이다 (영상은 [적용] 뒤에 그 장면만 다시 만든다). 모델·회사 이름은 어디에도 쓰지 않는다.
 // 아이콘은 범용 반짝이 모양을 직접 그린 SVG.
@@ -19,10 +19,7 @@ export function SparkleIcon({ size = 18 }) {
   )
 }
 
-// 장면 번호 뒤 조사: 읽을 때 끝소리에 받침이 없으면(2 이, 4 사, 5 오, 9 구) "를", 있으면 "을" (10 십, 100 백 처럼 0 으로 끝나도 받침)
-const objectParticle = (n) => ('2459'.includes(String(n).slice(-1)) ? '를' : '을')
-
-// 상자 맨 위 "[장면 1 ▾]을 어떻게 바꿀까요?"의 장면 고르기: 마우스를 올리면 버튼이 눌린 모양이 되며 장면 목록이 열린다.
+// 상자 맨 위 "[장면 1 ▾] 어떻게 바꿀까요?"의 장면 고르기: 마우스를 올리면 버튼이 눌린 모양이 되며 장면 목록이 열린다.
 // 누르거나(터치·키보드) ↓ 로도 연다. 바깥을 누르거나 Esc·Tab, 마우스가 떠나면 닫힌다. 메뉴 모양은 갤러리·분량 메뉴(.gallery-menu)와 같다
 function ScenePicker({ scenes, value, disabled, onPick }) {
   const [open, setOpen] = useState(false)
@@ -272,10 +269,10 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
       )}
       {open && target && (
         <div className="assist-box" id="assist-box">
-          {/* 입력란을 맨 위에: "[장면 1 ▾]을 어떻게 바꿀까요?" — 장면 번호에 마우스를 올리면 장면 목록이 열려 거기서 바꾼다 */}
+          {/* 입력란을 맨 위에: "[장면 1 ▾] 어떻게 바꿀까요?" — 장면 번호에 마우스를 올리면 장면 목록이 열려 거기서 바꾼다 */}
           <div className="assist-ask">
             <ScenePicker scenes={scenes} value={target.n} disabled={blocked} onPick={(n) => { setOverride(n); lastParsed.current = null }} />
-            <label className="assist-label" htmlFor="assist-prompt">{objectParticle(target.n)} 어떻게 바꿀까요?</label>
+            <label className="assist-label" htmlFor="assist-prompt">어떻게 바꿀까요?</label>
           </div>
           <div
             className={`assist-composer${dragging ? ' is-dragging' : ''}${blocked ? ' is-disabled' : ''}`}
