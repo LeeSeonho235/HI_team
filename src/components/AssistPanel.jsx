@@ -19,6 +19,13 @@ export function SparkleIcon({ size = 18 }) {
   )
 }
 
+// [자세히 보기] 안 한 줄: "바꿀 수 있는 것: …"의 앞부분(콜론까지)만 굵게 해서 읽기 쉽게
+function HelpLine({ text }) {
+  const at = text.indexOf(': ')
+  if (at < 0) return <p className="assist-note">{text}</p>
+  return <p className="assist-note"><strong>{text.slice(0, at + 1)}</strong>{text.slice(at + 1)}</p>
+}
+
 // 상자 맨 위 "[장면 1 ▾] 어떻게 바꿀까요?"의 장면 고르기: 마우스를 올리면 버튼이 눌린 모양이 되며 장면 목록이 열린다.
 // 누르거나(터치·키보드) ↓ 로도 연다. 바깥을 누르거나 Esc·Tab, 마우스가 떠나면 닫힌다. 메뉴 모양은 갤러리·분량 메뉴(.gallery-menu)와 같다
 function ScenePicker({ scenes, value, disabled, onPick }) {
@@ -403,8 +410,8 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
           {/* 할 수 있는 것·안 되는 것은 [자세히 보기] 안에 */}
           <details className="assist-help">
             <summary>자세히 보기</summary>
-            <p className="assist-note">{ASSIST_BASIC}</p>
-            <p className="assist-note">{ASSIST_CANT}</p>
+            <HelpLine text={ASSIST_BASIC} />
+            <HelpLine text={ASSIST_CANT} />
           </details>
         </div>
       )}
