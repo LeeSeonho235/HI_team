@@ -1013,7 +1013,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       <div className="scene-edit-head">
         <div>
           <h2 id="scene-edit-title" className="panel-title">
-            대본 수정{title && <span className="scene-edit-video-title"> - 「{title}」</span>}
+            대본 수정{title && <span className="scene-edit-video-title"> · 「{title}」</span>}
           </h2>
           <p className="muted">장면 {scenes.length}개 · 총 {formatClock(total)}</p>
         </div>

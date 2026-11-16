@@ -2185,7 +2185,7 @@ a.pptx-download:hover {
   margin-bottom: var(--space-1);
 }
 
-/* 대본 수정 - 「영상 제목」: 제목도 "대본 수정"과 같은 글꼴·굵기·크기·색 (긴 제목은 줄을 바꾼다) */
+/* 대본 수정 · 「영상 제목」: 제목도 "대본 수정"과 같은 글꼴·굵기·크기·색 (긴 제목은 줄을 바꾼다) */
 .scene-edit-video-title {
   overflow-wrap: anywhere;
 }
