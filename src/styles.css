@@ -3920,13 +3920,13 @@ button.ghost.pron-remove {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 28px;
+  padding: 0 8px;
   border-radius: 8px;
   background: var(--color-surface-card);
   color: var(--color-ink);
-  font-size: var(--font-size-base);
-  font-weight: 700;
+  font-size: inherit; /* "어떻게 바꿀까요?"와 같은 크기·굵기 */
+  font-weight: 600;
   transition: background-color 0.2s var(--ease-out-soft);
 }
 
