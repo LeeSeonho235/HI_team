@@ -3411,7 +3411,13 @@ button.ghost.pron-remove {
 }
 
 .mypage-unfinished {
+  width: 100%; /* 위 갤러리와 같은 폭·왼쪽 선 */
   margin-top: var(--space-6);
+}
+
+/* 제목과 목록 사이: 위 "전체 영상" 제목과 카드 사이(24px)와 같게 */
+.mypage-unfinished .section-title {
+  margin-bottom: var(--space-5);
 }
 
 .mypage-list {
