@@ -2653,6 +2653,13 @@ button.pron-word:disabled {
   justify-content: flex-end;
 }
 
+/* [적용하기]: 기본 버튼(48px)은 이 칸에서 뚱뚱해 보여 도우미 [부탁하기]와 같은 크기로 */
+.pron-actions button {
+  min-height: 36px;
+  padding: 0 16px;
+  font-size: var(--font-size-small);
+}
+
 .pron-all {
   margin-top: var(--space-3);
   font-size: var(--font-size-small);
