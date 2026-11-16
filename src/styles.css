@@ -296,7 +296,7 @@ a:focus-visible {
   border-bottom: 1px solid var(--color-hairline);
 }
 
-/* 사이트를 처음 열 때: 메뉴 줄(흰 띠·아래 선)은 바로 있고, 그 안의 LG 로고와 오른쪽 버튼들이 함께 제자리에서 서서히 나타난다.
+/* 사이트를 처음 열 때: 메뉴 줄(흰 띠·아래 선)은 바로 있고, 그 안의 LG 로고와 오른쪽 버튼들이 함께, 첫 화면 제목·박스가 다 올라오기 시작한 뒤(가장 늦게) 제자리에서 서서히 나타난다.
    움직이면(위에서 내려앉기) 아래 첫 화면이 떠오르는 것과 겹쳐 정신없어서, 메뉴는 자리 이동 없이 투명 → 또렷하게만.
    메뉴는 화면을 옮겨도 다시 그려지지 않으므로 처음 한 번만 */
 @keyframes nav-in {
@@ -305,11 +305,11 @@ a:focus-visible {
 }
 
 .top-nav .brand {
-  animation: nav-in var(--rise-duration) var(--ease-out-soft) var(--rise-stagger) both; /* 오른쪽 버튼들과 같은 때에 함께 */
+  animation: nav-in var(--rise-duration) var(--ease-out-soft) calc(var(--rise-stagger) * 3) both; /* 오른쪽 버튼들과 함께, 파일 넣는 박스(0.8초)보다 뒤 1.2초에 */
 }
 
 .top-nav .top-nav-user {
-  animation: nav-in var(--rise-duration) var(--ease-out-soft) var(--rise-stagger) both;
+  animation: nav-in var(--rise-duration) var(--ease-out-soft) calc(var(--rise-stagger) * 3) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
