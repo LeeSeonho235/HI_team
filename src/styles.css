@@ -358,7 +358,7 @@ a:focus-visible {
   to { opacity: 1; transform: none; }
 }
 .app[data-mode-switched] .panel.rise {
-  animation: rise-quick 0.55s var(--ease-out-soft) both; /* 0.3초는 휙 지나가서 조금 천천히 */
+  animation: rise-quick 0.85s var(--ease-out-soft) both; /* 0.3초는 휙, 0.55초도 빨라 보여서 0.85초 */
   animation-delay: 0s;
 }
 
