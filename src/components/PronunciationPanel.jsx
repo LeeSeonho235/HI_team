@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { getGlossary } from '../api'
 import { editLimitText } from '../lib/format'
 import { useConfirm } from './ConfirmDialog'
@@ -33,6 +34,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
   const rootRef = useRef(null) // 접힌 줄이든 펼친 칸이든 지금 보이는 바깥 칸
   const fold = useRef(null) // 펼치는 중이면 {from: 접힌 줄 높이}, 접는 중이면 'closing'
   const collapsedH = useRef(56) // 접힌 줄 높이 (접을 때 이 높이까지 줄인다)
+  const collapsedTop = useRef('24px') // 접힌 줄 위 여백 (펼친 칸과 달라서 효과 중에 같이 바꿔 움찔하지 않게)
 
   const glossary = pron ? pron.glossary : {}
   const unsure = pron ? pron.unsure : []
@@ -73,7 +75,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
   useLayoutEffect(() => {
     const el = rootRef.current
     if (!el) return
-    if (!shown) { collapsedH.current = el.offsetHeight || collapsedH.current; return }
+    if (!shown) { collapsedH.current = el.offsetHeight || collapsedH.current; collapsedTop.current = getComputedStyle(el).marginTop; return }
     const pending = fold.current
     if (!pending || pending === 'closing') return
     fold.current = null
@@ -83,7 +85,8 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     if (by > 0) smoothScrollTo(window.scrollY + by)
     if (reduceMotion() || !el.animate) return
     el.style.overflow = 'hidden'
-    const anim = el.animate([{ height: `${pending.from}px`, opacity: 0.4 }, { height: `${to}px`, opacity: 1 }], { duration: FOLD_MS, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
+    const top = getComputedStyle(el).marginTop
+    const anim = el.animate([{ height: `${pending.from}px`, marginTop: collapsedTop.current, opacity: 0.4 }, { height: `${to}px`, marginTop: top, opacity: 1 }], { duration: FOLD_MS, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
     anim.onfinish = anim.oncancel = () => { el.style.overflow = '' }
   }, [shown])
 
@@ -103,8 +106,10 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     if (!el || reduceMotion() || !el.animate) { toggle(false); return }
     fold.current = 'closing'
     el.style.overflow = 'hidden'
-    const anim = el.animate([{ height: `${el.offsetHeight}px`, opacity: 1 }, { height: `${collapsedH.current}px`, opacity: 0.4 }], { duration: FOLD_MS, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' })
-    anim.onfinish = () => { fold.current = null; toggle(false); anim.cancel(); el.style.overflow = '' }
+    // 높이만 줄인다 (흐리게 하면 접힌 줄이 또렷하게 나올 때 깜빡인다). 끝나면 접힌 줄로 먼저 바꾼 뒤(flushSync) 효과를 지운다:
+    // 순서가 반대면 한 프레임 동안 펼친 칸이 원래 높이로 번쩍 보인다
+    const anim = el.animate([{ height: `${el.offsetHeight}px`, marginTop: getComputedStyle(el).marginTop }, { height: `${collapsedH.current}px`, marginTop: collapsedTop.current }], { duration: FOLD_MS, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' })
+    anim.onfinish = () => { fold.current = null; flushSync(() => toggle(false)); anim.cancel(); el.style.overflow = '' }
   }
 
   if (!shown) {
