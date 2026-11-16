@@ -1046,14 +1046,6 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         </div>
       </div>
 
-      <AssistPanel
-        jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking || pendingDrafts}
-        why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
-        undoList={data.assist_undo}
-        onApplied={(n) => startAssistRebuild(n, false)}
-        onUndone={(n) => startAssistRebuild(n, true)}
-      />
-
       <div className="scene-edit-body">
         <ol className="scene-edit-list" aria-label="장면 목록">
           {scenes.map((s, i) => {
@@ -1078,12 +1070,22 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           })}
         </ol>
 
+        {/* 장면 제목 줄: 왼쪽 제목·설명, 오른쪽 끝 [✦ 도우미]. 도우미 상자는 버튼 아래에 떠서 열려 영상을 밀지 않는다 (styles.css .scene-edit-title .assist) */}
         <div className="scene-edit-title">
-          <h3 className="outline-heading">장면 {scene.n} · {scene.title}</h3>
-          <p className="muted">
-            {sceneKindName(scene.template)} · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
-            {slot > 0 && ` · ▶ ${formatClock(cueTime(scene, slot))} ${itemLabel(items, slot)} 강조`}
-          </p>
+          <div>
+            <h3 className="outline-heading">장면 {scene.n} · {scene.title}</h3>
+            <p className="muted">
+              {sceneKindName(scene.template)} · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
+              {slot > 0 && ` · ▶ ${formatClock(cueTime(scene, slot))} ${itemLabel(items, slot)} 강조`}
+            </p>
+          </div>
+          <AssistPanel
+            jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking || pendingDrafts}
+            why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
+            undoList={data.assist_undo}
+            onApplied={(n) => startAssistRebuild(n, false)}
+            onUndone={(n) => startAssistRebuild(n, true)}
+          />
         </div>
 
         <div className="scene-edit-main">

@@ -2295,6 +2295,41 @@ a.pptx-download:hover {
 .scene-edit-title {
   grid-column: 1;
   grid-row: 1;
+  display: flex; /* 왼쪽 제목·설명, 오른쪽 끝 [✦ 도우미] */
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* 장면 제목 줄의 도우미: 버튼(맨 오른쪽)과 되돌리기를 한 줄로, 상자는 버튼 아래에 떠서 열린다 (영상을 밀지 않는다).
+   되돌리려면 이 칸과 SceneEditor.jsx 의 <AssistPanel> 자리를 커밋 8458028 로 (메모: assist-popover-revert) */
+.scene-edit-title .assist {
+  position: relative;
+  flex-shrink: 0;
+  margin-top: 0;
+  display: flex;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.scene-edit-title .assist-undo {
+  margin: 0;
+}
+
+.scene-edit-title .assist-box {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 20;
+  width: min(440px, calc(100vw - 2 * var(--space-4)));
+  max-height: min(70vh, 640px);
+  overflow-y: auto;
+  margin-top: 0;
+  background: var(--color-canvas);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
 }
 
 .scene-edit-list {
@@ -2807,7 +2842,7 @@ button.ghost.pron-remove {
   margin-top: 0;
 }
 
-.scene-edit-title > .muted {
+.scene-edit-title > div > .muted {
   margin: 0;
 }
 
