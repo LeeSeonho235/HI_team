@@ -358,7 +358,7 @@ a:focus-visible {
   to { opacity: 1; transform: none; }
 }
 .app[data-mode-switched] .panel.rise {
-  animation: rise-quick 0.55s var(--ease-out-soft) both; /* 0.3초는 휙 지나가서 조금 천천히 */
+  animation: rise-quick 1.2s var(--ease-out-soft) both; /* 0.3초는 휙, 0.55·0.85초도 빨라 보여서 1.2초 */
   animation-delay: 0s;
 }
 
@@ -1057,6 +1057,15 @@ a.button-link {
 
 .result-head .panel-title {
   margin-bottom: 0;
+}
+
+/* 결과 화면 제목: 남는 폭을 차지하고 길면 그 안에서 줄을 바꾼다. 이게 없으면 긴 제목이 한 줄을 다 차지해
+   오른쪽 [영상↓][PPT↓] 묶음이 제목 아래 줄로 밀려 내려가고, 그만큼 강의 알약(길이 · 장면 수)도 내려갔다.
+   폭이 12em 도 안 남는 좁은 화면에서만 버튼 묶음이 아래로 내려간다 */
+.result-head > .panel-title {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* 결과 화면·최종 영상 화면 패널: 메뉴 아래 32px + 16px = 48px.
@@ -3378,12 +3387,45 @@ button.ghost.pron-remove {
   .login-brand-name { font-size: 24px; }
 }
 
-.mypage-head {
-  margin-bottom: var(--space-5);
+/* 마이페이지 머리: 박스 없이 제목 + 이메일 한 줄. 폭 720px 회색 박스로 두면 아래 1200px 갤러리(박스 없음)와
+   폭·모양이 달라 혼자 떠 보였다. 갤러리와 같은 폭·왼쪽 선에 맞춘다 */
+.panel.mypage-head {
+  max-width: none;
+  margin-bottom: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+.mypage-head .panel-title {
+  margin-bottom: var(--space-1);
+}
+
+.mypage-head > .muted {
+  margin: 0;
+}
+
+/* 마이페이지 안 칸 제목("전체 영상"·"진행 중이거나 끝나지 못한 작업")은 페이지 제목(28px)보다 조금 작게 25px.
+   셋 다 28px 이면 위계가 없어 제목만 세 번 크게 반복돼 보였다. 첫 화면 둘러보기 제목은 그대로 */
+.mypage-head ~ .gallery .section-title,
+.mypage-head ~ .mypage-unfinished .section-title {
+  font-size: 25px;
+  letter-spacing: -0.6px;
+}
+
+/* 머리 바로 아래 갤러리: 첫 화면처럼 큰 칸 간격(56px) 대신 붙여서 한 덩어리로 */
+.mypage-head + .gallery {
+  margin-top: var(--space-6);
 }
 
 .mypage-unfinished {
+  width: 100%; /* 위 갤러리와 같은 폭·왼쪽 선 */
   margin-top: var(--space-6);
+}
+
+/* 제목과 목록 사이: 위 "전체 영상" 제목과 카드 사이(24px)와 같게 */
+.mypage-unfinished .section-title {
+  margin-bottom: var(--space-5);
 }
 
 .mypage-list {
