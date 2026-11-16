@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, undoAssist } from '../api'
-import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_PHOTO_RIGHTS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
-import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, sceneOptionLabel, targetProblem } from '../lib/assistTarget'
+import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
+import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, targetProblem } from '../lib/assistTarget'
 import { sceneKindName } from '../lib/format'
 
-// AI 도우미 (대본 수정 화면의 영상 위쪽): 대상 장면 고르기 → 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기].
-// 특정 장면에 붙어 있지 않다: 대상 장면은 드롭다운이고, 요청 속의 "3번 장면" 같은 말로도 바뀐다. 한 번에 한 장면씩만 다룬다.
+// AI 도우미 (대본 수정 화면의 장면 목록 위): "[장면 n ▾] 어떻게 바꿀까요?" + 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기]. 예시·안내는 상자 맨 아래.
+// 특정 장면에 붙어 있지 않다: 대상 장면은 질문 속 장면 번호 메뉴(ScenePicker)이고, 요청 속의 "3번 장면" 같은 말로도 바뀐다. 한 번에 한 장면씩만 다룬다.
 // 미리보기는 글과 사진 썸네일뿐이다 (영상은 [적용] 뒤에 그 장면만 다시 만든다). 모델·회사 이름은 어디에도 쓰지 않는다.
 // 아이콘은 범용 반짝이 모양을 직접 그린 SVG.
 const SPARKLE = 'M12 2.5l2.3 6.7 6.7 2.3-6.7 2.3L12 20.5l-2.3-6.7L3 11.5l6.7-2.3z M19 3l.8 2.2L22 6l-2.2.8L19 9l-.8-2.2L16 6l2.2-.8z'
@@ -19,10 +19,88 @@ export function SparkleIcon({ size = 18 }) {
   )
 }
 
+// [자세히 보기] 안 한 줄: "바꿀 수 있는 것: …"의 앞부분(콜론까지)만 굵게. 뒷부분은 따로 칸이라
+// 줄이 바뀌어도(\n 또는 폭이 모자랄 때) 첫 항목과 같은 세로선에서 이어진다
+function HelpLine({ text }) {
+  const at = text.indexOf(': ')
+  if (at < 0) return <p className="assist-note">{text}</p>
+  return (
+    <p className="assist-note assist-help-line">
+      <strong>{text.slice(0, at + 1)}</strong>
+      <span>{text.slice(at + 2)}</span>
+    </p>
+  )
+}
+
+// 상자 맨 위 "[장면 1 ▾] 어떻게 바꿀까요?"의 장면 고르기: 누르면(또는 ↓ 키) 장면 목록이 열린다 (마우스를 올리기만 해서는 안 열린다).
+// 바깥을 누르거나 Esc·Tab, 다시 누르면 닫힌다. 메뉴 모양은 갤러리·분량 메뉴(.gallery-menu)와 같다
+function ScenePicker({ scenes, value, disabled, onPick }) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef(null)
+  const buttonRef = useRef(null)
+  const listRef = useRef(null)
+  const focusList = useRef(false) // 열면 고른 장면에 초점 (키보드로 바로 위아래 이동)
+  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false) }
+    document.addEventListener('pointerdown', onDown)
+    if (focusList.current) {
+      const items = listRef.current ? [...listRef.current.querySelectorAll('[role="option"]')] : []
+      const at = Math.max(0, scenes.findIndex((x) => x.n === value))
+      if (items[at]) items[at].focus()
+    }
+    focusList.current = false
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  const close = () => { setOpen(false); if (buttonRef.current) buttonRef.current.focus() }
+  const pick = (n) => { onPick(n); close() }
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); return }
+    if (e.key === 'Tab') { setOpen(false); return }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return
+    e.preventDefault()
+    const items = [...listRef.current.querySelectorAll('[role="option"]')]
+    const now = items.indexOf(document.activeElement)
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+      : Math.min(items.length - 1, Math.max(0, now + (e.key === 'ArrowDown' ? 1 : -1)))
+    if (items[next]) items[next].focus()
+  }
+  return (
+    <span className="assist-pick" ref={wrapRef} onKeyDown={open ? onKey : undefined}>
+      <button
+        ref={buttonRef} type="button" className="assist-pick-button" aria-haspopup="listbox" aria-expanded={open}
+        aria-label={`대상 장면 ${value} (바꾸려면 누르세요)`} disabled={disabled}
+        onClick={() => { focusList.current = !open; setOpen((o) => !o) }}
+        onKeyDown={(e) => { if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); focusList.current = true; setOpen(true) } }}
+      >
+        장면 {value}
+        <svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" focusable="false">
+          <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      </button>
+      <span ref={listRef} className={open ? 'gallery-menu assist-pick-menu is-open' : 'gallery-menu assist-pick-menu'} role="listbox" aria-label="대상 장면">
+        {scenes.map((x) => (
+          <button key={x.n} type="button" role="option" aria-selected={x.n === value} aria-checked={x.n === value} className="gallery-menu-item"
+            tabIndex={open ? 0 : -1} title={`장면 ${x.n} · ${x.title}`} onClick={() => pick(x.n)}>
+            <span className="assist-pick-label">장면 {x.n} · {x.title}</span>
+            {x.n === value && (
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5 12.5l4.5 4.5L19 7.5" />
+              </svg>
+            )}
+          </button>
+        ))}
+      </span>
+    </span>
+  )
+}
+
 // scenes: 서버 scenes 응답의 장면들. currentN: 지금 보고 있는 장면 번호 (대상 장면의 기본값).
 // undoList: 서버가 알려 준 되돌릴 수 있는 장면 [{n, changed}] (도우미로 바뀐 장면). onUndone(n): 되돌리기를 시작했다 (이동·강조는 호출한 쪽이 한다)
 // disabled: 다시 만드는 중이거나 아직 만들지 않은 수정이 있을 때 (why 가 이유). onApplied(n): 적용을 시작했다 (그 장면으로 이동·강조는 호출한 쪽이 한다)
-export default function AssistPanel({ jobId, scenes, currentN, disabled, why, onApplied, undoList = [], onUndone = () => {} }) {
+// onPickScene(n): 창 맨 위 [장면 n ▾]에서 장면을 골랐다 (영상·장면 목록을 그 장면으로 옮기는 건 호출한 쪽이 한다)
+export default function AssistPanel({ jobId, scenes, currentN, disabled, why, onApplied, undoList = [], onUndone = () => {}, onPickScene = () => {} }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [override, setOverride] = useState(null) // 사용자가 고르거나 요청 글의 번호로 바뀐 대상 (null 이면 지금 보는 장면을 따라간다)
@@ -40,6 +118,8 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
   const alive = useRef(true)
   const lastParsed = useRef(null)
   const fileInput = useRef(null)
+  const inputRef = useRef(null) // 입력란: 글이 늘면 높이도 늘어난다 (손으로 크기 조절은 막음)
+  const toggleRef = useRef(null) // [✕]로 닫으면 초점을 [✦ 도우미]로 돌려준다
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => { setOverride(null) }, [currentN]) // 다른 장면을 고르면 대상도 그 장면을 따라간다
 
@@ -53,7 +133,14 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
   const blocked = disabled || loading || applying || undoing
   const undo = undoInfo(undoList, targetN)
 
-  useEffect(() => { setProposal(null); setError(''); setUndoAsk(false); setUndoError('') }, [targetN]) // 대상이 바뀌면 이전 미리보기는 버린다
+  useEffect(() => { setProposal(null); setError(''); setUndoAsk(false); setUndoError('') }, [targetN])
+  // 입력란 높이를 글에 맞춘다: 한 번 줄였다가 내용 높이(scrollHeight)로. 너무 길면 CSS max-height 에서 멈추고 칸 안에서 스크롤
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [text, open]) // 대상이 바뀌면 이전 미리보기는 버린다
 
   useEffect(() => {
     if (!file) { setFileUrl(''); return undefined }
@@ -172,7 +259,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
   return (
     <section className="assist" aria-label="도우미">
       <button
-        type="button" className="ghost assist-toggle" aria-expanded={open} aria-controls="assist-box"
+        ref={toggleRef} type="button" className="ghost assist-toggle" aria-expanded={open} aria-controls="assist-box"
         aria-label="AI 도우미에게 부탁하기" title={disabled && why ? why : 'AI 도우미에게 장면 하나를 부탁하기'}
         disabled={disabled} onClick={() => setOpen((o) => !o)}
       >
@@ -199,64 +286,19 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
       )}
       {open && target && (
         <div className="assist-box" id="assist-box">
-          <p className="assist-note">{ASSIST_BASIC}</p>
-          <details className="assist-help">
-            <summary>자세히 보기</summary>
-            <p className="assist-note">{ASSIST_CANT}</p>
-          </details>
-
-          <div className="assist-target">
-            <label className="assist-label" htmlFor="assist-target">대상 장면</label>
-            <select id="assist-target" className="assist-select" value={target.n} disabled={blocked} onChange={(e) => { setOverride(Number(e.target.value)); lastParsed.current = null }}>
-              {scenes.map((s) => <option key={s.n} value={s.n}>{sceneOptionLabel(s)}</option>)}
-            </select>
-          </div>
-
-          <div className="assist-examples">
-            <p className="assist-examples-title">이렇게 해볼 수 있어요</p>
-            <div className="assist-chips">
-              {examples.map((x) => (
-                <button key={x.key} type="button" className="ghost assist-chip" disabled={blocked || !x.enabled} title={x.enabled ? undefined : '먼저 사진을 올려 주세요'} onClick={() => changeText(x.text)}>
-                  {x.text}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <label className="assist-label" htmlFor="assist-prompt">{target.n}번 장면을 어떻게 바꿀까요?</label>
-          <div
-            className={`assist-composer${dragging ? ' is-dragging' : ''}${blocked ? ' is-disabled' : ''}`}
-            onDragOver={(e) => { e.preventDefault(); if (!blocked) setDragging(true) }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={onDrop}
-          >
-            {file && (
-              <div className="assist-attached">
-                <img src={fileUrl} alt="올린 사진 미리보기" className="assist-thumb" />
-                <span className="assist-file-name">{file.name}</span>
-                <button type="button" className="assist-remove" aria-label="사진 지우기" disabled={blocked} onClick={clearFile}>×</button>
-              </div>
-            )}
-            <textarea
-              id="assist-prompt" className="assist-input" rows={2} value={text} placeholder={assistPlaceholder(target.n)}
-              disabled={blocked} onChange={(e) => changeText(e.target.value)} onPaste={onPaste}
-              onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canAsk) ask() }}
-            />
-            <div className="assist-composer-bar">
-              <button type="button" className="assist-attach" aria-label="사진 올리기 (png, jpg, webp)" title="사진 올리기 · 끌어다 놓기 · 붙여넣기" disabled={blocked} onClick={() => fileInput.current && fileInput.current.click()}>
-                <span aria-hidden="true">📎</span>
-              </button>
-              <input ref={fileInput} type="file" accept={PHOTO_ACCEPT} hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
-              <span className="assist-rights">{ASSIST_PHOTO_RIGHTS}</span>
-            </div>
-          </div>
-          {fileError && <p className="error-text" role="alert">{fileError}</p>}
-          {support.kind === 'none' && <p className="assist-note" role="status">이 장면은 도우미로 바꿀 수 없어요 (원본 슬라이드 그림이 들어간 장면)</p>}
-          {needsPhoto && <p className="assist-note" role="status">{photoHint(Boolean(undo))}</p>}
-          {problem && <p className="error-text" role="alert">{problem}</p>}
-
-          <div className="assist-row">
-            <span className={`assist-count${ps.over ? ' is-over' : ''}`}>{ps.len}/{ASSIST_MAX_CHARS}자</span>
+          {/* 오른쪽 위 [✕]: 도우미 창 닫기 (적던 글·사진·미리보기는 그대로 두어 다시 열면 이어서) */}
+          <button type="button" className="assist-close" aria-label="도우미 창 닫기" title="닫기"
+            onClick={() => { setOpen(false); if (toggleRef.current) toggleRef.current.focus() }}>
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+              fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+          {/* 입력란을 맨 위에: "[장면 1 ▾] 어떻게 바꿀까요?" — 장면 번호를 누르면 장면 목록이 열려 거기서 바꾼다 */}
+          <div className="assist-ask">
+            <ScenePicker scenes={scenes} value={target.n} disabled={blocked} onPick={(n) => { setOverride(n); lastParsed.current = null; onPickScene(n) }} />
+            <label className="assist-label" htmlFor="assist-prompt">어떻게 바꿀까요?</label>
+            {/* 같은 줄 오른쪽 끝 ([✕] 바로 왼쪽): [사진 빼기] [부탁하기] */}
             <span className="assist-actions">
               {showRemovePhoto(support, undo) && (
                 <button type="button" className="ghost" disabled={blocked || Boolean(problem)} onClick={() => ask(true)}>사진 빼기</button>
@@ -266,6 +308,53 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
               </button>
             </span>
           </div>
+          {/* 글 쓰는 칸 (사진을 끌어다 놓거나 붙여넣어도 아래 사진 칸에 들어간다) */}
+          <div
+            className={`assist-composer${blocked ? ' is-disabled' : ''}`}
+            onDragOver={(e) => { e.preventDefault(); if (!blocked) setDragging(true) }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={onDrop}
+          >
+            <textarea
+              // writingsuggestions="false": Edge 의 "재작성을 도와 달라고 Edge에게 부탁하기"(Copilot 다시 쓰기) 같은 브라우저 글쓰기 도우미를 이 칸에서는 띄우지 않는다
+              ref={inputRef} id="assist-prompt" className="assist-input" rows={2} writingsuggestions="false" value={text} placeholder={assistPlaceholder()}
+              disabled={blocked} onChange={(e) => changeText(e.target.value)} onPaste={onPaste}
+              onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canAsk) ask() }}
+            />
+          </div>
+          {/* 입력칸 바로 아래 한 줄: 왼쪽 이미지 칸(점선, 누르거나 끌어다 놓기·붙여넣기), 오른쪽 글자 수. [부탁하기]는 맨 위 질문 줄 오른쪽 */}
+          <div className="assist-row is-count">
+            <div
+              className={`assist-photo${dragging ? ' is-dragging' : ''}${blocked ? ' is-disabled' : ''}`}
+              onDragOver={(e) => { e.preventDefault(); if (!blocked) setDragging(true) }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
+            >
+              {file ? (
+                <div className="assist-attached">
+                  <img src={fileUrl} alt="올린 이미지 미리보기" className="assist-thumb" />
+                  <span className="assist-file-name">{file.name}</span>
+                  <button type="button" className="assist-remove" aria-label="이미지 지우기" disabled={blocked} onClick={clearFile}>×</button>
+                </div>
+              ) : (
+                <button type="button" className="assist-attach" aria-label="이미지 넣기 (png, jpg, webp)" title="이미지 넣기 · 끌어다 놓기 · 붙여넣기" disabled={blocked} onClick={() => fileInput.current && fileInput.current.click()}>
+                  {/* 클립 아이콘: 다른 아이콘들(다운로드·연필)처럼 선으로 그린 SVG (이모지 대신) */}
+                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
+                    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                  </svg>
+                  <span>이미지 넣기</span>
+                </button>
+              )}
+              <input ref={fileInput} type="file" accept={PHOTO_ACCEPT} hidden onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
+            </div>
+            <span className={`assist-count${ps.over ? ' is-over' : ''}`}>{ps.len}/{ASSIST_MAX_CHARS}자</span>
+          </div>
+          {fileError && <p className="error-text" role="alert">{fileError}</p>}
+          {support.kind === 'none' && <p className="assist-note" role="status">이 장면은 도우미로 바꿀 수 없어요 (원본 슬라이드 그림이 들어간 장면)</p>}
+          {needsPhoto && <p className="assist-note" role="status">{photoHint(Boolean(undo))}</p>}
+          {problem && <p className="error-text" role="alert">{problem}</p>}
+
           {error && <p className="error-text" role="alert">{error}</p>}
 
           {proposal && (
@@ -306,6 +395,25 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
               </div>
             </div>
           )}
+
+          {/* 예시는 [자세히 보기]처럼 접어 둔다 (기본 접힘). 누르면 펼쳐진다 */}
+          <details className="assist-examples">
+            <summary className="assist-examples-title">이렇게 해볼 수 있어요</summary>
+            <div className="assist-chips">
+              {examples.map((x) => (
+                <button key={x.key} type="button" className="ghost assist-chip" disabled={blocked || !x.enabled} title={x.enabled ? undefined : '먼저 사진을 올려 주세요'} onClick={() => changeText(x.text)}>
+                  {x.text}
+                </button>
+              ))}
+            </div>
+          </details>
+
+          {/* 할 수 있는 것·안 되는 것은 [자세히 보기] 안에 */}
+          <details className="assist-help">
+            <summary>자세히 보기</summary>
+            <HelpLine text={ASSIST_BASIC} />
+            <HelpLine text={ASSIST_CANT} />
+          </details>
         </div>
       )}
     </section>

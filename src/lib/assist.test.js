@@ -85,8 +85,8 @@ test('사진 안내와 목소리 안내가 미리보기 줄로 나온다', async
   assert.ok(lines.some((t) => t.includes('색·분위기')))
   assert.ok(lines.some((t) => t.includes('PPT')))
   assert.deepEqual(noticeLines({ voice_kept: true, notes: [] }), []) // 사진이 없는 요청에는 목소리 안내를 붙이지 않는다
-  assert.equal(ASSIST_BASIC, '준비된 화면 안에서, 한 번에 한 장면씩 화면 글·대본·사진을 바꿔줘요.')
-  assert.equal(ASSIST_CANT, '안 되는 것: 장면 추가·삭제 · 색·크기·위치 직접 조절 · 영상·음악 넣기 · 여러 장면 한 번에 바꾸기')
+  assert.equal(ASSIST_BASIC, '바꿀 수 있는 것: 화면의 글, 사진')
+  assert.equal(ASSIST_CANT, '바꿀 수 없는 것: 장면 추가·삭제, 색·크기·위치 조절, 영상·음악 넣기,\n여러 장면 한 번에 바꾸기')
   assert.ok(!/목차/.test(ASSIST_BASIC + ASSIST_CANT)) // "장면"으로 통일
   assert.equal(ASSIST_PHOTO_RIGHTS, '사용 권한이 있는 이미지만 올려 주세요')
   for (const t of [ASSIST_BASIC, ASSIST_CANT, ASSIST_PHOTO_RIGHTS, ...lines]) assert.ok(!BANNED.test(t))

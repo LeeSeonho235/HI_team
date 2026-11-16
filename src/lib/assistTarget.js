@@ -108,10 +108,11 @@ export function assistSupport(scene) {
 
 // ---------------------------------------------------------------- 예시 문장 (번호는 지금 대상 장면)
 
+// 화면 순서: 두 개씩 짝 — [단계별로][더 쉽게] / [표로][더 짧게] / [숫자 강조][사진] (도우미 창 폭에서 한 줄에 둘씩)
 export const EXAMPLE_ACTIONS = [
   { key: 'steps', text: '단계별로 보여 주세요', josa: '을' },
-  { key: 'table', text: '표(비교)로 바꿔 주세요', josa: '을' },
   { key: 'easy', text: '더 쉽게 써 주세요', josa: '을' },
+  { key: 'table', text: '표(비교)로 바꿔 주세요', josa: '을' },
   { key: 'short', text: '더 짧게 해 주세요', josa: '을' },
   { key: 'number', text: '숫자를 크게 강조해 주세요', josa: '의' },
 ]
@@ -122,7 +123,8 @@ export function exampleSentences(n, hasFile) {
   return out
 }
 
-export const assistPlaceholder = (n) => `${n}번 장면을 세 단계로 나눠서 보여 주세요`
+// 입력란 안 회색 안내: 무엇을 적으면 되는지만 (예시는 아래 [이렇게 해볼 수 있어요]에. 장면은 위 [장면 n ▾]에서 고르므로 번호는 넣지 않는다)
+export const assistPlaceholder = () => '바꾸고 싶은 내용을 자유롭게 적어 주세요'
 
 // ---------------------------------------------------------------- 사진 파일 검사 (서버의 검사와 같은 한도)
 

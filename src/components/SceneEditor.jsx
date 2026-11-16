@@ -795,12 +795,13 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
   // 다른 씬으로: 고친 대본은 drafts 에 남겨 두고 옮긴다 (그 씬을 처음부터 재생)
   // 옮겼으면 true (재생하다 씬 끝에서 다음 씬으로 넘어갈 때 쓴다)
-  function go(target) {
+  // play: 옮긴 뒤 재생할지 (장면 목록을 누르면 재생, 도우미 창에서 장면을 고르면 멈춘 채로)
+  function go(target, play = true) {
     if (busy || checking || target === scene.n) return false
     if (!saveDrafts()) return false
     setNotice('')
     setActionError('')
-    playOnSeek.current = true
+    playOnSeek.current = play
     showScene(scenes.find((s) => s.n === target))
     return true
   }
@@ -832,7 +833,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         }
         await savePronunciation(jobId, rows.entries, false, false)
         if (rows.account && Object.keys(rows.account).length) {
-          await saveGlossary(rows.account).catch((e) => alive.current && setActionError(`읽는 법은 저장했지만 모든 영상 저장은 못 했어요 (${errorText(e.code)})`))
+          await saveGlossary(rows.account).catch((e) => alive.current && setActionError(`읽는 법은 저장했지만 용어 사전 저장은 못 했어요 (${errorText(e.code)})`))
         }
         if (!alive.current) return
         pronRows.current = { entries: null, account: null }
@@ -926,7 +927,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         try {
           await saveGlossary(accountEntries)
         } catch (e) {
-          setActionError(`이 영상에는 적용했지만 모든 영상 저장은 못 했어요 (${errorText(e.code)})`)
+          setActionError(`이 영상에는 적용했지만 용어 사전 저장은 못 했어요 (${errorText(e.code)})`)
         }
       }
       if (!alive.current) return null
@@ -1013,7 +1014,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       <div className="scene-edit-head">
         <div>
           <h2 id="scene-edit-title" className="panel-title">
-            대본 수정{title && <span className="scene-edit-video-title"> - 「{title}」</span>}
+            대본 수정{title && <span className="scene-edit-video-title"> · 「{title}」</span>}
           </h2>
           <p className="muted">장면 {scenes.length}개 · 총 {formatClock(total)}</p>
         </div>
@@ -1046,15 +1047,23 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         </div>
       </div>
 
-      <AssistPanel
-        jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking || pendingDrafts}
-        why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
-        undoList={data.assist_undo}
-        onApplied={(n) => startAssistRebuild(n, false)}
-        onUndone={(n) => startAssistRebuild(n, true)}
-      />
-
       <div className="scene-edit-body">
+        {/* [✦ 도우미]: 오른쪽 칸 맨 위(장면 목록 위, 장면 제목과 같은 높이)에 목록 폭으로. 상자는 그 아래 목록 위로 떠서 열려 영상을 밀지 않는다.
+            좁은 화면에서는 목록 바로 위 (styles.css .scene-edit-assist) */}
+        <div className="scene-edit-assist">
+        <AssistPanel
+          jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking || pendingDrafts}
+          why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
+          undoList={data.assist_undo}
+          onApplied={(n) => startAssistRebuild(n, false)}
+          onPickScene={(n) => { // 도우미 창에서 장면을 고르면: 영상은 그 장면 처음에서 멈춘 채로, 장면 목록도 그 장면으로
+            if (videoRef.current) videoRef.current.pause()
+            if (n === scene.n) seek(scene.start_sec)
+            else go(n, false)
+          }}
+          onUndone={(n) => startAssistRebuild(n, true)}
+        />
+        </div>
         <ol className="scene-edit-list" aria-label="장면 목록">
           {scenes.map((s, i) => {
             const draft = allDrafts[s.n]

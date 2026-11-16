@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { getGlossary } from '../api'
 import { editLimitText } from '../lib/format'
 import { useConfirm } from './ConfirmDialog'
+import { smoothScrollTo } from '../lib/revealBelow'
 import { MAX_ROWS, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesWithWord, speechSegments } from '../lib/pronunciation'
 
 // 발음 교정 (대본 수정 화면의 씬 아래, 기본 접힘): 목소리가 실제로 읽는 글을 보여 주고, 낱말의 읽는 법을 정한다.
@@ -10,6 +12,10 @@ import { MAX_ROWS, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesW
 // 파란 글: 사전·용어집으로 바꿔 읽는 낱말 / 노란 글: 읽는 법 확인이 필요한 낱말 (서버 media/pron_check.py, 추천 읽기는 참고용)
 const CHECK_DELAY_MS = 400
 const OPEN_KEY = 'pron-panel-open' // 펼친 상태 기억 (이 브라우저만, 읽지 못하면 접힌 채로)
+const FOLD_MS = 300 // 펼치고 접는 시간 (높이가 부드럽게 바뀐다)
+const NAV_SPACE = 64 + 8 // 위 메뉴 줄 + 여백: 펼친 칸이 화면보다 길면 칸 위끝을 여기까지만 올린다
+const OPEN_BELOW = 80 // 펼친 칸 아래로 이만큼 더 보이게 내린다 (16px 는 덜 내려가 보였다)
+const reduceMotion = () => typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const readOpen = () => { try { return window.localStorage.getItem(OPEN_KEY) === '1' } catch { return false } }
 const writeOpen = (v) => { try { window.localStorage.setItem(OPEN_KEY, v ? '1' : '0') } catch { /* 저장 못 해도 화면은 그대로 */ } }
 let nextId = 1
@@ -19,13 +25,17 @@ const focusSay = (id) => setTimeout(() => { const el = document.getElementById(`
 // draftsPending: 고친 대본이 있다 (적용하기는 저장만 하고 [이대로 만들기]가 고친 씬에 함께 적용한다). onRows: 아직 저장 안 한 입력줄(entries, accountEntries)을 부모에 알린다
 // (부모가 [이대로 만들기] 때 먼저 저장). resetToken 이 바뀌면 입력줄을 비운다. staleScenes: 저장만 해 두고 아직 안 만든 씬 (onRebuildStale: 지금 만들기)
 export default function PronunciationPanel({ pron, sceneN, disabled, draftsPending, onCheck, onSave, onRows, resetToken, staleScenes = [], staleLabel, onRebuildStale }) {
-  const [askConfirm, confirmDialog] = useConfirm() // 모든 영상에서 지우기 확인
+  const [askConfirm, confirmDialog] = useConfirm() // 용어 사전에서도 지우기 확인
   const [shown, setShown] = useState(readOpen) // 펼침 (기본 접힘: 대본 수정 화면을 간단하게)
   const [rows, setRows] = useState(() => [newRow()]) // 낱말·읽는 법 줄들 (한 번에 적용)
-  const [account, setAccount] = useState({}) // 계정 용어집 (목록의 "모든 영상" 표시)
+  const [account, setAccount] = useState({}) // 계정 용어집 = 나만의 용어 사전 (목록의 "용어 사전" 표시)
   const [check, setCheck] = useState(null) // {key, result}
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const rootRef = useRef(null) // 접힌 줄이든 펼친 칸이든 지금 보이는 바깥 칸
+  const fold = useRef(null) // 펼치는 중이면 {from: 접힌 줄 높이}, 접는 중이면 'closing'
+  const collapsedH = useRef(56) // 접힌 줄 높이 (접을 때 이 높이까지 줄인다)
+  const collapsedTop = useRef('24px') // 접힌 줄 위 여백 (펼친 칸과 달라서 효과 중에 같이 바꿔 움찔하지 않게)
 
   const glossary = pron ? pron.glossary : {}
   const unsure = pron ? pron.unsure : []
@@ -61,21 +71,58 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     }
   }, [key, onCheck])
 
+  // [발음 교정 열기]: 접힌 줄 높이에서 펼친 칸 높이까지 부드럽게 늘리고, 동시에 펼친 칸이 보이게 화면을 내린다
+  // (칸이 화면보다 길면 칸 위끝이 메뉴 아래에 오도록만). 움직임 줄이기 설정이면 바로 바뀌고 스크롤만 한다
+  useLayoutEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    if (!shown) { collapsedH.current = el.offsetHeight || collapsedH.current; collapsedTop.current = getComputedStyle(el).marginTop; return }
+    const pending = fold.current
+    if (!pending || pending === 'closing') return
+    fold.current = null
+    const to = el.offsetHeight
+    const r = el.getBoundingClientRect()
+    const by = Math.min(r.top + to + OPEN_BELOW - window.innerHeight, r.top - NAV_SPACE)
+    if (by > 0) smoothScrollTo(window.scrollY + by)
+    if (reduceMotion() || !el.animate) return
+    el.style.overflow = 'hidden'
+    const top = getComputedStyle(el).marginTop
+    const anim = el.animate([{ height: `${pending.from}px`, marginTop: collapsedTop.current, opacity: 0.4 }, { height: `${to}px`, marginTop: top, opacity: 1 }], { duration: FOLD_MS, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
+    anim.onfinish = anim.oncancel = () => { el.style.overflow = '' }
+  }, [shown])
+
   if (!pron || !pron.editable || !scene) return null
 
   const sceneUnsure = unsure.filter((u) => u.scenes.includes(sceneN))
   const replacedHere = new Set(scene.replacements.map((r) => r.word)).size
   const toggle = (v) => { setShown(v); writeOpen(v) }
+  const open = () => {
+    fold.current = { from: rootRef.current ? rootRef.current.offsetHeight : collapsedH.current }
+    toggle(true)
+  }
+  // [접기]: 펼친 칸 높이에서 접힌 줄 높이까지 부드럽게 줄인 뒤 접힌 줄로 바꾼다
+  const close = () => {
+    const el = rootRef.current
+    if (fold.current === 'closing') return
+    if (!el || reduceMotion() || !el.animate) { toggle(false); return }
+    fold.current = 'closing'
+    el.style.overflow = 'hidden'
+    // 높이만 줄인다 (흐리게 하면 접힌 줄이 또렷하게 나올 때 깜빡인다). 끝나면 접힌 줄로 먼저 바꾼 뒤(flushSync) 효과를 지운다:
+    // 순서가 반대면 한 프레임 동안 펼친 칸이 원래 높이로 번쩍 보인다
+    const anim = el.animate([{ height: `${el.offsetHeight}px`, marginTop: getComputedStyle(el).marginTop }, { height: `${collapsedH.current}px`, marginTop: collapsedTop.current }], { duration: FOLD_MS, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' })
+    anim.onfinish = () => { fold.current = null; flushSync(() => toggle(false)); anim.cancel(); el.style.overflow = '' }
+  }
 
   if (!shown) {
+    // 사이트 말투(~해요)로 한 문장. "발음을 확인할 낱말"은 장면 목록의 [발음 확인] 표시와 같은 말
     const summary = [
-      sceneUnsure.length ? `확인이 필요한 낱말 ${sceneUnsure.length}개` : '확인이 필요한 낱말 없음',
-      replacedHere ? `바꾼 낱말 ${replacedHere}개` : null,
+      sceneUnsure.length ? `이 장면에 발음을 확인할 낱말이 ${sceneUnsure.length}개 있어요` : '이 장면은 발음을 확인할 낱말이 없어요',
+      replacedHere ? `바꿔 읽는 낱말 ${replacedHere}개` : null,
     ].filter(Boolean).join(' · ')
     return (
-      <div className="pron pron-collapsed">
-        <button type="button" className="chip pron-open" aria-expanded="false" onClick={() => toggle(true)}>발음 교정 열기</button>
-        <span className={sceneUnsure.length ? 'pron-summary is-warn' : 'pron-summary muted'}>이 장면: {summary}</span>
+      <div className="pron pron-collapsed" ref={rootRef}>
+        <button type="button" className="chip pron-open" aria-expanded="false" onClick={open}>발음 교정 열기</button>
+        <span className={sceneUnsure.length ? 'pron-summary is-warn' : 'pron-summary muted'}>{summary}</span>
       </div>
     )
   }
@@ -117,7 +164,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
 
   async function remove(w) {
     const inAll = account[w] !== undefined
-    if (inAll && !(await askConfirm({ title: '모든 영상에서 지울까요?', text: `${w}은(는) 모든 영상에 적용돼 있어요. 지우면 다음 영상부터도 적용되지 않아요.`, confirmLabel: '지우기' }))) return
+    if (inAll && !(await askConfirm({ title: '용어 사전에서도 지울까요?', text: `${w}은(는) 나만의 용어 사전에 들어 있어요. 지우면 다음 영상부터도 적용되지 않아요.`, confirmLabel: '지우기' }))) return
     apply({ [w]: null }, inAll ? { [w]: null } : null)
   }
 
@@ -131,11 +178,11 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
   const registered = Object.entries(glossary)
 
   return (
-    <section className="pron" aria-labelledby="pron-title">
+    <section className="pron" aria-labelledby="pron-title" ref={rootRef}>
       {confirmDialog}
       <div className="pron-head">
         <h4 id="pron-title" className="pron-title">목소리가 읽는 글</h4>
-        <button type="button" className="ghost pron-remove" aria-expanded="true" onClick={() => toggle(false)}>접기</button>
+        <button type="button" className="ghost pron-remove" aria-expanded="true" onClick={close}>접기</button>
       </div>
       <p className="pron-speech">
         {/* 파란 글(바꾼 낱말)·노란 글(확인이 필요한 낱말)을 누르면 아래 칸에 채워진다 (파란 글은 읽는 법을 다시 고칠 때) */}
@@ -163,9 +210,9 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
                   <span className="pron-word">{w}</span>
                   <span className="muted" aria-hidden="true">→</span>
                   <span className="pron-word is-replaced">{s}</span>
-                  {/* 모든 영상에 적용한 낱말은 "모든 영상", 이 영상에만 적용한 낱말은 그 낱말이 든 장면 (없으면 칸을 맞추려고 빈 칸) */}
+                  {/* 용어 사전에 추가한 낱말은 "용어 사전", 이 영상에만 적용한 낱말은 그 낱말이 든 장면 (없으면 칸을 맞추려고 빈 칸) */}
                   {account[w] !== undefined
-                    ? <span className="mark-tag">모든 영상</span>
+                    ? <span className="mark-tag">용어 사전</span>
                     : sceneTagText(scenesWithWord(pron, w))
                       ? <span className="mark-tag">{sceneTagText(scenesWithWord(pron, w))}</span>
                       : <span aria-hidden="true" />}
@@ -192,9 +239,9 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
                     onChange={(e) => setRow(r.id, { say: e.target.value })}
                     onKeyDown={(e) => { if (e.key === 'Enter' && canApply) apply(entries, accountEntries) }} />
                 </label>
-                <label className="pron-all-one" title="체크하면 다음에 만드는 영상도 이렇게 읽어요">
+                <label className="pron-all-one" title="체크하면 나만의 용어 사전에 들어가서 다음에 만드는 영상도 이렇게 읽어요">
                   <input type="checkbox" checked={r.all} disabled={saving || disabled} onChange={(e) => setRow(r.id, { all: e.target.checked })} />
-                  모든 영상에 적용
+                  용어 사전에 추가
                 </label>
               </div>
               {hints.length > 0 && (
@@ -211,8 +258,8 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
         })}
         <p className="pron-add">
           <button type="button" className="ghost" disabled={saving || disabled || rows.length >= MAX_ROWS} onClick={addRow}>+ 낱말 추가</button>
-          {/* [+ 낱말 추가] 옆: 줄마다 있는 "모든 영상에 적용"의 뜻 */}
-          <span className="muted pron-add-note">[모든 영상에 적용]을 체크한 낱말은 다음에 만드는 영상도 자동으로 이렇게 읽어요.</span>
+          {/* [+ 낱말 추가] 옆: 줄마다 있는 "용어 사전에 추가"의 뜻 */}
+          <span className="muted pron-add-note">[용어 사전에 추가]를 체크한 낱말은 다음에 만드는 영상도 자동으로 이렇게 읽어요.</span>
         </p>
         {/* 다시 만들 장면 안내("씬 N의 목소리를 다시 만들어요")는 띄우지 않는다. 대본에 그 낱말이 없을 때의 안내만 */}
         {fresh && fresh.ok && !(fresh.scenes && fresh.scenes.length) && <p className="pron-note">{scenesText(fresh.scenes)}</p>}
