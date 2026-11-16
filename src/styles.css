@@ -304,17 +304,19 @@ a:focus-visible {
   to { opacity: 1; }
 }
 
-.top-nav .brand {
-  animation: nav-in var(--rise-duration) var(--ease-out-soft) calc(var(--rise-stagger) * 3) both; /* 오른쪽 버튼들과 함께, 파일 넣는 박스(0.8초)보다 뒤 1.2초에 */
+/* 로그인 확인 전(data-nav=wait): 로고도 감춰 둔다. 확인이 끝나면(in) 로고와 버튼이 같은 순간(화면을 연 때부터 1.2초, TopNav.jsx 가 --nav-delay 로 남은 시간을 준다)에 함께 */
+.top-nav[data-nav='wait'] .brand {
+  opacity: 0;
 }
 
-.top-nav .top-nav-user {
-  animation: nav-in var(--rise-duration) var(--ease-out-soft) calc(var(--rise-stagger) * 3) both;
+.top-nav[data-nav='in'] .brand,
+.top-nav[data-nav='in'] .top-nav-user {
+  animation: nav-in var(--rise-duration) var(--ease-out-soft) var(--nav-delay, 0ms) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .top-nav .brand,
-  .top-nav .top-nav-user { animation: none; }
+  .top-nav[data-nav] .brand,
+  .top-nav[data-nav] .top-nav-user { animation: none; opacity: 1; }
 }
 
 .top-nav-inner {
