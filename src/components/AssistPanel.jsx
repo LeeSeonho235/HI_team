@@ -308,7 +308,8 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
             onDrop={onDrop}
           >
             <textarea
-              ref={inputRef} id="assist-prompt" className="assist-input" rows={2} value={text} placeholder={assistPlaceholder(target.n)}
+              // writingsuggestions="false": Edge 의 "재작성을 도와 달라고 Edge에게 부탁하기"(Copilot 다시 쓰기) 같은 브라우저 글쓰기 도우미를 이 칸에서는 띄우지 않는다
+              ref={inputRef} id="assist-prompt" className="assist-input" rows={2} writingsuggestions="false" value={text} placeholder={assistPlaceholder(target.n)}
               disabled={blocked} onChange={(e) => changeText(e.target.value)} onPaste={onPaste}
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canAsk) ask() }}
             />
