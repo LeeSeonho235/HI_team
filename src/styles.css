@@ -4064,9 +4064,9 @@ button.ghost.pron-remove {
   border-color: var(--color-primary);
 }
 
-/* 사진 칸: 글 칸과 따로 떨어진 점선 칸. 끌어다 놓는 중이면 연분홍 */
+/* 이미지 칸: 글 칸 아래 왼쪽의 작은 점선 칸 (글자 수와 같은 줄). 끌어다 놓는 중이면 연분홍 */
 .assist-photo {
-  margin-top: var(--space-3);
+  min-width: 0;
   border: 1px dashed var(--color-hairline);
   border-radius: var(--radius);
   background: var(--color-surface-card);
@@ -4085,8 +4085,14 @@ button.ghost.pron-remove {
 .assist-attached {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+}
+
+.assist-photo .assist-thumb {
+  width: 40px;
+  height: 40px;
 }
 
 .assist-thumb {
@@ -4119,13 +4125,12 @@ button.ghost.pron-remove {
   line-height: 1;
 }
 
-/* 사진 칸 안 [📎 사진 넣기 · 끌어다 놓거나 붙여넣어도 돼요]: 칸 전체가 누르는 곳 */
+/* 이미지 칸 안 [📎 이미지 넣기] */
 .assist-attach {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  width: 100%;
-  min-height: 44px;
+  min-height: 32px;
   padding: 0 var(--space-3);
   border: 0;
   border-radius: var(--radius);
@@ -4140,21 +4145,20 @@ button.ghost.pron-remove {
   background: var(--color-primary-pale);
 }
 
-.assist-attach-sub {
-  color: var(--color-mute);
-  font-weight: 400;
-}
-
 .assist-rights {
   margin: var(--space-1) 0 0;
   color: var(--color-mute);
   font-size: var(--font-size-small);
 }
 
-/* 입력칸 아래 글자 수 줄: 오른쪽 끝, 입력칸에 가깝게 */
+/* 입력칸 바로 아래 줄: 왼쪽 이미지 칸, 오른쪽 글자 수 */
 .assist-row.is-count {
-  justify-content: flex-end;
-  margin-top: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.assist-row.is-count .assist-count {
+  margin-left: auto;
+  flex: none;
 }
 
 .assist-actions {
