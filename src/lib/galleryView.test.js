@@ -23,13 +23,13 @@ test('로그인이 꺼진 서버는 그대로', () => {
   assert.equal(browseJobs(jobs, false), jobs)
 })
 test('둘러보기 카드: 공개 배지와 이메일, 예시는 예시 배지', () => {
-  assert.deepEqual(cardMeta(theirs, 'browse'), { badge: { text: '🌐 공개', tone: 'public' }, owner: 'you@x.com' })
-  assert.deepEqual(cardMeta(mine, 'browse'), { badge: { text: '🌐 공개', tone: 'public' }, owner: '내 영상' })
+  assert.deepEqual(cardMeta(theirs, 'browse'), { badge: { text: '🌐', label: '전체 공개', tone: 'public' }, owner: 'you@x.com' })
+  assert.deepEqual(cardMeta(mine, 'browse'), { badge: { text: '🌐', label: '전체 공개', tone: 'public' }, owner: '내 영상' })
   assert.deepEqual(cardMeta(example, 'browse'), { badge: { text: '예시', tone: 'example' }, owner: null })
 })
 test('마이페이지 카드: 공개/나만 보기 배지, 내 이메일은 안 붙인다', () => {
-  assert.deepEqual(cardMeta(mine, 'mine'), { badge: { text: '🌐 공개', tone: 'public' }, owner: null })
-  assert.deepEqual(cardMeta(mineSecret, 'mine'), { badge: { text: '나만 보기', tone: 'private' }, owner: null })
+  assert.deepEqual(cardMeta(mine, 'mine'), { badge: { text: '🌐', label: '전체 공개', tone: 'public' }, owner: null })
+  assert.deepEqual(cardMeta(mineSecret, 'mine'), { badge: { text: '🔒', label: '나만 보기', tone: 'private' }, owner: null })
   assert.equal(cardMeta(other, 'mine').owner, 'z@x.com') // 관리자가 보는 남의 작업
 })
 test('mode 없음: 예전 동작', () => {

@@ -787,10 +787,11 @@ a:focus-visible {
 .recommend-line.deck-length.is-loading {
   padding: 0 var(--space-1);
   background: transparent;
-  /* 문서 박스와 같은 높이로: 파일 칸 아래 4px 에 붙이고 아래 여백 없이 (4 + 줄 20px = 문서 박스의 파일 칸 아래 간격 24px).
+  /* 문서 박스와 같은 높이로: 파일 칸 아래 8px 에 두고 아래는 -4px (8 + 줄 20px - 4 = 문서 박스의 파일 칸 아래 간격 24px).
+     파일 칸에 너무 붙어 보여서 4→8px 로 내리고, 늘어난 4px 는 아래에서 빼 [영상 만들기] 자리는 그대로.
      글은 왼쪽, [영상 만들기]는 오른쪽이라 붙어도 겹쳐 보이지 않는다 */
-  margin-top: calc(var(--space-5) * -1 + var(--space-1));
-  margin-bottom: 0;
+  margin-top: calc(var(--space-5) * -1 + var(--space-2));
+  margin-bottom: calc(var(--space-1) * -1);
   line-height: 20px;
 }
 .recommend-line.deck-length.is-ok { margin-top: 0; }
@@ -1430,6 +1431,19 @@ a.pptx-download:hover {
   width: 100%;
   margin-top: var(--space-section);
 }
+
+/* 마이페이지 내 영상 쪽 넘기기: 나의 용어 사전과 같은 모양 (‹ 1 / 3 ›, 테두리 있는 동그란 버튼) */
+.gallery-pager { display: flex; align-items: center; justify-content: center; gap: var(--space-3); margin-top: var(--space-5); }
+.gallery-pager-count { min-width: 56px; text-align: center; font-size: var(--font-size-small); color: var(--color-mute); font-variant-numeric: tabular-nums; }
+button.gallery-pager-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; min-width: 36px; height: 36px; min-height: 36px; padding: 0;
+  border: 1px solid var(--color-stone); background: var(--color-canvas); color: var(--color-body);
+  transition: background-color 0.2s var(--ease-out-soft), border-color 0.2s var(--ease-out-soft);
+}
+button.gallery-pager-btn:disabled { border-color: var(--color-hairline); background: var(--color-canvas); color: var(--color-stone); }
+@media (hover: hover) { button.gallery-pager-btn:hover:not(:disabled) { background: var(--color-surface-card); border-color: var(--color-ash); } }
+@media (max-width: 640px) { button.gallery-pager-btn { width: 40px; min-width: 40px; height: 40px; min-height: 40px; } }
 
 /* 첫 화면 둘러보기: 스크롤해서 화면에 들어올 때 첫 화면 효과(아래에서 떠오르며 선명해짐)와 같은 움직임으로 한 번 나타난다 (Gallery.jsx) */
 .gallery.reveal {
@@ -2612,10 +2626,6 @@ a.pptx-download:hover {
   font-size: var(--font-size-small);
 }
 
-.pron-summary.is-warn {
-  color: var(--color-warn-text);
-}
-
 .pron-head {
   display: flex;
   justify-content: space-between;
@@ -3543,17 +3553,54 @@ button.ghost.pron-remove {
   text-align: center;
 }
 
-/* 목차 확인 화면: 섹션 카드를 마우스로 끌어 순서 바꾸기 (useSectionDrag). 카드 어디든 잡는다.
-   커서 모양은 그대로, 마우스를 올리면 카드 테두리가 버건디. 누르거나 끄는 중에는 테두리를 뺀다. */
-@media (hover: hover) {
-  .outline-sections > li.is-draggable:hover:not(:active):not(.is-dragging) {
-    outline: 1.5px solid var(--color-primary);
-  }
+/* 목차 확인 화면: 섹션 카드 순서 바꾸기 (useSectionDrag). 카드 왼쪽 세로 가운데 손잡이(⋮⋮)를 잡고 끈다.
+   손잡이는 카드 왼쪽 안쪽 여백(24px)에 들어가 제목·내용 자리는 그대로. 평소엔 연한 회색, 올리거나 포커스면 진하게.
+   손잡이 위에서는 터치 스크롤을 막아 손가락으로도 끌 수 있게. 커서 모양·카드 테두리는 바꾸지 않는다. */
+.outline-grip {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%); /* 카드 세로 가운데 */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-ash);
+  touch-action: none;
 }
 
-/* 방금 옮긴 카드: 1초 동안 올렸을 때와 같은 얇은 버건디 테두리 */
+.outline-grip:hover:not(:disabled),
+.outline-grip:active:not(:disabled),
+.outline-grip:focus-visible {
+  background: transparent;
+  color: var(--color-ink);
+}
+
+.outline-grip:disabled {
+  background: transparent;
+  color: var(--color-hairline);
+}
+
+
+/* 방금 옮긴 카드: 놓자마자 얇은 버건디 테두리, 0.3초 뒤 클래스가 빠지면 0.8초 동안 서서히 사라진다
+   (나타날 때는 바로, 사라질 때만 transition: 기본 상태에 transition, is-just-moved 에는 none) */
+.outline-sections > li:not(.outline-edit-card) { /* 연필 편집 화면 카드(box-shadow 강조)는 건드리지 않게 */
+  outline: 1.5px solid transparent;
+  transition: outline-color 0.8s ease-out;
+}
+
 .outline-sections > li.is-just-moved {
-  outline: 1.5px solid var(--color-primary);
+  outline-color: var(--color-primary);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .outline-sections > li:not(.outline-edit-card) { transition: none; }
 }
 
 .outline-sections > li.is-dragging {

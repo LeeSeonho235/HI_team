@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { cardMeta, madeJobs } from '../lib/galleryView'
+import { clampPage, pageCount } from '../lib/glossaryEdit'
 
 // 위에는 [가나다순] [시간순] 두 칩만. [시간순]을 누르면 아래로 작은 메뉴가 열려 최신순·오래된 순·날짜별을 고른다
 const TIME_ORDERS = [
@@ -13,6 +14,27 @@ const FLOW_LABELS = { doc: '문서', deck: 'PPT' } // 무엇으로 만든 영상
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const SLIDE_MS = 400 // 칩 폭이 바뀌는 시간 (다른 칩 색 바뀜과 같은 0.4초)
+const PAGE_ROWS = 2 // 마이페이지: 한 쪽에 카드 두 줄 (줄당 카드 수는 화면 폭에 따라 CSS --grid-columns 4·3·2·1)
+const MIN_PAGE = 4 // 한 줄에 하나뿐인 좁은 화면에서도 한 쪽에 4개는 보이게
+// CSS 의 --grid-columns 를 읽어 한 쪽 카드 수를 정한다. 화면 폭이 바뀌면 다시 센다.
+function usePageSize(on) {
+  const read = () => {
+    const cols = Number.parseInt(getComputedStyle(document.documentElement).getPropertyValue('--grid-columns'), 10) || 4
+    return Math.max(cols * PAGE_ROWS, MIN_PAGE)
+  }
+  const [size, setSize] = useState(() => (on ? read() : 0))
+  useEffect(() => {
+    if (!on) return undefined
+    const onResize = () => setSize(read())
+    onResize()
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [on])
+  return size
+}
+const Arrow = ({ d }) => (
+  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
+)
 
 const time = (j) => Date.parse(j.created_at) || 0
 // 만든 날의 "연-월" (내 컴퓨터 시간대 기준)
@@ -84,7 +106,12 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
   if (isTime(order)) lastTime.current = order
   const timeChipW = useRef(0) // [시간순] 칩의 지난 폭 (글자가 바뀌면 이 폭에서 새 폭까지 천천히)
   const [monthsOpen, setMonthsOpen] = useState(false) // 메뉴 안에서 날짜별 아래 달 목록이 펴졌다
+  // 마이페이지만 쪽 넘기기 (나의 용어 사전처럼 ‹ 1 / 3 ›). 정렬을 바꾸면 첫 쪽으로
+  const paged = mode === 'mine'
+  const pageSize = usePageSize(paged)
+  const [page, setPage] = useState(0)
   const pick = (key, m) => {
+    setPage(0)
     timeChipW.current = timeChipRef.current ? timeChipRef.current.offsetWidth : 0 // 바꾸기 직전 실제 폭 (움직이는 중이면 그 순간 폭)
     if (m) setMonth(m)
     setOrder(key)
@@ -124,7 +151,9 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
   if (order === 'name') items = [...made].sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'ko', { numeric: true }))
   else if (order === 'old') items = [...made].reverse()
   else if (order === 'month') items = [...made.filter((j) => monthOf(j) === picked), ...made.filter((j) => monthOf(j) !== picked)]
-
+  const pages = paged ? pageCount(items.length, pageSize) : 1
+  const current = paged ? clampPage(page, items.length, pageSize) : 0 // 화면이 넓어져 쪽 수가 줄면 마지막 쪽
+  const shownItems = paged ? items.slice(current * pageSize, (current + 1) * pageSize) : items
 
   return (
     <section ref={revealRef} className={rise ? `gallery reveal${shown ? ' is-in' : ''}` : 'gallery'} aria-labelledby="gallery-title">
@@ -199,7 +228,7 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
         </>
       ) : (
         <ul className="gallery-grid">
-          {items.map((j) => {
+          {shownItems.map((j) => {
             const name = j.name || j.job_id.slice(0, 8)
             const date = new Date(time(j)).toLocaleDateString('ko-KR')
             const meta = cardMeta(j, mode)
@@ -214,8 +243,15 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
                   <CardThumb job={j} name={name} tone={CARD_TONE} />
                   <span className="pin-meta">
                     {date}
-                    {/* 공개 범위 (로그인이 켜진 서버만): 둘러보기는 공개 배지와 만든 사람 이메일(예시는 예시 배지), 마이페이지는 공개/나만 보기 (src/lib/galleryView.js) */}
-                    {meta.badge && <span className={`pin-share pin-share-${meta.badge.tone}`}> · {meta.badge.text}</span>}
+                    {/* 공개 범위 (로그인이 켜진 서버만): 공개 범위는 아이콘만(🌐 전체 공개 / 🔒 나만 보기, 올리면 글), 둘러보기는 만든 사람 이메일(예시는 예시 배지) (src/lib/galleryView.js) */}
+                    {meta.badge && (
+                      <span className={`pin-share pin-share-${meta.badge.tone}`}>
+                        {' '}
+                        {meta.badge.label
+                          ? <span role="img" aria-label={meta.badge.label} title={meta.badge.label}>{meta.badge.text}</span>
+                          : meta.badge.text}
+                      </span>
+                    )}
                     {meta.owner && <span className="pin-owner">{meta.owner}</span>}
                   </span>
                 </button>
@@ -223,6 +259,18 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
             )
           })}
         </ul>
+      )}
+      {/* 쪽 넘기기: 마이페이지에서 영상이 한 쪽보다 많을 때만 */}
+      {paged && pages > 1 && (
+        <nav className="gallery-pager" aria-label="내 영상 쪽 넘기기">
+          <button type="button" className="gallery-pager-btn" disabled={current === 0} onClick={() => setPage(current - 1)} aria-label="이전 쪽" title="이전 쪽">
+            <Arrow d="m15 18-6-6 6-6" />
+          </button>
+          <span className="gallery-pager-count" aria-live="polite">{current + 1} / {pages}</span>
+          <button type="button" className="gallery-pager-btn" disabled={current >= pages - 1} onClick={() => setPage(current + 1)} aria-label="다음 쪽" title="다음 쪽">
+            <Arrow d="m9 18 6-6-6-6" />
+          </button>
+        </nav>
       )}
     </section>
   )

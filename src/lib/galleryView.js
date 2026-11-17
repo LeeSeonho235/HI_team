@@ -15,22 +15,26 @@ export function browseJobs(jobs, authRequired) {
   })
 }
 
-// 카드에 그릴 것: { badge: { text, tone } | null, owner: 이메일 | null }
+// 카드에 그릴 것: { badge: { text, label?, tone } | null, owner: 이메일 | null }
+// 공개 범위는 아이콘만 (🌐 전체 공개 / 🔒 나만 보기): text 는 아이콘, label 은 마우스를 올리면 뜨는 글·화면 낭독기가 읽는 이름
 // mode: 'browse' 둘러보기 | 'mine' 마이페이지 | 없음(로그인이 꺼진 서버: 예전과 같다)
+const PUBLIC = { text: '🌐', label: '전체 공개', tone: 'public' }
+const PRIVATE = { text: '🔒', label: '나만 보기', tone: 'private' }
+
 export function cardMeta(j, mode) {
   const isPublic = j.visibility === 'public'
   if (mode === 'browse') {
     if (j.kind === 'example') return { badge: { text: '예시', tone: 'example' }, owner: null }
-    return { badge: { text: '🌐 공개', tone: 'public' }, owner: j.scope === 'mine' ? '내 영상' : j.owner || null }
+    return { badge: PUBLIC, owner: j.scope === 'mine' ? '내 영상' : j.owner || null }
   }
   if (mode === 'mine') {
     return {
-      badge: isPublic ? { text: '🌐 공개', tone: 'public' } : { text: '나만 보기', tone: 'private' },
+      badge: isPublic ? PUBLIC : PRIVATE,
       owner: j.scope === 'other' && j.owner ? j.owner : null, // 관리자가 보는 남의 작업만 만든 사람
     }
   }
   return {
-    badge: isPublic ? { text: '🌐 공개', tone: 'public' } : null,
+    badge: isPublic ? PUBLIC : null,
     owner: j.owner && (isPublic || j.scope === 'other') ? j.owner : null,
   }
 }

@@ -122,7 +122,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     return (
       <div className="pron pron-collapsed" ref={rootRef}>
         <button type="button" className="chip pron-open" aria-expanded="false" onClick={open}>발음 교정 열기</button>
-        <span className={sceneUnsure.length ? 'pron-summary is-warn' : 'pron-summary muted'}>{summary}</span>
+        <span className="pron-summary muted">{summary}</span>
       </div>
     )
   }

@@ -27,7 +27,7 @@ function noticeText(n) {
 
 // 목차 확인 (흐름 B): 문서로 만든 목차를 보여 주고, 사람이 승인해야 영상과 PPT를 만든다.
 // 승인하거나, 박스(학습 목표·섹션) 오른쪽 위 연필로 화면에서 고친 뒤 다시 확인한다 (연필을 누른 박스로 바로 간다). 사람이 고친 핵심 내용에는 표시(수정됨·직접 추가)를 붙인다.
-// 섹션 순서는 이 화면에서 카드를 마우스로 끌어 바로 바꾼다 (놓으면 저장).
+// 섹션 순서는 이 화면에서 카드 왼쪽 세로 가운데 손잡이(⋮⋮)를 끌어 바로 바꾼다 (놓으면 저장).
 export default function OutlinePanel({ job, onApprove, approving, approveError, onBusyRetry, onRestart }) {
   const [outline, setOutline] = useState(null)
   const [loadError, setLoadError] = useState('')
@@ -105,7 +105,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
     setEditView((v) => ({ ...v, sections: moveTo(v.sections, from, to) }))
     setFlashIndex(to)
     clearTimeout(flashTimer.current)
-    flashTimer.current = setTimeout(() => setFlashIndex(null), 1000)
+    flashTimer.current = setTimeout(() => setFlashIndex(null), 300)
     setMoving(true)
     setEditNotice('')
     try {
@@ -218,6 +218,13 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
               const drag = sectionDrag.cardProps(si)
               return (
               <li key={si} {...drag} className={`outline-block${flashIndex === si ? ' is-just-moved' : ''}${drag.className}`}>
+                <button type="button" className="outline-grip" aria-label={`섹션 ${si + 1} 옮기기 (끌거나 ↑↓ 키)`}
+                  title="끌어서 섹션 순서 바꾸기" {...sectionDrag.handleProps(si, outline.sections.length)}>
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
+                    fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
+                    <path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" />
+                  </svg>
+                </button>
                 <h4 className="outline-label">{si + 1}. {sec.title}</h4>
                 {pencil(si, `섹션 ${si + 1} 고치기`)}
                 <ul className="outline-points">
