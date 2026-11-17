@@ -3530,6 +3530,85 @@ button.ghost.pron-remove {
   gap: var(--space-2);
 }
 
+/* 마이페이지 끝나지 못한 작업: 제목 옆 회색 동그라미 휴지통 하나 (용어 사전 아이콘 버튼과 같은 모양).
+   누르면 그 자리(제목 옆)에 버건디 휴지통(지우기, 고른 것이 없으면 흐리게) + 회색 ✕(그만두기) + 그 오른쪽 안내.
+   아이콘 버튼은 커서를 올리면 회색 바탕이 조금 진해지고 테두리가 진해진다 (버건디 휴지통은 조금 어두운 버건디).
+   고른 알약은 연분홍 바탕·버건디 글씨 + 오른쪽 위 모서리의 작은 버건디 ✓ 동그라미 (알약 폭이 늘지 않아 옆 알약이 아랫줄로 밀리지 않는다). 안 고른 알약에 커서를 올리면(고르기 전에도) 갤러리 정렬 칩처럼 바탕만 조금 어두운 회색 (고른 알약은 그대로) */
+.mypage-unfinished-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+.mypage-unfinished-head .section-title { margin: 0; }
+.mypage-unfinished button.mypage-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 1px solid var(--color-stone);
+  background: var(--color-canvas);
+  color: var(--color-body);
+  transition: background-color 0.2s var(--ease-out-soft), color 0.2s var(--ease-out-soft), border-color 0.2s var(--ease-out-soft);
+}
+.mypage-unfinished button.mypage-icon:disabled { border-color: var(--color-hairline); color: var(--color-stone); }
+.mypage-unfinished button.mypage-icon-confirm { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
+.mypage-unfinished button.mypage-icon-confirm:disabled { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); opacity: 0.4; }
+@media (hover: hover) {
+  .mypage-unfinished button.mypage-icon:hover:not(:disabled) { background: var(--color-surface-card); border-color: var(--color-ash); }
+  .mypage-unfinished button.mypage-icon-confirm:hover:not(:disabled) { background: var(--color-primary-pressed); border-color: var(--color-primary-pressed); }
+}
+@media (max-width: 640px) { .mypage-unfinished button.mypage-icon { width: 40px; min-width: 40px; height: 40px; min-height: 40px; } } /* 휴대폰은 누르기 쉽게 */
+.mypage-pick-bar {
+  display: flex;
+  flex-wrap: wrap; /* 좁은 화면에서 "지울까요?" 문구가 넘치지 않게 */
+  align-items: center;
+  gap: var(--space-2);
+}
+.mypage-pick-hint { margin-left: var(--space-1); font-size: var(--font-size-small); color: var(--color-body); }
+.mypage-pick-hint strong { font-weight: 700; color: var(--color-ink); }
+/* 한 번 더 묻는 동안: 버건디 휴지통 둘레로 연한 버건디 고리가 퍼졌다 사라진다 (1.5초마다, "한 번 더 누르세요").
+   box-shadow 라 버튼 크기·자리는 그대로 (옆 문구·알약이 움직이지 않는다). 움직임을 줄인 사용자는 멈춘 고리만 */
+.mypage-unfinished button.mypage-icon-confirm.is-asking { animation: mypage-trash-pulse 1.5s var(--ease-out-soft) infinite; }
+@keyframes mypage-trash-pulse {
+  0% { box-shadow: 0 0 0 0 rgb(165 0 52 / 0.45); }
+  70% { box-shadow: 0 0 0 10px rgb(165 0 52 / 0); }
+  100% { box-shadow: 0 0 0 0 rgb(165 0 52 / 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mypage-unfinished button.mypage-icon-confirm.is-asking { animation: none; box-shadow: 0 0 0 3px rgb(165 0 52 / 0.25); }
+}
+.mypage-unfinished button.chip { position: relative; }
+.mypage-unfinished button.chip.is-picked { background: var(--color-primary-pale); color: var(--color-primary); box-shadow: inset 0 0 0 1px #e8c3d1; }
+.mypage-picked-mark {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .mypage-unfinished button.chip:not(.is-picked):hover:not(:disabled) { background: var(--color-surface-pressed); }
+}
+.mypage-unfinished button.chip:disabled { opacity: 0.6; }
+.mypage-job-error { margin: var(--space-3) 0 0; }
+
 
 /* [최종 영상]을 누른 뒤 그 자리에 보이는 안내와 [새로 만들기] */
 .final-saved {

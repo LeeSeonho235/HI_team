@@ -427,6 +427,18 @@ class JobManager:
             t.join(timeout)
         return not any(t.is_alive() for t in threads)
 
+    def wait_stopped(self, job_id: str, timeout: float) -> bool:
+        """이 작업의 러너 스레드가 끝나길 최대 timeout 초 기다린다 (작업 삭제용). 끝났거나 돌고 있지 않았으면 True."""
+        with self._lock:
+            t = self._active.get(job_id)
+        if t is None:
+            return True
+        t.join(timeout)
+        if t.is_alive():
+            return False
+        with self._lock:  # join 이 끝나도 finally 의 슬롯 반납이 막 끝난 참이다: 같은 스레드가 아직 남아 있으면 기다린 것이 아니다
+            return self._active.get(job_id) is not t
+
     def _run_deck(self, job_dir: Path, on_progress: ProgressFn) -> None:
         # 인자가 고정이다: mock, 확인 단계 우회 없음(yes=False 이지만 mock 이라 묻지 않는다), 키 없는 설정, provider 직접 주입 없음
         self.run_fn(

@@ -114,6 +114,8 @@ export const renameJob = (jobId, name) => request(`/api/jobs/${encodeURIComponen
 })
 // 만드는 중인 내 작업 취소 (본문 없음). 대본 수정 중인 작업은 서버가 거절한다 (not_cancellable)
 export const cancelJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
+// 만들다 만 내 작업 지우기 (본문 없음). 다 만든 영상·예시·대본 수정 중인 작업, 멈추지 못한 작업은 서버가 거절한다 (not_deletable)
+export const deleteJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' })
 export const approveJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/approve`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subtitles: SUBTITLES }),
 })

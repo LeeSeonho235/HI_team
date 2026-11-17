@@ -46,6 +46,7 @@
 | Method | Path | 설명 |
 |--------|------|------|
 | POST | `/api/jobs/{id}/visibility` | JSON `{"visibility": "public" \| "private"}`. 만든 사람과 관리자만(미들웨어). 성공하면 `{"visibility": ...}`. 잘못된 값은 400 `bad_request`, 예시 작업은 400 `bad_request` |
+| DELETE | `/api/jobs/{id}` | 작업 지우기 (마이페이지 휴지통). 만든 사람과 관리자만(미들웨어, 남의 작업은 404). 전체 공개한 작업이어도 다른 사람은 지울 수 없다. 자세한 규칙은 `docs/Architecture.md` |
 | GET | `/api/jobs/{id}` | 로그인이 켜졌을 때만 `visibility`, `owner`(이메일, 없으면 null), `can_edit`(이 사용자가 고칠 수 있는지)가 더해진다 |
 | GET | `/api/jobs` | 로그인이 켜졌을 때만 줄마다 `visibility`, `owner` 가 더해진다 |
 

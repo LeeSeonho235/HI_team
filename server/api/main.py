@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import re
 import shutil
 import tempfile
@@ -78,6 +79,9 @@ BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
 NAME_BODY_MAX_BYTES = 4096  # 제목 저장 본문 (JSON, 80자 + 여유)
 RETRY_BODY_MAX_BYTES = 1024  # 다시 시도 요청에도 본문은 없다
 CANCEL_BODY_MAX_BYTES = 1024  # 취소 요청에는 본문이 없다
+DELETE_BODY_MAX_BYTES = 1024  # 삭제 요청에도 본문은 없다
+DELETE_STOP_WAIT_SEC = 10.0  # 만드는 중인 작업을 지울 때 멈추길 기다리는 상한. 넘으면 지우지 않고 not_deletable (취소는 이미 걸려 있어 다시 누르면 지워진다)
+DELETABLE_STATES = frozenset({"pending", "running", "review", "failed"})  # 다 만든 영상(done)은 아직 지우지 않는다
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
 LIST_LIMIT = 20
 GLOSSARY_HINT_WORD_MAX = 40  # 용어 사전 추천 읽는 법: 낱말 글자 수 상한 (용어 사전 낱말과 같다)
@@ -1294,6 +1298,51 @@ def create_app(
             raise ApiError("not_cancellable")
         log.info("job %s cancel requested", job_id)
         return {"job_id": job_id, "state": "running", "cancelling": True}
+
+    @app.delete("/api/jobs/{job_id}")
+    async def delete_job(request: Request, job_id: str):
+        """[휴지통]: 만들다 만 내 작업(대기 중, 만드는 중, 목차 확인 대기, 실패)의 작업 폴더를 지운다. 본문은 없다. 만든 사람과 관리자만
+        (GET 이 아니라 미들웨어가 can_edit 로 거른다. 남의 작업은 job_not_found). 다 만든 영상, 예시, 대본 수정 중인 작업은 not_deletable.
+        만드는 중이면 먼저 취소하고 러너가 끝나길 DELETE_STOP_WAIT_SEC 까지 기다린다 (못 멈추면 지우지 않는다).
+        공유 캐시(TTS·LLM, 작업 폴더 밖)와 하루 한도 카운터는 건드리지 않는다."""
+        precheck(request, forms=(), busy=False, edit=True)
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > DELETE_BODY_MAX_BYTES:
+            raise ApiError("approve_body_too_large")
+        got = 0
+        async for part in request.stream():  # Content-Length 가 없거나 거짓이어도 읽는 도중에 끊는다
+            got += len(part)
+            if got > DELETE_BODY_MAX_BYTES:
+                raise ApiError("approve_body_too_large")
+        d = store.job_dir(job_id)  # 형식(32자리 16진수), JOBS_DIR 밖, 심볼릭 링크를 여기서 거른다
+
+        def deletable() -> bool:
+            st = store.status(d)
+            return (store.kind(d) != KIND_EXAMPLE and st.get("state") in DELETABLE_STATES
+                    and (st.get("edit") or {}).get("state") != "running")  # fmt: skip
+
+        def work() -> None:
+            if not deletable():
+                raise ApiError("not_deletable")
+            if manager.is_active(job_id):  # 만드는 중: 멈춘 것을 확인한 뒤에만 지운다 (돌던 러너가 지운 폴더에 다시 쓰지 않게)
+                if not manager.cancel(job_id) and manager.is_active(job_id):
+                    raise ApiError("not_deletable")  # 취소할 수 없는 실행 (대본·읽는 법 수정)
+                if not manager.wait_stopped(job_id, DELETE_STOP_WAIT_SEC):
+                    raise ApiError("not_deletable")
+            trash = store.root / f".deleting-{job_id}"  # JOB_ID_RE 와 맞지 않아 목록·주소에서 바로 사라진다
+            with approve_lock:  # 기다리는 사이 다시 시도·승인으로 다시 시작되지 않았는지 이 잠금 안에서 다시 본다
+                if not d.is_dir():
+                    raise ApiError("job_not_found")  # 같은 작업의 다른 삭제가 먼저 끝났다
+                if manager.is_active(job_id) or not deletable():
+                    raise ApiError("not_deletable")
+                safe_rmtree(trash, store.root)  # 예전에 지우다 남은 것이 있으면 먼저 치운다 (rename 이 실패하지 않게)
+                os.rename(d, trash)
+            safe_rmtree(trash, store.root)  # root 아래, 심볼릭 링크가 아닌 폴더만
+
+        await run_in_threadpool(work)
+        p = who(request)
+        log.info("job %s deleted by %s", job_id, p.email if p else "-")
+        return {"job_id": job_id, "deleted": True}
 
     @app.put("/api/jobs/{job_id}/outline")
     async def save_outline(request: Request, job_id: str):
