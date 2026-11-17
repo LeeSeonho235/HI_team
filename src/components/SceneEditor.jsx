@@ -5,10 +5,10 @@ import {
 import { ASSIST_UNDO_NOTICE } from '../lib/assist'
 import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, versionedUrl } from '../lib/format'
 import {
-  DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, cueTime, draftStats, editedCount, formatClock, formatDuration, itemLabel, lengthDeltaSec, liveScript,
+  DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, draftStats, editedCount, formatClock, formatDuration, lengthDeltaSec, liveScript,
   reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from '../lib/sceneScript'
-import { editsShortText, splitConfirmText, staleLabel, stalePlan, unsureByScene } from '../lib/pronunciation'
+import { editsShortText, splitConfirmText, stalePlan, unsureByScene } from '../lib/pronunciation'
 import ConfirmDialog, { useConfirm } from './ConfirmDialog'
 import PronunciationPanel from './PronunciationPanel'
 import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeRange } from '../lib/subtitleSize'
@@ -365,13 +365,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const [notice, setNotice] = useState('') // 안내 한 줄 (처음 대본 불러옴, 다시 만들기 끝남)
   const [drafts, setDrafts] = useState({}) // {씬 번호: 고친 대본}: 지금 보는 씬 말고 고쳐 둔 씬들
   const [staleRes, setStaleRes] = useState(null) // 저장만 해 두고 아직 안 만든 읽는 법의 씬 (GET .../pronunciation/stale)
-  const [includeStale, setIncludeStale] = useState(true) // [이대로 만들기]에 낡은 씬 다시 만들기를 함께 (기본 켬)
   const [resetToken, setResetToken] = useState(0) // 바뀌면 발음 교정의 입력줄을 비운다
   const pronRows = useRef({ entries: null, account: null }) // 발음 교정에 적어 두고 아직 저장 안 한 줄 ([이대로 만들기] 때 먼저 저장)
   const [sizeDrafts, setSizeDrafts] = useState({}) // {씬 번호: 고르는 중인 자막 크기 %}: 저장된 값과 같으면 바뀐 게 아니다 (lib/subtitleSize)
   const [sizeOpen, setSizeOpen] = useState(false) // 자막 크기·위치 칸 (재생바의 자막 버튼으로 열고 닫는다. 장면을 옮겨도 그대로)
   const [sizeAll, setSizeAll] = useState(true) // [모든 장면에 적용] 켬(기본): 크기·위치를 바꾸면 모든 장면에 같이 들어간다. 끄면 지금 장면만
-  const [slot, setSlot] = useState(0) // 영상이 가리키는 칸
   const [wholeError, setWholeError] = useState('') // 전체 대본 칸에서 강조 표시를 건드렸을 때
   const [playT, setPlayT] = useState(-1) // 영상 재생 위치 (강의 기준 초)
   const [picked, setPicked] = useState(null) // {i, t}: 누르거나 고치기 시작한 줄. 영상이 그 자리에 있는 동안은 시간 계산 대신 이 줄을 강조한다
@@ -451,7 +449,6 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     setSel(s.n)
     setParts(splitScript(draftsRef.current[s.n] ?? s.script, s.items.length))
     setCheck(null)
-    setSlot(0)
     setWholeError('')
     setPicked(null)
     setLive(null)
@@ -751,7 +748,6 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   // 줄을 고치기 시작하면: 그 문장을 누른 것처럼 영상을 그 문장으로 옮기되 멈춰 둔다 (따라 읽기 줄도 같이 멈춘다)
   function startLineEdit(line, i) {
     stopVoice()
-    setSlot(line.slot)
     setPicked({ i, t: scene.start_sec + line.start })
     setPlayT(scene.start_sec + line.start) // 강조를 바로 이 줄로 옮긴다 (영상 seeked 를 기다리지 않는다)
     seek(scene.start_sec + line.start)
@@ -761,7 +757,6 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   // 따라 읽기에서 문장을 누르면: 그 문장부터 재생하고, 그 문장이 든 칸을 표시한다 (페이지는 움직이지 않는다)
   function pickLine(line, i) {
     stopVoice()
-    setSlot(line.slot)
     setPicked({ i, t: scene.start_sec + line.start })
     setPlayT(scene.start_sec + line.start)
     seek(scene.start_sec + line.start)
@@ -814,7 +809,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     if (!all) return
     const pending = Object.entries(all).map(([n, script]) => ({ n: Number(n), script })).sort((a, b) => a.n - b.n)
     if (!pending.length && !Object.keys(sizeChanges).length) {
-      if (includeStale && plan.scenes.length) rebuildStaleNow(true) // 저장만 해 둔 읽는 법이 남아 있으면 반영한 뒤 끝낸다 (고친 대본이 없을 때)
+      if (plan.scenes.length) rebuildStaleNow(true) // 저장만 해 둔 읽는 법이 남아 있으면 반영한 뒤 끝낸다 (고친 대본이 없을 때)
       else onFinish()
       return
     }
@@ -858,7 +853,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       }
       const queue = mergeEdits(pending.filter((p, k) => results[k].changed), sizeChanges) // 크기만 바뀐 씬도 넣는다 ({n, subtitle})
       if (!queue.length) {
-        if (includeStale && plan.scenes.length) rebuildStaleNow(true)
+        if (plan.scenes.length) rebuildStaleNow(true)
         else onFinish()
         return
       }
@@ -868,13 +863,14 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       if (!alive.current) return
       const fresh = stalePlan(sres)
       setStaleRes(sres)
-      const withStale = includeStale && fresh.scenes.length > 0
-      const limit = (withStale && fresh.exceeded.length ? `읽는 법이 바뀌는 장면을 함께 만들 수 없어요. ${editLimitText(fresh.exceeded) || '한도를 넘었어요'} 체크를 빼면 고친 장면만 만들 수 있어요` : null)
-        || editsShortText(queue.length, fresh, withStale)
+      // 읽는 법이 바뀌는 장면은 묻지 않고 늘 함께 다시 만든다. 진짜 음성 영상에서 한도(글자·수정 횟수)가 모자라면 그 장면만 빼고 고친 장면은 만든다
+      const withStale = fresh.scenes.length > 0 && !fresh.exceeded.length && !editsShortText(queue.length, fresh, true)
+      const limit = editsShortText(queue.length, fresh, false)
       if (limit) {
         setActionError(limit)
         return
       }
+      if (fresh.scenes.length > 0 && !withStale) setNotice('한도 때문에 읽는 법이 바뀌는 장면은 이번에 빼고 고친 장면만 만들어요. 나중에 발음 교정의 [지금 다시 만들기]로 만들 수 있어요')
       const ask = splitConfirmText(queue.length, fresh, withStale, newChars)
       if (ask && !(await askConfirm({ title: '여러 번에 나눠 만들어요', text: ask.replace(/ 시작할까요\?$/, ''), confirmLabel: '시작하기' }))) return
       if (!alive.current) return
@@ -1032,12 +1028,6 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             <BackIcon />
             돌아가기
           </button>
-          {plan.scenes.length > 0 && (
-            <label className="scene-edit-stale">
-              <input type="checkbox" checked={includeStale} disabled={busy || checking} onChange={(e) => setIncludeStale(e.target.checked)} />
-              {staleLabel(plan)}
-            </label>
-          )}
           <button type="button" className="primary scene-edit-make" disabled={busy || checking} onClick={makeAsIs}>
             {checking ? '수정한 곳이 있는지 확인 중…' : busy ? '다시 만드는 중…' : '이대로 만들기'}
           </button>
@@ -1088,7 +1078,6 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           <h3 className="outline-heading">장면 {scene.n} · {scene.title}</h3>
           <p className="muted">
             {sceneKindName(scene.template)} · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
-            {slot > 0 && ` · ▶ ${formatClock(cueTime(scene, slot))} ${itemLabel(items, slot)} 강조`}
           </p>
         </div>
 

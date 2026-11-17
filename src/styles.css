@@ -2543,7 +2543,7 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
   margin-left: 0;
 }
 
-/* "0:26~0:53" 같은 시간 구간은 중간에서 줄이 바뀌지 않게 (태그가 많으면 태그만 아래 줄로) */
+/* "0:26~0:53 (27초)" 같은 시간 구간과 길이는 중간에서 줄이 바뀌지 않게 (태그가 많으면 태그만 아래 줄로) */
 .scene-edit-tags > .muted {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -2753,14 +2753,6 @@ button.pron-word:disabled {
 
 .pron-note.is-warn {
   color: var(--color-warn-text);
-}
-
-/* [이대로 만들기] 옆: 읽는 법이 바뀌는 낡은 씬도 함께 다시 만들지 */
-.scene-edit-stale {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-small);
 }
 
 .pron-actions {

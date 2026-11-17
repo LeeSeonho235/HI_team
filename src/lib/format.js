@@ -1,5 +1,5 @@
 // 화면 표시용 순수 함수 (React 없음). 테스트: format.test.js (node --test)
-import { REASON_TEXT, formatClock } from './sceneScript.js'
+import { REASON_TEXT, formatClock, formatDuration as sceneLength } from './sceneScript.js'
 
 // 흐름마다 단계가 다르다: deck = PPT → 영상, doc = 문서 → 목차 → (확인) → 영상과 PPT
 export const STAGE_ORDERS = {
@@ -65,13 +65,14 @@ export function rebuildRemainingText(rebuilding, nowMs) {
 }
 
 // 장면 목록의 시간 구간: 앞 장면 길이를 누적한 값 ~ 거기에 이 장면 길이를 더한 값 ("0:00~0:26").
-// 길이는 목록이 쓰는 duration_sec 그대로. 누적한 뒤 반올림해서 앞 장면의 끝 = 다음 장면의 시작이 된다
+// 길이는 목록이 쓰는 duration_sec 그대로. 누적한 뒤 반올림해서 앞 장면의 끝 = 다음 장면의 시작이 된다.
+// 뒤 괄호는 이 장면의 길이 ("0:00~0:26 (26초)", "1:00~2:05 (1분 5초)"): 보이는 두 시각의 차이라 구간과 숫자가 어긋나지 않는다
 export function sceneRanges(scenes) {
   let acc = 0
   return (scenes || []).map((s) => {
     const start = acc
     acc += Number.isFinite(s && s.duration_sec) && s.duration_sec > 0 ? s.duration_sec : 0
-    return `${formatClock(start)}~${formatClock(acc)}`
+    return `${formatClock(start)}~${formatClock(acc)} (${sceneLength(Math.round(acc) - Math.round(start))})`
   })
 }
 

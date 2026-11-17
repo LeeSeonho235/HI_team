@@ -118,7 +118,7 @@ export function stalePlan(res) {
   return { scenes, chars: tts ? tts.new_chars : null, batches, exceeded: tts ? tts.exceeded : [], used: tts ? tts.edits_used : null, max: tts ? tts.edits_max : null }
 }
 
-// 체크박스 문구 ("읽는 법이 바뀌는 씬 N개도 함께 다시 만들기(약 M자)"). 낡은 씬이 없으면 null
+// 낡은 씬 묶음 설명 ("읽는 법이 바뀌는 씬 N개도 함께 다시 만들기(약 M자)"). 낡은 씬이 없으면 null. (대본 수정 화면의 체크박스는 11/17 없앰: 늘 함께 만든다)
 export function staleLabel(plan) {
   if (!plan.scenes.length) return null
   const chars = plan.chars ? `(약 ${plan.chars.toLocaleString('ko-KR')}자)` : ''
@@ -144,5 +144,5 @@ export const splitConfirmText = (draftCount, plan, include, newChars = 0) => {
 // 횟수가 모자랄 때의 안내 (모자라지 않으면 null)
 export const editsShortText = (draftCount, plan, include) => {
   const { need, left, over } = editsNeeded(draftCount, plan, include)
-  return over ? `수정이 ${need}번 필요한데 남은 횟수는 ${Math.max(0, left)}번이에요. 고친 장면을 줄이거나 낡은 장면 다시 만들기를 빼 주세요` : null
+  return over ? `수정이 ${need}번 필요한데 남은 횟수는 ${Math.max(0, left)}번이에요. ${include ? '고친 장면을 줄이거나 낡은 장면 다시 만들기를 빼 주세요' : '고친 장면을 줄여 주세요'}` : null
 }

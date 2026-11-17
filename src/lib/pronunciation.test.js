@@ -120,3 +120,10 @@ test('적용된 낱말의 장면: 그 낱말을 바꿔 읽는 장면 번호, 많
   assert.equal(sceneTagText([1, 2, 3, 4, 5, 6, 7]), '장면 1, 2, 3 외 4개')
   assert.equal(sceneTagText([]), '')
 })
+
+test('횟수가 모자랄 때: 낡은 장면을 뺀 경우는 고친 장면만 줄이라고 안내한다', () => {
+  const plan = stalePlan({ stale: [3], tts: { new_chars: 100, batches: [{ scenes: [3] }], exceeded: [], edits_used: 9, edits_max: 10 } })
+  assert.match(editsShortText(2, plan, true), /낡은 장면 다시 만들기를 빼/)
+  assert.match(editsShortText(2, plan, false), /2번 필요한데 남은 횟수는 1번이에요\. 고친 장면을 줄여 주세요$/)
+  assert.equal(editsShortText(1, plan, false), null)
+})
