@@ -3543,26 +3543,20 @@ button.ghost.pron-remove {
   text-align: center;
 }
 
-/* 섹션 카드 끌어서 순서 바꾸기: 손잡이(⋮⋮)로만 끈다. 손잡이 위에서만 터치 스크롤을 막는다. */
-.outline-edit-grip {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  min-height: var(--button-height);
-  margin-left: calc(var(--space-1) * -1);
-  color: var(--color-mute);
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
+/* 목차 확인 화면: 섹션 카드를 마우스로 끌어 순서 바꾸기 (useSectionDrag). 카드 어디든 잡는다.
+   커서 모양은 그대로, 마우스를 올리면 카드 테두리가 버건디. 누르거나 끄는 중에는 테두리를 뺀다. */
+@media (hover: hover) {
+  .outline-sections > li.is-draggable:hover:not(:active):not(.is-dragging) {
+    outline: 1.5px solid var(--color-primary);
+  }
 }
 
-.outline-edit-grip:active {
-  cursor: grabbing;
+/* 방금 옮긴 카드: 1초 동안 올렸을 때와 같은 얇은 버건디 테두리 */
+.outline-sections > li.is-just-moved {
+  outline: 1.5px solid var(--color-primary);
 }
 
-.outline-edit-card.is-dragging {
+.outline-sections > li.is-dragging {
   opacity: 0.55;
 }
 
