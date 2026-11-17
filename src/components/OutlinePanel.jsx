@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
-import { changeOutlineMinutes, getOutline, getOutlineEdit } from '../api'
+import { useEffect, useRef, useState } from 'react'
+import { changeOutlineMinutes, getOutline, getOutlineEdit, saveOutline } from '../api'
 import { NEW_SOURCE_LABEL, errorText, lengthHintText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
+import { draftFromView, draftToBody, moveTo } from '../lib/outlineEdit'
 import OutlineEditor from './OutlineEditor'
+import useSectionDrag from './useSectionDrag'
 import BackIcon from './BackIcon'
 
 // 입력 처리 중 조용히 일어난 일의 안내 문구 (서버는 {code, files}만 보낸다)
@@ -25,6 +27,7 @@ function noticeText(n) {
 
 // 목차 확인 (흐름 B): 문서로 만든 목차를 보여 주고, 사람이 승인해야 영상과 PPT를 만든다.
 // 승인하거나, 박스(학습 목표·섹션) 오른쪽 위 연필로 화면에서 고친 뒤 다시 확인한다 (연필을 누른 박스로 바로 간다). 사람이 고친 핵심 내용에는 표시(수정됨·직접 추가)를 붙인다.
+// 섹션 순서는 이 화면에서 카드를 마우스로 끌어 바로 바꾼다 (놓으면 저장).
 export default function OutlinePanel({ job, onApprove, approving, approveError, onBusyRetry, onRestart }) {
   const [outline, setOutline] = useState(null)
   const [loadError, setLoadError] = useState('')
@@ -88,6 +91,34 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
       setMinutesBusy(false)
     }
   }
+  // 섹션 카드를 마우스로 끌어 순서 바꾸기: 화면은 바로 바꾸고(옮긴 카드 잠깐 강조) 서버에 목차 전체를 저장한 뒤 다시 읽는다.
+  // 글은 그대로 보내므로 핵심 내용 표시(수정됨·직접 추가)와 출처도 그대로다. 실패하면 다시 읽어 원래 순서로 돌리고 안내한다.
+  const [moving, setMoving] = useState(false)
+  const [flashIndex, setFlashIndex] = useState(null)
+  const flashTimer = useRef(null)
+  useEffect(() => () => clearTimeout(flashTimer.current), [])
+  const moveSection = async (from, to) => {
+    if (!editView || !editView.base_sha256) return
+    const draft = draftFromView(editView)
+    const body = draftToBody({ ...draft, sections: moveTo(draft.sections, from, to) }, editView.base_sha256)
+    setOutline((o) => ({ ...o, sections: moveTo(o.sections, from, to) }))
+    setEditView((v) => ({ ...v, sections: moveTo(v.sections, from, to) }))
+    setFlashIndex(to)
+    clearTimeout(flashTimer.current)
+    flashTimer.current = setTimeout(() => setFlashIndex(null), 1000)
+    setMoving(true)
+    setEditNotice('')
+    try {
+      await saveOutline(job.job_id, body)
+      await reloadOutline()
+    } catch (e) {
+      if (await reloadOutline()) setEditNotice(errorText(e.code))
+    } finally {
+      setMoving(false)
+    }
+  }
+  const sectionDrag = useSectionDrag({ enabled: canEdit && !moving && !minutesBusy, onMove: moveSection })
+
   const handleSaved = () => reloadOutline().then(() => setEditing(false))
   const handleChanged = () => reloadOutline().then((ok) => {
     if (ok) setEditNotice(errorText('outline_changed'))
@@ -183,8 +214,10 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
           )}
 
           <ol className="outline-sections">
-            {outline.sections.map((sec, si) => (
-              <li key={si} className="outline-block">
+            {outline.sections.map((sec, si) => {
+              const drag = sectionDrag.cardProps(si)
+              return (
+              <li key={si} {...drag} className={`outline-block${flashIndex === si ? ' is-just-moved' : ''}${drag.className}`}>
                 <h4 className="outline-label">{si + 1}. {sec.title}</h4>
                 {pencil(si, `섹션 ${si + 1} 고치기`)}
                 <ul className="outline-points">
@@ -204,7 +237,8 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
                   ))}
                 </ul>
               </li>
-            ))}
+              )
+            })}
           </ol>
         </>
       )}

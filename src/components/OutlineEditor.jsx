@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { saveOutline } from '../api'
-import { autoScrollSpeed } from '../lib/autoScroll'
 import { errorText, outlineEditHasDoneButtons, pointMarkLabel, sentenceEnd } from '../lib/format'
 import {
-  LIMITS, draftFromView, draftMark, draftToBody, dropBlankNew, dropSlot, fieldId, move, moveTo, newObjective, newPoint, newSection, oneLine, slotToIndex, validateDraft,
+  LIMITS, draftFromView, draftMark, draftToBody, dropBlankNew, fieldId, move, moveTo, newObjective, newPoint, newSection, oneLine, validateDraft,
 } from '../lib/outlineEdit'
 
 // 목차 확인 화면 안에서 바로 고치기 (흐름 B): 확인 화면과 같은 카드 모양에서 글이 입력 칸으로 바뀐다.
@@ -15,7 +14,6 @@ import {
 // focus 가 없으면 예전처럼 전부 입력 칸이고 맨 아래 [취소] [저장].
 
 const ICON_PATHS = {
-  grip: 'M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01',
   up: 'M6 15l6-6 6 6',
   down: 'M6 9l6 6 6-6',
   remove: 'M6 6l12 12M18 6L6 18',
@@ -26,7 +24,7 @@ const ICON_PATHS = {
 const Icon = ({ name }) => (
   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"
     fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d={ICON_PATHS[name]} strokeWidth={name === 'grip' ? 3 : undefined} />
+    <path d={ICON_PATHS[name]} />
   </svg>
 )
 const IconButton = ({ id, icon, label, disabled, onClick }) => (
@@ -37,10 +35,11 @@ const IconButton = ({ id, icon, label, disabled, onClick }) => (
 
 // 한 줄 글을 고치는 칸: 길면 칸 안에서 여러 줄로 보이고(자동 높이), 줄바꿈은 들어가지 않는다 (onChange 는 글을 받는다).
 // Enter 는 입력 끝내기(포커스 빼기, 값은 이미 반영됨), Esc 는 이번에 들어오기 전 값으로 되돌리고 끝내기.
+// onEnter 를 주면 Enter 는 포커스 빼기 대신 onEnter (새로 추가한 섹션의 [완료]).
 // Shift+Enter 는 줄바꿈 대신 onShiftEnter (아래에 새 칸. 서버가 줄바꿈을 거절하고 outline.md 는 한 줄에 항목 하나). 없으면 무시.
 // 한글 조합 중의 키는 건드리지 않는다: 조합을 끝내는 Enter 를 막거나 그때 포커스를 빼면 마지막 글자가 두 번 들어가거나 빠진다.
 // 저장은 [저장] 버튼으로만 한다 (Enter 는 서버를 부르지 않는다). 빈 칸은 저장할 때 화면 검사가 알려 준다.
-function LineField({ value, onChange, onShiftEnter, ...rest }) {
+function LineField({ value, onChange, onShiftEnter, onEnter, ...rest }) {
   const ref = useRef(null)
   const before = useRef(value)
 
@@ -60,7 +59,7 @@ function LineField({ value, onChange, onShiftEnter, ...rest }) {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'Enter') {
       e.preventDefault()
-      if (!e.shiftKey) e.currentTarget.blur()
+      if (!e.shiftKey) { if (onEnter) onEnter(); else e.currentTarget.blur() }
       else onShiftEnter?.()
     } else if (e.key === 'Escape') {
       e.preventDefault()
@@ -132,8 +131,8 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
   const setSection = (si, fn) => update((d) => ({ ...d, sections: d.sections.map((s, i) => (i === si ? fn(s) : s)) }))
   const setPoints = (si, fn) => setSection(si, (s) => ({ ...s, points: fn(s.points) }))
 
-  // 섹션 옮기기 (화살표·드래그 공통): 옮긴 카드를 잠깐 강조하고 그 위치로 화면을 옮긴다.
-  // 화살표는 포커스를 같은 버튼에 두고 (끝에 닿아 못 누르면 반대 버튼), 드래그는 포커스를 건드리지 않는다.
+  // 섹션 옮기기 (위·아래 버튼): 옮긴 카드를 잠깐 강조하고 그 위치로 화면을 옮긴다.
+  // 포커스는 같은 버튼에 둔다 (끝에 닿아 못 누르면 반대 버튼). 마우스로 끌어 옮기기는 연필을 누르기 전 확인 화면(OutlinePanel)에서 한다.
   function moveSectionTo(from, to, key, focusIds) {
     if (from === to) return
     after.current = { scroll: cardId(key), focus: focusIds || [] }
@@ -145,85 +144,6 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
   function moveSection(si, key, delta) {
     const which = delta < 0 ? 'up' : 'down'
     moveSectionTo(si, si + delta, key, [sectionButtonId(key, which), sectionButtonId(key, delta < 0 ? 'down' : 'up')])
-  }
-
-  // 손잡이로 끌어 옮기기 (포인터 이벤트: 마우스·터치 공통). 손잡이만 touch-action:none 이라 카드 밖 스크롤은 그대로.
-  // drag = { key, from, slot } (slot = 놓일 틈 번호: 그 번호 카드 앞, 맨 끝이면 개수). Esc 로 취소.
-  const [drag, setDrag] = useState(null)
-  const dragRef = useRef(null)
-  const pointerY = useRef(0) // 끄는 중 마지막 포인터 세로 위치 (화면 기준) — 자동 스크롤하는 동안 놓일 자리를 다시 셀 때 쓴다
-  const slotAt = (y) => {
-    const cards = [...document.querySelectorAll('[data-outline-card]')]
-    return dropSlot(cards.map((c) => { const r = c.getBoundingClientRect(); return r.top + r.height / 2 }), y)
-  }
-  function dragStart(e, si, key) {
-    if (saving || (e.pointerType === 'mouse' && e.button !== 0)) return
-    e.preventDefault()
-    e.currentTarget.setPointerCapture?.(e.pointerId)
-    pointerY.current = e.clientY
-    dragRef.current = { key, from: si, slot: si }
-    setDrag(dragRef.current)
-  }
-  function dragMove(e) {
-    const cur = dragRef.current
-    if (!cur) return
-    pointerY.current = e.clientY
-    const slot = slotAt(e.clientY)
-    if (slot === cur.slot) return
-    dragRef.current = { ...cur, slot }
-    setDrag(dragRef.current)
-  }
-  function dragEnd(e, drop) {
-    const cur = dragRef.current
-    if (!cur) return
-    dragRef.current = null
-    setDrag(null)
-    if (drop) moveSectionTo(cur.from, slotToIndex(cur.from, slotAt(e.clientY)), cur.key)
-  }
-  useEffect(() => {
-    if (!drag) return undefined
-    const esc = (e) => { if (e.key === 'Escape') { dragRef.current = null; setDrag(null) } }
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
-  }, [drag !== null]) // eslint-disable-line react-hooks/exhaustive-deps
-  // 끄는 동안 포인터가 스크롤 영역 위·아래 가장자리(60px) 근처면 그쪽으로 자동 스크롤. 놓기·Esc·가장자리 벗어남이면 멈춘다.
-  // 스크롤한 만큼 카드 위치가 바뀌므로 매 프레임 놓일 자리(slot)를 다시 센다. 정리: 끝나면 requestAnimationFrame 을 취소.
-  useEffect(() => {
-    if (!drag) return undefined
-    const holder = document.querySelector('[data-outline-card]')
-    let box = holder?.parentElement
-    while (box && box !== document.body) {
-      const oy = getComputedStyle(box).overflowY
-      if ((oy === 'auto' || oy === 'scroll') && box.scrollHeight > box.clientHeight) break
-      box = box.parentElement
-    }
-    const inner = box && box !== document.body ? box : null
-    let raf = 0
-    const tick = () => {
-      const r = inner?.getBoundingClientRect()
-      const top = Math.max(0, r ? r.top : 0)
-      const bottom = Math.min(window.innerHeight, r ? r.bottom : window.innerHeight)
-      const speed = autoScrollSpeed(pointerY.current, top, bottom)
-      if (speed !== 0) {
-        if (inner) inner.scrollTop += speed
-        else window.scrollBy(0, speed)
-        const cur = dragRef.current
-        if (cur) {
-          const slot = slotAt(pointerY.current)
-          if (slot !== cur.slot) { dragRef.current = { ...cur, slot }; setDrag(dragRef.current) }
-        }
-      }
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [drag !== null]) // eslint-disable-line react-hooks/exhaustive-deps
-  // 놓일 자리 표시: 틈 앞 카드 위쪽 선 / 맨 끝 틈이면 마지막 카드 아래쪽 선. 제자리면 표시 없음.
-  const dropClass = (si) => {
-    if (!drag || slotToIndex(drag.from, drag.slot) === drag.from) return ''
-    if (drag.slot === si) return ' is-drop-before'
-    if (drag.slot === draft.sections.length && si === draft.sections.length - 1) return ' is-drop-after'
-    return ''
   }
 
   function askRemoveSection(key) {
@@ -256,6 +176,23 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
     setPoints(si, (ps) => [...ps.slice(0, at), p, ...ps.slice(at)])
     return p
   })
+
+  // 새로 추가한 섹션 칸에서 Enter = [완료]: 제목과 핵심 내용(하나 이상)을 다 썼으면 저장, 아니면 빈 칸으로 커서를 옮기고 [완료]와 같은 문구.
+  // 단, 제목 칸에서 제목만 쓰고 Enter 면 문구 없이 핵심 내용 칸으로 내려간다 (그다음 Enter 부터 문구).
+  function finishNewSection(si, fromTitle) {
+    const sec = draft.sections[si]
+    if (!sec.title.trim()) { setError({ code: 'outline_empty', field: fieldId(sec.key) }); return }
+    if (!sec.points.some((p) => p.text.trim())) {
+      if (fromTitle) {
+        if (sec.points[0]) document.getElementById(fieldId(sec.points[0].key))?.focus()
+        else pointAt(si, 0, fieldId(sec.key))
+        return
+      }
+      setError(sec.points[0] ? { code: 'outline_empty', field: fieldId(sec.points[0].key) } : { code: 'outline_empty_section', field: fieldId(sec.key) })
+      return
+    }
+    save()
+  }
 
   async function save() {
     const cleaned = dropBlankNew(draft)
@@ -344,7 +281,7 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
 
       <ol className="outline-sections">
         {draft.sections.map((sec, si) => (!sectionOpen(sec.key) ? (
-          <li key={sec.key} id={cardId(sec.key)} data-outline-card className={`outline-block${flashKey === sec.key ? ' outline-edit-card is-moved' : ''}${dropClass(si)}`}>
+          <li key={sec.key} id={cardId(sec.key)} className={`outline-block${flashKey === sec.key ? ' outline-edit-card is-moved' : ''}`}>
             <h4 className="outline-label">{si + 1}. {sec.title}</h4>
             <ul className="outline-points">
               {sec.points.map((p) => {
@@ -359,17 +296,13 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
             </ul>
           </li>
         ) : (
-          <li key={sec.key} id={cardId(sec.key)} data-outline-card className={`outline-block outline-edit-card${flashKey === sec.key ? ' is-moved' : ''}${drag?.key === sec.key ? ' is-dragging' : ''}${dropClass(si)}`}>
+          <li key={sec.key} id={cardId(sec.key)} className={`outline-block outline-edit-card${flashKey === sec.key ? ' is-moved' : ''}`}>
             <div className="outline-edit-section-head">
-              <span
-                className="outline-edit-grip" title="끌어서 섹션 순서 바꾸기" aria-hidden="true"
-                onPointerDown={(e) => dragStart(e, si, sec.key)} onPointerMove={dragMove}
-                onPointerUp={(e) => dragEnd(e, true)} onPointerCancel={(e) => dragEnd(e, false)}
-              ><Icon name="grip" /></span>
               <span className="outline-label outline-edit-number">{si + 1}.</span>
               <LineField
                 id={fieldId(sec.key)} value={sec.title} disabled={saving} aria-label={`섹션 ${si + 1} 제목`}
                 aria-invalid={invalid(fieldId(sec.key))} onShiftEnter={() => pointAt(si, 0, fieldId(sec.key))}
+                onEnter={sec.fresh ? () => finishNewSection(si, true) : undefined}
                 onChange={(text) => setSection(si, (s) => ({ ...s, title: text }))}
               />
               <span className="outline-edit-section-tools" role="group" aria-label={`섹션 ${si + 1}`}>
@@ -400,6 +333,7 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
                       <LineField
                         id={fieldId(p.key)} value={p.text} disabled={saving} aria-label={`섹션 ${si + 1} 핵심 내용 ${pi + 1}`}
                         aria-invalid={invalid(fieldId(p.key))} onShiftEnter={() => pointAt(si, pi + 1, fieldId(p.key))}
+                        onEnter={sec.fresh ? () => finishNewSection(si) : undefined}
                         onChange={(text) => setPoints(si, (ps) => ps.map((x) => (x.key === p.key ? { ...x, text } : x)))}
                       />
                       {rowButtons(sec.points, pi,
