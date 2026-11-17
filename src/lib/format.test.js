@@ -272,14 +272,15 @@ test('sceneKindName: 화면 종류 이름, 모르는 id 는 일반 화면', asyn
   assert.equal(sceneKindName(undefined), '일반 화면')
 })
 
-test('sceneRanges: 누적 시간 구간', () => {
+test('sceneRanges: 누적 시간 구간 + 장면 길이', () => {
   assert.deepEqual(sceneRanges([]), [])
   assert.deepEqual(sceneRanges(undefined), [])
-  assert.deepEqual(sceneRanges([{ duration_sec: 26 }]), ['0:00~0:26'])
-  assert.deepEqual(sceneRanges([{ duration_sec: 26 }, { duration_sec: 27 }]), ['0:00~0:26', '0:26~0:53'])
-  assert.deepEqual(sceneRanges([{ duration_sec: 50 }, { duration_sec: 50 }, { duration_sec: 100 }]), ['0:00~0:50', '0:50~1:40', '1:40~3:20'])
-  // 소수점 초: 누적한 뒤 반올림해 앞 장면의 끝과 다음 장면의 시작이 같다
-  assert.deepEqual(sceneRanges([{ duration_sec: 10.4 }, { duration_sec: 10.4 }]), ['0:00~0:10', '0:10~0:21'])
-  assert.deepEqual(sceneRanges([{ duration_sec: 59.6 }, { duration_sec: 0.4 }]), ['0:00~1:00', '1:00~1:00'])
-  assert.deepEqual(sceneRanges([{}, { duration_sec: 5 }]), ['0:00~0:00', '0:00~0:05'])
+  assert.deepEqual(sceneRanges([{ duration_sec: 26 }]), ['0:00~0:26 (26초)'])
+  assert.deepEqual(sceneRanges([{ duration_sec: 26 }, { duration_sec: 27 }]), ['0:00~0:26 (26초)', '0:26~0:53 (27초)'])
+  assert.deepEqual(sceneRanges([{ duration_sec: 50 }, { duration_sec: 50 }, { duration_sec: 100 }]), ['0:00~0:50 (50초)', '0:50~1:40 (50초)', '1:40~3:20 (1분 40초)'])
+  assert.deepEqual(sceneRanges([{ duration_sec: 60 }]), ['0:00~1:00 (1분)'])
+  // 소수점 초: 누적한 뒤 반올림해 앞 장면의 끝과 다음 장면의 시작이 같고, 괄호의 길이는 보이는 두 시각의 차이
+  assert.deepEqual(sceneRanges([{ duration_sec: 10.4 }, { duration_sec: 10.4 }]), ['0:00~0:10 (10초)', '0:10~0:21 (11초)'])
+  assert.deepEqual(sceneRanges([{ duration_sec: 59.6 }, { duration_sec: 0.4 }]), ['0:00~1:00 (1분)', '1:00~1:00 (0초)'])
+  assert.deepEqual(sceneRanges([{}, { duration_sec: 5 }]), ['0:00~0:00 (0초)', '0:00~0:05 (5초)'])
 })
