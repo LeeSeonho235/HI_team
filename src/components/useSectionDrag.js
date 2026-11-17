@@ -18,11 +18,13 @@ export default function useSectionDrag({ enabled, onMove }) {
   const [drag, setDrag] = useState(null) // { from, slot } — 끄는 중일 때만
   const dragRef = useRef(null)
   const pending = useRef(null) // 눌렀지만 아직 5px 안 움직임: { from, x, y }
+  const [pressed, setPressed] = useState(null) // 마우스로 누르고 있는 카드 번호 (누른 순간부터 놓을 때까지 테두리를 뺀다)
   const pointerY = useRef(0)
 
   const set = (next) => { dragRef.current = next; setDrag(next) }
   const stop = () => {
     pending.current = null
+    setPressed(null)
     set(null)
     document.body.style.userSelect = ''
   }
@@ -31,12 +33,13 @@ export default function useSectionDrag({ enabled, onMove }) {
     if (!enabled || e.pointerType !== 'mouse' || e.button !== 0) return
     if (e.target.closest('button, a, input, textarea, select')) return
     pending.current = { from, x: e.clientX, y: e.clientY }
+    setPressed(from)
   }
   function onPointerMove(e) {
     pointerY.current = e.clientY
     const p = pending.current
     if (p) {
-      if (!(e.buttons & 1)) { pending.current = null; return } // 카드 밖에서 버튼을 뗐다
+      if (!(e.buttons & 1)) { pending.current = null; setPressed(null); return } // 카드 밖에서 버튼을 뗐다
       if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < START_PX) return
       pending.current = null
       e.currentTarget.setPointerCapture?.(e.pointerId)
@@ -102,6 +105,7 @@ export default function useSectionDrag({ enabled, onMove }) {
   // 카드에 붙일 것: 이벤트 + 클래스 (끌 수 있음 / 끄는 중 / 놓일 자리 위·아래 선. 제자리면 선 없음)
   const cardProps = (si) => {
     let cls = enabled ? ' is-draggable' : ''
+    if (pressed === si) cls += ' is-pressed'
     if (drag) {
       if (drag.from === si) cls += ' is-dragging'
       // 아래로 옮길 때는 지나간 카드의 아래쪽에, 위로 옮길 때는 들어갈 자리 카드의 위쪽에 선
