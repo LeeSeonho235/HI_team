@@ -3546,7 +3546,7 @@ button.ghost.pron-remove {
 /* 목차 확인 화면: 섹션 카드를 마우스로 끌어 순서 바꾸기 (useSectionDrag). 카드 어디든 잡는다.
    커서 모양은 그대로, 마우스를 올리면 카드 테두리가 버건디. 누르거나 끄는 중에는 테두리를 뺀다. */
 @media (hover: hover) {
-  .outline-sections > li.is-draggable:hover:not(.is-pressed):not(.is-dragging) {
+  .outline-sections > li.is-draggable:hover:not(:active):not(.is-dragging) {
     outline: 1.5px solid var(--color-primary);
   }
 }
