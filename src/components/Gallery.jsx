@@ -214,8 +214,15 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
                   <CardThumb job={j} name={name} tone={CARD_TONE} />
                   <span className="pin-meta">
                     {date}
-                    {/* 공개 범위 (로그인이 켜진 서버만): 둘러보기는 공개 배지와 만든 사람 이메일(예시는 예시 배지), 마이페이지는 공개/나만 보기 (src/lib/galleryView.js) */}
-                    {meta.badge && <span className={`pin-share pin-share-${meta.badge.tone}`}> · {meta.badge.text}</span>}
+                    {/* 공개 범위 (로그인이 켜진 서버만): 공개 범위는 아이콘만(🌐 전체 공개 / 🔒 나만 보기, 올리면 글), 둘러보기는 만든 사람 이메일(예시는 예시 배지) (src/lib/galleryView.js) */}
+                    {meta.badge && (
+                      <span className={`pin-share pin-share-${meta.badge.tone}`}>
+                        {' '}
+                        {meta.badge.label
+                          ? <span role="img" aria-label={meta.badge.label} title={meta.badge.label}>{meta.badge.text}</span>
+                          : meta.badge.text}
+                      </span>
+                    )}
                     {meta.owner && <span className="pin-owner">{meta.owner}</span>}
                   </span>
                 </button>
