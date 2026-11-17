@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { approveJob, cancelJob, createDocJob, createJob, getConfig, getContinueForm, getJob, listJobs, retryJob } from './api'
+import { approveJob, cancelJob, createDocJob, createJob, deleteJob, getConfig, getContinueForm, getJob, listJobs, retryJob } from './api'
 import { getSession, initAuth, sessionEmail, signOut, subscribe } from './auth'
 import DocPanel from './components/DocPanel'
 import Gallery from './components/Gallery'
@@ -472,7 +472,7 @@ export default function App() {
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
   } else if (mypage) {
-    main = <MyPage jobs={myJobs} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id) }} />
+    main = <MyPage jobs={myJobs} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id) }} onDelete={deleteJob} onDeleted={refreshJobs} />
   } else if (jobId && !job) {
     main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
   } else if (job && job.state === 'review') {

@@ -21,3 +21,8 @@ test('제목 저장 실패 문구', () => {
   assert.match(errorText('bad_name'), /제목을 입력/)
   assert.match(errorText('not_renamable'), /제목을 바꿀 수 없어요/)
 })
+
+test('작업 지우기 실패 문구', () => {
+  assert.match(errorText('not_deletable'), /지울 수 없어요/)
+  assert.match(errorText('not_deletable'), /다시 눌러/)
+})
