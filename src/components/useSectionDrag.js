@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { autoScrollSpeed } from '../lib/autoScroll'
 import { dropSlot, slotToIndex } from '../lib/outlineEdit'
 
-// 목차 확인 화면에서 섹션 카드를 마우스로 끌어 순서 바꾸기 (연필을 누르기 전 보기 화면).
-// 카드 어디를 잡아도 되고, 5px 넘게 움직여야 끌기가 시작된다 (그냥 누르기·글 고르기와 구별). 버튼·링크 위에서는 시작하지 않는다.
-// 마우스만: 터치로 카드를 잡으면 화면 스크롤이 막히므로 터치는 그대로 스크롤 (순서는 연필 화면의 위·아래 버튼으로 바꾼다).
+// 목차 확인 화면에서 섹션 카드 옮기기 (연필을 누르기 전 보기 화면).
+// 카드 왼쪽 세로 가운데 손잡이(⋮⋮, handleProps)를 잡고 끈다 (마우스·터치·펜). 5px 넘게 움직여야 끌기가 시작된다.
+// 손잡이에 포커스가 있을 때 ↑/↓ 키로 한 칸씩 옮길 수도 있다.
 // 끄는 동안 화면 위·아래 가장자리 근처면 자동 스크롤, Esc 로 취소. 놓으면 onMove(from, to) (같은 자리면 부르지 않는다).
-// 카드에는 data-outline-card 를 붙인다 (놓일 자리를 셀 때 카드 위치를 읽는다).
+// 카드에는 cardProps(data-outline-card + 클래스)를 붙인다 (놓일 자리를 셀 때 카드 위치를 읽는다).
 const START_PX = 5
 
 const slotAt = (y) => {
@@ -28,18 +28,17 @@ export default function useSectionDrag({ enabled, onMove }) {
   }
 
   function onPointerDown(e, from) {
-    if (!enabled || e.pointerType !== 'mouse' || e.button !== 0) return
-    if (e.target.closest('button, a, input, textarea, select')) return
+    if (!enabled || (e.pointerType === 'mouse' && e.button !== 0)) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture?.(e.pointerId) // 손잡이 밖으로 나가도 움직임·놓기를 받는다
     pending.current = { from, x: e.clientX, y: e.clientY }
   }
   function onPointerMove(e) {
     pointerY.current = e.clientY
     const p = pending.current
     if (p) {
-      if (!(e.buttons & 1)) { pending.current = null; return } // 카드 밖에서 버튼을 뗐다
       if (Math.hypot(e.clientX - p.x, e.clientY - p.y) < START_PX) return
       pending.current = null
-      e.currentTarget.setPointerCapture?.(e.pointerId)
       window.getSelection?.().removeAllRanges()
       document.body.style.userSelect = 'none'
       set({ from: p.from, slot: p.from })
@@ -99,9 +98,9 @@ export default function useSectionDrag({ enabled, onMove }) {
     return () => cancelAnimationFrame(raf)
   }, [active]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 카드에 붙일 것: 이벤트 + 클래스 (끌 수 있음 / 끄는 중 / 놓일 자리 위·아래 선. 제자리면 선 없음)
+  // 카드에 붙일 것: data-outline-card + 클래스 (끄는 중 / 놓일 자리 위·아래 선. 제자리면 선 없음)
   const cardProps = (si) => {
-    let cls = enabled ? ' is-draggable' : ''
+    let cls = ''
     if (drag) {
       if (drag.from === si) cls += ' is-dragging'
       // 아래로 옮길 때는 지나간 카드의 아래쪽에, 위로 옮길 때는 들어갈 자리 카드의 위쪽에 선
@@ -110,15 +109,24 @@ export default function useSectionDrag({ enabled, onMove }) {
         else if (si === drag.slot) cls += ' is-drop-before'
       }
     }
-    return {
-      'data-outline-card': true,
-      className: cls,
-      onPointerDown: (e) => onPointerDown(e, si),
-      onPointerMove,
-      onPointerUp,
-      onPointerCancel: stop,
-    }
+    return { 'data-outline-card': true, className: cls }
   }
 
-  return { dragging: active, cardProps }
+  // 손잡이에 붙일 것: 끌기 이벤트 + ↑/↓ 키로 한 칸 옮기기
+  const handleProps = (si, count) => ({
+    disabled: !enabled,
+    onPointerDown: (e) => onPointerDown(e, si),
+    onPointerMove,
+    onPointerUp,
+    onPointerCancel: stop,
+    onKeyDown: (e) => {
+      if (!enabled || dragRef.current) return
+      const to = e.key === 'ArrowUp' ? si - 1 : e.key === 'ArrowDown' ? si + 1 : null
+      if (to === null) return
+      e.preventDefault()
+      if (to >= 0 && to < count) onMove(si, to)
+    },
+  })
+
+  return { dragging: active, cardProps, handleProps }
 }
