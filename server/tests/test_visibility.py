@@ -122,6 +122,18 @@ def test_legacy_owner_public_becomes_admin_only_when_made_private(tmp_path):
         assert c.get(f"/api/jobs/{job_id}").status_code == 404
 
 
+def test_job_list_tells_whether_the_viewer_is_admin(tmp_path):
+    """마이페이지: 관리자는 남의 공개 영상(scope public)까지 모두 보여 주려고 목록에 admin 을 싣는다."""
+    e = Env(tmp_path)
+    job_id = made_by(e)
+    with e.client(ALICE) as c:
+        assert set_vis(c, job_id, "public").status_code == 200
+        assert c.get("/api/jobs").json()["admin"] is False
+    with e.client(ADMIN) as c:
+        body = c.get("/api/jobs").json()
+        assert body["admin"] is True and body["jobs"][0]["scope"] == "public"
+
+
 def test_without_login_responses_have_no_sharing_fields(tmp_path):
     app, manager, _ = make(tmp_path, real_storage_dir=tmp_path / "real")
     with TestClient(app) as c:
@@ -129,4 +141,5 @@ def test_without_login_responses_have_no_sharing_fields(tmp_path):
         body = wait_state(c, job_id, {"done", "failed"})
         assert body["state"] == "done" and not {"visibility", "owner", "can_edit"} & set(body)
         assert not {"visibility", "owner"} & set(c.get("/api/jobs").json()["jobs"][0])
+        assert "admin" not in c.get("/api/jobs").json()  # 로그인이 꺼진 서버의 목록은 예전과 같다
         assert manager.wait_idle()

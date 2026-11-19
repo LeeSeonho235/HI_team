@@ -6,7 +6,7 @@ import Gallery from './components/Gallery'
 import LoginPanel from './components/LoginPanel'
 import GlossaryPage from './components/GlossaryPage'
 import MyPage from './components/MyPage'
-import { browseJobs } from './lib/galleryView'
+import { browseJobs, myPageJobs } from './lib/galleryView'
 import OutlinePanel from './components/OutlinePanel'
 import ProgressPanel from './components/ProgressPanel'
 import TopNav from './components/TopNav'
@@ -58,6 +58,7 @@ export default function App() {
   const [busyRetry, setBusyRetry] = useState(null) // busy 로 거절됐을 때 [다시 시도]가 다시 보낼 함수 (없으면 null)
   const [approving, setApproving] = useState(false)
   const [jobs, setJobs] = useState([])
+  const [admin, setAdmin] = useState(false) // 로그인이 켜진 서버의 관리자 (마이페이지가 모두의 영상을 보여 준다)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [auth, setAuth] = useState({ ready: false, required: false, session: null }) // 로그인이 꺼진 서버는 required: false 그대로 예전 동작
   const [forbidden, setForbidden] = useState(false) // 로그인은 됐지만 허용 목록에 없는 계정
@@ -93,7 +94,7 @@ export default function App() {
   }, [])
 
   const refreshJobs = useCallback(() => {
-    listJobs().then((j) => { setJobs(j); setForbidden(false) }).catch((e) => { if (e.code === 'forbidden') setForbidden(true) })
+    listJobs().then((b) => { setJobs(b.jobs); setAdmin(b.admin); setForbidden(false) }).catch((e) => { if (e.code === 'forbidden') setForbidden(true) })
   }, [])
 
   // 화면을 바꿀 때는 방문 기록을 남겨 브라우저 뒤로가기·트랙패드 밀기로 이전 화면에 오게 한다
@@ -188,7 +189,7 @@ export default function App() {
     acct.current = next
     setAuth((a) => ({ ...a, session }))
     if (!session) {
-      setJobs([]); setForbidden(false); setView('home'); setGlossaryOpen(false)
+      setJobs([]); setAdmin(false); setForbidden(false); setView('home'); setGlossaryOpen(false)
     }
     if (shouldResetForAccount(prev, next)) {
       setJob(null); setJobError(''); setSubmitError(''); setJobId(null); setJobView(null); setView('home')
@@ -427,7 +428,7 @@ export default function App() {
 
   const galleryJobs = browseJobs(jobs, auth.required) // 둘러보기: 남의 공개 영상과 예시 (내 영상은 마이페이지)
   const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 실제로 만들고 있는 영상만 (대본 확인 대기·실패는 뺌): 문서로·PPT로 화면 제목 옆 "작업 중인 영상이 있어요" 알림. 로그인이 켜진 서버에서는 내 것만
-  const myJobs = auth.required ? jobs.filter((j) => j.scope === 'mine' || j.scope === 'other') : jobs
+  const myJobs = myPageJobs(jobs, auth.required, admin)
   const mypage = loggedIn && view === 'mine' && !jobId
   const glossaryPage = loggedIn && glossaryOpen // 용어 사전은 로그인한 사람만
   const onHome = !jobId && !needLogin && !mypage && !(loggedIn && forbidden) // 첫 화면(제목·[문서로]·[PPT로]·올리기 박스)
@@ -472,7 +473,7 @@ export default function App() {
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
   } else if (mypage) {
-    main = <MyPage jobs={myJobs} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id) }} onDelete={deleteJob} onDeleted={refreshJobs} />
+    main = <MyPage jobs={myJobs} admin={admin} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id) }} onDelete={deleteJob} onDeleted={refreshJobs} />
   } else if (jobId && !job) {
     main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
   } else if (job && job.state === 'review') {

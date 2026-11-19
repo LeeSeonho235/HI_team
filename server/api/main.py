@@ -379,7 +379,8 @@ def create_app(
     def list_jobs(request: Request):
         p = who(request)
         if p:  # 이 사용자에게 보이는 작업만 (mine, public, 관리자는 other 도). 줄마다 scope 와 공개 범위, 만든 사람 (docs/visibility/README.md)
-            body = {"jobs": store.recent(LIST_LIMIT, scope=lambda meta: auth.scope_of(meta, p), extra=sharing)}
+            body = {"jobs": store.recent(LIST_LIMIT, scope=lambda meta: auth.scope_of(meta, p), extra=sharing),
+                    "admin": p.is_admin}  # 마이페이지: 관리자는 남의 공개 영상(scope public)까지 모두 본다
             return gate.sign_urls(body, p, {})  # 썸네일 주소(<img> 는 헤더를 못 보낸다)에만 서명이 붙는다 (없으면 그대로)
         return {"jobs": store.recent(LIST_LIMIT)}
 
