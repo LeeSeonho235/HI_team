@@ -36,7 +36,8 @@ async function request(path, options) {
 const SUBTITLES = 'burn'
 
 export const getConfig = () => request('/api/config')
-export const listJobs = () => request('/api/jobs').then((b) => b.jobs)
+// admin: 로그인이 켜진 서버에서 관리자인지 (마이페이지가 모두의 영상을 보여 줄지). 꺼진 서버는 false
+export const listJobs = () => request('/api/jobs').then((b) => ({ jobs: b.jobs, admin: Boolean(b.admin) }))
 export const getJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}`)
 export const createJob = (file) => {
   const form = new FormData()

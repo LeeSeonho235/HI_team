@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { browseJobs, cardMeta, madeJobs } from './galleryView.js'
+import { browseJobs, cardMeta, madeJobs, myPageJobs } from './galleryView.js'
 
 const mine = { job_id: 'a', scope: 'mine', visibility: 'public', owner: 'me@x.com', state: 'done' }
 const mineSecret = { job_id: 'b', scope: 'mine', visibility: 'private', owner: 'me@x.com', state: 'done' }
@@ -31,6 +31,18 @@ test('마이페이지 카드: 공개/나만 보기 배지, 내 이메일은 안 
   assert.deepEqual(cardMeta(mine, 'mine'), { badge: { text: '🌐', label: '전체 공개', tone: 'public' }, owner: null })
   assert.deepEqual(cardMeta(mineSecret, 'mine'), { badge: { text: '🔒', label: '나만 보기', tone: 'private' }, owner: null })
   assert.equal(cardMeta(other, 'mine').owner, 'z@x.com') // 관리자가 보는 남의 작업
+  assert.equal(cardMeta(theirs, 'mine').owner, 'you@x.com') // 관리자가 보는 남의 공개 영상
+})
+const myIds = (jobs, admin) => myPageJobs(jobs, true, admin).map((j) => j.job_id)
+test('마이페이지: 일반 사용자는 내 영상만 (전체 공개·나만 보기 모두)', () => {
+  assert.deepEqual(myIds([mine, mineSecret, theirs, other, example], false), ['a', 'b'])
+})
+test('마이페이지: 관리자는 남의 공개·나만 보기까지 모두, 예시는 빼고', () => {
+  assert.deepEqual(myIds([mine, mineSecret, theirs, other, example, theirs], true), ['a', 'b', 'c', 'd'])
+})
+test('마이페이지: 로그인이 꺼진 서버는 그대로', () => {
+  const jobs = [{ job_id: 'x' }]
+  assert.equal(myPageJobs(jobs, false, false), jobs)
 })
 test('mode 없음: 예전 동작', () => {
   assert.equal(cardMeta(mineSecret).badge, null)

@@ -15,6 +15,19 @@ export function browseJobs(jobs, authRequired) {
   })
 }
 
+// 마이페이지: 일반 사용자는 내가 만든 작업만 (전체 공개·나만 보기 모두). 관리자는 모두의 작업 (남의 공개 영상 scope public, 남의 나만 보기 other 까지).
+// 예시는 빼고 (madeJobs 도 뺀다), 같은 job_id 는 한 번만. 로그인이 꺼진 서버는 그대로 전부.
+export function myPageJobs(jobs, authRequired, admin) {
+  if (!authRequired) return jobs
+  const seen = new Set()
+  return jobs.filter((j) => {
+    const ok = j.scope === 'mine' || (admin && j.kind !== 'example' && (j.scope === 'other' || j.scope === 'public'))
+    if (!ok || seen.has(j.job_id)) return false
+    seen.add(j.job_id)
+    return true
+  })
+}
+
 // 카드에 그릴 것: { badge: { text, label?, tone } | null, owner: 이메일 | null }
 // 공개 범위는 아이콘만 (🌐 전체 공개 / 🔒 나만 보기): text 는 아이콘, label 은 마우스를 올리면 뜨는 글·화면 낭독기가 읽는 이름
 // mode: 'browse' 둘러보기 | 'mine' 마이페이지 | 없음(로그인이 꺼진 서버: 예전과 같다)
@@ -30,7 +43,7 @@ export function cardMeta(j, mode) {
   if (mode === 'mine') {
     return {
       badge: isPublic ? PUBLIC : PRIVATE,
-      owner: j.scope === 'other' && j.owner ? j.owner : null, // 관리자가 보는 남의 작업만 만든 사람
+      owner: j.scope !== 'mine' && j.owner ? j.owner : null, // 관리자가 보는 남의 작업(공개·나만 보기)만 만든 사람
     }
   }
   return {
