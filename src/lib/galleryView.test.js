@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { browseJobs, cardMeta, madeJobs, myPageJobs } from './galleryView.js'
+import { browseJobs, cardMeta, compareNames, madeJobs, myPageJobs, publicFirst } from './galleryView.js'
 
 const mine = { job_id: 'a', scope: 'mine', visibility: 'public', owner: 'me@x.com', state: 'done' }
 const mineSecret = { job_id: 'b', scope: 'mine', visibility: 'private', owner: 'me@x.com', state: 'done' }
@@ -53,4 +53,28 @@ test('madeJobs: 다 만든 것만, 예시는 둘러보기에서만', () => {
   const running = { job_id: 'r', state: 'running' }
   assert.deepEqual(madeJobs([theirs, example, running], 'browse').map((j) => j.job_id), ['c', 'e'])
   assert.deepEqual(madeJobs([theirs, example, running], 'mine').map((j) => j.job_id), ['c'])
+})
+const byName = (names) => [...names].sort(compareNames)
+test('가나다순: 앞의 이모지·기호는 빼고 비교 (🎤 인터뷰는 ㅇ 자리)', () => {
+  assert.deepEqual(byName(['🎤 인터뷰', '하하', '가나', '사내 보안']), ['가나', '사내 보안', '🎤 인터뷰', '하하'])
+  assert.deepEqual(byName(['"자료"', '[공개] 보고서', '(예시) 발표', '아이']), ['[공개] 보고서', '아이', '(예시) 발표', '"자료"']) // 공개 → 아이 → 예시 → 자료
+})
+test('가나다순: 숫자 → 한글 → 영어, 숫자는 크기순', () => {
+  assert.deepEqual(byName(['AI 기초', '가나', '10월', '2월', '🌐 abc']), ['2월', '10월', '가나', '🌐 abc', 'AI 기초'])
+})
+test('가나다순: 이모지 빼고 같으면 원래 제목으로, 이모지만 있는 제목은 맨 뒤', () => {
+  assert.deepEqual(byName(['🎤 인터뷰', '인터뷰', '🎤🎤', '가']), byName(['인터뷰', '🎤🎤', '가', '🎤 인터뷰']))
+  assert.equal(byName(['🎤🎤', '가', 'Z']).at(-1), '🎤🎤')
+  assert.equal(byName(['🎤 인터뷰', '인터뷰']).length, 2)
+})
+test('가나다순: 제목 중간·끝의 이모지는 그대로 (AI 기초 🎤 는 A 자리)', () => {
+  assert.deepEqual(byName(['AI 기초 🎤', '가나']), ['가나', 'AI 기초 🎤'])
+})
+test('[🌐] 정렬: 전체 공개를 앞에, 각 묶음 안은 받은 순서(최신순) 그대로', () => {
+  const jobs = [
+    { job_id: 'p1', visibility: 'private' }, { job_id: 'u1', visibility: 'public' }, { job_id: 'p2' },
+    { job_id: 'u2', visibility: 'public' }, { job_id: 'p3', visibility: 'private' },
+  ]
+  assert.deepEqual(publicFirst(jobs).map((j) => j.job_id), ['u1', 'u2', 'p1', 'p2', 'p3'])
+  assert.deepEqual(publicFirst([]), [])
 })

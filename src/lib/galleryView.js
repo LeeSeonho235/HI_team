@@ -56,3 +56,22 @@ export function cardMeta(j, mode) {
 export function madeJobs(jobs, mode) {
   return jobs.filter((j) => j.state === 'done' && (mode === 'browse' || j.kind !== 'example'))
 }
+
+// 가나다순: 제목 앞에 붙은 이모지·기호(🎤, ", [, ( 등)는 빼고 비교한다 ("🎤 인터뷰"는 ㅇ 자리).
+// 순서는 숫자 → 한글 → 영어 (ko 정렬 그대로). 앞을 빼고 같은 제목이면 원래 제목으로 한 번 더 비교해 순서가 늘 같다.
+// 이모지·기호만으로 된 제목은 뺄 글자가 없어 맨 뒤에 둔다.
+const LEADING_MARKS = /^[^\p{L}\p{N}]+/u
+const nameKey = (name) => name.replace(LEADING_MARKS, '')
+const ko = (a, b) => a.localeCompare(b, 'ko', { numeric: true })
+
+export function compareNames(a, b) {
+  const ka = nameKey(a)
+  const kb = nameKey(b)
+  if (!ka !== !kb) return ka ? -1 : 1
+  return ko(ka, kb) || ko(a, b)
+}
+
+// 마이페이지 [🌐] 정렬: 전체 공개 영상을 앞에, 나만 보기 영상을 뒤에. 각 묶음 안의 순서는 받은 그대로 (갤러리는 최신순으로 넘긴다)
+export function publicFirst(jobs) {
+  return [...jobs.filter((j) => j.visibility === 'public'), ...jobs.filter((j) => j.visibility !== 'public')]
+}
