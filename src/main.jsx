@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './styles.css'
 import App from './App.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
+import MyPage from './components/MyPage.jsx'
 import ResultPanel from './components/ResultPanel.jsx'
 import SceneEditor from './components/SceneEditor.jsx'
 import TopNav from './components/TopNav.jsx'
@@ -10,9 +11,10 @@ import TopNav from './components/TopNav.jsx'
 // 화면 미리 보기 (개발용): VITE_SCENE_EDIT_FAKE=1 npm run dev 로 띄우고 주소 끝에 #scene-edit-demo.
 // 서버 없이 가짜 응답(sample_scenes.json)으로 화면만 연다. 기본 빌드에서는 이 분기가 빠진다.
 // #scene-edit-error·#scene-edit-locked 는 대본 수정 화면의 불러오기 실패·고칠 수 없는 영상 안내.
+// #mypage-demo 는 관리자 마이페이지 (가짜 영상 목록: 정렬 칩·🌐 전체 공개 먼저·카드 표시 확인용).
 // #result-demo 는 결과 화면부터 (대본 수정 → [이대로 만들기] → 최종 영상 화면까지 이어 볼 수 있다), #final-demo 는 최종 영상 화면 바로, #example-demo 는 예시 결과 화면.
 const FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'
-const DEMO = FAKE && { '#scene-edit-demo': 'edit', '#scene-edit-error': 'edit', '#scene-edit-locked': 'edit', '#result-demo': 'result', '#final-demo': 'final', '#example-demo': 'example' }[window.location.hash]
+const DEMO = FAKE && { '#scene-edit-demo': 'edit', '#scene-edit-error': 'edit', '#scene-edit-locked': 'edit', '#result-demo': 'result', '#final-demo': 'final', '#example-demo': 'example', '#mypage-demo': 'mine' }[window.location.hash]
 const FAKE_VIDEO = import.meta.env.VITE_SCENE_EDIT_FAKE_VIDEO
 
 // 미리 보기 강의 하나 (가짜 모드의 대본 수정 화면과 같은 영상)
@@ -21,7 +23,21 @@ function demoJob(kind = 'upload') {
   return { job_id: 'demo', name: '미리 보기 강의', kind, flow: 'doc', state: 'done', result: { lectures } }
 }
 
+// 마이페이지 미리 보기: 관리자가 보는 내 영상·남의 공개·나만 보기, 앞에 이모지·기호가 붙은 제목
+function demoMyJobs() {
+  const rows = [
+    ['🎤 인터뷰 모음', 'public', 'mine', 1], ['사내 보안 수칙', 'private', 'mine', 2], ['AI 기초', 'public', 'public', 3],
+    ['[공개] 회의 습관 5가지', 'public', 'mine', 4], ['기업이 원하는 AX 인재', 'private', 'other', 5], ['8조 중간보고', 'private', 'mine', 6],
+    ['(예시) 발표 연습', 'public', 'public', 7], ['모래시계소프트 보안 교육', 'private', 'other', 8],
+  ]
+  return rows.map(([name, visibility, scope, day]) => ({
+    job_id: `demo${day}`, name, state: 'done', kind: 'upload', visibility, scope, created_at: `2026-11-${String(21 - day).padStart(2, '0')}T09:00:00+09:00`,
+    owner: scope === 'mine' ? 'me@example.com' : `user${day}@example.com`,
+  }))
+}
+
 function demo() {
+  if (DEMO === 'mine') return <MyPage jobs={demoMyJobs()} admin email="me@example.com" onSelect={() => {}} onDelete={() => Promise.resolve()} onDeleted={() => {}} />
   if (DEMO === 'edit') return <SceneEditor jobId="demo" title="미리 보기 강의" onClose={() => window.location.reload()} onSaved={() => {}} />
   return <ResultPanel job={demoJob(DEMO === 'example' ? 'example' : 'upload')} onNew={() => { window.location.href = window.location.pathname }} onRefresh={() => {}} initialFinal={DEMO === 'final'} />
 }

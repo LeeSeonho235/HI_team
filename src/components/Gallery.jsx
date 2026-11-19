@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { cardMeta, madeJobs } from '../lib/galleryView'
+import { cardMeta, compareNames, madeJobs, publicFirst } from '../lib/galleryView'
 import { clampPage, pageCount } from '../lib/glossaryEdit'
 
 // 위에는 [가나다순] [시간순] 두 칩만. [시간순]을 누르면 아래로 작은 메뉴가 열려 최신순·오래된 순·날짜별을 고른다
@@ -97,11 +97,12 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
     io.observe(el)
     return () => io.disconnect()
   }, [rise, shown])
-  const [order, setOrder] = useState('new') // name | new | old | month
+  const [order, setOrder] = useState('new') // name | public(마이페이지만) | new | old | month
   const [menu, setMenu] = useState(false) // [시간순] 메뉴가 열렸다
   const [month, setMonth] = useState('')
   const timeRef = useRef(null) // [시간순] 칩과 메뉴를 감싼 자리 (바깥을 누르면 메뉴를 닫는다)
   const timeChipRef = useRef(null)
+  const timeSubRef = useRef(null) // [시간순] 뒤 작은 글자 (실제 폭을 재어 펴고 접는 목표로 쓴다)
   const lastTime = useRef('new') // 마지막으로 고른 시간 정렬 (가나다순일 때 접히는 글자에 그대로 쓴다)
   if (isTime(order)) lastTime.current = order
   const timeChipW = useRef(0) // [시간순] 칩의 지난 폭 (글자가 바뀌면 이 폭에서 새 폭까지 천천히)
@@ -121,6 +122,11 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
     if (!menu) setMonthsOpen(order === 'month') // 날짜별로 보고 있으면 달 목록을 펴 둔 채로 연다
     setMenu(!menu)
   }
+  // 뒤 글자가 펴지고 접히는 목표 폭 = 실제 글자 폭. 예전 9em 고정은 실제 폭(3~4em)보다 커서 펴질 때는 0.06초 만에 확, 접힐 때는 0.3초 천천히로 속도가 달랐다
+  useLayoutEffect(() => {
+    const el = timeSubRef.current
+    if (el) el.style.setProperty('--sub-w', `${el.scrollWidth}px`)
+  })
   // [시간순 · 최신순] → [시간순 · 날짜별] 처럼 뒤 글자만 바뀌면 칩 폭과 옆 칩 자리가 툭 바뀌었다: 0.4초 동안 천천히
   useLayoutEffect(() => {
     const el = timeChipRef.current
@@ -148,7 +154,8 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
   const picked = months.includes(month) ? month : months[0] || ''
   let items = made
   const nameOf = (j) => j.name || j.job_id.slice(0, 8)
-  if (order === 'name') items = [...made].sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'ko', { numeric: true }))
+  if (order === 'name') items = [...made].sort((a, b) => compareNames(nameOf(a), nameOf(b))) // 앞의 이모지·기호는 빼고
+  else if (order === 'public') items = publicFirst(made) // 전체 공개 최신순 → 나만 보기 최신순
   else if (order === 'old') items = [...made].reverse()
   else if (order === 'month') items = [...made.filter((j) => monthOf(j) === picked), ...made.filter((j) => monthOf(j) !== picked)]
   const pages = paged ? pageCount(items.length, pageSize) : 1
@@ -163,6 +170,13 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
           {intro && <p className="muted gallery-intro">{intro}</p>}
         </div>
         <div className="row" role="group" aria-label="정렬">
+          {/* 마이페이지만 [🌐] (가나다순 왼쪽): 전체 공개한 영상을 최신순으로 앞에 (카드의 🌐 전체 공개 표시와 같은 그림) */}
+          {mode === 'mine' && (
+            <button type="button" className="chip gallery-public-chip" aria-pressed={order === 'public'} onClick={() => pick('public')}
+              aria-label="전체 공개 먼저" title="전체 공개 먼저">
+              <span aria-hidden="true">🌐</span>
+            </button>
+          )}
           <button type="button" className="chip" aria-pressed={order === 'name'} onClick={() => pick('name')}>
             가나다순
           </button>
@@ -172,7 +186,7 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
               onClick={toggleMenu}>
               시간순
               {/* 뒤 글자는 늘 두고 폭·흐림만 바꾼다: 가나다순으로 가면 접히며 사라지고, 시간순으로 오면 펴지며 나타난다 (화살표도 같이 천천히 움직인다) */}
-              <span className={isTime(order) ? 'gallery-time-sub is-shown' : 'gallery-time-sub'} aria-hidden={!isTime(order)}>
+              <span ref={timeSubRef} className={isTime(order) ? 'gallery-time-sub is-shown' : 'gallery-time-sub'} aria-hidden={!isTime(order)}>
                 · {lastTime.current === 'month' ? monthShort(picked) : TIME_ORDERS.find((o) => o.key === lastTime.current).label}
               </span>
               <svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" focusable="false">

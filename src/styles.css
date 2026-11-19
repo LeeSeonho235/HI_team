@@ -240,6 +240,12 @@ button.chip[aria-pressed='true'] {
   }
 }
 
+/* 마이페이지 [🌐] 정렬 칩: 그림 하나라 칩 높이만큼 정사각형에 가깝게 */
+.gallery-head button.gallery-public-chip {
+  min-width: var(--chip-height);
+  padding: 0 var(--space-2);
+}
+
 .lecture-list button[aria-pressed='true'] {
   color: var(--color-on-dark);
 }
@@ -1508,7 +1514,7 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
 }
 
 .gallery-time-sub.is-shown {
-  max-width: 9em; /* 가장 긴 "· 2025년 11월"(다른 해) 보다 조금 넉넉히 */
+  max-width: var(--sub-w, 9em); /* 실제 글자 폭 (Gallery.jsx 가 잰다): 펴질 때와 접힐 때 같은 0.4초로 움직인다. 재기 전에는 넉넉히 9em */
   margin-left: 0;
   opacity: 0.7;
 }
