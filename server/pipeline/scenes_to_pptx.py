@@ -374,17 +374,25 @@ def _cell_border(cell, bottom: str | None) -> None:
 
 
 def slide_table(b: _Builder, slide, sc: dict, f: dict, point: str) -> None:
-    rows, cols, cells = sc["bullets"], f["columns"], f["cells"]
+    rows, cols, cells, texts = sc["bullets"], f["columns"], f.get("cells"), f.get("texts")
     n, k = len(rows), len(cols)
-    ts = tb.table_step(rows, cols, cells)
-    col_w, row_h = TABLE_COL_W.get(k, (1600 - TABLE_LABEL_W) // k), TABLE_ROW_H.get(n, 120)
-    st = {"row": b.fit(rows, TABLE_LABEL_W - 2 * TABLE_LABEL_PAD, ts["row"], 1)[0], "col": b.fit(cols, col_w - 2 * TABLE_LABEL_PAD, ts["col"], 1)[0]}
-    gf = slide.shapes.add_table(n + 1, k + 1, px(PAD_X), px(BODY_TOP), px(TABLE_LABEL_W + k * col_w), px(TABLE_HEAD_H + n * row_h))
+    if texts is not None:  # 글 칸 표: 행 이름 칸과 열 칸이 같은 폭 (렌더러 ExplainTable 과 같다)
+        ts = tb.table_text_step(rows, cols, texts)
+        col_w = label_w = 1600 // (k + 1)
+    else:
+        ts = tb.table_step(rows, cols, cells)
+        col_w, label_w = TABLE_COL_W.get(k, (1600 - TABLE_LABEL_W) // k), TABLE_LABEL_W
+    row_h = TABLE_ROW_H.get(n, 120)
+    st = {"row": b.fit(rows, label_w - 2 * TABLE_LABEL_PAD, ts["row"], 1)[0], "col": b.fit(cols, col_w - 2 * TABLE_LABEL_PAD, ts["col"], 1)[0]}
+    if texts is not None:
+        st["cell"] = b.fit([v for r in texts for v in r if v] or [""], col_w - 2 * TABLE_LABEL_PAD, ts["cell"], tb.LIMITS["table"]["cellMaxLines"],
+                           whole_words=True)[0]  # fmt: skip
+    gf = slide.shapes.add_table(n + 1, k + 1, px(PAD_X), px(BODY_TOP), px(label_w + k * col_w), px(TABLE_HEAD_H + n * row_h))
     table = gf.table
     tbl_pr = gf._element.graphic.graphicData.tbl.tblPr
     tbl_pr.set("firstRow", "1")
     tbl_pr.set("bandRow", "0")
-    table.columns[0].width = px(TABLE_LABEL_W)
+    table.columns[0].width = px(label_w)
     for c in range(k):
         table.columns[c + 1].width = px(col_w)
     table.rows[0].height = px(TABLE_HEAD_H)
@@ -401,11 +409,15 @@ def slide_table(b: _Builder, slide, sc: dict, f: dict, point: str) -> None:
 
     put(table.cell(0, 0), "", st["col"]["size"], st["col"]["lineH"], True, TEXT, PP_ALIGN.LEFT, TABLE_LABEL_PAD)
     for c, name in enumerate(cols):
-        put(table.cell(0, c + 1), name, st["col"]["size"], st["col"]["lineH"], True, TEXT, PP_ALIGN.CENTER, TABLE_LABEL_PAD)
+        put(table.cell(0, c + 1), name, st["col"]["size"], st["col"]["lineH"], True, TEXT, PP_ALIGN.LEFT if texts is not None else PP_ALIGN.CENTER,
+            TABLE_LABEL_PAD)  # fmt: skip
     for r, name in enumerate(rows):
         warn = _tone(f, r) == "warn"
         put(table.cell(r + 1, 0), name, st["row"]["size"], st["row"]["lineH"], False, TEXT, PP_ALIGN.LEFT, TABLE_LABEL_PAD)
         for c in range(k):
+            if texts is not None:
+                put(table.cell(r + 1, c + 1), texts[r][c], st["cell"]["size"], st["cell"]["lineH"], False, TEXT, PP_ALIGN.LEFT, TABLE_LABEL_PAD)
+                continue
             v = cells[r][c]
             color = point if v == "check" else (WARN if warn else SUB)
             put(table.cell(r + 1, c + 1), CELL_MARKS[v], TABLE_MARK, TABLE_MARK, True, color, PP_ALIGN.CENTER, 0)

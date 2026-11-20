@@ -93,6 +93,9 @@ SUBTITLE_MIN_REST = 2  # 부제를 빼고 남아야 하는 본문 요소 수
 # O/X 비교표: 첫 줄은 열 이름(맨 왼쪽 칸은 비어도 된다), 첫 열은 행 이름, 나머지 칸은 모두 O/X/빈칸 표시인 표 (table_compare).
 # 행 이름이 항목이 되고, 설명형(--style explainer)에서는 explain_table(행 x 열, 체크/엑스/빈칸)로 옮긴다.
 # 행 수와 값 열 수는 explain_table 한도(text_budget LIMITS["table"])와 같다. 표시 기호는 소문자로 비교한다.
+# 글 칸 표 (설명형만, analyze_slide(text_tables=True)): O/X 비교표가 아니어도 첫 줄이 열 이름, 첫 열이 행 이름이고
+# 행 이름·열 이름·칸 글이 explain_table 글 칸 한도(text_budget.table_text_step)에 들어가면 행 이름을 항목으로 하고 칸 글은 texts 로 표 화면에 올린다 (table_text).
+# 한도를 넘는 표는 지금처럼 원본 슬라이드 그림(slide_image_table)이다. classic 스타일은 이 경로를 쓰지 않는다 (결과 그대로).
 COMPARE_MARKS = {
     "check": frozenset({"o", "○", "◯", "●", "✓", "✔", "v", "y", "yes", "예", "있음", "가능", "지원"}),
     "x": frozenset({"x", "×", "✕", "✗", "✘", "n", "no", "아니오", "없음", "불가", "미지원"}),
@@ -595,6 +598,7 @@ class SceneMeta:
     prose: bool = False
     ex_cands: list[Cand] = field(default_factory=list)  # 설명형 후보 (연속 방지가 이 안에서만 바꾼다)
     table: tuple[list[str], list[list[str]]] | None = None  # O/X 비교표: (열 이름, 이 씬 행들의 칸 표시) -> explain_table 후보
+    table_texts: bool = False  # table 의 칸이 표시가 아니라 글 (글 칸 표 -> explain_table texts)
 
 
 @dataclass
@@ -1146,6 +1150,29 @@ def compare_table(elements: list[dict]) -> tuple[list[Item], str, list[str], lis
     return items, f"{' / '.join(filter(None, header))}.", columns, cells  # type: ignore[return-value]
 
 
+def text_table(elements: list[dict]) -> tuple[list[Item], str, list[str], list[list[str]]] | None:
+    """글 칸 표 하나 -> (행마다 항목, 열 이름 문장, 열 이름, 칸 글). 조건에 맞지 않으면 None.
+
+    compare_table 과 같은 모양(첫 줄 열 이름, 첫 열 행 이름)이고 칸 값이 O/X 가 아니어도 된다. 화면 한도는 table_text_step 으로 미리 확인한다.
+    항목 키워드 원문은 행 이름, source_text 조각은 "행 이름: 열1 값1, 열2 값2." (빈칸은 "-").
+    """
+    tables = [e for e in elements if e.get("type") == "table"]
+    if len(tables) != 1:
+        return None
+    rows = [[norm(str(c or "")) for c in r] for r in tables[0].get("rows") or []]
+    if len(rows) < 2 or any(len(r) != len(rows[0]) for r in rows):
+        return None
+    header, body = rows[0], rows[1:]
+    columns, names, texts = header[1:], [r[0] for r in body], [r[1:] for r in body]
+    if not all(c and len(c) <= TABLE_ITEM_MAX_CELL_CHARS for c in [*columns, *names]):
+        return None
+    if not tb.table_text_step(names, columns, texts)["ok"]:
+        return None
+    items = [Item(r[0], [f"{r[0]}: " + ", ".join(f"{c} {v or '-'}" for c, v in zip(columns, r[1:], strict=True)) + "."],
+                  origin="row") for r in body]  # fmt: skip
+    return items, f"{' / '.join(filter(None, header))}.", columns, texts
+
+
 def _file_sha(base_dir: Path | None, path: str) -> str | None:
     if base_dir is None:
         return None
@@ -1589,7 +1616,9 @@ def analyze_slide(
     repeated: frozenset[str] | set[str] = frozenset(),
     slide_size: dict | None = None,
     footers: frozenset[int] | set[int] = frozenset(),
+    text_tables: bool = False,
 ) -> SlideOutcome:
+    """text_tables: 글 칸 표(text_table)를 표 화면 후보로 받는다 (설명형만. classic 은 꺼서 결과를 바꾸지 않는다)."""
     out = SlideOutcome(index=int(slide["index"]))
     stats = slide.get("stats") or {}
     elements = slide.get("elements") or []
@@ -1603,6 +1632,10 @@ def analyze_slide(
         return out.skip("complex_shapes", empty_shape_count=empty_shapes, threshold=SKIP_EMPTY_SHAPE_THRESHOLD)
     from_table = table_items(elements) if tables else None
     compare = compare_table(elements) if tables and from_table is None else None
+    texts_table = False
+    if text_tables and tables and from_table is None and compare is None:  # O/X 가 아닌 글 칸 표 (설명형만)
+        compare = text_table(elements)
+        texts_table = compare is not None
     if tables and from_table is None and compare is None:
         if _slide_image_ok(slide, base_dir):
             out.warnings.append({"code": "slide_image_table", "count": 1})
@@ -1726,7 +1759,9 @@ def analyze_slide(
         items, header = from_table
         extras = [header, *(p.text for e in body for p in e.paras)]
         prose, wide_n = False, 0
-        if compare:  # 경고 코드 문자열은 한 줄에 하나씩 (tests/test_report.py 가 소스에서 경고 코드를 글자로 찾는다)
+        if texts_table:  # 경고 코드 문자열은 한 줄에 하나씩 (tests/test_report.py 가 소스에서 경고 코드를 글자로 찾는다)
+            out.warnings.append({"code": "table_text", "count": len(items)})
+        elif compare:
             out.warnings.append({"code": "table_compare", "count": len(items)})
         else:
             out.warnings.append({"code": "table_to_items", "count": len(items)})
@@ -1851,6 +1886,7 @@ def analyze_slide(
         meta.prose, meta.statement = prose, choice.statement
         if compare:
             meta.table = compare[2], [compare[3][next(k for k, x in enumerate(items) if x is it)] for it in group]
+            meta.table_texts = bool(texts_table)
         if choice.pair:
             meta.term, meta.def_line = choice.pair[0], _item_base(group[0])
         meta.warn = any(k in title for k in WARN_SIGNALS) or any(norm(it.kw_source).startswith("주의") for it in group)
@@ -2197,8 +2233,8 @@ def _ex_map_with(classic: str, scene: dict, meta: SceneMeta, corpus: list[str], 
     codes: list[str] = []
     for target in (("explain_table",) if meta.table else ()) + EXPLAINER_MAP.get(classic, ()):
         bullets, extra = list(originals), {}
-        if target == "explain_table" and meta.table:  # O/X 비교표는 행 이름 그대로 표로
-            extra = {"columns": list(meta.table[0]), "cells": [list(r) for r in meta.table[1]]}
+        if target == "explain_table" and meta.table:  # O/X 비교표·글 칸 표는 행 이름 그대로 표로
+            extra = {"columns": list(meta.table[0]), ("texts" if meta.table_texts else "cells"): [list(r) for r in meta.table[1]]}
         elif classic == "definition" and meta.def_line:
             bullets = [meta.def_line]
             extra = {"marks": [tb.valid_mark(meta.def_line, meta.term)]}  # 용어를 밑줄 핵심어로 (12자 넘으면 밑줄 없음)
@@ -2449,7 +2485,7 @@ def convert_deck(
         outcomes.append(
             analyze_slide(
                 slide, is_first=k == visible[0], chooser=chooser, base_dir=base_dir, repeated=repeated,
-                slide_size=slide_size, footers=frozenset(footers.get(k, ())),
+                slide_size=slide_size, footers=frozenset(footers.get(k, ())), text_tables=style == "explainer",
             )
         )
 

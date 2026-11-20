@@ -53,6 +53,8 @@ export const longestWordEm = (text: string, mark?: string | null) => Math.max(0,
 //  explain_checklist: 항목 줄 = 체크 아이콘 64 + 간격 36 + 글 폭 1360px (explain_lines 와 같다, 오른쪽 끝 1760).
 export const TEXT_W = { lines: 1360, hub: 456, item: 576, title: 1600, tableRow: 560, callout: 1384, badge: 720, contrast: 688, contrastLabel: 604, checklist: 1360 } as const;
 export const TABLE_COL_TEXT_W: Record<number, number> = { 2: 264, 3: 224, 4: 184 };
+// 글 칸 표(texts): 행 이름 칸과 열 칸이 같은 폭 floor(1600 / (열 수 + 1)) = {2: 533, 3: 400, 4: 320}px, 글 폭은 안쪽 여백 28 x 2 를 뺀 값.
+export const TABLE_TEXT_W: Record<number, number> = { 2: 477, 3: 344, 4: 264 };
 export const FLOW_TEXT_W: Record<number, number> = { 2: 456, 3: 376, 4: 256 };
 
 // 글자 크기 단계 (큰 것부터). 줄 높이는 단계마다 정수로 고정한다.
@@ -63,6 +65,7 @@ export const STEPS = {
   item: [ { size: 48, lineH: 70 }, { size: 44, lineH: 70 }, { size: 40, lineH: 70 } ], // 항목 줄 높이는 같게 (행 간격 고정)
   tableRow: [ { size: 48, lineH: 70 }, { size: 44, lineH: 70 }, { size: 40, lineH: 70 } ],
   tableCol: [ { size: 40, lineH: 48 }, { size: 36, lineH: 44 }, { size: 32, lineH: 40 } ],
+  tableCell: [ { size: 40, lineH: 48 }, { size: 36, lineH: 44 }, { size: 32, lineH: 40 } ],
   flow: [ { size: 48, lineH: 60 }, { size: 44, lineH: 56 }, { size: 40, lineH: 52 } ],
   badge: [ { size: 80, lineH: 96 }, { size: 72, lineH: 86 }, { size: 64, lineH: 77 } ],
   callout: [ { size: 56, lineH: 80 }, { size: 48, lineH: 70 } ],
@@ -77,7 +80,7 @@ export const LIMITS = {
   title: { size: 60, maxLines: 1 },
   lines: { maxLinesEach: 2, maxLinesTotal: 6, minItems: 1, maxItems: 4, markMaxChars: 12 },
   fanout: { hubMaxLines: 2, itemMaxLines: 1, minItems: 2, maxItems: 4 },
-  table: { rowMaxLines: 1, colMaxLines: 1, minRows: 2, maxRows: 4, minCols: 2, maxCols: 4 },
+  table: { rowMaxLines: 1, colMaxLines: 1, cellMaxLines: 2, minRows: 2, maxRows: 4, minCols: 2, maxCols: 4 },
   flow: { maxLines: 2, minItems: 2, maxItems: 4 },
   callout: { badgeMaxLines: 1, maxLinesEach: 2, maxLinesTotal: 4, minItems: 1, maxItems: 2 },
   contrast: { maxLinesEach: 3, labelMaxLines: 1, items: 2 },
@@ -150,6 +153,37 @@ export const tableStep = (rows: string[], columns: string[], cells?: unknown) =>
   const row = STEPS.tableRow.find((s) => rows.every((t) => estimateLines(t, cap(TEXT_W.tableRow, s.size)) <= L.rowMaxLines));
   const col = STEPS.tableCol.find((s) => columns.every((t) => estimateLines(t, cap(colW, s.size)) <= L.colMaxLines));
   return { row: row ?? lastOf(STEPS.tableRow), col: col ?? lastOf(STEPS.tableCol), ok: shapeOk && row !== undefined && col !== undefined };
+};
+
+// explain_table 글 칸 표(cells 대신 texts): 행 이름·열 이름·칸 글이 모두 같은 폭(TABLE_TEXT_W)에 들어가는 가장 큰 단계를 각각 고른다.
+// 행 이름 48 -> 44 -> 40 한 줄, 열 이름 40 -> 36 -> 32 한 줄, 칸 글 40 -> 36 -> 32 두 줄 이내이고 단어 중간에서 끊기지 않음 (장면 전체에 한 크기).
+// 계약 = 가장 작은 단계에서 그렇게 되는 것, 행 2~4개, 열 2~4개, texts 가 행 x 열 문자열이고 빈칸이 아닌 칸이 하나 이상.
+export const tableTextStep = (rows: string[], columns: string[], texts?: unknown) => {
+  const L = LIMITS.table;
+  const shapeOk =
+    inRange(rows.length, L.minRows, L.maxRows) &&
+    inRange(columns.length, L.minCols, L.maxCols) &&
+    Array.isArray(texts) &&
+    texts.length === rows.length &&
+    texts.every((r) => Array.isArray(r) && r.length === columns.length && r.every((v) => typeof v === "string"));
+  const filled: string[] = shapeOk ? (texts as string[][]).flat().filter((v) => v.trim() !== "") : [];
+  const w = TABLE_TEXT_W[columns.length] ?? TABLE_TEXT_W[L.maxCols];
+  const row = STEPS.tableRow.find((s) => rows.every((t) => estimateLines(t, cap(w, s.size)) <= L.rowMaxLines));
+  const col = STEPS.tableCol.find((s) => columns.every((t) => estimateLines(t, cap(w, s.size)) <= L.colMaxLines));
+  const cell = STEPS.tableCell.find((s) => filled.every((t) => estimateLines(t, cap(w, s.size)) <= L.cellMaxLines && longestWordEm(t) <= cap(w, s.size)));
+  return {
+    row: row ?? lastOf(STEPS.tableRow),
+    col: col ?? lastOf(STEPS.tableCol),
+    cell: cell ?? lastOf(STEPS.tableCell),
+    ok: shapeOk && filled.length > 0 && row !== undefined && col !== undefined && cell !== undefined,
+  };
+};
+
+// 칸 글 하나 (글 칸 표). 문자열이 아니거나 빠진 칸은 빈칸.
+export const textAt = (texts: unknown, r: number, c: number): string => {
+  const row = Array.isArray(texts) ? texts[r] : undefined;
+  const v = Array.isArray(row) ? row[c] : undefined;
+  return typeof v === "string" ? v : "";
 };
 
 // explain_flow: 모든 단계가 2줄 안에 들어가고 단어 중간에서 끊기지 않는 가장 큰 단계 하나를 장면 전체에 쓴다 (48 -> 44 -> 40, 글 폭은 단계 수에 따라 FLOW_TEXT_W).

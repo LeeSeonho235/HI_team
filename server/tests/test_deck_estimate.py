@@ -20,10 +20,10 @@ def test_minutes_round_to_nearest_and_at_least_one():
 
 
 def test_length_follows_scene_plan_not_slide_count(tmp_path):
-    """장면마다 목표 글자 수로: 표지 100자, 일반 200자, 마지막 230자 (good_deck 7장). 진짜 음성이 가짜보다 짧다."""
+    """장면마다 목표 글자 수로: 표지 100자, 일반 200자, 마지막 230자 (good_deck 7장, 6번 표는 글 칸 표 장면). 진짜 음성이 가짜보다 짧다."""
     targets = scene_targets(GOOD, tmp_path / "w", MOCK_STYLE)
-    assert targets == [100, 200, 200, 200, 200, 200, 230]
-    assert round(seconds_of(targets, "real")) == 185 and round(seconds_of(targets, "mock")) == 245
+    assert targets == [100, 200, 200, 200, 200, 200, 200, 230]
+    assert round(seconds_of(targets, "real")) == 213 and round(seconds_of(targets, "mock")) == 282
 
 
 def test_estimates_without_creating_a_job(tmp_path):
@@ -31,7 +31,7 @@ def test_estimates_without_creating_a_job(tmp_path):
     with TestClient(app) as c:
         r = post(c, GOOD.name, GOOD.read_bytes())
         assert r.status_code == 200, r.text
-        assert r.json() == {"slides": 7, "minutes": 4}  # mock 서버: 가짜 음성(0.18초/자) 245초 -> 약 4분
+        assert r.json() == {"slides": 7, "minutes": 5}  # mock 서버: 가짜 음성(0.18초/자) 282초 -> 약 5분
         assert c.get("/api/jobs").json()["jobs"] == [] and manager.store.all_ids() == []
 
 

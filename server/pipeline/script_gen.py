@@ -761,7 +761,9 @@ def _explainer_items(sec: dict[str, str], scene: dict, markers: list[str], tag: 
         lines.append(_fill(sec["items:explain_contrast"], {"LEFT": left, "RIGHT": right}))
     for i, (mid, b) in enumerate(zip(markers, scene["bullets"], strict=True)):
         line = f"{mid}: {b}"
-        if template == "explain_table":
+        if template == "explain_table" and scene.get("texts") is not None:  # 글 칸 표: 칸 글 그대로 (빈칸은 -)
+            line += " (" + ", ".join(f"{c}: {t or '-'}" for c, t in zip(scene["columns"], scene["texts"][i], strict=True)) + ")"
+        elif template == "explain_table":
             line += " (" + ", ".join(f"{c} {TABLE_CELL_MARKS[v]}" for c, v in zip(scene["columns"], scene["cells"][i], strict=True)) + ")"
         if i < len(marks) and marks[i]:  # explain_lines, explain_callout: 밑줄 핵심어 (null 이면 표시하지 않음)
             line += " " + _fill(sec["items:mark"], {"MARK": marks[i]})

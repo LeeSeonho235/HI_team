@@ -59,8 +59,8 @@ from providers.llm.claude import LLMConfigError, LLMError, LLMTruncatedError
 log = logging.getLogger("api.scene_assist")
 
 ALLOWED_TEMPLATES = tuple(n for n, s in TEMPLATES.items() if s.image == "none")  # 그림 템플릿(image_focus, slide_image)은 제외
-AI_FIELDS = ("hub", "columns", "cells", "badge", "tone", "labels")  # AI 가 채울 수 있는 추가 칸 (아이콘·밑줄·톤은 묻지 않는다)
-DROPPABLE_FIELDS = ("hub", "columns", "cells", "badge", "tone", "tones", "icons", "marks", "labels")
+AI_FIELDS = ("hub", "columns", "cells", "texts", "badge", "tone", "labels")  # AI 가 채울 수 있는 추가 칸 (아이콘·밑줄·톤은 묻지 않는다)
+DROPPABLE_FIELDS = ("hub", "columns", "cells", "texts", "badge", "tone", "tones", "icons", "marks", "labels")
 MAX_TITLE_CHARS = 40
 SEC_PER_SCENE = 30  # 장면 하나 다시 만드는 시간 추정 (렌더 약 20~30초. 직접 잰 값이 아니다)
 PROPOSAL_DIR = "assist_proposals"
@@ -82,7 +82,8 @@ _UNSAFE = re.compile(r"https?://|<|>|```|\{\{|\}\}|[\x00-\x08\x0b-\x1f]", re.IGN
 FIELD_HELP = {
     "hub": "hub(중심 개념, 짧은 글, 필수)",
     "columns": "columns(열 이름 2~4개, 필수)",
-    "cells": "cells(항목 수 x 열 수 목록, 값은 check|x|none, 필수)",
+    "cells": "cells(항목 수 x 열 수 목록, 값은 check|x|none, texts 를 쓰지 않으면 필수)",
+    "texts": "texts(cells 대신 칸마다 짧은 글, 항목 수 x 열 수 문자열 목록, 지금 장면에 texts 가 있을 때만)",
     "badge": "badge(강조 라벨, 12자 안팎, 필수)",
     "tone": "tone(warn|info, 선택)",
     "labels": "labels(칸 라벨 문자열 2개, 선택)",
@@ -102,6 +103,7 @@ class AssistOut(BaseModel):
     hub: str | None = None
     columns: list[str] | None = None
     cells: list[list[str]] | None = None
+    texts: list[list[str]] | None = None
     badge: str | None = None
     tone: str | None = None
     tones: list[str] | None = None
@@ -435,6 +437,9 @@ def build(raw: AssistOut, cur: dict, cur_in: dict, display: dict[str, str] | Non
     for k in sorted(set(given) - allowed):
         b.warnings.append({"code": "field_dropped", "field": k})
     fields = {k: v for k, v in given.items() if k in allowed}
+    if "texts" in fields and "cells" in fields:  # 글 칸 표에 표시까지 함께 오면 글을 쓴다 (둘 다는 계약 위반)
+        b.warnings.append({"code": "field_dropped", "field": "cells"})
+        fields.pop("cells")
     if template == "explain_table" and "cells" in fields and "columns" in fields:
         fields["cells"] = [[str(v).strip() for v in row] if isinstance(row, list) else row for row in fields["cells"]]
 
