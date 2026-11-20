@@ -9,7 +9,18 @@ export const accountKey = (session) => (session && session.user && session.user.
 export const shouldResetForAccount = (prev, next) => Boolean(prev) && prev !== next
 
 // 방문 기록에 남기는 state: #118 의 pushed 표시에 어느 계정에서 쌓은 기록인지(acct)를 덧붙인다
-export const historyState = (acct, pushed = false) => (pushed ? { pushed: true, acct } : { acct })
+// from: 이 기록을 쌓기 직전의 주소 해시 ('' 는 첫 화면). 목차 확인의 [돌아가기]가 "첫 화면에서 온 기록"인지 알아보는 데 쓴다
+export const historyState = (acct, pushed = false, from) => (pushed ? { pushed: true, acct, ...(from === undefined ? {} : { from }) } : { acct })
+
+// 같은 화면 안의 하위 화면(목차 수정)을 닫는 법: 이 앱이 쌓은 기록이면 되돌리고 (브라우저 뒤로가기와 같은 동작), 아니면 (주소로 바로 들어옴) 현재 기록을 바꿔 쓴다
+export const closeAction = (state) => (state && state.pushed ? 'back' : 'replace')
+
+// 목차 확인의 [돌아가기]: 첫 화면에서 쌓은 기록이면 한 칸 되돌린다 (다시 뒤로가기해도 목차 확인으로 돌아오는 순환이 없다).
+// 마이페이지·갤러리·주소로 들어왔으면 되돌릴 첫 화면이 없으니 현재 기록을 첫 화면으로 바꿔 쓴다
+export const formBackAction = (state) => (state && state.pushed && state.from === '' ? 'back' : 'replace')
+
+// 뒤로·앞으로 가기로 지금 화면을 벗어날 때 저장하지 않은 수정을 물어야 하는지: 고친 게 있고, 버리기로 한 적이 없고, 다른 화면으로 갈 때
+export const mustAskLeave = (dirty, leaveOk, destView, currentView) => Boolean(dirty) && !leaveOk && (destView || null) !== (currentView || null)
 
 // 뒤로·앞으로 가기로 온 기록이 다른 계정(또는 로그아웃 전후)에서 쌓은 것인지.
 // acct 표시가 없는 기록(이 표시를 넣기 전의 기록, 새로 연 탭의 첫 기록)은 판단할 수 없어 그대로 연다

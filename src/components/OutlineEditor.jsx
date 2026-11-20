@@ -83,11 +83,17 @@ const sectionButtonId = (key, which) => `outline-edit-${key}-${which}`
 const ADD_SECTION_ID = 'outline-edit-add-section'
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, onChanged }) {
+export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, onChanged, onDirtyChange }) {
   const [draft, setDraft] = useState(() => {
     const d = draftFromView(view)
     return focus === 'new-section' ? { ...d, sections: [...d.sections, newSection()] } : d
   })
+  // 저장하지 않은 수정이 있는지 App 에 알린다 (브라우저 뒤로가기·상단 바에서 나갈 때 묻는다). 닫히면 없음으로
+  const initial = useRef(null)
+  if (initial.current === null) initial.current = JSON.stringify(draft)
+  const dirty = JSON.stringify(draft) !== initial.current
+  useEffect(() => { if (onDirtyChange) onDirtyChange(dirty) }, [dirty]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { if (onDirtyChange) onDirtyChange(false) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   // 입력 칸으로 연 섹션들 (연필을 누른 섹션 + 이번에 추가한 섹션)
   const [openKeys, setOpenKeys] = useState(() => {
     const sec = focus === 'new-section' ? draft.sections[draft.sections.length - 1] : typeof focus === 'number' ? draft.sections[focus] : null
