@@ -125,7 +125,7 @@ def test_real_approve_makes_a_new_real_job_with_the_confirm_path(tmp_path):
         new = ap["job_id"]
         assert new != src and ap == {"job_id": new, "state": "running", "mode": "real", "source_job_id": src}
         done = wait_done(c, new)
-        assert done["state"] == "done" and done["mode"] == "real" and done["flow"] == "deck" and done["name"] == src_before["display_name"]
+        assert done["state"] == "done" and done["mode"] == "real" and done["flow"] == "deck" and done["name"] == src_before["display_name"] + " (2)"  # 원본과 구별되게 번호
         rows = {j["job_id"]: j for j in c.get("/api/jobs").json()["jobs"]}
         assert rows[new]["mode"] == "real" and rows[new]["flow"] == "deck" and rows[src]["mode"] == "mock"
         assert c.get(f"/api/jobs/{src}").json()["mode"] == "mock"  # 원본은 그대로 mock 결과

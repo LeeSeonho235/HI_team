@@ -16,8 +16,8 @@ from dataclasses import dataclass, replace
 from collections.abc import Callable
 from pathlib import Path
 
-from api import subtitles
-from api.jobs import clean_sections, now_iso, read_json, write_json_atomic
+from api import subtitles, title_number
+from api.jobs import JobStore, clean_sections, now_iso, read_json, write_json_atomic
 from api.uploads import ApiError
 from media import page_reader
 from media.speech import GLOSSARY_FILE
@@ -315,8 +315,11 @@ def run_until_review(job_dir: Path, on_progress: ProgressFn, reader: PdfReader |
                 follow_headings=True,  # Markdown ## 제목 순서로 섹션 (PDF·TXT·제목 없는 문서는 예전 mock 그대로)
             )  # fmt: skip
         if not meta.get("topic"):  # 주제를 비워 두었으면 정한 주제와 목차 제목을 작업 이름으로 남긴다
-            write_json_atomic(job_dir / "job.json", {**meta, "topic": topic, "topic_auto": True,
-                                                     "display_name": outline.get("title") or topic})  # fmt: skip
+            with title_number.LOCK:  # 이어서 만든 작업이면 목차 제목으로 덮어쓴 이름에도 번호를 다시 붙인다 (처음 영상은 그대로)
+                write_json_atomic(job_dir / "job.json", {**meta, "topic": topic, "topic_auto": True,
+                                                         "display_name": outline.get("title") or topic})  # fmt: skip
+                if meta.get("continued_from"):
+                    title_number.renumber_in_place(JobStore(job_dir.parent), job_dir, meta.get("owner"))
         if outline_llm is not None:  # AI 목차를 켠 서버만: 규칙 목차로 대신했으면 목차 화면에 한 줄 알린다 (다시 돌릴 때를 위해 아니면 지운다)
             now = read_json(job_dir / "job.json") or {}
             if bool(now.get("outline_ai_fallback")) != fell_back:

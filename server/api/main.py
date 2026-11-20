@@ -41,6 +41,7 @@ from media.images import MAX_IMAGE_BYTES
 from api import scene_speak
 from api import subtitles
 from api import thumbnail
+from api import title_number
 from api import subtitle_size
 from api.jobs import (
     FLOW_DECK,
@@ -961,8 +962,11 @@ def create_app(
                 names.append(display_name(f.filename))
             shown = meta["topic"] or Path(names[0]).stem  # 주제가 비었으면 목차가 나올 때까지 첫 파일 이름으로 보인다
             cont = doc_flow.continued_meta(store.job_dir(from_job), job_dir) if from_job else {}  # 이어 만들기일 때만 (아니면 job.json 이 예전과 같다)
-            write_json_atomic(job_dir / "job.json", {"display_name": shown, "created_at": now_iso(), "flow": FLOW_DOC,
-                                                     **meta, "files": names, **({"owner": owner} if owner else {}), **cont})  # fmt: skip
+            with title_number.LOCK:  # 이어서 만들기만 같은 이름에 번호 (처음 올린 영상은 그대로). 번호를 정하고 쓰기까지 한 번에
+                if from_job:
+                    shown = title_number.next_title(store, shown, owner, exclude=job_id)
+                write_json_atomic(job_dir / "job.json", {"display_name": shown, "created_at": now_iso(), "flow": FLOW_DOC,
+                                                         **meta, "files": names, **({"owner": owner} if owner else {}), **cont})  # fmt: skip
             write_json_atomic(job_dir / "status.json", doc_flow.initial_status())
             glossaries.snapshot_into(owner, job_dir)  # 승인 뒤 영상을 만들 때 video/glossary.json 으로 넘긴다 (doc_flow.approve_and_render)
             manager.start(job_id, doc_work)
@@ -1125,9 +1129,11 @@ def create_app(
                 try:
                     new_dir.mkdir(mode=0o700)
                     shutil.copyfile(pptx, new_dir / INPUT_NAME)
-                    write_json_atomic(new_dir / "job.json", {"display_name": src_meta.get("display_name", ""), "created_at": now_iso(), "mode": "real",
-                                                             "real": {"reserved_chars": quote.reserve, "hash8": quote.hash[:8], "source": job_id},
-                                                             **({"owner": src_meta["owner"]} if src_meta.get("owner") else {})})  # fmt: skip
+                    with title_number.LOCK:  # 원본(마이페이지·갤러리에 그대로 보인다)과 구별되게 번호를 붙인다
+                        write_json_atomic(new_dir / "job.json", {"display_name": title_number.next_title(store, src_meta.get("display_name", ""), src_meta.get("owner"), exclude=new_id),
+                                                                 "created_at": now_iso(), "mode": "real",
+                                                                 "real": {"reserved_chars": quote.reserve, "hash8": quote.hash[:8], "source": job_id},
+                                                                 **({"owner": src_meta["owner"]} if src_meta.get("owner") else {})})  # fmt: skip
                     write_json_atomic(new_dir / "status.json", initial_status(sha256_file(new_dir / INPUT_NAME)))
                     deck_real.mark_real_job(src, src_meta, new_id)
                     real = {"voice": voice, "max_scenes": settings.real_max_scenes, "max_chars": settings.real_max_chars,
