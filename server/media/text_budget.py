@@ -67,6 +67,7 @@ def longest_word_em(text: str, mark: str | None = None) -> float:
 TEXT_W = {"lines": 1360, "hub": 456, "item": 576, "title": 1600, "tableRow": 560, "callout": 1384, "badge": 720,
           "contrast": 688, "contrastLabel": 604, "checklist": 1360}
 TABLE_COL_TEXT_W = {2: 264, 3: 224, 4: 184}
+TABLE_TEXT_W = {2: 477, 3: 344, 4: 264}  # 글 칸 표(texts): 행 이름 칸과 열 칸이 같은 폭 floor(1600 / (열 수 + 1)) - 안쪽 여백 28 x 2
 FLOW_TEXT_W = {2: 456, 3: 376, 4: 256}
 
 
@@ -80,6 +81,7 @@ STEPS = {
     "item": [_s(48, 70), _s(44, 70), _s(40, 70)],
     "tableRow": [_s(48, 70), _s(44, 70), _s(40, 70)],
     "tableCol": [_s(40, 48), _s(36, 44), _s(32, 40)],
+    "tableCell": [_s(40, 48), _s(36, 44), _s(32, 40)],
     "flow": [_s(48, 60), _s(44, 56), _s(40, 52)],
     "badge": [_s(80, 96), _s(72, 86), _s(64, 77)],
     "callout": [_s(56, 80), _s(48, 70)],
@@ -93,7 +95,7 @@ LIMITS = {
     "title": {"size": 60, "maxLines": 1},
     "lines": {"maxLinesEach": 2, "maxLinesTotal": 6, "minItems": 1, "maxItems": 4, "markMaxChars": 12},
     "fanout": {"hubMaxLines": 2, "itemMaxLines": 1, "minItems": 2, "maxItems": 4},
-    "table": {"rowMaxLines": 1, "colMaxLines": 1, "minRows": 2, "maxRows": 4, "minCols": 2, "maxCols": 4},
+    "table": {"rowMaxLines": 1, "colMaxLines": 1, "cellMaxLines": 2, "minRows": 2, "maxRows": 4, "minCols": 2, "maxCols": 4},
     "flow": {"maxLines": 2, "minItems": 2, "maxItems": 4},
     "callout": {"badgeMaxLines": 1, "maxLinesEach": 2, "maxLinesTotal": 4, "minItems": 1, "maxItems": 2},
     "contrast": {"maxLinesEach": 3, "labelMaxLines": 1, "items": 2},
@@ -242,6 +244,33 @@ def table_step(rows: list[str], columns: list[str], cells: object = None) -> dic
     }
 
 
+def table_text_step(rows: list[str], columns: list[str], texts: object = None) -> dict:
+    """글 칸 표(cells 대신 texts): 행 이름·열 이름·칸 글이 모두 같은 폭(TABLE_TEXT_W)에 들어가는 가장 큰 단계를 각각 고른다.
+    행 이름 48 -> 44 -> 40 한 줄, 열 이름 40 -> 36 -> 32 한 줄, 칸 글 40 -> 36 -> 32 두 줄 이내이고 단어 중간에서 끊기지 않음 (장면 전체에 한 크기).
+    계약 = 가장 작은 단계에서 그렇게 되는 것, 행 2~4개, 열 2~4개, texts 가 행 x 열 문자열이고 빈칸이 아닌 칸이 하나 이상."""
+    L = LIMITS["table"]
+    shape_ok = (
+        _in_range(len(rows), L["minRows"], L["maxRows"])
+        and _in_range(len(columns), L["minCols"], L["maxCols"])
+        and isinstance(texts, list)
+        and len(texts) == len(rows)
+        and all(isinstance(r, list) and len(r) == len(columns) and all(isinstance(v, str) for v in r) for r in texts)
+    )
+    filled = [v for r in texts for v in r if v.strip()] if shape_ok else []
+    w = TABLE_TEXT_W.get(len(columns), TABLE_TEXT_W[L["maxCols"]])
+    row = next((s for s in STEPS["tableRow"] if all(estimate_lines(t, _cap(w, s["size"])) <= L["rowMaxLines"] for t in rows)), None)
+    col = next((s for s in STEPS["tableCol"] if all(estimate_lines(t, _cap(w, s["size"])) <= L["colMaxLines"] for t in columns)), None)
+    cell = next((s for s in STEPS["tableCell"]
+                 if all(estimate_lines(t, _cap(w, s["size"])) <= L["cellMaxLines"] and longest_word_em(t) <= _cap(w, s["size"]) for t in filled)),
+                None)  # fmt: skip
+    return {
+        "row": row or STEPS["tableRow"][-1],
+        "col": col or STEPS["tableCol"][-1],
+        "cell": cell or STEPS["tableCell"][-1],
+        "ok": shape_ok and bool(filled) and row is not None and col is not None and cell is not None,
+    }
+
+
 def flow_step(steps: list[str]) -> dict:
     L = LIMITS["flow"]
     count_ok = _in_range(len(steps), L["minItems"], L["maxItems"])
@@ -337,6 +366,7 @@ BY_TS_NAME = {
     "hubStep": hub_step,
     "itemStep": item_step,
     "tableStep": table_step,
+    "tableTextStep": table_text_step,
     "flowStep": flow_step,
     "calloutBadgeStep": callout_badge_step,
     "calloutStep": callout_step,

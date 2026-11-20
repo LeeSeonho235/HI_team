@@ -16,8 +16,9 @@ from pipeline.edit_scene import apply_scene_edit
 
 OLD = "잠깐 숨을 고르고 이어 갈게요."
 NEW = "잠시 쉬었다가 다음 내용으로 넘어갈게요."  # 길이가 달라야 mock 음성(글자 수로 길이)과 영상이 바뀐다
-# 웹 mock 은 설명형(explainer)이다. 이 씬(image_focus)과 다음 씬(7)의 대본 끝에 OLD 문장이 있다. 스타일이 바뀌면 이 두 상수만 맞춘다
-SCENE = 6
+# 웹 mock 은 설명형(explainer)이다. 이 씬(image_focus)과 다음 씬(8)의 대본 끝에 OLD 문장이 있다. 스타일이 바뀌면 이 두 상수만 맞춘다
+# (6번 표 슬라이드가 글 칸 표 explain_table 이 되면서 대본이 짧아져 7로 옮겼다)
+SCENE = 7
 pytestmark = pytest.mark.skipif(not GOOD.exists(), reason="samples/ missing")
 
 

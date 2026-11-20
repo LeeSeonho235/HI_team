@@ -1326,6 +1326,258 @@
    "expect": {
     "ok": false
    }
+  },
+  {
+   "id": "table_text_api_4x2",
+   "fn": "tableTextStep",
+   "args": [
+    [
+     "GET",
+     "POST",
+     "PUT",
+     "DELETE"
+    ],
+    [
+     "하는 일",
+     "예시"
+    ],
+    [
+     [
+      "가져오기",
+      "글 목록 보기"
+     ],
+     [
+      "새로 만들기",
+      "글 쓰기"
+     ],
+     [
+      "바꾸기",
+      "글 고치기"
+     ],
+     [
+      "지우기",
+      "글 삭제"
+     ]
+    ]
+   ],
+   "expect": {
+    "row": {
+     "size": 48
+    },
+    "col": {
+     "size": 40
+    },
+    "cell": {
+     "size": 40
+    },
+    "ok": true
+   }
+  },
+  {
+   "id": "table_text_empty_cell_ok",
+   "fn": "tableTextStep",
+   "args": [
+    [
+     "가",
+     "나"
+    ],
+    [
+     "열1",
+     "열2"
+    ],
+    [
+     [
+      "값",
+      ""
+     ],
+     [
+      "",
+      "값"
+     ]
+    ]
+   ],
+   "expect": {
+    "cell": {
+     "size": 40
+    },
+    "ok": true
+   }
+  },
+  {
+   "id": "table_text_all_empty",
+   "fn": "tableTextStep",
+   "args": [
+    [
+     "가",
+     "나"
+    ],
+    [
+     "열1",
+     "열2"
+    ],
+    [
+     [
+      "",
+      ""
+     ],
+     [
+      "",
+      ""
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_text_bad_shape",
+   "fn": "tableTextStep",
+   "args": [
+    [
+     "가",
+     "나"
+    ],
+    [
+     "열1",
+     "열2"
+    ],
+    [
+     [
+      "값"
+     ],
+     [
+      "값",
+      "값"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_text_marks_not_list",
+   "fn": "tableTextStep",
+   "args": [
+    [
+     "가",
+     "나"
+    ],
+    [
+     "열1",
+     "열2"
+    ],
+    null
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_text_two_lines_4col",
+   "fn": "tableTextStep",
+   "args": [
+    [
+     "가",
+     "나"
+    ],
+    [
+     "a",
+     "b",
+     "c",
+     "d"
+    ],
+    [
+     [
+      "가나다라 마바사아 자차카타 파하",
+      "x",
+      "y",
+      "z"
+     ],
+     [
+      "w",
+      "x",
+      "y",
+      "z"
+     ]
+    ]
+   ],
+   "expect": {
+    "cell": {
+     "size": 32
+    },
+    "ok": true
+   }
+  },
+  {
+   "id": "table_text_three_lines_4col",
+   "fn": "tableTextStep",
+   "args": [
+    [
+     "가",
+     "나"
+    ],
+    [
+     "a",
+     "b",
+     "c",
+     "d"
+    ],
+    [
+     [
+      "가나다라 마바사아 자차카타 파하 가나다라 마바사아 자차카타 파하 가나다라",
+      "x",
+      "y",
+      "z"
+     ],
+     [
+      "w",
+      "x",
+      "y",
+      "z"
+     ]
+    ]
+   ],
+   "expect": {
+    "ok": false
+   }
+  },
+  {
+   "id": "table_text_long_word",
+   "fn": "tableTextStep",
+   "args": [
+    [
+     "가",
+     "나"
+    ],
+    [
+     "a",
+     "b",
+     "c",
+     "d"
+    ],
+    [
+     [
+      "가나다라마바사아자차카타파하",
+      "x",
+      "y",
+      "z"
+     ],
+     [
+      "w",
+      "x",
+      "y",
+      "z"
+     ]
+    ]
+   ],
+   "expect": {
+    "cell": {
+     "size": 32
+    },
+    "ok": false
+   }
   }
  ]
 }

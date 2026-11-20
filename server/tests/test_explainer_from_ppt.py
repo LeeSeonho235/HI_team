@@ -256,7 +256,7 @@ def test_llm_icon_failure_keeps_rule_icons(tmp_path):
 
 def test_deck_dry_run_explainer_reports_rows_and_icon_call(tmp_path):
     res = run_deck_to_video(GOOD, tmp_path / "out", dry_run=True, style="explainer", llm_mode="real", say=lambda m: None)
-    assert res["style"] == "explainer" and res["explainer"]["explainer_scenes"] == 5
+    assert res["style"] == "explainer" and res["explainer"]["explainer_scenes"] == 6  # 6번 표 슬라이드도 글 칸 표(explain_table)
     assert res["estimate"]["llm"]["icon_calls"] == 1
     assert res["estimate"]["llm"]["min_calls"] == res["estimate"]["scenes"] + 1
     assert [r["from"] for r in res["scenes"]][:2] == ["section_title", "cards"]

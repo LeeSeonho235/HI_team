@@ -47,7 +47,7 @@ TEMPLATES: dict[str, TemplateSpec] = {
         # 설명형 (renderer/src/explainer). 항목 수 범위는 textBudget.ts 의 LIMITS 와 같다
         TemplateSpec("explain_lines", 1, 4, "none", explainer=True),  # 문장
         TemplateSpec("explain_fanout", 2, 4, "none", explainer=True),  # 항목 (+ hub)
-        TemplateSpec("explain_table", 2, 4, "none", explainer=True),  # 행 이름 (+ columns, cells)
+        TemplateSpec("explain_table", 2, 4, "none", explainer=True),  # 행 이름 (+ columns, cells 또는 texts)
         TemplateSpec("explain_flow", 2, 4, "none", explainer=True),  # 단계
         TemplateSpec("explain_callout", 1, 2, "none", explainer=True),  # 문장 (+ badge)
         TemplateSpec("explain_contrast", 2, 2, "none", explainer=True),  # [전(잘못된 예), 후(올바른 예)] (+ labels)
@@ -72,7 +72,7 @@ def check_regions(regions: object, n_bullets: int) -> str | None:
 EXPLAINER_FIELDS: dict[str, tuple[str, ...]] = {
     "explain_lines": ("icons", "marks", "tones"),
     "explain_fanout": ("hub", "icons", "tones"),
-    "explain_table": ("columns", "cells", "tones"),
+    "explain_table": ("columns", "cells", "texts", "tones"),  # texts: 글 칸 표 (cells 대신, 둘 중 하나만)
     "explain_flow": ("icons", "tones"),
     "explain_callout": ("badge", "tone", "marks"),
     "explain_contrast": ("labels", "icons"),

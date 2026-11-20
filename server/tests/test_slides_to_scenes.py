@@ -799,6 +799,39 @@ def test_other_compare_like_tables_are_still_skipped(tmp_path, rows):
     assert by_index(plan)[2]["reason"] == "table_slide"
 
 
+TEXT_ROWS = [["방법", "하는 일", "예시"], ["GET", "가져오기", "글 목록 보기"], ["POST", "새로 만들기", "글 쓰기"], ["PUT", "바꾸기", ""]]
+
+
+def test_text_table_is_still_skipped_in_classic(tmp_path):
+    """글 칸 표는 설명형에서만 표 화면이 된다 (classic 결과는 그대로)."""
+    plan, _, _ = run(compare_deck(TEXT_ROWS), tmp_path)
+    assert by_index(plan)[2]["reason"] == "table_slide"
+
+
+def test_text_table_becomes_explain_table_with_texts_in_explainer():
+    outcomes, scenes = s2s.convert_deck(compare_deck(TEXT_ROWS), s2s.Chooser(), style="explainer")
+    sc = scenes[1]
+    assert sc["template"] == "explain_table" and sc["bullets"] == ["GET", "POST", "PUT"] and "cells" not in sc
+    assert sc["columns"] == ["하는 일", "예시"]
+    assert sc["texts"] == [["가져오기", "글 목록 보기"], ["새로 만들기", "글 쓰기"], ["바꾸기", ""]]
+    assert {"code": "table_text", "count": 3} in outcomes[1].warnings
+    assert "GET: 하는 일 가져오기, 예시 글 목록 보기." in sc["source_text"] and "PUT: 하는 일 바꾸기, 예시 -." in sc["source_text"]
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [["방법", "하는 일", "예시"], ["GET", "가나다라 " * 9, "보기"], ["POST", "쓰기", "글"]],  # 칸 글이 32px 에서도 두 줄을 넘는다
+        [["방법", "하는 일", "예시"]] + [[f"방법 {i}", "가져오기", "보기"] for i in range(5)],  # 5행
+        [["방법", "하는 일", ""], ["GET", "가져오기", "보기"], ["POST", "쓰기", "글"]],  # 열 이름 빈칸
+        [["방법", "하는 일", "예시"], ["GET", "", ""], ["POST", "", ""]],  # 칸 글이 모두 빈칸
+    ],
+)
+def test_text_tables_over_the_limit_stay_skipped_in_explainer(rows):
+    outcomes, _ = s2s.convert_deck(compare_deck(rows), s2s.Chooser(), style="explainer")
+    assert outcomes[1].action == "skipped" and outcomes[1].reason == "table_slide"
+
+
 # ---------------------------------------------------------------- 아이콘 그림 (주인공 그림에서 뺀다)
 
 ICON_BOX = (100, 400, 450, 450)  # 슬라이드 면적의 약 9.8% (면적 기준 8%는 넘고 아이콘 기준 15% 미만)

@@ -84,8 +84,15 @@ def check_explainer(template: str, data: dict, *, snap_marks: bool = False) -> E
         if not isinstance(cols, list) or not all(_text(c) for c in cols):
             return fail("'columns'(열 이름)는 비어 있지 않은 문자열 목록이어야 합니다")
         res.fields["columns"] = [c.strip() for c in cols]
-    if "cells" in allowed:
+    texts = data.get("texts") if "texts" in allowed else None
+    if "cells" in allowed and texts is None:
         res.fields["cells"] = data.get("cells")
+    if texts is not None:  # 글 칸 표: cells 대신 칸마다 짧은 글
+        if data.get("cells") is not None:
+            return fail("'cells' 와 'texts' 는 함께 쓸 수 없습니다")
+        if not isinstance(texts, list) or not all(isinstance(r, list) and all(isinstance(v, str) for v in r) for r in texts):
+            return fail("'texts'(칸 글)는 문자열 목록의 목록이어야 합니다")
+        res.fields["texts"] = [[v.strip() for v in r] for r in texts]
     if "badge" in allowed:
         badge = _text(data.get("badge"))
         if badge is None:
@@ -153,6 +160,14 @@ def check_explainer(template: str, data: dict, *, snap_marks: bool = False) -> E
             return fail("hub 가 42px 에서도 2줄 안에 들어가지 않거나 단어 중간에서 끊깁니다")
         if not tb.item_step(bullets)["ok"]:
             return fail("항목이 40px 에서도 한 줄(14.4em)에 들어가지 않습니다")
+    elif template == "explain_table" and "texts" in res.fields:
+        cols, texts = res.fields["columns"], res.fields["texts"]
+        if not 2 <= len(cols) <= 4:
+            return fail(f"columns 는 2~4개여야 합니다 (현재: {len(cols)})")
+        if len(texts) != n or any(len(r) != len(cols) for r in texts):
+            return fail(f"texts 는 {n}행 x {len(cols)}열 목록이어야 합니다")
+        if not tb.table_text_step(bullets, cols, texts)["ok"]:
+            return fail("행 이름(40px)·열 이름(32px)이 한 줄에, 칸 글(32px)이 두 줄 안에 들어가지 않거나 칸 글이 모두 비었습니다")
     elif template == "explain_table":
         cols, cells = res.fields["columns"], res.fields["cells"]
         if not 2 <= len(cols) <= 4:

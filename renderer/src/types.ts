@@ -11,7 +11,7 @@
 //   - checklist    : 체크 항목 2~4개 (각 24자 이내), 큐가 시작되면 칸에 체크가 그려지고 유지된다
 //   - explain_lines : 설명형. 문장 1~4개(e1..eN), 한도는 줄 수(문장당 2줄, 합계 6줄, explainer/textBudget.ts)
 //   - explain_fanout: 설명형. 중심 개념 hub(마커 없음) + 항목 2~4개(e1..eN, 각 한 줄 14em)
-//   - explain_table : 설명형. 열 이름 columns 2~4개(마커 없음) + 행 이름 2~4개(e1..eN) + 칸 cells(check·x·none)
+//   - explain_table : 설명형. 열 이름 columns 2~4개(마커 없음) + 행 이름 2~4개(e1..eN) + 칸 cells(check·x·none) 또는 칸 글 texts(짧은 글, 두 줄 이내)
 //   - explain_flow  : 설명형. 단계 2~4개(e1..eN)가 왼쪽에서 오른쪽으로 화살표로 이어짐
 //   - explain_callout: 설명형. 강조 라벨 badge(마커 없음) + 문장 1~2개(e1..eN)
 //   - explain_checklist: 설명형. 확인 항목 3~5개(e1..eN)가 위에서 아래로 하나씩 나타나고 앞의 체크가 켜짐
@@ -111,7 +111,8 @@ export type ExplainTableProps = SceneBaseProps & ExplainSlideProps & {
   template: "explain_table";
   columns: string[]; // 열 이름 2~4개 (마커 없음)
   bullets: string[]; // 행 이름 2~4개
-  cells: ExplainCell[][]; // 행 x 열. 모르는 값이나 빠진 칸은 빈칸으로 그린다
+  cells?: ExplainCell[][]; // 행 x 열. 모르는 값이나 빠진 칸은 빈칸으로 그린다. texts 가 있으면 쓰지 않는다
+  texts?: string[][]; // 글 칸 표: 행 x 열 칸 글 (PPT 의 글 표). 있으면 행 이름 칸과 열 칸을 같은 폭으로 나누고 칸에 글을 쓴다
   tones?: ExplainTone[]; // 행마다. warn 이면 그 행의 엑스가 빨강
 };
 export type ExplainFlowProps = SceneBaseProps & ExplainSlideProps & {

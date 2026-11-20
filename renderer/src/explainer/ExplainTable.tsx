@@ -5,7 +5,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { Icon } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
 import { ExTitle, appearFrame, dimmed, toneAt } from "./common";
-import { TEXT_W, cellAt, tableStep } from "./textBudget";
+import { TEXT_W, cellAt, tableStep, tableTextStep, textAt } from "./textBudget";
 
 import type { ExplainTableProps } from "../types";
 
@@ -14,6 +14,8 @@ export type { ExplainTableProps };
 // 설명형: 체크 표. 행 2~4개(e1..eN)는 자기 큐 시각에 나타나고, 그 행의 칸 표시가 왼쪽부터 차례로 커지며 나타난다. 열 이름 2~4개는 제목과 함께 처음부터 보인다.
 // 칸은 check(포인트 색 circle-check), x(회색 circle-x, tones 가 warn 인 행은 빨강), none(빈칸). 지금 말하는 행의 이름은 포인트 색.
 // 글자 크기는 textBudget.ts 의 tableStep: 행 이름 48 -> 44 -> 40px 한 줄, 열 이름 40 -> 36 -> 32px 한 줄 (장면 전체에 한 크기).
+// 글 칸 표(texts 가 있을 때): 행 이름 칸과 열 칸을 같은 폭 floor(1600 / (열 수 + 1))으로 나누고, 열 이름과 칸 글은 왼쪽 정렬.
+// 칸 글은 본문 색으로 표시처럼 왼쪽부터 차례로 나타난다. 크기는 tableTextStep (칸 글 40 -> 36 -> 32px, 두 줄 이내).
 const LABEL_W = 28 + TEXT_W.tableRow + 32; // 620: 안쪽 여백 28 + 글 폭 + 32
 const LABEL_PAD = 28;
 const COL_W: Record<number, number> = { 2: 320, 3: 280, 4: 240 };
@@ -26,19 +28,23 @@ const ENTER_STAGGER = 15;
 const CELL_DELAY = 6; // 행이 나타난 뒤 첫 칸까지
 const CELL_STAGGER = 4;
 const CELL_FRAMES = 8;
+const TEXT_TABLE_W = 1600; // 글 칸 표 전체 폭 (안전 영역 x 160 ~ 1760)
 const clampOpts = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
-export const ExplainTable = ({ title, columns, bullets, cells, tones, audioSrc, durationInSeconds, cues }: ExplainTableProps) => {
+export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, audioSrc, durationInSeconds, cues }: ExplainTableProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
   const k = columns.length;
   const valid = validCues(cues, n, durationInSeconds);
   const state = cueState(frame, n, valid);
-  const step = tableStep(bullets, columns, cells);
-  const colW = COL_W[k] ?? Math.floor((1600 - LABEL_W) / Math.max(k, 1));
+  const textMode = Array.isArray(texts);
+  const textStep = textMode ? tableTextStep(bullets, columns, texts) : null;
+  const step = textStep ?? tableStep(bullets, columns, cells);
+  const colW = textMode ? Math.floor(TEXT_TABLE_W / (k + 1)) : COL_W[k] ?? Math.floor((1600 - LABEL_W) / Math.max(k, 1));
+  const labelW = textMode ? colW : LABEL_W;
   const rowH = ROW_H[n] ?? 120;
-  const tableW = LABEL_W + k * colW;
+  const tableW = labelW + k * colW;
   const rowTop = (r: number) => EX_BODY_TOP + HEAD_H + r * rowH;
   const headEnter = fadeUp(frame, 6);
   return (
@@ -46,7 +52,7 @@ export const ExplainTable = ({ title, columns, bullets, cells, tones, audioSrc, 
       <Audio src={resolveAudio(audioSrc)} />
       <ExTitle title={title} frame={frame} point={theme.primary} />
       <div style={{ position: "absolute", left: EX.padX, top: EX_BODY_TOP, width: tableW, height: HEAD_H, display: "flex", ...headEnter }}>
-        <div style={{ width: LABEL_W, flexShrink: 0 }} />
+        <div style={{ width: labelW, flexShrink: 0 }} />
         {columns.map((name, c) => (
           <div
             key={c}
@@ -57,8 +63,8 @@ export const ExplainTable = ({ title, columns, bullets, cells, tones, audioSrc, 
               padding: `0 ${LABEL_PAD}px`,
               display: "flex",
               alignItems: "center",
-              justifyContent: "center",
-              textAlign: "center",
+              justifyContent: textMode ? "flex-start" : "center",
+              textAlign: textMode ? "left" : "center",
               fontSize: step.col.size,
               lineHeight: `${step.col.lineH}px`,
               fontWeight: 700,
@@ -83,10 +89,10 @@ export const ExplainTable = ({ title, columns, bullets, cells, tones, audioSrc, 
           <div key={r} style={{ position: "absolute", left: EX.padX, top: rowTop(r), width: tableW, height: rowH, display: "flex", opacity: dimmed(state.dim[r]) }}>
             <div
               style={{
-                width: LABEL_W,
+                width: labelW,
                 flexShrink: 0,
                 boxSizing: "border-box",
-                padding: `0 32px 0 ${LABEL_PAD}px`,
+                padding: `0 ${textMode ? LABEL_PAD : 32}px 0 ${LABEL_PAD}px`,
                 display: "flex",
                 alignItems: "center",
                 fontSize: step.row.size,
@@ -101,6 +107,33 @@ export const ExplainTable = ({ title, columns, bullets, cells, tones, audioSrc, 
               {text}
             </div>
             {columns.map((_, c) => {
+              if (textStep) {
+                const t = textAt(texts, r, c);
+                const s0 = start + CELL_DELAY + c * CELL_STAGGER;
+                const p = interpolate(frame, [s0, s0 + CELL_FRAMES], [0, 1], clampOpts);
+                return (
+                  <div
+                    key={c}
+                    style={{
+                      width: colW,
+                      flexShrink: 0,
+                      boxSizing: "border-box",
+                      padding: `0 ${LABEL_PAD}px`,
+                      display: "flex",
+                      alignItems: "center",
+                      fontSize: textStep.cell.size,
+                      lineHeight: `${textStep.cell.lineH}px`,
+                      fontWeight: 500,
+                      color: EX.text,
+                      wordBreak: "keep-all",
+                      overflowWrap: "anywhere",
+                      opacity: p,
+                    }}
+                  >
+                    {t}
+                  </div>
+                );
+              }
               const v = cellAt(cells, r, c);
               if (v === "none") return <div key={c} style={{ width: colW, flexShrink: 0 }} />;
               const s0 = start + CELL_DELAY + c * CELL_STAGGER;

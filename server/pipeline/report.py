@@ -49,6 +49,7 @@ CODE_TEXT: dict[str, str] = {
     "image_without_text": "그림만 있고 본문과 노트가 없어 대본 목표 길이를 줄였어요",  # :1247-1248, :1642-1646
     "eyebrow_title_replaced": "맨 위의 작은 소제목 바로 아래에 1.5배 이상 큰 글이 있어 그 글을 화면 제목으로 썼어요 (섹션 이름은 소제목 그대로)",  # analyze_slide, screen_title
     "table_to_items": "2열 짧은 표를 줄마다 화면 항목으로 바꿨어요. 첫 줄은 열 이름으로 보고 뺐고, 줄이 길면 첫 칸만 화면에 올리고 줄 전체는 대본 근거에 남겼어요",  # table_items
+    "table_text": "글이 든 표를 행 이름 항목으로 바꿨어요. 설명형에서는 칸 글까지 표 화면(explain_table)으로 보여 줘요",  # text_table
     "table_compare": "O/X 비교표를 행 이름 항목으로 바꿨어요. 칸의 O/X는 대본 근거에 남기고, 설명형에서는 표 화면(explain_table)으로 보여 줘요",  # compare_table
     "label_as_item_head": "'첫 번째', 'STEP 02' 같은 라벨만 있는 글 대신 바로 뒤 글을 항목 제목으로 썼어요",  # analyze_slide, label_kind
     "subtitle_to_source": "제목 바로 아래의 짧은 부제 한 줄은 화면 항목으로 쓰지 않고 대본 근거 맨 앞에 남겼어요",  # _subtitle
