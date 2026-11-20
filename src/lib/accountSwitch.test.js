@@ -88,9 +88,26 @@ test('목차 확인 [돌아가기]: 첫 화면에서 온 기록이면 되돌려 
   assert.equal(h.length, 2)
 })
 
-test('목차 확인 [돌아가기]: 마이페이지·주소로 들어왔으면 바꿔 쓴다 (기록을 더 쌓지 않는다)', () => {
-  assert.equal(formBackAction({ pushed: true, acct: null, from: '#mypage' }), 'replace')
+test('목차 확인 [돌아가기]: 마이페이지에서 열었으면 마이페이지로 되돌린다 (순환 없음)', () => {
+  const h = fakeHistory({ state: { acct: null }, url: '' })
+  h.push(historyState(null, true), '#mypage')
+  h.push(historyState(null, true, '#mypage'), JOB)
+  assert.equal(formBackAction(h.state), 'back')
+  h.back()
+  assert.equal(h.url, '#mypage')
+})
+
+test('목차 확인 [돌아가기]: 갤러리(첫 화면 주소 위)에서 열었으면 갤러리로 되돌린다', () => {
+  const h = fakeHistory({ state: { acct: null }, url: '' })
+  h.push(historyState(null, true, ''), JOB) // 갤러리 카드 → 작업: from 은 첫 화면 ''
+  assert.equal(formBackAction(h.state), 'back')
+  h.back()
+  assert.equal(h.url, '')
+})
+
+test('목차 확인 [돌아가기]: 주소로 바로 들어왔거나 직전 화면을 모르면 바꿔 쓴다', () => {
   assert.equal(formBackAction({ pushed: true, acct: null }), 'replace') // from 표시 없는 예전 기록
+  assert.equal(formBackAction({ pushed: true, acct: null, from: JOB }), 'replace')
   assert.equal(formBackAction({ acct: null }), 'replace')
   assert.equal(formBackAction(null), 'replace')
 })

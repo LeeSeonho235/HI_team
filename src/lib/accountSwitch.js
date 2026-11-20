@@ -15,9 +15,10 @@ export const historyState = (acct, pushed = false, from) => (pushed ? { pushed: 
 // 같은 화면 안의 하위 화면(목차 수정)을 닫는 법: 이 앱이 쌓은 기록이면 되돌리고 (브라우저 뒤로가기와 같은 동작), 아니면 (주소로 바로 들어옴) 현재 기록을 바꿔 쓴다
 export const closeAction = (state) => (state && state.pushed ? 'back' : 'replace')
 
-// 목차 확인의 [돌아가기]: 첫 화면에서 쌓은 기록이면 한 칸 되돌린다 (다시 뒤로가기해도 목차 확인으로 돌아오는 순환이 없다).
-// 마이페이지·갤러리·주소로 들어왔으면 되돌릴 첫 화면이 없으니 현재 기록을 첫 화면으로 바꿔 쓴다
-export const formBackAction = (state) => (state && state.pushed && state.from === '' ? 'back' : 'replace')
+// 목차 확인의 [돌아가기]: 이 앱이 쌓은 기록이고 직전 화면이 첫 화면('' — 첫 화면의 갤러리·만들기 포함) 또는 마이페이지('#mypage')면
+// 한 칸 되돌린다 (그 화면으로 돌아가고, 다시 뒤로가기해도 목차 확인으로 돌아오는 순환이 없다).
+// 주소로 바로 들어와 직전 화면을 모르면 현재 기록을 첫 화면으로 바꿔 쓴다
+export const formBackAction = (state) => (state && state.pushed && (state.from === '' || state.from === '#mypage') ? 'back' : 'replace')
 
 // 뒤로·앞으로 가기로 지금 화면을 벗어날 때 저장하지 않은 수정을 물어야 하는지: 고친 게 있고, 버리기로 한 적이 없고, 다른 화면으로 갈 때
 export const mustAskLeave = (dirty, leaveOk, destView, currentView) => Boolean(dirty) && !leaveOk && (destView || null) !== (currentView || null)
