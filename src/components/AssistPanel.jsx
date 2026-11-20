@@ -377,8 +377,8 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
                 {rows.map((r) => (
                   <div key={r.key} className={`assist-line${r.changed ? ' is-changed' : ''}`} role="row">
                     <span className="assist-key" role="rowheader">{r.label}</span>
-                    <span className="assist-before" role="cell">{r.before || '-'}</span>
-                    <span className="assist-after" role="cell">{r.after || '-'}</span>
+                    <span className="assist-before" role="cell">{r.beforeText || '-'}</span>
+                    <span className="assist-after" role="cell">{r.afterText || '-'}</span>
                   </div>
                 ))}
               </div>

@@ -48,3 +48,10 @@ test('withEulReul', () => {
   assert.equal(withEulReul('순서'), '순서를')
   assert.equal(withEulReul('값'), '값을')
 })
+
+test('숫자 값(장면 번호)도 받는다', () => {
+  assert.equal(eulReul(1), '을')
+  assert.equal(eulReul(2), '를')
+  assert.equal(eulReul(10), '을')
+  assert.equal(eulReul(12), '를')
+})

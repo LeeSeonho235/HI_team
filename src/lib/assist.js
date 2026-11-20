@@ -1,6 +1,6 @@
 // AI 도우미 (대본 수정 화면의 ✦ 버튼): 화면에 보이는 문구와 순수 계산. 모델·회사 이름은 어떤 문구에도 쓰지 않는다 ("도우미"로만 부른다).
 import { errorText } from './format.js'
-import { checkMessage, formatDuration } from './sceneScript.js'
+import { checkMessage, formatDuration, markersToCircled } from './sceneScript.js'
 
 export const ASSIST_MAX_CHARS = 200
 export const ASSIST_NOTICE = '이 도우미는 준비된 화면 템플릿 안에서 이 장면의 화면 글과 대본만 바꿔줘요. 이미지·화면 모양 변경은 안 돼요.'
@@ -55,7 +55,10 @@ export function previewRows(before, after, kindName) {
     { key: 'bullets', label: '화면 글', before: joined(before), after: joined(after) },
     { key: 'script', label: '대본', before: before.script, after: after.script },
   ]
-  return rows.map((r) => ({ ...r, changed: r.before !== r.after }))
+  // before/after 는 원문 그대로 (changed 는 이 원문으로 잰다). 화면에는 beforeText/afterText 를 쓴다: 대본의 강조 표시 {{e1}} 은 ①②로 바꿔 보여 준다.
+  // ①~⑩ 밖의 번호나 모양이 다른 {{…}} 는 바꾸지 못해 그대로 남는다 (서버가 어긋난 제안을 줄 때)
+  const show = (key, v) => (key === 'script' ? markersToCircled(String(v == null ? '' : v)) : v)
+  return rows.map((r) => ({ ...r, changed: r.before !== r.after, beforeText: show(r.key, r.before), afterText: show(r.key, r.after) }))
 }
 
 // 서버 경고(대본 길이·문장 길이)와 안내(notes)를 사용자 문구로. 모르는 것은 보여 주지 않는다

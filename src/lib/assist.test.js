@@ -106,3 +106,28 @@ test('도우미 화면 파일들에 모델·회사 이름이 없다', () => {
     assert.ok(!BANNED.test(src), f)
   }
 })
+
+test('미리보기 대본의 {{e1}} 은 ①②로 보이고 changed 는 원문으로 잰다', () => {
+  const b = { template: 'explain_lines', title: 'A', bullets: [], script: '도입 {{e1}} 하나 {{e2}} 둘' }
+  const a = { template: 'explain_lines', title: 'A', bullets: [], script: '도입 {{e1}} 하나 {{e2}} 둘' }
+  const same = previewRows(b, a, sceneKindName).find((r) => r.key === 'script')
+  assert.equal(same.beforeText, '도입 ① 하나 ② 둘')
+  assert.equal(same.before, '도입 {{e1}} 하나 {{e2}} 둘') // 원문은 그대로
+  assert.equal(same.changed, false)
+  const moved = previewRows(b, { ...a, script: '도입 {{e2}} 둘 {{e1}} 하나' }, sceneKindName).find((r) => r.key === 'script')
+  assert.equal(moved.afterText, '도입 ② 둘 ① 하나') // 순서가 어긋나도 ②① 로 보이고 바뀐 줄로 센다
+  assert.equal(moved.changed, true)
+})
+
+test('바꾸지 못하는 {{…}} 는 그대로 남는다 (①~⑩ 밖, 모양이 다른 것)', () => {
+  const b = { template: 'explain_lines', title: 'A', bullets: [], script: '글' }
+  const a = { template: 'explain_lines', title: 'A', bullets: [], script: '가 {{e11}} 나 {{x}} 다 {{e1}}' }
+  const row = previewRows(b, a, sceneKindName).find((r) => r.key === 'script')
+  assert.equal(row.afterText, '가 {{e11}} 나 {{x}} 다 ①')
+  assert.equal(previewRows(b, { ...a, script: undefined }, sceneKindName)[3].afterText, '')
+})
+
+test('대본이 아닌 줄은 표시값이 원문과 같다', () => {
+  const rows = previewRows({ template: 'explain_lines', title: '{{e1}}', bullets: ['x'], script: '' }, { template: 'explain_lines', title: '{{e1}}', bullets: ['x'], script: '' }, sceneKindName)
+  assert.equal(rows[1].afterText, '{{e1}}')
+})
