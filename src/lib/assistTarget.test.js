@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, parseSceneNumber, PHOTO_MAX_BYTES, sceneOptionLabel, targetProblem } from './assistTarget.js'
+import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, PHOTO_MAX_BYTES, sceneOptionLabel, targetProblem } from './assistTarget.js'
 
 const P = (t, total = 8) => parseSceneNumber(t, total)
 
@@ -85,4 +85,34 @@ test('사진 파일 검사: png/jpg/webp 와 20MB', () => {
   assert.equal(checkPhotoFile(f('a.png', 'image/png', PHOTO_MAX_BYTES + 1)), 'assist_image_too_large')
   assert.equal(checkPhotoFile(f('a.png', 'image/png', 0)), 'assist_image_invalid')
   assert.equal(checkPhotoFile(null), 'assist_image_invalid')
+})
+
+test('sceneMoveTarget: 열린 장면과 다른 한 장면을 말했을 때만 그 번호 (서버로 보내지 않고 옮긴다)', () => {
+  assert.equal(sceneMoveTarget(P('3번 장면에 이미지 넣어줘'), 2, false), 3)
+  assert.equal(sceneMoveTarget(P('세 번째 장면을 짧게'), 2, false), 3)
+  assert.equal(sceneMoveTarget(P('3번 장면을 더 쉽게'), 3, false), null) // 같은 장면: 한 번에 보낸다
+  assert.equal(sceneMoveTarget(P('이 장면을 단계별로 보여 주세요'), 2, false), null) // 번호 없음
+})
+
+test('sceneMoveTarget: 범위 밖·여러 장면·불확실·미리보기 중에는 옮기지 않는다', () => {
+  assert.equal(sceneMoveTarget(P('9번 장면을 바꿔 주세요'), 2, false), null)
+  assert.equal(sceneMoveTarget(P('2번과 3번을 바꿔 주세요'), 1, false), null)
+  assert.equal(sceneMoveTarget(P('모든 장면을 쉽게'), 2, false), null)
+  assert.equal(sceneMoveTarget(P('3번 장면을 5번 장면 같은 느낌으로 바꿔 주세요'), 2, false), null)
+  assert.equal(sceneMoveTarget(P('3번 장면에 ~해줘'), 2, true), null) // 미리보기를 보는 중
+  assert.equal(sceneMoveTarget(null, 2, false), null)
+})
+
+test('sceneMoveTarget: 글을 고쳐 다른 번호를 다시 말하면 다시 옮긴다', () => {
+  assert.equal(sceneMoveTarget(P('3번 장면을 쉽게'), 2, false), 3)
+  assert.equal(sceneMoveTarget(P('4번 장면을 쉽게'), 3, false), 4) // 3번으로 옮긴 뒤 4번을 말함
+})
+
+test('movedNoteApplies: 도우미가 바꿀 수 없는 장면이나 사진이 필요한 장면은 지금의 안내만', () => {
+  assert.equal(movedNoteApplies({ kind: 'text', hasPhoto: false }, false), true)
+  assert.equal(movedNoteApplies({ kind: 'none', hasPhoto: true }, false), false) // 영역 강조 장면(slide_image)
+  assert.equal(movedNoteApplies({ kind: 'photo', hasPhoto: true }, false), false) // 사진 장면, 첨부 없음
+  assert.equal(movedNoteApplies({ kind: 'photo', hasPhoto: true }, true), true) // 사진을 첨부해 둔 채로 옮겼다
+  assert.equal(movedNoteApplies(null, false), false)
+  assert.equal(movedNoteText(3), '3번 장면으로 옮겼어요. [부탁하기]를 한 번 더 눌러 주세요')
 })
