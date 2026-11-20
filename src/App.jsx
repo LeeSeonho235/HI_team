@@ -442,7 +442,7 @@ export default function App() {
     setView('home')
     setMode('doc')
     lastSubmit.current = null
-    // 첫 화면에서 온 기록이면 한 칸 되돌린다: 기록을 또 쌓으면 뒤로가기가 목차 확인으로 되돌아오는 순환이 생긴다
+    // 첫 화면·마이페이지·갤러리에서 온 기록이면 그 화면으로 한 칸 되돌린다: 기록을 또 쌓으면 뒤로가기가 목차 확인으로 되돌아오는 순환이 생긴다
     if (formBackAction(window.history.state) === 'back') window.history.back()
     else select(null, false)
   }
