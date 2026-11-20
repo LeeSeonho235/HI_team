@@ -3,6 +3,7 @@ import {
   checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence,
 } from '../api'
 import { ASSIST_UNDO_NOTICE } from '../lib/assist'
+import { eulReul } from '../lib/josa'
 import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, draftStats, editedCount, formatClock, formatDuration, lengthDeltaSec, liveScript,
@@ -535,7 +536,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           }
           if (edit && edit.state === 'failed') {
             setRebuilding(null)
-            setActionError(`장면 ${rebuilding.scene}을 다시 만들지 못했어요. 남은 장면도 멈췄어요. 고친 대본은 그대로 있어요 (${errorText(edit.error)})`)
+            setActionError(`장면 ${rebuilding.scene}${eulReul(rebuilding.scene)} 다시 만들지 못했어요. 남은 장면도 멈췄어요. 고친 대본은 그대로 있어요 (${errorText(edit.error)})`)
             savedRef.current()
             load(rebuilding.scene)
             return
@@ -562,7 +563,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             .catch((e) => {
               if (!alive.current) return
               setRebuilding(null)
-              setActionError(`장면 ${next.n}을 다시 만들지 못했어요. 고친 대본은 그대로 있어요 (${errorText(e.code)})`)
+              setActionError(`장면 ${next.n}${eulReul(next.n)} 다시 만들지 못했어요. 고친 대본은 그대로 있어요 (${errorText(e.code)})`)
               savedRef.current()
               load(next.n)
             })

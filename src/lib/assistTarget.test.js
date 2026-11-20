@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, PHOTO_MAX_BYTES, sceneOptionLabel, targetProblem } from './assistTarget.js'
+import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, PHOTO_MAX_BYTES, sceneOptionLabel, targetLine, targetProblem } from './assistTarget.js'
 
 const P = (t, total = 8) => parseSceneNumber(t, total)
 
@@ -85,6 +85,12 @@ test('사진 파일 검사: png/jpg/webp 와 20MB', () => {
   assert.equal(checkPhotoFile(f('a.png', 'image/png', PHOTO_MAX_BYTES + 1)), 'assist_image_too_large')
   assert.equal(checkPhotoFile(f('a.png', 'image/png', 0)), 'assist_image_invalid')
   assert.equal(checkPhotoFile(null), 'assist_image_invalid')
+})
+
+test('미리보기 맨 위 문구는 제목 받침에 맞는 조사', () => {
+  assert.equal(targetLine({ n: 3, title: '주소 분포를 확인하는 순서' }), "3번 장면 '주소 분포를 확인하는 순서'를 바꿔요")
+  assert.equal(targetLine({ n: 1, title: '데이터 분석' }), "1번 장면 '데이터 분석'을 바꿔요")
+  assert.equal(targetLine({ n: 2, title: 'countplot 사용' }), "2번 장면 'countplot 사용'을 바꿔요")
 })
 
 test('sceneMoveTarget: 열린 장면과 다른 한 장면을 말했을 때만 그 번호 (서버로 보내지 않고 옮긴다)', () => {
