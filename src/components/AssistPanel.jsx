@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, undoAssist } from '../api'
 import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
-import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, targetProblem } from '../lib/assistTarget'
+import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, parseSceneNumber, targetLine, targetProblem } from '../lib/assistTarget'
 import { sceneKindName } from '../lib/format'
 
 // AI 도우미 (대본 수정 화면의 장면 목록 위): "[장면 n ▾] 어떻게 바꿀까요?" + 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기]. 예시·안내는 상자 맨 아래.
@@ -359,7 +359,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
 
           {proposal && (
             <div className="assist-preview" aria-label="도우미 제안 미리보기">
-              <p className="assist-target-line"><strong>{target.n}번 장면 &apos;{target.title}&apos;을 바꿔요</strong></p>
+              <p className="assist-target-line"><strong>{targetLine(target)}</strong></p>
               {proposal.image && (proposal.image.thumb || proposal.image.before_thumb) && (
                 <div className="assist-photos" aria-label="사진 비교">
                   <figure>
