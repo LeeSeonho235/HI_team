@@ -86,6 +86,18 @@ function finish(n, total) {
   return { status: 'single', n }
 }
 
+// 요청 글이 열린 장면(currentN)이 아닌 다른 한 장면을 말했으면 그 번호, 아니면 null.
+// 이때 [부탁하기]는 서버로 보내지 않고 그 장면으로 옮기기만 한다 (한 번 더 눌러야 보낸다). 범위 밖·여러 장면·불확실은 옮기지 않는다 (targetProblem 이 안내하거나 드롭다운 값을 쓴다).
+// 미리보기를 보는 중(hasProposal)에는 옮기지 않는다: 예전 동작 그대로
+export function sceneMoveTarget(parsed, currentN, hasProposal) {
+  if (hasProposal || !parsed || parsed.status !== 'single') return null
+  return parsed.n !== currentN ? parsed.n : null
+}
+
+// 옮긴 뒤 "[부탁하기]를 한 번 더 눌러 주세요" 안내를 보일 장면인지: 도우미가 바꿀 수 없는 장면(none)이나 사진을 올려야 하는 장면은 지금의 안내 문구만 보인다
+export const movedNoteApplies = (support, hasFile) => Boolean(support) && support.kind !== 'none' && !(support.kind === 'photo' && !hasFile)
+export const movedNoteText = (n) => `${n}번 장면으로 옮겼어요. [부탁하기]를 한 번 더 눌러 주세요`
+
 // 번호 인식 결과를 사용자 문구로 (보낼 수 없는 경우만; 보낼 수 있으면 null)
 export function targetProblem(parsed, total) {
   if (!parsed) return null
