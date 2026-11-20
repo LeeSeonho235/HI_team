@@ -379,7 +379,7 @@ export function formatCounts(counts) {
 export const MYPAGE_HASH = '#mypage'
 export function parseHash(hash) {
   if (hash === MYPAGE_HASH) return { jobId: null, view: 'mine' }
-  const m = /^#job=([0-9a-f]{32})(?:&view=(edit|final|outline))?$/.exec(hash || '')
+  const m = /^#job=([0-9a-f]{32})(?:&view=(edit|final))?$/.exec(hash || '')
   return m ? { jobId: m[1], view: m[2] || null } : { jobId: null, view: null }
 }
 export const parseJobHash = (hash) => parseHash(hash).jobId

@@ -12,7 +12,7 @@ import ProgressPanel from './components/ProgressPanel'
 import TopNav from './components/TopNav'
 import ResultPanel from './components/ResultPanel'
 import UploadPanel from './components/UploadPanel'
-import { accountKey, clearJobStorage, closeAction, formBackAction, historyState, isOtherAccountEntry, mustAskLeave, shouldResetForAccount } from './lib/accountSwitch'
+import { accountKey, clearJobStorage, historyState, isOtherAccountEntry, shouldResetForAccount } from './lib/accountSwitch'
 import { GLOSSARY_HASH } from './lib/glossaryEdit'
 import { BUSY_RETRY_TEXT, MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash, submitErrorText } from './lib/format'
 
@@ -34,7 +34,6 @@ const MODES = [
 ]
 const emptyDocForm = (minutes = 4) => ({ topic: '', minutes, files: [] })
 const LEAVE_TEXT = '수정한 내용이 사라져요. 이 화면을 나가면 수정한 대본과 자막 크기가 모두 사라져요.'
-const LEAVE_OUTLINE_TEXT = '수정한 내용이 사라져요. 이 화면을 나가면 수정한 목차가 모두 사라져요.'
 // 문서로 만들기에 보낸 주제·분량: 목차 확인에서 새로고침한 뒤 [돌아가기]를 눌러도 채우려고 이 브라우저에 남긴다 (파일은 남길 수 없다)
 const docFormKey = (jobId) => `docForm:${jobId}`
 const readDocForm = (jobId) => { try { return JSON.parse(window.localStorage.getItem(docFormKey(jobId))) } catch { return null } }
@@ -89,7 +88,7 @@ export default function App() {
   // 대본 수정 화면에 만들지 않은 수정이 있으면 다른 화면으로 가기 전에 묻는다 (상단 바 버튼·브라우저 뒤로가기). 나가기로 하면 true
   const confirmLeave = useCallback(() => {
     if (!mustAsk()) return true
-    if (!window.confirm(parseHash(window.location.hash).view === 'outline' ? LEAVE_OUTLINE_TEXT : LEAVE_TEXT)) return false
+    if (!window.confirm(LEAVE_TEXT)) return false
     leaveOk.current = true
     return true
   }, [])
@@ -109,7 +108,7 @@ export default function App() {
     setJobId(id)
     setJobView(null)
     const url = id ? jobHash(id) : window.location.pathname + window.location.search
-    if (push && (id ? jobHash(id) : '') !== window.location.hash) window.history.pushState(historyState(acct.current ?? null, true, window.location.hash), '', url)
+    if (push && (id ? jobHash(id) : '') !== window.location.hash) window.history.pushState(acctState(true), '', url)
     else window.history.replaceState(acctState(), '', url)
   }, [])
 
@@ -160,22 +159,6 @@ export default function App() {
     }
     setJobView(v)
   }, [jobId, jobView])
-
-  // 목차 수정 (#job=…&view=outline): 같은 작업 안의 화면이라 기록을 한 칸 쌓아 브라우저 뒤로가기가 목차 확인 화면으로 오게 하고,
-  // [취소]·[저장]은 그 기록을 되돌린다 (뒤로가기와 같은 동작). 주소로 바로 들어온 기록이면 바꿔 쓴다
-  const openOutlineEdit = useCallback(() => {
-    window.history.pushState(acctState(true), '', jobHash(jobIdRef.current, 'outline'))
-    setJobView('outline')
-  }, [])
-  const closeOutlineEdit = useCallback(() => {
-    leaveOk.current = true // [취소]·[저장]은 사용자가 정한 것이라 묻지 않는다
-    if (closeAction(window.history.state) === 'back' && parseHash(window.location.hash).view === 'outline') {
-      window.history.back() // 목차 확인 화면은 아래 popstate 가 연다
-      return
-    }
-    window.history.replaceState(acctState(), '', jobHash(jobIdRef.current))
-    setJobView(null)
-  }, [])
 
   useEffect(() => {
     getConfig()
@@ -232,8 +215,6 @@ export default function App() {
   // 대본 수정 화면에 만들지 않은 수정이 있으면 먼저 묻고, 남기로 하면 대본 수정 기록을 다시 넣는다
   const jobIdRef = useRef(jobId)
   jobIdRef.current = jobId
-  const jobViewRef = useRef(jobView)
-  jobViewRef.current = jobView
   useEffect(() => {
     const onHash = () => {
       // 용어 사전 주소: 보던 화면(작업·view)은 건드리지 않고 덮어 보여 주기만 한다 (대본 수정 내용이 사라지지 않으니 묻지 않는다)
@@ -244,8 +225,8 @@ export default function App() {
       }
       setGlossaryOpen(false)
       const { jobId: id, view: v } = parseHash(window.location.hash)
-      if (mustAskLeave(editDirty.current, leaveOk.current, v, jobViewRef.current) && !confirmLeave()) {
-        window.history.pushState(acctState(true), '', jobHash(jobIdRef.current, jobViewRef.current)) // 남기로 함: 떠나려던 화면의 기록을 다시 넣는다 (대본 수정·목차 수정)
+      if (v !== 'edit' && !confirmLeave()) {
+        window.history.pushState(acctState(true), '', jobHash(jobIdRef.current, 'edit'))
         return
       }
       // 다른 계정(또는 로그아웃 전)에서 쌓은 기록: 그 화면을 열지 않고 첫 화면으로 바꿔 쓴다
@@ -442,9 +423,7 @@ export default function App() {
     setView('home')
     setMode('doc')
     lastSubmit.current = null
-    // 첫 화면에서 온 기록이면 한 칸 되돌린다: 기록을 또 쌓으면 뒤로가기가 목차 확인으로 되돌아오는 순환이 생긴다
-    if (formBackAction(window.history.state) === 'back') window.history.back()
-    else select(null, false)
+    select(null)
   }
 
   const galleryJobs = browseJobs(jobs, auth.required) // 둘러보기: 남의 공개 영상과 예시 (내 영상은 마이페이지)
@@ -498,8 +477,7 @@ export default function App() {
   } else if (jobId && !job) {
     main = <p className="muted" role="status">작업 상태를 불러오는 중…{jobError && ` (${jobError})`}</p>
   } else if (job && job.state === 'review') {
-    main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onBusyRetry={submitError === BUSY_RETRY_TEXT ? busyRetry : null} onRestart={backToForm}
-      editing={jobView === 'outline'} onEditOpen={openOutlineEdit} onEditClose={closeOutlineEdit} onDirtyChange={setEditDirty} />
+    main = <OutlinePanel key={job.job_id} job={job} onApprove={approve} approving={approving} approveError={submitError} onBusyRetry={submitError === BUSY_RETRY_TEXT ? busyRetry : null} onRestart={backToForm} />
   } else if (job && job.state === 'done') {
     main = (
       <ResultPanel

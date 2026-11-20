@@ -28,12 +28,12 @@ function noticeText(n) {
 // 목차 확인 (흐름 B): 문서로 만든 목차를 보여 주고, 사람이 승인해야 영상과 PPT를 만든다.
 // 승인하거나, 박스(학습 목표·섹션) 오른쪽 위 연필로 화면에서 고친 뒤 다시 확인한다 (연필을 누른 박스로 바로 간다). 사람이 고친 핵심 내용에는 표시(수정됨·직접 추가)를 붙인다.
 // 섹션 순서는 이 화면에서 카드 왼쪽 세로 가운데 손잡이(⋮⋮)를 끌어 바로 바꾼다 (놓으면 저장).
-// editing·onEditOpen·onEditClose: 목차 수정 화면은 주소(#job=…&view=outline)에 기록을 남긴다 (App 이 정한다: 브라우저 뒤로가기와 [취소]가 같은 동작)
-export default function OutlinePanel({ job, onApprove, approving, approveError, onBusyRetry, onRestart, editing = false, onEditOpen, onEditClose, onDirtyChange }) {
+export default function OutlinePanel({ job, onApprove, approving, approveError, onBusyRetry, onRestart }) {
   const [outline, setOutline] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [editView, setEditView] = useState(null) // GET /outline/edit: 표시와 편집 가능 여부 (못 읽어도 확인·승인은 그대로)
   const [editLoadFailed, setEditLoadFailed] = useState(false)
+  const [editing, setEditing] = useState(false)
   const [editNotice, setEditNotice] = useState('') // 저장하려는데 그사이 목차가 바뀌었을 때의 안내
   const [showSources, setShowSources] = useState(false) // 출처 표시는 [출처 보기]를 눌렀을 때만
   const [editFocus, setEditFocus] = useState(null) // 연필을 누른 박스: 'objectives' 또는 섹션 번호(0부터)
@@ -54,11 +54,6 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
     return () => { cancelled = true }
   }, [job.job_id])
 
-  // 새로고침으로 주소의 목차 수정 화면에 들어왔는데 고칠 수 없으면 (못 읽음, 잠김) 목차 확인 화면으로 돌려보낸다
-  useEffect(() => {
-    if (editing && (editLoadFailed || (editView && !editView.editable))) onEditClose()
-  }, [editing, editLoadFailed, editView]) // eslint-disable-line react-hooks/exhaustive-deps -- onEditClose 는 App 이 안정된 함수로 준다
-
   const marks = pointMarks(editView)
   const canEdit = Boolean(outline && editView && editView.editable && editView.base_sha256 && !approving)
   const editLoading = Boolean(outline && !editView && !editLoadFailed)
@@ -67,7 +62,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
   const reloadOutline = () => Promise.all([getOutline(job.job_id), getOutlineEdit(job.job_id)])
     .then(([o, v]) => { setOutline(o); setEditView(v); setEditLoadFailed(false); setLoadError(''); return true })
     .catch((e) => { setOutline(null); setEditView(null); setLoadError(errorText(e.code)); return false })
-  const startEdit = (focus) => { setEditNotice(''); setEditFocus(focus); onEditOpen() }
+  const startEdit = (focus) => { setEditNotice(''); setEditFocus(focus); setEditing(true) }
   const pencil = (focus, label) => (
     <button type="button" className="outline-block-edit" aria-label={label} title={editLoading ? '불러오는 중…' : label}
       disabled={!canEdit} onClick={() => startEdit(focus)}>
@@ -124,10 +119,10 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
   }
   const sectionDrag = useSectionDrag({ enabled: canEdit && !moving && !minutesBusy, onMove: moveSection })
 
-  const handleSaved = () => reloadOutline().then(() => onEditClose())
+  const handleSaved = () => reloadOutline().then(() => setEditing(false))
   const handleChanged = () => reloadOutline().then((ok) => {
     if (ok) setEditNotice(errorText('outline_changed'))
-    onEditClose()
+    setEditing(false)
   })
 
   // 수정하기: 같은 "목차 확인" 화면 안에서 카드의 글이 입력 칸으로 바뀌고 버튼 줄은 [취소] [저장]이 된다.
@@ -138,7 +133,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
         <h2 id="outline-title" className="panel-title">목차 확인</h2>
         <p className="muted">이 목차대로 장면·대본·영상과 PPT를 만들어요. 내용과 출처를 확인한 뒤 [영상 만들기]를 눌러 주세요.</p>
         <OutlineEditor
-          jobId={job.job_id} view={editView} focus={editFocus} onCancel={onEditClose} onSaved={handleSaved} onChanged={handleChanged} onDirtyChange={onDirtyChange}
+          jobId={job.job_id} view={editView} focus={editFocus} onCancel={() => setEditing(false)} onSaved={handleSaved} onChanged={handleChanged}
         />
       </section>
     )
