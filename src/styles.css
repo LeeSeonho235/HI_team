@@ -3851,7 +3851,9 @@ button.ghost.pron-remove {
 @media (max-width: 640px) { .glossary-search { flex: 1 1 100%; } }
 
 /* ③ 내역: 머리줄은 회색 띠, 줄마다 가는 선. 줄 전체에는 커서 효과를 주지 않고 버튼에만 준다 */
-.glossary-list-block { padding-bottom: var(--space-3); }
+/* 마지막 줄 아래는 줄 위쪽과 같은 간격: 박스 아래 여백을 따로 두면 마지막 줄 글자 아래만 넓어 보였다 (11/22 윤서).
+   쪽 넘기기가 있으면 그 아래에만 12px (.glossary-pager). 줄 바탕(깜빡임·지우기·고치기)이 둥근 모서리 밖으로 나가지 않게 자른다 */
+.glossary-list-block { padding-bottom: 0; overflow: hidden; }
 .glossary-list { list-style: none; margin: 0 calc(var(--space-5) * -1); padding: 0; }
 .glossary-list > li { padding: var(--space-3) var(--space-5); border-top: 1px solid var(--color-hairline); }
 .glossary-list > li.glossary-row { padding-top: 8px; padding-bottom: 8px; } /* 화면을 내리지 않고 5줄이 다 보이게 촘촘히 (줄 높이 약 48px) */
@@ -3918,7 +3920,7 @@ button.ghost.pron-remove {
   .glossary-list li.is-editing form { row-gap: var(--space-2); }
 }
 .glossary-page .glossary-empty {
-  margin: 0 0 var(--space-2);
+  margin: 0 0 20px; /* 목록 박스 아래 여백이 0이 되어 예전 간격(8px + 12px)을 여기서 */
   padding: var(--space-5);
   border: 1px dashed var(--color-stone);
   border-radius: 12px;
@@ -3949,7 +3951,7 @@ button.ghost.pron-remove {
   .glossary-actions button { min-height: 40px; }
 }
 /* 쪽 넘기기: 목록 아래 가운데 ‹ 1 / 3 ›. 버튼은 줄의 아이콘 버튼과 같은 흰 동그라미 */
-.glossary-pager { display: flex; align-items: center; justify-content: center; gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--color-hairline); margin: 0 calc(var(--space-5) * -1); }
+.glossary-pager { display: flex; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--color-hairline); margin: 0 calc(var(--space-5) * -1); }
 .glossary-pager-count { min-width: 56px; text-align: center; font-size: var(--font-size-small); color: var(--color-mute); font-variant-numeric: tabular-nums; }
 .glossary-page button.glossary-pager-btn {
   display: inline-flex; align-items: center; justify-content: center;
