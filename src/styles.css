@@ -1098,10 +1098,20 @@ a.button-link {
   overflow-wrap: anywhere;
 }
 
-/* 결과 화면·최종 영상 화면 패널: 메뉴 아래 32px + 16px = 48px.
-   32px 만 두면 첫 화면·마이페이지에서 영상을 눌러 넘어왔을 때 박스가 메뉴에 붙어 올라가 보였다 (첫 화면처럼 + 4vh 는 너무 내려가 보였다) */
+/* 결과 화면·최종 영상 화면 패널: 용어 사전 박스와 같은 높이 (메뉴 아래 32px, .app 위 여백만).
+   예전엔 + 16px(48px)였는데 다른 박스보다 내려가 보여서 맞췄다 (11/22 윤서) */
 .result-panel {
-  margin-top: var(--space-4);
+  margin-top: 0;
+}
+
+/* 결과 화면이 나타날 때: 마이페이지에서 영상 카드를 누르면 뚝 바뀌지 않게, 용어 사전과 같은 효과·길이
+   (상자 전체가 한 번에 아래에서 32px 떠오르며 투명→선명, 흐림 2px→0, 1초). 최종 영상 화면도 같은 상자라 같이 뜬다 */
+.panel.result-panel {
+  animation: rise 1s var(--ease-out-soft) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel.result-panel { animation: none; }
 }
 
 /* 결과 아래 버튼 줄: 오른쪽 정렬. 아래 여백은 패널 안쪽 여백(32px)만 남겨 위·옆과 맞춘다 */
