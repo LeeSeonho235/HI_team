@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles.css'
 import App from './App.jsx'
@@ -16,6 +16,13 @@ import TopNav from './components/TopNav.jsx'
 const FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'
 const DEMO = FAKE && { '#scene-edit-demo': 'edit', '#scene-edit-error': 'edit', '#scene-edit-locked': 'edit', '#result-demo': 'result', '#final-demo': 'final', '#example-demo': 'example', '#mypage-demo': 'mine' }[window.location.hash]
 const FAKE_VIDEO = import.meta.env.VITE_SCENE_EDIT_FAKE_VIDEO
+const DEMO_HASHES = ['#scene-edit-demo', '#scene-edit-error', '#scene-edit-locked', '#result-demo', '#final-demo', '#example-demo', '#mypage-demo']
+// 미리 보기 주소는 처음 불러올 때만 읽으므로, 열린 화면에서 주소 끝(#…)만 바꿔 미리 보기로 들어가거나 나올 때는 새로 불러온다
+if (FAKE) {
+  window.addEventListener('hashchange', () => {
+    if (DEMO_HASHES.includes(window.location.hash) || DEMO) window.location.reload()
+  })
+}
 
 // 미리 보기 강의 하나 (가짜 모드의 대본 수정 화면과 같은 영상)
 function demoJob(kind = 'upload') {
@@ -36,8 +43,25 @@ function demoMyJobs() {
   }))
 }
 
+// 마이페이지 미리 보기에서 카드를 누르면 그 제목의 결과 화면으로 (진짜 화면처럼 맨 위부터, 뒤로가기는 마이페이지로)
+function DemoMine() {
+  const [picked, setPicked] = useState(null)
+  useEffect(() => {
+    const onPop = () => setPicked(null)
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  useEffect(() => { window.scrollTo(0, 0) }, [picked])
+  const jobs = demoMyJobs()
+  if (picked) {
+    const j = jobs.find((x) => x.job_id === picked)
+    return <ResultPanel key={picked} job={{ ...demoJob(), job_id: picked, name: j ? j.name : '미리 보기 강의' }} onNew={() => window.history.back()} onRefresh={() => {}} />
+  }
+  return <MyPage jobs={jobs} admin email="me@example.com" onSelect={(id) => { window.history.pushState(null, '', window.location.hash); setPicked(id) }} onDelete={() => Promise.resolve()} onDeleted={() => {}} />
+}
+
 function demo() {
-  if (DEMO === 'mine') return <MyPage jobs={demoMyJobs()} admin email="me@example.com" onSelect={() => {}} onDelete={() => Promise.resolve()} onDeleted={() => {}} />
+  if (DEMO === 'mine') return <DemoMine />
   if (DEMO === 'edit') return <SceneEditor jobId="demo" title="미리 보기 강의" onClose={() => window.location.reload()} onSaved={() => {}} />
   return <ResultPanel job={demoJob(DEMO === 'example' ? 'example' : 'upload')} onNew={() => { window.location.href = window.location.pathname }} onRefresh={() => {}} initialFinal={DEMO === 'final'} />
 }
@@ -45,7 +69,7 @@ function demo() {
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <ErrorBoundary>
-    {DEMO ? <><TopNav onNew={() => window.location.reload()} /><main className="app">{demo()}</main></> : <App />}
+    {DEMO ? <><TopNav onNew={() => window.location.reload()} /><main className="app"><div className="app-screen"><div className="app-screen">{demo()}</div></div></main></> : <App />}
     </ErrorBoundary>
   </StrictMode>,
 )
