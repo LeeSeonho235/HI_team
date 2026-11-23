@@ -203,7 +203,7 @@ def test_mock_structure(tmp_path, outline_path, sources_path):
     assert [r["points"] for r in plan["scenes"][1:-1]] == [[f"S1.P{i}"] for i in (1, 2, 3)] + [[f"S2.P{i}"] for i in (1, 2, 3, 4)]
     assert all(sc["theme"] == "navy" for sc in scenes)
     assert not any(sc["template"] == "section_title" for sc in scenes)  # 섹션 구분 장면 없음 (B안)
-    assert [sc["target_chars"] for sc in scenes] == [100] + [180] * 7 + [110]  # 도입 100(섹션 2개)·정리 110
+    assert [sc["target_chars"] for sc in scenes] == [180] * 9
     assert plan["llm"] == {"mode": "mock", "model": "mock", "calls": 0}
 
 
@@ -509,7 +509,7 @@ def test_simplify_scene(outline_path, sources_path):
     scenes, _ = make_scenes(ctx, None)
     intro = ots.simplify_scene(ctx, scenes[0])
     assert intro["template"] == "explain_lines" and intro["bullets"] == ["모래시계소프트 정보 보안 수칙"] and "guide" not in intro
-    assert intro["source_text"] == scenes[0]["source_text"] and intro["target_chars"] == 100
+    assert intro["source_text"] == scenes[0]["source_text"] and intro["target_chars"] == 180
     outro = ots.simplify_scene(ctx, scenes[-1])
     assert outro["bullets"] == ["모래시계소프트 보안 기본"]
     assert ots.simplify_scene(ctx, scenes[1]) is None  # 본문은 바꾸지 않는다

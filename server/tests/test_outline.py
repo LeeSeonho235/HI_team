@@ -295,8 +295,7 @@ def test_mock_is_deterministic_and_grounded(tmp_path, sources_path):
     run_outline(topic="보안 수칙", out_dir=tmp_path / "b", sources_path=sources_path, minutes=5, say=lambda s: None)
     for name in ("outline.json", "outline.md"):
         assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
-    # 핵심 내용은 원문 문장을 자르지 않으므로 60자를 넘는 문장은 경고(point_too_long)만 붙는다
-    assert {w["code"] for w in a["warnings"]} <= {"point_too_long"} and a["llm"] == {"mode": "mock", "model": "mock", "calls": 0}
+    assert a["warnings"] == [] and a["llm"] == {"mode": "mock", "model": "mock", "calls": 0}
     assert sum(len(s["points"]) for s in a["sections"]) == 10 and len(a["sections"]) == 3
     assert all(p["sources"] for s in a["sections"] for p in s["points"])
 
