@@ -50,6 +50,7 @@ DEFAULT_MINUTES = 4
 POINT_MAX_CHARS = 60  # 핵심 내용 한 문장 상한 (다음 단계 화면 문장: 한 줄 약 30자, 최대 2줄)
 WEAK_RATIO = 0.5  # 한글 낱말이 인용 조각에 있는 비율이 이보다 낮으면 경고만
 NO_SOURCE_LABEL = "출처 없음(AI 지식)"
+NO_TOPIC_HINT = "(사용자가 정하지 않음: 참고 자료를 읽고 강의 주제와 추천 제목을 스스로 정하세요. 자료의 첫 제목이나 파일 이름을 제목으로 그대로 쓰지 마세요)"
 
 # 재요청하는 위반. 나머지(point_weak_grounding, point_too_long)는 경고만 한다.
 RETRY_KINDS = frozenset({"invalid_json", "unknown_source_id", "point_no_source", "point_ungrounded",
@@ -233,11 +234,13 @@ def build_prompts(
     sources: Sources,
     violations: list[Violation] | None = None,
     previous: OutlineOut | None = None,
+    topic_given: bool = True,
 ) -> tuple[str, str]:
+    """topic_given=False: 사용자가 주제 칸을 비웠다. topic 은 자료에서 임시로 뽑은 글이라 Claude 에게는 주제로 보여 주지 않고 (자료의 첫 제목을 베끼지 않게) 스스로 정하게 한다."""
     sec = load_prompt_sections()
     lo, hi = b.points_range
     user = _fill(sec["user"], {
-        "TOPIC": topic,
+        "TOPIC": topic if topic_given else NO_TOPIC_HINT,
         "AUDIENCE": audience or "(지정 없음: 주제와 자료에 맞게 정해 audience 에 적으세요)",
         "MINUTES": str(b.minutes), "POINTS": str(b.points), "POINTS_LO": str(lo), "POINTS_HI": str(hi),
         "SECTIONS": str(b.sections), "PER_MIN": str(MIN_PER_SECTION), "PER_MAX": str(MAX_PER_SECTION),
@@ -734,14 +737,14 @@ class GenResult:
 
 
 def generate(
-    llm: LLMProvider, topic: str, audience: str | None, b: Budget, sources: Sources
+    llm: LLMProvider, topic: str, audience: str | None, b: Budget, sources: Sources, topic_given: bool = True
 ) -> GenResult:
     """1회 재요청까지. JSON 이 하나도 없으면 OutlineGenError(invalid_json). LLMError 는 그대로 전파."""
     attempts: list[tuple[OutlineOut | None, list[Violation]]] = []
     violations: list[Violation] = []
     previous: OutlineOut | None = None
     for attempt in (1, 2):
-        system, user = build_prompts(topic, audience, b, sources, violations or None, previous)
+        system, user = build_prompts(topic, audience, b, sources, violations or None, previous, topic_given)
         try:
             out = llm.generate_json(system, user, OutlineOut)
         except LLMResponseError:
@@ -845,6 +848,7 @@ def run_outline(
     force: bool = False,
     say: Callable[[str], None] = print,
     follow_headings: bool = False,
+    topic_given: bool = True,
 ) -> dict:
     """llm=None 이면 mock. 성공하면 outline dict (dry_run 이면 예상 dict, 파일 안 씀).
 
@@ -858,7 +862,7 @@ def run_outline(
     settings = get_settings()
     max_input_chars = max_input_chars or settings.llm_outline_max_input_chars
     max_tokens = max_tokens or settings.llm_outline_max_tokens
-    system, user = build_prompts(topic, audience, b, sources)
+    system, user = build_prompts(topic, audience, b, sources, topic_given=topic_given)
     est_model = model_label if model_label in PRICE_PER_MTOK else settings.llm_model
     est = estimate(system, user, b, est_model, max_tokens, max_input_chars)
 
@@ -897,7 +901,7 @@ def run_outline(
             raise OutlineAborted("사용자가 취소했습니다 (호출 0회)")
         out_dir.mkdir(parents=True, exist_ok=True)
         try:
-            gen = generate(llm, topic, audience, b, sources)
+            gen = generate(llm, topic, audience, b, sources, topic_given)
         except (OutlineGenError, LLMError) as e:
             err = {"code": "invalid_json" if isinstance(e, OutlineGenError) else "llm_error"}
             if isinstance(e, LLMError):

@@ -100,3 +100,57 @@ test('percent', () => {
   assert.equal(percent(200, 120), 100)
   assert.equal(percent(5, 0), 0)
 })
+
+// ---- 진행바를 끄는 동안 영상 위치 옮기기 쓰로틀
+import { makeSeekThrottle, SEEK_THROTTLE_MS } from './videoControls.js'
+
+function fakeClock() {
+  let t = 1000
+  const timers = []
+  return {
+    now: () => t,
+    setT: (fn, ms) => { const id = timers.length; timers.push({ at: t + ms, fn, live: true }); return id },
+    clearT: (id) => { if (timers[id]) timers[id].live = false },
+    advance(ms) {
+      t += ms
+      timers.filter((x) => x.live && x.at <= t).forEach((x) => { x.live = false; x.fn() })
+    },
+  }
+}
+
+test('끄는 동안 100ms 안에는 한 번만 옮기고 마지막 값을 남겼다가 옮긴다', () => {
+  const clock = fakeClock()
+  const seen = []
+  const s = makeSeekThrottle((t) => seen.push(t), SEEK_THROTTLE_MS, clock)
+  s.push(1) // 처음은 바로
+  s.push(2)
+  s.push(3) // 같은 100ms 안: 3 만 남는다
+  assert.deepEqual(seen, [1])
+  clock.advance(60)
+  assert.deepEqual(seen, [1])
+  clock.advance(60)
+  assert.deepEqual(seen, [1, 3])
+})
+
+test('놓을 때 flush 는 기다리지 않고 마지막 위치로 옮기고 남은 예약은 지운다', () => {
+  const clock = fakeClock()
+  const seen = []
+  const s = makeSeekThrottle((t) => seen.push(t), SEEK_THROTTLE_MS, clock)
+  s.push(1)
+  s.push(2)
+  s.flush(5)
+  assert.deepEqual(seen, [1, 5])
+  clock.advance(500)
+  assert.deepEqual(seen, [1, 5]) // 예약된 2 는 다시 오지 않는다
+})
+
+test('cancel 하면 예약한 옮기기가 사라진다', () => {
+  const clock = fakeClock()
+  const seen = []
+  const s = makeSeekThrottle((t) => seen.push(t), SEEK_THROTTLE_MS, clock)
+  s.push(1)
+  s.push(2)
+  s.cancel()
+  clock.advance(500)
+  assert.deepEqual(seen, [1])
+})

@@ -336,7 +336,7 @@ def test_dry_run_reports_and_writes_nothing(tmp_path, sources_path, capsys):
     out = capsys.readouterr().out
     assert rc == 0 and not (tmp_path / "d").exists()
     assert "외부 호출 0회" in out and "Claude 호출 1회 (재요청 포함 최대 2회)" in out
-    assert "/ 상한 60,000자" in out and "claude-sonnet-5-5" in out
+    assert "/ 상한 80,000자" in out and "claude-sonnet-5-5" in out
 
 
 def test_real_needs_confirm_when_not_tty(tmp_path, sources_path, monkeypatch):
@@ -367,7 +367,7 @@ def test_outline_llm_raises_limits_only_here():
     s = Settings(anthropic_api_key="sk-test", _env_file=None)
     llm = make_outline_llm(s, "claude-haiku-5-5")
     assert isinstance(llm, ClaudeLLM)
-    assert (llm.max_input_chars, llm.max_tokens) == (60000, 4000)
+    assert (llm.max_input_chars, llm.max_tokens) == (80000, 4000)
     assert (s.llm_max_input_chars, s.llm_max_tokens) == (5000, 600)  # 전체 설정은 그대로
 
 

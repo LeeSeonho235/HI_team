@@ -30,7 +30,7 @@ npm run dev                                    # http://localhost:3007
 | `ELEVENLABS_DEFAULT_VOICE_ID` | 기본 목소리 |
 | `WEB_ADMIN_TOKEN` | 관리자 토큰 (없으면 내레이션 영상을 만들 수 없음) |
 | `WEB_ALLOW_REAL`, `WEB_REAL_AUTO` | 웹에서 내레이션 영상 허용 / 자동으로 만들기 |
-| `WEB_OUTLINE_AI` | 목차를 AI로 만들기 (기본 꺼짐. 자동 만들기가 켜진 서버에서만 쓰이고, 실패하면 규칙 목차로 대신) |
+| `WEB_OUTLINE_AI` | 문서 목차·제목 AI. 실제 AI 모드(`WEB_ALLOW_REAL`)에서는 이 값과 상관없이 항상 켜짐. `0` 이면 끔(끄는 용도). 호출이 실패하면 2회 더 시도하고 그래도 안 되면 규칙 목차로 대신하지 않고 오류(`outline_failed`) |
 | `WEB_READ_PDF` | 글자 없는 PDF를 AI로 읽기 (기본 켜짐. 자동 만들기가 켜진 서버에서만. 0이면 "읽지 못한 PDF" 안내로 멈춤) |
 | `REAL_DAILY_CHARS`, `REAL_DAILY_JOBS` | 서버 전체 하루 한도 (기본 6,000자 / 15회). 0 = 제한 없음 |
 | `REAL_DAILY_READ_PAGES` | 서버 전체 하루 AI로 읽는 PDF 쪽 수 (기본 0 = 제한 없음) |

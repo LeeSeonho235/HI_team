@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 600
     llm_max_input_chars: int = 5000
     # 목차 단계(pipeline.outline)만 쓰는 상한. 참고 자료 전체(최대 5만 자)가 프롬프트에 들어가고 목차 JSON 이 길어서 따로 둔다
-    llm_outline_max_input_chars: int = 60000
+    llm_outline_max_input_chars: int = 80000  # 자료 합계 상한(5만 자) + 프롬프트·조각 표시. 문서 목차는 이 상한 때문에 규칙으로 넘어가지 않는다
     llm_outline_max_tokens: int = 4000
     # 목차 -> 장면 단계(pipeline.outline_to_scenes)만 쓰는 상한. 덱 하나를 한 번에 부르고 아이콘 허용 목록이 들어가서 따로 둔다
     llm_scenes_max_input_chars: int = 20000
