@@ -109,7 +109,7 @@ def test_switch_without_auto_mode_does_nothing(tmp_path):
         assert calls == [] and llm_mode(settings, job_id) == "mock"
 
 
-def test_missing_key_falls_back_silently(tmp_path):
+def test_missing_key_falls_back_and_tells_the_user(tmp_path):
     def no_key():
         raise ApiError("real_not_configured")
 
@@ -117,7 +117,8 @@ def test_missing_key_falls_back_silently(tmp_path):
     with TestClient(app) as c:
         job_id, body = outline_job(c, manager)
         assert body["state"] == "review" and llm_mode(settings, job_id) == "mock"
-        assert c.get(f"/api/jobs/{job_id}/outline").json()["notices"] == []  # 지금처럼 규칙 목차, 알림 없음
+        assert {"code": "outline_ai_fallback", "files": []} in c.get(f"/api/jobs/{job_id}/outline").json()["notices"]  # 규칙 목차로 대신했다고 화면에 알린다
+        assert json.loads((settings.resolved_jobs_dir() / job_id / "job.json").read_text(encoding="utf-8"))["outline_ai_fallback"] is True
 
 
 def test_call_failure_falls_back_to_rules_and_tells_the_user(tmp_path):

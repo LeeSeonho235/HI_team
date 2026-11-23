@@ -77,6 +77,8 @@ from pipeline.outline_to_video import COPYRIGHT_NOTICE as DOC_NOTICE
 
 log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
+# 영상 응답의 캐시: 이 브라우저만(private) 5분. 서명 주소 만료(AUTH_URL_TTL_SEC, 기본 1시간)보다 짧게 둬서 주소가 만료된 뒤까지 남지 않게 한다
+VIDEO_CACHE_CONTROL = "private, max-age=300"
 NAME_BODY_MAX_BYTES = 4096  # 제목 저장 본문 (JSON, 80자 + 여유)
 RETRY_BODY_MAX_BYTES = 1024  # 다시 시도 요청에도 본문은 없다
 CANCEL_BODY_MAX_BYTES = 1024  # 취소 요청에는 본문이 없다
@@ -526,7 +528,8 @@ def create_app(
             raise ApiError("lecture_not_found")
         path = store.lecture_file(d, int(n), *([doc_flow.LECTURE_DIR] if store.flow(d) == FLOW_DOC else []))
         return FileResponse(  # Range 요청(206)은 FileResponse 가 처리한다
-            path, media_type="video/mp4", content_disposition_type="inline", filename=f"lecture_{int(n)}.mp4"
+            path, media_type="video/mp4", content_disposition_type="inline", filename=f"lecture_{int(n)}.mp4",
+            headers={"Cache-Control": VIDEO_CACHE_CONTROL},  # 영상만: 탐색할 때마다 다시 받지 않게 (아래 상수 설명). 나머지 응답은 위 미들웨어의 no-store 그대로
         )
 
     @app.get("/api/jobs/{job_id}/lectures/{n}/subtitles.{ext}")

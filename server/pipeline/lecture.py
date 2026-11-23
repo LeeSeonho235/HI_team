@@ -322,6 +322,9 @@ def stream_signature(info: dict) -> tuple:
 Concat = Callable[[list[tuple[Path, float]], Path, Path, bool], None]  # (clips+영상길이, list파일, 출력, 재인코딩)
 
 
+FASTSTART = ["-movflags", "+faststart"]
+
+
 def ffmpeg_concat(clips: list[tuple[Path, float]], list_path: Path, out_path: Path, reencode: bool) -> None:
     """concat demuxer. 각 파일의 `duration` 을 영상 길이로 고정해, AAC 패딩(오디오가 영상보다 약 15ms 긴 것)이 쌓이지 않게 한다."""
     lines = []
@@ -330,7 +333,8 @@ def ffmpeg_concat(clips: list[tuple[Path, float]], list_path: Path, out_path: Pa
         lines.append(f"duration {d:.6f}")
     list_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     codec = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"] if reencode else ["-c", "copy"]
-    _remotion("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", str(list_path.resolve()), *codec,
+    # +faststart: moov(재생 위치 색인)를 파일 앞으로 옮겨, 브라우저가 파일 끝을 먼저 받지 않고 바로 탐색할 수 있게 한다 (재인코딩 없이 파일만 다시 쓴다)
+    _remotion("ffmpeg", ["-y", "-f", "concat", "-safe", "0", "-i", str(list_path.resolve()), *codec, *FASTSTART,
                          str(Path(out_path).resolve())])  # fmt: skip
 
 

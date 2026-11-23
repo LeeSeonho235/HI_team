@@ -137,7 +137,10 @@
 }
 
 .player-time {
-  padding: 0 var(--space-2);
+  /* 영상에 들어간 자막과 겹쳐도 읽히게 반투명 어두운 칩 */
+  padding: 2px var(--space-2);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--color-surface-dark) 70%, transparent);
   font-size: var(--font-size-small);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -262,7 +265,7 @@
 /* ---------------- 좁은 화면: 시간 글자만 작게 */
 @media (max-width: 480px) {
   .player-time {
-    padding: 0 var(--space-1);
+    padding: 2px var(--space-1);
     font-size: var(--font-size-caption);
   }
   .player-btn {

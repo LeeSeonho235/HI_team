@@ -32,6 +32,7 @@ from pipeline.outline import (
     load_sources,
     loc_label,
     run_outline,
+    write_outline,
 )
 from pipeline.outline_md import ApplyError, apply_md
 from pipeline.outline_to_scenes import ScenesGenError, ScenesInputError, load_context, make_scenes
@@ -51,6 +52,7 @@ LECTURE_DIR = f"{VIDEO_DIR}/{o2v.STAGE_DIRS['lecture']}"
 EXTENSIONS = tuple(e for e in KINDS if e != ".pptx")
 MAX_DOC_FILES = MAX_FILES
 TOPIC_MAX_LEN, AUDIENCE_MAX_LEN = 100, 60
+TITLE_MAX_CHARS = 20  # 새로 만드는 목차 제목·작업 이름의 보조 상한 (공백 포함). 프롬프트(outline.md)도 같은 숫자를 안내한다
 TOPIC_AUTO_MAX_LEN = 40  # 문서에서 정한 주제 (화면 제목에 쓰이므로 짧게)
 APPROVED_BY = "웹 화면"
 SCANNED_CODE = "pdf_no_text"  # pipeline.sources 의 경고 코드: 쪽당 글자가 너무 적어 스캔본으로 보고 건너뛴 PDF
@@ -207,6 +209,20 @@ def derive_topic(sources: dict, names: list[str]) -> str:
     return _short(Path(names[0]).stem) if names else "강의"
 
 
+def cap_title(text: str, limit: int = TITLE_MAX_CHARS) -> str:
+    """새 목차 제목·작업 이름의 보조 상한: 공백 포함 limit 자 이내로, 낱말 중간에서 자르지 않고 마지막 공백에서 자른다
+    (공백이 없는 긴 낱말 하나뿐이면 limit 자에서 자른다). 이미 만든 작업의 이름에는 쓰지 않는다 (새 작업의 do_outline 에서만)."""
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    if text[limit] != " ":  # 낱말 중간이면 마지막 공백까지만 (공백이 없으면 limit 자에서 그대로)
+        cut = head.rfind(" ")
+        if cut > 0:
+            head = head[:cut]
+    return head.rstrip(" ,.;:·-—") or text[:limit]
+
+
 def _short(text: str) -> str:
     text = " ".join(text.replace("*", "").replace("`", "").split())
     return text[:TOPIC_AUTO_MAX_LEN] or "강의"
@@ -258,13 +274,14 @@ def read_scanned_pdfs(job_dir: Path, names: list[str], on_progress: ProgressFn, 
 def ai_outline(job_dir: Path, outline_llm: Callable[[], tuple[object, str]], **kw) -> tuple[dict | None, bool]:
     """Claude 로 목차를 만든다. (목차, 규칙 목차로 대신했는가). 목차가 None 이면 부르는 쪽이 규칙 목차를 만든다.
 
-    키가 없으면 호출하지 않고 (None, False): 지금처럼 규칙 목차이고 알림은 없다. 입력이 상한을 넘거나(호출 전에 멈춘다) 호출이 실패하거나
+    키가 없거나 입력이 상한을 넘거나(호출 전에 멈춘다) 호출이 실패하거나
     응답이 목차 형식이 아니면 (None, True): 작업을 실패시키지 않고 규칙 목차로 대신하고 화면에 알린다. 호출 사용량은 ClaudeLLM 이 cost_log 에 남긴다.
     """
     try:
         llm, label = outline_llm()
-    except ApiError:
-        return None, False
+    except ApiError:  # 키가 없다 (호출 0회): 규칙 목차로 대신하되 목차 화면에 알린다 (outline_ai_fallback). 예전에는 조용히 규칙으로만 갔다
+        log.warning("ai outline skipped (no usable api key): rule outline used")
+        return None, True
     out_dir = job_dir / OUTLINE_DIR
     try:
         return run_outline(out_dir=out_dir, llm=llm, model_label=label, yes=True, say=lambda _m: None, **kw), False
@@ -314,10 +331,15 @@ def run_until_review(job_dir: Path, on_progress: ProgressFn, reader: PdfReader |
                 audience=meta.get("audience") or None, minutes=meta["minutes"], llm=None, say=lambda _m: None,
                 follow_headings=True,  # Markdown ## 제목 순서로 섹션 (PDF·TXT·제목 없는 문서는 예전 mock 그대로)
             )  # fmt: skip
+        sources_for_title = sources_path if files else None
+        title = outline.get("title")
+        if isinstance(title, str) and cap_title(title) != title:  # 새 작업만: 제목이 20자를 넘으면 낱말 경계에서 줄여 다시 쓴다 (아직 아무도 고치기 전이라 해시가 어긋나지 않는다)
+            outline = {**outline, "title": cap_title(title)}
+            write_outline(outline, job_dir / OUTLINE_DIR, load_sources(sources_for_title))
         if not meta.get("topic"):  # 주제를 비워 두었으면 정한 주제와 목차 제목을 작업 이름으로 남긴다
             with title_number.LOCK:  # 이어서 만든 작업이면 목차 제목으로 덮어쓴 이름에도 번호를 다시 붙인다 (처음 영상은 그대로)
                 write_json_atomic(job_dir / "job.json", {**meta, "topic": topic, "topic_auto": True,
-                                                         "display_name": outline.get("title") or topic})  # fmt: skip
+                                                         "display_name": cap_title(outline.get("title") or topic) or "강의"})  # fmt: skip
                 if meta.get("continued_from"):
                     title_number.renumber_in_place(JobStore(job_dir.parent), job_dir, meta.get("owner"))
         if outline_llm is not None:  # AI 목차를 켠 서버만: 규칙 목차로 대신했으면 목차 화면에 한 줄 알린다 (다시 돌릴 때를 위해 아니면 지운다)

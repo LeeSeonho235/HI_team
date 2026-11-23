@@ -48,6 +48,28 @@ export function timeAtX(x, left, width, duration) {
   return ratio * duration
 }
 
+// 진행바를 끄는 동안 영상 위치를 옮기는 횟수를 줄인다: 포인터가 움직일 때마다 옮기면 키프레임 간격이 긴 영상은 옮길 때마다 디코딩이 밀린다.
+// push(t): wait(ms) 안에 이미 옮겼으면 마지막 값만 남겨 두었다가 시간이 되면 한 번 옮긴다. flush(t): 기다리지 않고 지금 t 로 옮긴다 (누를 때·놓을 때)
+// 시계와 타이머는 테스트용으로 바꿀 수 있다
+export const SEEK_THROTTLE_MS = 100
+export function makeSeekThrottle(apply, wait = SEEK_THROTTLE_MS, { now = () => Date.now(), setT = setTimeout, clearT = clearTimeout } = {}) {
+  let last = -Infinity
+  let timer = null
+  let pending = null
+  const fire = (t) => { last = now(); pending = null; apply(t) }
+  const clear = () => { if (timer !== null) { clearT(timer); timer = null } }
+  return {
+    push(t) {
+      const left = wait - (now() - last)
+      if (left <= 0) { clear(); fire(t); return }
+      pending = t
+      if (timer === null) timer = setT(() => { timer = null; if (pending !== null) fire(pending) }, left)
+    },
+    flush(t) { clear(); fire(t) },
+    cancel() { clear(); pending = null },
+  }
+}
+
 // 진행바 채우기 비율(0 ~ 100 %)
 export const percent = (t, duration) => (duration > 0 ? Math.min(100, Math.max(0, (t / duration) * 100)) : 0)
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  RATES, RATE_KEY, SKIP_SEC, formatTime, parseRate, percent, rateLabel, shortcutFor, skipTo, stepRate, timeAtX,
+  RATES, RATE_KEY, SKIP_SEC, formatTime, makeSeekThrottle, parseRate, percent, rateLabel, shortcutFor, skipTo, stepRate, timeAtX,
 } from '../lib/videoControls'
 import './VideoPlayer.css'
 
@@ -215,21 +215,29 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
     const r = bar.getBoundingClientRect()
     return timeAtX(e.clientX, r.left, r.width, v.duration)
   }
+  // 끄는 동안 영상 위치는 100ms 마다 한 번만 옮기고 (SEEK_THROTTLE_MS), 손을 떼면 마지막 위치로 한 번 더 옮긴다
+  const seeker = useRef(null)
+  if (!seeker.current) seeker.current = makeSeekThrottle((t) => { const v = videoRef.current; if (v) v.currentTime = t })
+  const lastDragT = useRef(0)
+  useEffect(() => () => seeker.current.cancel(), [])
   function onBarDown(e) {
     const t = seekAt(e)
     if (t === null) return
     e.currentTarget.setPointerCapture(e.pointerId)
+    lastDragT.current = t
     setDragT(t)
-    video().currentTime = t
+    seeker.current.flush(t)
   }
   function onBarMove(e) {
     if (dragT === null) return
     const t = seekAt(e)
     if (t === null) return
+    lastDragT.current = t
     setDragT(t)
-    video().currentTime = t
+    seeker.current.push(t)
   }
   function onBarUp() {
+    if (dragT !== null) seeker.current.flush(lastDragT.current)
     setDragT(null)
   }
 
