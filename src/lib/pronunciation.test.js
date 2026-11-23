@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  editsNeeded, editsShortText, readingError, sceneTagText, scenesWithWord, reasonLines, rowsToEntries, scenesText, speechSegments, splitConfirmText, stalePlan, staleLabel, unsureByScene,
+  PICK_NOTE, REMOVE_NOTE, dropRow, editsNeeded, editsShortText, readingError, sceneTagText, scenesWithWord, reasonLines, rowsToEntries, scenesText, speechSegments, splitConfirmText, stalePlan, staleLabel, unsureByScene,
 } from './pronunciation.js'
 
 test('음성 글자를 바뀐 낱말, 확인 필요 낱말, 일반 글로 나눈다', () => {
@@ -126,4 +126,22 @@ test('횟수가 모자랄 때: 낡은 장면을 뺀 경우는 고친 장면만 �
   assert.match(editsShortText(2, plan, true), /낡은 장면 다시 만들기를 빼/)
   assert.match(editsShortText(2, plan, false), /2번 필요한데 남은 횟수는 1번이에요\. 고친 장면을 줄여 주세요$/)
   assert.equal(editsShortText(1, plan, false), null)
+})
+
+// ---- 낱말 선택 취소·삭제 (PronunciationPanel)
+test('고른 낱말 줄을 취소하면 그 줄만 빠지고, 마지막 줄이면 빈 줄 하나가 남는다', () => {
+  const a = { id: 1, word: 'GPT', say: '지피티', all: false }
+  const b = { id: 2, word: 'API', say: '', all: false }
+  const fresh = { id: 9, word: '', say: '', all: false }
+  assert.deepEqual(dropRow([a, b], 1, fresh), [b])
+  assert.deepEqual(dropRow([a], 1, fresh), [fresh])
+  assert.deepEqual(dropRow([a, b], 99, fresh), [a, b]) // 없는 줄은 그대로
+  // 취소한 줄은 적용 대상(entries)에서도 빠진다
+  assert.deepEqual(rowsToEntries(dropRow([a, b], 1, fresh)).entries, null)
+})
+
+test('지우기·선택 취소 안내 문구: 지금 바로 다시 만든다, 용어 사전은 다음 영상부터', () => {
+  assert.match(REMOVE_NOTE, /다시 만들어져요/)
+  assert.match(REMOVE_NOTE, /다음 영상부터/)
+  assert.match(PICK_NOTE, /적용하기/)
 })
