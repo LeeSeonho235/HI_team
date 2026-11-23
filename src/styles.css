@@ -2959,6 +2959,31 @@ button.ghost.pron-remove {
   padding: 4px 6px;
 }
 
+/* 낱말 줄 끝의 ✕(선택 취소)와 적용한 낱말 목록의 ✕(삭제): 같은 크기·모양. 높이는 옆 입력칸(40px)과 같게, 누르기 쉽게 폭도 40px */
+.pron-entry button.ghost.pron-remove,
+.pron-registered button.ghost.pron-remove {
+  box-sizing: border-box;
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-small);
+  line-height: 1;
+}
+
+.pron-entry .pron-row > button.pron-remove {
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+.pron-registered-label {
+  line-height: 40px; /* 목록 첫 줄(✕ 버튼 높이 40px)과 같은 높이에 글자를 맞춘다 */
+}
+
 /* 위쪽 [접기]: 글자와 버튼 위아래가 붙어 보이지 않게 높이·여백을 준다 (낱말 줄의 ✕ 는 그대로 작게) */
 .pron-head button.ghost.pron-remove {
   min-height: 32px;
