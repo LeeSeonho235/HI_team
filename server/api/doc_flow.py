@@ -12,6 +12,7 @@ import json
 import logging
 import shutil
 import tempfile
+import time
 from dataclasses import dataclass, replace
 from collections.abc import Callable
 from pathlib import Path
@@ -271,11 +272,18 @@ def read_scanned_pdfs(job_dir: Path, names: list[str], on_progress: ProgressFn, 
     return did, skipped
 
 
-def ai_outline(job_dir: Path, outline_llm: Callable[[], tuple[object, str]], **kw) -> tuple[dict | None, bool]:
-    """Claude 로 목차를 만든다. (목차, 규칙 목차로 대신했는가). 목차가 None 이면 부르는 쪽이 규칙 목차를 만든다.
+OUTLINE_AI_RETRIES = 2  # 호출 실패·형식 오류 뒤 다시 시도하는 횟수 (처음 1회 + 2회 = 최대 3번)
+OUTLINE_RETRY_WAIT_SEC = 1.5  # 다시 시도 사이에 잠깐 쉰다 (일시적인 오류가 지나가게)
 
-    키가 없거나 입력이 상한을 넘거나(호출 전에 멈춘다) 호출이 실패하거나
-    응답이 목차 형식이 아니면 (None, True): 작업을 실패시키지 않고 규칙 목차로 대신하고 화면에 알린다. 호출 사용량은 ClaudeLLM 이 cost_log 에 남긴다.
+
+def ai_outline(job_dir: Path, outline_llm: Callable[[], tuple[object, str]], **kw) -> tuple[dict | None, bool]:
+    """Claude 로 목차(와 추천 제목)를 만든다. (목차, 규칙 목차로 대신했는가). 목차가 None 이면 부르는 쪽이 규칙 목차를 만든다.
+
+    - 키가 없다 (호출 0회): (None, True). 규칙 목차로 대신하고 화면에 알린다 (outline_ai_fallback).
+    - 호출이 실패하거나 응답이 목차 형식이 아니면 OUTLINE_AI_RETRIES 회 더 시도한다. 그래도 안 되면 규칙 목차로 조용히 대신하지 않고
+      ApiError("outline_failed") 로 작업을 오류 처리한다 ("목차를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요").
+    - 입력이 상한(LLM_OUTLINE_MAX_INPUT_CHARS)을 넘으면 호출 전에 멈춰 같은 오류 (자료 합계 상한이 있어 보통은 닿지 않는다. 규칙 목차로 넘어가지 않는다).
+    호출 사용량은 ClaudeLLM 이 cost_log 에 남긴다.
     """
     try:
         llm, label = outline_llm()
@@ -283,12 +291,19 @@ def ai_outline(job_dir: Path, outline_llm: Callable[[], tuple[object, str]], **k
         log.warning("ai outline skipped (no usable api key): rule outline used")
         return None, True
     out_dir = job_dir / OUTLINE_DIR
-    try:
-        return run_outline(out_dir=out_dir, llm=llm, model_label=label, yes=True, say=lambda _m: None, **kw), False
-    except (OutlineLimitError, OutlineGenError, LLMError) as e:
-        log.warning("ai outline fell back to rules: %s", type(e).__name__)
-        shutil.rmtree(out_dir, ignore_errors=True)  # 실패 기록(errors.json)만 있다 (규칙 목차가 새로 만든다)
-        return None, True
+    for attempt in range(1 + OUTLINE_AI_RETRIES):
+        try:
+            return run_outline(out_dir=out_dir, llm=llm, model_label=label, yes=True, say=lambda _m: None, **kw), False
+        except (OutlineGenError, LLMError) as e:
+            log.warning("ai outline failed (attempt %d/%d): %s", attempt + 1, 1 + OUTLINE_AI_RETRIES, type(e).__name__)
+            shutil.rmtree(out_dir, ignore_errors=True)  # 실패 기록(errors.json)만 있다 (다시 시도할 때 새로 만든다)
+            if attempt < OUTLINE_AI_RETRIES:
+                time.sleep(OUTLINE_RETRY_WAIT_SEC)
+        except OutlineLimitError:
+            log.warning("ai outline input over the limit: not sent")
+            shutil.rmtree(out_dir, ignore_errors=True)
+            break
+    raise ApiError("outline_failed")
 
 
 def run_until_review(job_dir: Path, on_progress: ProgressFn, reader: PdfReader | None = None,
@@ -322,9 +337,10 @@ def run_until_review(job_dir: Path, on_progress: ProgressFn, reader: PdfReader |
     def do_outline() -> dict:
         topic = meta.get("topic") or derive_topic(read_json(sources_path) or {}, meta.get("files", []))
         outline, fell_back = None, False
-        if outline_llm is not None:  # 목차를 Claude 로 (자동 진짜 실행 서버에서 WEB_OUTLINE_AI 를 켰을 때만). 안 되면 아래 규칙 목차로 대신한다
+        if outline_llm is not None:  # 목차를 Claude 로 (실제 AI 모드 서버. WEB_OUTLINE_AI=0 이면 끔). 키가 없을 때만 아래 규칙 목차로 대신하고, 호출이 계속 실패하면 오류
             outline, fell_back = ai_outline(job_dir, outline_llm, topic=topic, sources_path=sources_path if files else None,
-                                            audience=meta.get("audience") or None, minutes=meta["minutes"])  # fmt: skip
+                                            audience=meta.get("audience") or None, minutes=meta["minutes"],
+                                            topic_given=bool(meta.get("topic")))  # fmt: skip  # 주제 칸을 비웠으면 Claude 가 제목까지 정한다
         if outline is None:
             outline = run_outline(
                 topic=topic, out_dir=job_dir / OUTLINE_DIR, sources_path=sources_path if files else None,

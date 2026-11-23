@@ -286,3 +286,7 @@ test('sceneRanges: 누적 시간 구간 + 장면 길이', () => {
   assert.deepEqual(sceneRanges([{ duration_sec: 59.6 }, { duration_sec: 0.4 }]), ['0:00~1:00 (1분)', '1:00~1:00 (0초)'])
   assert.deepEqual(sceneRanges([{}, { duration_sec: 5 }]), ['0:00~0:00 (0초)', '0:00~0:05 (5초)'])
 })
+
+test('목차를 만들지 못했을 때 안내 문구 (outline_failed)', () => {
+  assert.equal(errorText('outline_failed'), '목차를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요')
+})

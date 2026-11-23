@@ -365,15 +365,15 @@ def test_notice_empty_and_oversized_files(tmp_path):
     assert len(got) == 2
 
 
-def test_notice_total_chars_truncated_and_skipped_files(tmp_path):
+def test_notice_total_chars_truncated_names_the_file_and_no_file_is_skipped(tmp_path):
     app, _, _ = make(tmp_path)
     long_md = md_file(tmp_path, "긴글.md", sections_md(n_sections=60, per=30))  # 5만 자 초과
     other = md_file(tmp_path, "뒤파일.md", sections_md(title="# 다른 문서\n\n"))
     with TestClient(app) as c:
         got = notices_of(c, tmp_path, (long_md, other))
     codes = [n["code"] for n in got]
-    assert "total_chars_truncated" in codes
-    assert {"code": "source_skipped_limit", "files": ["뒤파일.md"]} in got
+    assert {"code": "total_chars_truncated", "files": ["긴글.md"]} in got  # 줄인 파일 이름이 안내에 나온다
+    assert "source_skipped_limit" not in codes  # 파일을 통째로 빼지 않는다 (뒤파일.md 도 일부가 들어간다)
 
 
 def test_notice_table_pipes_only_with_table(tmp_path):

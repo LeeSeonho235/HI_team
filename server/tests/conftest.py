@@ -56,3 +56,11 @@ def isolated_settings():
 def no_web_real_auto_from_shell(monkeypatch):
     """셸이나 .env 에 WEB_REAL_AUTO 가 있어도 테스트는 꺼진 상태에서 시작한다 (켜는 테스트는 설정 인자로 직접 켠다)."""
     monkeypatch.delenv("WEB_REAL_AUTO", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def rule_outline_unless_a_test_asks_for_claude(monkeypatch):
+    """문서 목차는 실제 AI 모드(WEB_ALLOW_REAL + 관리자 토큰)에서 항상 Claude 로 만든다 (WEB_OUTLINE_AI=0 만 끈다).
+    영상·PPT·음성 등 다른 것을 시험하는 실제 모드 테스트가 목차 때문에 Claude 를 부르지 않도록 기본으로 끈다.
+    목차 AI 를 시험하는 테스트(test_api_outline_ai.py)는 설정 인자(web_outline_ai=...)로 직접 정한다 (인자가 환경 변수보다 우선)."""
+    monkeypatch.setenv("WEB_OUTLINE_AI", "0")

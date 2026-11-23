@@ -148,6 +148,7 @@ const ERROR_TEXT = {
   pptx_in_doc: 'PPT 파일은 문서로 올릴 수 없어요. PPT로 만들기에서 올려 주세요',
   not_a_pdf: '올바른 PDF 파일이 아니에요',
   sources_empty: '올린 문서에서 읽을 글을 찾지 못했어요',
+  outline_failed: '목차를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요',
   read_failed: '글자를 읽는 중 문제가 생겼어요. 잠시 뒤 다시 올려 주세요',
   read_limit_exceeded: '오늘 읽을 수 있는 쪽 수를 넘었어요. 내일 다시 올려 주세요',
   pdf_scanned: "이 PDF는 글자가 그림으로만 들어 있어 읽지 못했어요. PPT 파일을 그대로 올리거나 'PDF 내보내기'로 다시 만들어 올려 주세요.",
