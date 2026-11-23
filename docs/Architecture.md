@@ -719,7 +719,7 @@ N = max(최소 문장 수(role, 항목 수), round(target_chars / 40))     # 반
 c = target_chars / N
 c > 44 이면 N 을 하나씩 늘린다 (평균이 50자 상한에 가까워지지 않게)
 문장당 글자 범위 = (c - 8) ~ (c + 8), 15자 이상 50자 이하로 자름
-최소 문장 수 = max(1, 기본(role) + 항목 수), 기본: intro 1 (훅), body 0, outro 2 (요약 + 예고). 항목이 3개면 intro 4 / body 3 / outro 5
+최소 문장 수 = max(1, 기본(role) + 항목 수), 기본: intro 1 (훅), body 0, outro 2 (요약 + 마무리, 다음 강의 예고는 하지 않는다). 항목이 3개면 intro 4 / body 3 / outro 5
 항목 0개(section_title): intro 1, body 1, outro 2 — 목표 60~100자이면 round(목표/40)로 2~3문장
 ```
 

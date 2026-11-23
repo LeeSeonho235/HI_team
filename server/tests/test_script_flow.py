@@ -57,7 +57,7 @@ def test_tone_rule_follows_role_without_casual_endings(role, tone, not_tone):
     assert tone in role_text and not_tone not in role_text
     assert '("~이에요", "~거든요", "~해요")' not in system  # 예전 규칙은 "~거든요"를 권했다
     if role == "outro":
-        assert "다음 강의에서 이어서 뵙겠습니다" in system and "이어서 만나요" not in system
+        assert "다음 강의에서 이어서 뵙겠습니다" not in system and "이어서 만나요" not in system
 
 
 @pytest.mark.parametrize(
@@ -222,7 +222,7 @@ def test_grade_counts_tone_order_and_spacing_as_minor():
 def test_judge_j1_has_exactly_two_narrow_exceptions():
     system, _ = qe.judge_prompts({"role": "outro", "section": "S", "title": "T", "bullets": [], "source_text": "원문"}, "대본")
     assert "원문에 없어도 괜찮은 예외는 두 가지뿐입니다" in system
-    assert '(1) 씬 역할이 쓰게 한 인사와 마무리 예고 문장("다음 강의에서 이어서 뵙겠습니다" 등)' in system
+    assert '(1) 씬 역할이 쓰게 한 인사와 짧은 마무리 문장("감사합니다" 등)' in system
     assert '(2) "그림: 있음"인 씬에서 그림을 가리키는 말("이 그림은", "이 그림을 보면" 등)' in system
     # 예외 밖은 그대로 J1: 평가·효과·인과, 예외 문장에 섞인 지어낸 내용
     assert "이 두 가지 밖에서 원문에 없는 평가, 효과, 원인과 결과는 지금처럼 fail입니다" in system
