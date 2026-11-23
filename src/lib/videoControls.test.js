@@ -154,3 +154,78 @@ test('cancel 하면 예약한 옮기기가 사라진다', () => {
   clock.advance(500)
   assert.deepEqual(seen, [1])
 })
+
+// ---- 진행바: hover 만으로는 옮기지 않고, 누르고 끌 때만 옮긴다
+import { barDragStarts, barMoveAction } from './videoControls.js'
+
+test('hover(누르지 않음)는 어떤 포인터든 미리보기만: 옮기지 않는다', () => {
+  assert.equal(barMoveAction(false, { pointerType: 'mouse', buttons: 0 }), 'hover')
+  assert.equal(barMoveAction(false, { pointerType: 'mouse', buttons: 1 }), 'hover') // 끌기를 시작하지 않은 채 버튼만 눌린 움직임도 옮기지 않는다
+  assert.equal(barMoveAction(false, { pointerType: 'touch', buttons: 0 }), 'hover')
+})
+
+test('누르고 끄는 중에는 옮긴다 (마우스·손가락·펜)', () => {
+  assert.equal(barMoveAction(true, { pointerType: 'mouse', buttons: 1 }), 'drag')
+  assert.equal(barMoveAction(true, { pointerType: 'touch', buttons: 1 }), 'drag')
+  assert.equal(barMoveAction(true, { pointerType: 'touch', buttons: 0 }), 'drag') // 손가락은 buttons 가 0 으로 올 수 있어 끝내지 않는다
+  assert.equal(barMoveAction(true, { pointerType: 'pen', buttons: 1 }), 'drag')
+})
+
+test('끄는 중인데 마우스 버튼이 이미 떼어져 있으면 끌기를 끝낸다 (놓는 이벤트를 놓친 뒤 hover 로 옮겨 가지 않게)', () => {
+  assert.equal(barMoveAction(true, { pointerType: 'mouse', buttons: 0 }), 'end')
+})
+
+test('끌기는 마우스 왼쪽 버튼으로만 시작한다 (오른쪽 버튼은 놓는 이벤트가 안 와서 끌기가 풀리지 않는다)', () => {
+  assert.equal(barDragStarts({ pointerType: 'mouse', button: 0 }), true)
+  assert.equal(barDragStarts({ pointerType: 'mouse', button: 2 }), false)
+  assert.equal(barDragStarts({ pointerType: 'touch', button: 0 }), true)
+  assert.equal(barDragStarts({ pointerType: 'pen', button: 0 }), true)
+})
+
+// VideoPlayer 의 onBarDown/Move/Up 과 같은 순서로 쓰로틀과 함께 돌려 본다
+function drive(events) {
+  const clock = fakeClock()
+  const seen = []
+  const s = makeSeekThrottle((t) => seen.push(t), SEEK_THROTTLE_MS, clock)
+  let dragging = false
+  let last = 0
+  for (const ev of events) {
+    if (ev.wait) { clock.advance(ev.wait); continue }
+    if (ev.type === 'down') { if (!barDragStarts(ev)) continue; dragging = true; last = ev.t; s.flush(ev.t) } else if (ev.type === 'move') {
+      const a = barMoveAction(dragging, ev)
+      if (a === 'drag') { last = ev.t; s.push(ev.t) } else if (a === 'end') { s.flush(last); dragging = false }
+    } else if (ev.type === 'up') { if (dragging) s.flush(last); dragging = false }
+  }
+  clock.advance(1000)
+  return seen
+}
+const mv = (t, buttons = 0, pointerType = 'mouse') => ({ type: 'move', t, buttons, pointerType })
+
+test('hover 만 하면 영상은 한 번도 옮기지 않는다', () => {
+  assert.deepEqual(drive([mv(10), mv(20), { wait: 150 }, mv(30)]), [])
+})
+
+test('누르고 끌면 옮기고, 놓으면 마지막 위치로 정확히 옮긴다 (쓰로틀이 중간 값을 남겨도)', () => {
+  const seen = drive([
+    { type: 'down', pointerType: 'mouse', button: 0, t: 5 },
+    mv(6, 1), mv(7, 1), mv(8, 1), // 100ms 안: 쓰로틀이 8 을 예약
+    { type: 'up', pointerType: 'mouse' },
+  ])
+  assert.deepEqual(seen, [5, 8]) // 누를 때 5, 놓을 때 마지막 8. 예약이 한 번 더 오지 않는다
+})
+
+test('놓은 뒤의 hover 는 옮기지 않는다', () => {
+  const seen = drive([
+    { type: 'down', pointerType: 'mouse', button: 0, t: 5 }, mv(9, 1), { type: 'up', pointerType: 'mouse' },
+    { wait: 200 }, mv(40), mv(50),
+  ])
+  assert.deepEqual(seen, [5, 9])
+})
+
+test('놓는 이벤트를 놓쳐도 다음 움직임에서 마지막 위치로 끝내고 더 옮기지 않는다', () => {
+  const seen = drive([
+    { type: 'down', pointerType: 'mouse', button: 0, t: 5 }, mv(9, 1),
+    mv(70, 0), mv(80, 0), // 버튼이 이미 떼어짐
+  ])
+  assert.deepEqual(seen, [5, 9])
+})

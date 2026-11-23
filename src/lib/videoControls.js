@@ -70,6 +70,17 @@ export function makeSeekThrottle(apply, wait = SEEK_THROTTLE_MS, { now = () => D
   }
 }
 
+// 진행바 위 포인터 동작 판단 (눌러야만 옮긴다: hover 만으로는 옮기지 않는다)
+// 시작: 마우스는 왼쪽 버튼만 (오른쪽 버튼·보조 버튼은 놓는 이벤트가 오지 않아 끌기가 풀리지 않는다). 손가락·펜은 그대로
+export const barDragStarts = (e) => e.pointerType !== 'mouse' || e.button === 0
+// 움직임: 'hover' = 누르지 않음 (미리보기 시간만), 'drag' = 누르고 끄는 중 (옮긴다),
+// 'end' = 끄는 중이었는데 마우스 버튼이 이미 떼어져 있다 (놓는 이벤트를 놓쳤다 → 끌기를 끝낸다, 더 옮기지 않는다)
+export function barMoveAction(dragging, e) {
+  if (!dragging) return 'hover'
+  if (e.pointerType === 'mouse' && e.buttons === 0) return 'end'
+  return 'drag'
+}
+
 // 진행바 채우기 비율(0 ~ 100 %)
 export const percent = (t, duration) => (duration > 0 ? Math.min(100, Math.max(0, (t / duration) * 100)) : 0)
 
