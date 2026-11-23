@@ -469,13 +469,6 @@ def squash_markdown(text: str) -> str:
     return "\n".join(lines).replace("**", "").replace("`", "")
 
 
-def _cut(sentence: str, limit: int = POINT_MAX_CHARS) -> str:
-    if len(sentence) <= limit:
-        return sentence
-    head = sentence[:limit]
-    return head[: head.rfind(" ")] if " " in head else head
-
-
 def _section_title(chunk: Chunk) -> str:
     if chunk.heading:
         parts = [p.strip() for p in chunk.heading.split(" > ")]
@@ -485,7 +478,7 @@ def _section_title(chunk: Chunk) -> str:
 
 
 def mock_outline(topic: str, audience: str | None, b: Budget, sources: Sources) -> OutlineOut:
-    """같은 입력이면 같은 목차. 자료가 있으면 조각 문장을 고르게 뽑아 원문 그대로(60자까지) 핵심 내용으로 쓴다."""
+    """같은 입력이면 같은 목차. 자료가 있으면 조각 문장을 고르게 뽑아 원문 그대로(자르지 않고) 핵심 내용으로 쓴다."""
     if sources.grounded:
         # 10자 미만 조각(번호 "1." 같은 것)은 문장으로 보지 않는다
         cands = [(c, s) for c in sources.chunks.values() for s in _first_sentences(c.text) if len(squash(s)) >= 10]
@@ -505,7 +498,7 @@ def mock_outline(topic: str, audience: str | None, b: Budget, sources: Sources) 
         start += size
         first = group[0][0]
         title = _section_title(first) if first else f"{topic} {si + 1}부"
-        points = [PointOut(text=_cut(t), sources=[c.id] if c else []) for c, t in group]
+        points = [PointOut(text=t, sources=[c.id] if c else []) for c, t in group]
         sections.append(SectionOut(title=title, points=points))
     objectives = list(dict.fromkeys(f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections))  # 제목이 같은 섹션(파일 1개를 나눈 경우)은 같은 문장을 한 번만
     return OutlineOut(title=topic, audience=audience or "입문자", objectives=objectives, sections=sections)
@@ -688,7 +681,7 @@ def _heading_outline(topic: str, audience: str | None, b: Budget, sources: Sourc
         used += len(picked)
         if pair_lost:
             pairs_dropped.append(heading)
-        sections.append(SectionOut(title=heading, points=[PointOut(text=_cut(t), sources=[c.id]) for c, t in picked]))
+        sections.append(SectionOut(title=heading, points=[PointOut(text=t, sources=[c.id]) for c, t in picked]))
     objectives = list(dict.fromkeys(f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections))  # 제목이 같은 섹션(파일 1개를 나눈 경우)은 같은 문장을 한 번만
     out = OutlineOut(title=topic, audience=audience or "입문자", objectives=objectives, sections=sections)
     return out, dropped, pairs_dropped

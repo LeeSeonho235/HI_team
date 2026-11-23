@@ -54,7 +54,10 @@ SCHEMA_VERSION = 1
 
 # 장면 하나를 진짜 음성 약 25초로 (180자 x 0.135초 + 여백 0.8초). 목차 분량 계산(outline.SCENE_SECONDS=25)과 맞춘다.
 # 예전 값 intro 160, body 140, outro 170(약 22·19·23초)은 고른 분량의 약 80% 영상이 나왔다.
-TARGET_CHARS = {"intro": 180, "body": 180, "outro": 180}
+# 도입·정리는 재료(제목·학습 목표·섹션 제목)가 적어 더 짧게: 목표가 재료보다 크면 같은 말을 되풀이한다.
+# 도입은 섹션 수에 따라 (훅 1문장 + 섹션마다 1문장이 들어갈 만큼, mock 대본이 ±10% 안에 드는 값): INTRO_TARGET_CHARS.
+TARGET_CHARS = {"intro": 100, "body": 180, "outro": 110}
+INTRO_TARGET_CHARS = {2: 100, 3: 115, 4: 130}  # 섹션 수(2 이하는 2, 4 이상은 4로 본다) -> 도입 목표 글자 수
 MERGED_CHARS_PER_POINT = 90  # 핵심 내용 여러 개를 묶은 장면: 핵심 내용당 90자
 MAX_TARGET_CHARS = 230
 MAX_POINTS_PER_SCENE = 3
@@ -407,7 +410,9 @@ def rule_scene(ctx: Context, slot: Slot) -> dict:
     return mock_body(slot.points[0])
 
 
-def target_chars(role: str, n_points: int) -> int:
+def target_chars(role: str, n_points: int, n_sections: int = 0) -> int:
+    if role == "intro":
+        return INTRO_TARGET_CHARS[min(4, max(2, n_sections))]
     if role != "body" or n_points <= 1:
         return TARGET_CHARS[role]
     return min(MAX_TARGET_CHARS, MERGED_CHARS_PER_POINT * n_points)
@@ -448,7 +453,7 @@ def finalize(ctx: Context, slots: list[Slot]) -> tuple[list[dict], list[dict], l
             fields = {k: chk.scene[k] for k in EXPLAINER_FIELDS[chk.scene["template"]] if k in chk.scene}
             scenes.append({"section": section, "title": chk.scene["title"], "template": chk.scene["template"],
                            "bullets": chk.scene["bullets"], **fields, "theme": THEME, "role": slot.role,
-                           "target_chars": target_chars(slot.role, len(pts)), "source_text": source})  # fmt: skip
+                           "target_chars": target_chars(slot.role, len(pts), len(ctx.section_titles)), "source_text": source})  # fmt: skip
             add_guide(scenes[-1], ctx.section_titles)
             codes = [w["code"] for w in scene_warnings]
             if truncated:

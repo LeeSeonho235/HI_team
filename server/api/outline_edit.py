@@ -134,8 +134,11 @@ def _too_long(text: str, limit: int, before: object) -> bool:
     return len(text) > limit and text not in before  # type: ignore[operator]
 
 
-def parse_edit(body: object, current: dict) -> tuple[OutlineOut, list[str | None]]:
-    """받은 편집 내용 -> (OutlineOut, 핵심 내용마다 from). 출처는 from 의 지금 출처를 이어받는다. 틀리면 ApiError."""
+def parse_edit(body: object, current: dict, originals: dict[str, str] | None = None) -> tuple[OutlineOut, list[str | None]]:
+    """받은 편집 내용 -> (OutlineOut, 핵심 내용마다 from). 출처는 from 의 지금 출처를 이어받는다. 틀리면 ApiError.
+
+    originals: 지금 목차의 point id -> 처음 목차(outline.orig.json)의 원래 문장. 원래 문장과 완전히 같으면 길이로 거절하지 않는다
+    (고쳤다가 처음 AI 가 쓴 긴 문장으로 되돌리는 경우)."""
     body = _fields(body, {"title", "objectives", "sections"})
     points_now = {p["id"]: p for sec in current.get("sections", []) for p in sec.get("points", [])}
     titles_now = {sec.get("title", "") for sec in current.get("sections", [])}
@@ -162,7 +165,7 @@ def parse_edit(body: object, current: dict) -> tuple[OutlineOut, list[str | None
             if src is not None and (not isinstance(src, str) or src not in points_now or src in froms):
                 raise ApiError("bad_outline")  # 모르는 id, 같은 항목을 두 번
             before = points_now[src]["text"] if src else None
-            if len(text) > POINT_MAX and text != before:
+            if len(text) > POINT_MAX and text != before and text != (originals or {}).get(src or ""):
                 raise ApiError("outline_too_long")
             points.append(PointOut(text=text, sources=list(points_now[src].get("sources", [])) if src else []))
             froms.append(src)
@@ -211,7 +214,11 @@ def save_edit(job_dir: Path, body: object, *, base_sha256: str | None = None) ->
         raise ApiError("outline_not_found")
     if base_sha256 is not None and base_sha256 != content_sha256(current):
         raise ApiError("outline_changed")
-    out, froms = parse_edit(body, current)
+    orig, edits = read_json(folder / ORIG_NAME), read_json(folder / EDITS_NAME)
+    origins = _origins(current, orig, edits)
+    orig_text = {p["id"]: p.get("text", "") for sec in (orig or {}).get("sections", []) for p in sec.get("points", [])}
+    originals = {pid: orig_text[o] for pid, o in (origins or {}).items() if o in orig_text}
+    out, froms = parse_edit(body, current, originals)
 
     sources_path = job_dir / SOURCES_DIR / "sources.json"
     try:
@@ -226,8 +233,6 @@ def save_edit(job_dir: Path, body: object, *, base_sha256: str | None = None) ->
     if not _md_matches(outline, render_md(outline, sources)):
         raise ApiError("bad_outline")
 
-    orig, edits = read_json(folder / ORIG_NAME), read_json(folder / EDITS_NAME)
-    origins = _origins(current, orig, edits)
     if orig is None or origins is None:  # 처음 편집이거나 기록이 맞지 않음: 지금 목차를 기준으로 다시 잡는다
         write_json_atomic(folder / ORIG_NAME, current)
         origins = {p["id"]: p["id"] for sec in current["sections"] for p in sec["points"]}

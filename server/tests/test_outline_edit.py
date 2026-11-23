@@ -327,6 +327,34 @@ def test_long_text_left_as_is_is_allowed(tmp_path):
         assert any(w["code"] == "point_too_long" for w in _read(folder)["warnings"])
 
 
+def test_restoring_the_first_long_text_is_allowed_but_other_long_text_is_not(tmp_path):
+    """고쳤다가 처음 AI 가 쓴 긴 문장(60자 초과)으로 그대로 되돌리면 저장된다. 원래 문장과 조금이라도 다르면 지금처럼 거절."""
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        folder = job / "outline"
+        outline = _read(folder)
+        original = _long(POINT_MAX_CHARS + 5)
+        outline["sections"][0]["points"][0]["text"] = original
+        (folder / "outline.json").write_text(json.dumps(outline, ensure_ascii=False), encoding="utf-8")
+
+        body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        body["sections"][0]["points"][0]["text"] = "짧게 고친 문장"
+        view = save_edit(job, body)
+        assert view["sections"][0]["points"][0]["mark"] == "edited"
+
+        body = _body(view)
+        body["sections"][0]["points"][0]["text"] = original + "나"  # 원래 문장과 다르고 60자 초과: 거절
+        before = _snapshot(folder)
+        with pytest.raises(ApiError) as e:
+            save_edit(job, body)
+        assert e.value.code == "outline_too_long" and _snapshot(folder) == before
+
+        body["sections"][0]["points"][0]["text"] = original  # 원래 문장 그대로: 저장
+        view = save_edit(job, body)
+        assert view["sections"][0]["points"][0]["text"] == original and view["sections"][0]["points"][0]["mark"] == "kept"
+
+
 def test_base_sha_detects_outline_changed_meanwhile(tmp_path):
     app, _, settings = make(tmp_path)
     with TestClient(app) as c:

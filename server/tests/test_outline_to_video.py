@@ -61,7 +61,7 @@ def test_dry_run_estimate_and_no_files(tmp_path, outline_path, sources_path):  #
     est = res["estimate"]
     assert res["dry_run"] and len(res["scenes"]) == 9 and render.calls == 0
     assert est["llm"]["min_calls"] == 1 + 9 and est["llm"]["max_calls"] == 2 + 18 + 9 and est["llm"]["scene_calls"] == 1 and est["llm"]["fit_calls"] == 9  # 분량 맞춤 다시 쓰기(장면당 최대 1회)가 최대 호출에 든다
-    assert est["tts"]["estimated_chars"] == 9 * 180
+    assert est["tts"]["estimated_chars"] == 100 + 7 * 180 + 110
     assert est["exceeded"] == []
     assert not (tmp_path / "out").exists()
     assert any("장면 구성 1회(최대 2회)" in ln for ln in lines)
