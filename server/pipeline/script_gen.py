@@ -104,7 +104,7 @@ MIN_SENTENCE_CHARS = 15  # 이보다 짧은 문장은 soft 기록
 PROMPT_SENTENCE_CHARS = 45
 # 재요청 안내에서 한 줄로 합치는 분량 위반 (length_guidance). 문장 수·글자 수·문장 길이를 따로 말하면 과보정이 생긴다
 LENGTH_KINDS = frozenset({"sentence_count", "length_out_of_range", "sentence_too_long", "sentence_too_short"})
-# 최소 문장 수 = max(1, BASE_SENTENCES[role] + 항목 수). 항목마다 한 문장 + role 고정 문장(intro 훅 1, outro 요약·예고 2).
+# 최소 문장 수 = max(1, BASE_SENTENCES[role] + 항목 수). 항목마다 한 문장 + role 고정 문장(intro 훅 1, outro 요약·마무리 2).
 # 항목 3개면 intro 4 / body 3 / outro 5 (기존 값과 같다). 항목 0개면 intro 1 / body 1 / outro 2.
 BASE_SENTENCES = {"intro": 1, "body": 0, "outro": 2}
 
@@ -896,7 +896,7 @@ def template_script(scene: dict) -> str:
             summary = f"정리하면 {', '.join(bullets)} 순서예요." if n > 1 else f"정리하면 {bullets[0]}{_ieyo(bullets[0])}."
             if len(summary) > MAX_SENTENCE_CHARS:  # 키워드가 길면 나열하지 않는다 (문장 50자 제한)
                 summary = f"정리하면 {n}가지를 짚었어요."
-        tail = [summary, "다음 강의에서 이어서 만나요."]
+        tail = [summary, "지금까지 핵심을 짚어 봤어요."]
 
     def join(parts: list[str]) -> str:
         return " ".join(parts)
