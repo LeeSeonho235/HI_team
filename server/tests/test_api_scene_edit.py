@@ -220,6 +220,73 @@ def test_check_warns_on_long_sentence_but_passes(env):
 
 # ---------------------------------------------------------------- edit 흐름
 
+def _slow_thumb_setup(tmp_path):
+    """썸네일 생성이 끝나지 않게 붙잡아 둔 서버: status 는 done 인데 렌더 스레드는 썸네일 단계에 있는 틈을 만든다."""
+    thumb_started, thumb_gate = threading.Event(), threading.Event()
+
+    def slow_thumb(d):
+        thumb_started.set()
+        assert thumb_gate.wait(30)
+
+    app, manager, settings, _ = build(tmp_path, edit_render=EditRender())
+    manager.thumb_fn = slow_thumb
+    return app, manager, settings, thumb_started, thumb_gate
+
+
+def test_next_edit_starts_right_after_done_even_while_thumbnail_runs(tmp_path):
+    """끝난 직후 곧바로 다음 장면을 시작해도 통과한다 (예전: 썸네일이 끝나기 전까지 _active 가 남아 409 edit_busy)."""
+    app, manager, settings, thumb_started, thumb_gate = _slow_thumb_setup(tmp_path)
+    with TestClient(app) as c:
+        job_id = upload(c).json()["job_id"]
+        wait_state(c, job_id, ("done",))
+        assert thumb_started.wait(30)  # 처음 영상의 썸네일이 붙잡혀 있다: status 는 done 이고 슬롯은 비었다
+        e = Env(c, manager, settings, job_id, None)
+        assert e.post(SCENE, "edit", e.new_script()).status_code == 202
+        e.wait_edit()
+        assert not manager.is_active(job_id) and manager.wait_stopped(job_id, 0.05) is False  # 썸네일은 아직 돈다
+        second = e.post(SCENE + 1, "edit", e.scenes()["scenes"][SCENE]["script"].replace(OLD, NEW))
+        assert second.status_code == 202 and second.json()["state"] == "running"
+        thumb_gate.set()
+        e.wait_edit()
+        assert manager.wait_idle()
+
+
+def test_still_running_edit_is_refused_and_logged(tmp_path, caplog):
+    """진짜로 작업 중이면 거절하고, 로그 한 줄에 job_id 앞 8자·장면·이유만 남는다 (대본·경로·비밀 값 없음)."""
+    import logging
+
+    gate = threading.Event()
+    app, manager, settings, _ = build(tmp_path, edit_render=EditRender(gate))
+    with TestClient(app) as c:
+        job_id = upload(c).json()["job_id"]
+        wait_state(c, job_id, ("done",))
+        e = Env(c, manager, settings, job_id, None)
+        assert e.post(SCENE, "edit", e.new_script()).status_code == 202
+        with caplog.at_level(logging.INFO, logger="api.scene_edit"):
+            other = e.post(SCENE + 1, "edit", e.scenes()["scenes"][SCENE]["script"].replace(OLD, NEW))
+        assert other.status_code == 409 and other.json()["error"] == "edit_busy"
+        lines = [r.getMessage() for r in caplog.records if "edit refused" in r.getMessage()]
+        assert lines == [f"job {job_id[:8]} scene {SCENE + 1} edit refused: edit_busy (status_running=True, active=True)"]
+        gate.set()
+        e.wait_edit()
+        assert manager.wait_idle()
+
+
+def test_wait_stopped_also_waits_for_thumbnail_after_slot_is_released(tmp_path):
+    """슬롯은 썸네일 전에 비지만 wait_stopped 는 썸네일이 끝나야 True 다 (삭제가 지운 폴더에 파일을 만들게 두지 않는 방어.
+    다 만든 영상은 원래 삭제할 수 없어서 지금은 겹칠 일이 없다)."""
+    app, manager, settings, thumb_started, thumb_gate = _slow_thumb_setup(tmp_path)
+    with TestClient(app) as c:
+        job_id = upload(c).json()["job_id"]
+        assert thumb_started.wait(30)
+        wait_state(c, job_id, ("done",))
+        assert not manager.is_active(job_id)
+        assert manager.wait_stopped(job_id, 0.05) is False  # 썸네일이 아직 돈다
+        thumb_gate.set()
+        assert manager.wait_stopped(job_id, 10) is True
+        assert manager.wait_stopped(job_id, 0.05) is True
+
+
 def test_edit_rebuilds_only_that_scene(tmp_path):
     gate = threading.Event()
     render = EditRender(gate)
