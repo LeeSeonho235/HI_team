@@ -1,6 +1,5 @@
 /* 우리가 만든 영상 재생바 (VideoPlayer.jsx). 색·간격은 styles.css 의 토큰만 쓴다.
-   영상 아래에 붙은 어두운 띠 (영상 위에 겹치지 않는다): 위에 진행바, 아래 줄에 버튼.
-   영상에 구워진 자막(renderer Subtitle: 1080 기준 y 968~1052)이 영상 맨 아래에 있어서 시간·버튼이 영상 위에 겹치면 읽을 수 없다. */
+   유튜브처럼 영상 아래쪽에 겹친 어두운 띠: 위에 진행바, 아래 줄에 버튼. */
 
 .player {
   position: relative;
@@ -14,30 +13,23 @@
   color: var(--color-on-dark);
 }
 
-.player {
-  display: flex;
-  flex-direction: column;
-}
-
 .player > .video {
-  flex: 0 1 auto;
-  min-height: 0;
-  /* 아래는 재생바 띠가 이어 받으니 위쪽 모서리만 둥글게 */
-  border-radius: var(--radius) var(--radius) 0 0;
   cursor: pointer;
 }
 
-/* ---------------- 아래 띠: 영상 아래 따로 한 칸 (자리를 차지한다) */
+/* ---------------- 아래 띠 */
 .player-bar {
-  flex: none;
-  padding: var(--space-1) var(--space-3);
-  background: var(--color-surface-dark);
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: var(--space-6) var(--space-3) var(--space-1);
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--color-surface-dark) 85%, transparent));
   opacity: 1;
   transition: opacity 0.25s;
 }
 
-/* 전체 화면에서만 가만히 있으면 숨긴다 (일반 화면은 영상을 가리지 않으니 그대로 둔다) */
-.player.is-full.is-idle .player-bar {
+.player.is-idle .player-bar {
   opacity: 0;
   pointer-events: none;
 }
@@ -269,13 +261,11 @@
 .player.is-full {
   max-width: none;
   border-radius: 0;
-  background: var(--color-surface-dark);
 }
 
 .player.is-full > .video {
-  flex: 1 1 0;
   width: 100%;
-  height: auto;
+  height: 100%;
   max-width: none;
   border-radius: 0;
   aspect-ratio: auto;
