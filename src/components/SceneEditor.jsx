@@ -4,6 +4,7 @@ import {
 } from '../api'
 import { ASSIST_UNDO_NOTICE } from '../lib/assist'
 import { eulReul } from '../lib/josa'
+import { retryOnBusy } from '../lib/editRetry'
 import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, versionedUrl } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, draftStats, editedCount, formatClock, formatDuration, lengthDeltaSec, liveScript,
@@ -558,7 +559,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             else load(rebuilding.scene)
             return
           }
-          editScene(jobId, next.n, next.script, next.subtitle)
+          // 앞 장면이 막 끝난 틈에 서버가 아직 작업 중으로 보면 edit_busy: 잠깐 기다려 다시 시도한다 (처음 누른 장면은 재시도 없이 바로 보여 준다)
+          retryOnBusy(() => editScene(jobId, next.n, next.script, next.subtitle), { shouldStop: () => !alive.current })
             .then(() => alive.current && setRebuilding({ ...rebuilding, scene: next.n, startedAt: Date.now(), queue: rest, done: rebuilding.done + 1 }))
             .catch((e) => {
               if (!alive.current) return

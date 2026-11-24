@@ -1337,8 +1337,8 @@ def create_app(
             if manager.is_active(job_id):  # 만드는 중: 멈춘 것을 확인한 뒤에만 지운다 (돌던 러너가 지운 폴더에 다시 쓰지 않게)
                 if not manager.cancel(job_id) and manager.is_active(job_id):
                     raise ApiError("not_deletable")  # 취소할 수 없는 실행 (대본·읽는 법 수정)
-                if not manager.wait_stopped(job_id, DELETE_STOP_WAIT_SEC):
-                    raise ApiError("not_deletable")
+            if not manager.wait_stopped(job_id, DELETE_STOP_WAIT_SEC):  # 슬롯을 돌려준 뒤 썸네일을 만드는 중이어도 끝나길 기다린다
+                raise ApiError("not_deletable")
             trash = store.root / f".deleting-{job_id}"  # JOB_ID_RE 와 맞지 않아 목록·주소에서 바로 사라진다
             with approve_lock:  # 기다리는 사이 다시 시도·승인으로 다시 시작되지 않았는지 이 잠금 안에서 다시 본다
                 if not d.is_dir():

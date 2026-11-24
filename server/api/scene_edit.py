@@ -248,7 +248,9 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
     job_dir = store.job_dir(job_id)
     settings = manager.settings
     require_editable(store, job_dir, settings.real_auto_enabled())
-    if editing(store.status(job_dir)) or manager.is_active(job_id):
+    is_running, is_active = editing(store.status(job_dir)), manager.is_active(job_id)
+    if is_running or is_active:
+        log.info("job %s scene %s edit refused: edit_busy (status_running=%s, active=%s)", job_id[:8], n, is_running, is_active)
         raise ApiError("edit_busy")
     _, cur, cur_in = _scene_files(store, job_dir)
     scene, scene_in = pick(n, cur, cur_in)
