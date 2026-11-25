@@ -27,11 +27,9 @@ from pipeline import outline_to_video as o2v
 from pipeline.outline import (
     MARKDOWN_SUFFIXES,
     OutlineGenError,
-    OutlineInputError,
     OutlineLimitError,
     Sources,
     _heading_groups_with_items,
-    budget,
     load_sources,
     loc_label,
     run_outline,
@@ -39,8 +37,8 @@ from pipeline.outline import (
 )
 from pipeline.outline_md import ApplyError, apply_md
 from pipeline.outline_to_scenes import ScenesGenError, ScenesInputError, load_context, make_scenes
-from pipeline.length_fit import cap_seconds, estimate_outline_seconds, recommended_minutes
-from pipeline.recommend_minutes import recommend
+from pipeline.length_fit import cap_seconds, estimate_outline_seconds, recommend_for_points
+from pipeline.recommend_minutes import estimated_points, recommend
 from pipeline.sources import KINDS, MAX_FILES, write_sources
 from providers.llm.claude import LLMError
 
@@ -576,27 +574,20 @@ def _outline_notices(sources: Sources, original: Callable[[str], str]) -> list[d
     return out
 
 
-def length_hint(outline: dict) -> dict:
-    """목차가 고른 분량을 넘을 때만 {"length_hint": {...}}, 아니면 {} (응답이 예전과 같다). LLM 호출 없음.
-
-    넘침 = 길이 어림이 한도(분량 x 110%)를 넘고, 동시에 항목 수가 그 분량의 목차 예산 허용 폭(budget.points_range 위쪽)을 넘는 것.
-    예산 안(±1)으로 만든 목차는 길이 어림이 한도를 조금 넘어도 경고하지 않는다: 업로드 화면의 추천(같은 예산 기준)과 어긋나기 때문이다.
-    진짜 길이는 대본 뒤 length_fit 이 실제 글자 수로 다시 재고 맞춘다.
-    """
+def length_hint(outline: dict, estimated: int | None = None) -> dict:
+    """목차가 고른 분량(한도 = 분량 x 110%)을 넘을 때만 {"length_hint": {...}}, 아니면 {} (응답이 예전과 같다). LLM 호출 없음.
+    추천은 업로드 화면과 같은 함수(length_fit.recommend_for_points)에 실제 항목 수를 넣어 얻는다.
+    estimated: 업로드 때 글자 수로 어림한 항목 수 (화면이 실제 항목이 더 많으면 그 이유를 보인다). 모르면 None."""
     minutes = outline.get("minutes")
     if not isinstance(minutes, int) or isinstance(minutes, bool):
         return {}
     n = sum(len(sec.get("points", [])) for sec in outline.get("sections", []))
     est, cap = estimate_outline_seconds(n), cap_seconds(minutes)
-    try:
-        max_points = budget(minutes).points_range[1]
-    except OutlineInputError:
+    if est <= cap:
         return {}
-    if est <= cap or n <= max_points:
-        return {}
-    return {"length_hint": {"estimated_seconds": round(est, 1), "cap_seconds": round(cap, 1), "minutes": minutes,
-                            "points": n, "max_points": max_points,
-                            "recommended_minutes": recommended_minutes(n), "over": True}}  # fmt: skip
+    rec = recommend_for_points(n)
+    return {"length_hint": {"estimated_seconds": round(est, 1), "cap_seconds": round(cap, 1), "minutes": minutes, "points": n,
+                            "estimated_points": estimated, "recommended_minutes": None if rec["over"] else rec["minutes"], "over": True}}  # fmt: skip
 
 
 def outline_view(job_dir: Path) -> dict:
@@ -649,7 +640,7 @@ def outline_view(job_dir: Path) -> dict:
         "scanned_files": scanned,  # 스캔본으로 보여 목차에 쓰지 못한 PDF (화면이 OCR 안내를 띄운다)
         "notices": notices,  # 입력 처리 중 조용히 일어난 일 [{code, files, n?}] (문구는 화면이 만든다). 해당 없으면 빈 배열
         **extra,
-        **length_hint(outline),
+        **length_hint(outline, estimated_points(load_sources(sources_path)) if chunks else None),
     }  # fmt: skip
 
 

@@ -50,6 +50,25 @@ def recommended_minutes(n_points: int) -> int | None:
     return next((m for m in range(MIN_MINUTES, MAX_MINUTES + 1) if est <= cap_seconds(m)), None)
 
 
+def max_points_at(minutes: int) -> int:
+    """그 분량의 한도 안에 드는 가장 많은 핵심 내용 수 (0 이상)."""
+    n = 0
+    while estimate_outline_seconds(n + 1) <= cap_seconds(minutes):
+        n += 1
+    return n
+
+
+def recommend_for_points(n_points: int) -> dict:
+    """분량 추천의 유일한 계산 (업로드 화면과 목차 확인 화면이 같이 쓴다. 입력만 다르다):
+    업로드 때는 글자 수로 어림한 핵심 내용 수, 목차 확인 때는 실제 항목 수.
+    {"minutes": 한도 안에 드는 가장 짧은 분량, "points": 그때 담기는 핵심 내용 수, "over": 10분으로도 다 못 담는가}.
+    넘치면 10분과 10분 한도의 개수를 돌려준다."""
+    m = recommended_minutes(n_points)
+    if m is None:
+        return {"minutes": MAX_MINUTES, "points": max_points_at(MAX_MINUTES), "over": True}
+    return {"minutes": m, "points": n_points, "over": False}
+
+
 def scene_seconds(script: str) -> float:
     """진짜 음성 기준 장면 길이 (초). 마커 형식이 깨졌으면 마커째 글자 수로 센다."""
     try:
