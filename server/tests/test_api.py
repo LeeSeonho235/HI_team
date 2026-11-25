@@ -511,7 +511,7 @@ def test_rate_limit_per_ip_per_minute(tmp_path):
 # ---------------------------------------------------------------- 목록, 응답 안전
 
 
-def test_list_is_limited_to_20_and_has_only_summary_fields(tmp_path):
+def test_list_has_no_limit_and_has_only_summary_fields(tmp_path):
     app, manager, _ = make(tmp_path, max_stored_jobs=100)
     jobs = tmp_path / "jobs"
     jobs.mkdir()
@@ -522,7 +522,7 @@ def test_list_is_limited_to_20_and_has_only_summary_fields(tmp_path):
         write_json_atomic(d / "job.json", {"display_name": f"d{i}.pptx", "created_at": f"2026-10-21T00:00:{i:02d}+00:00"})
     with TestClient(app) as c:
         items = c.get("/api/jobs").json()["jobs"]
-    assert len(items) == 20
+    assert len(items) == 25  # 상한 없음 (예전 20: 오래된 작업이 마이페이지에서 밀려났다)
     assert all(set(j) == {"job_id", "name", "state", "kind", "mode", "flow", "created_at", "updated_at"} for j in items)
     assert [j["created_at"] for j in items] == sorted((j["created_at"] for j in items), reverse=True)
 
