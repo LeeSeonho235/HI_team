@@ -11,7 +11,7 @@ from test_outline_edit import _body, _put, _put_body, _read, _snapshot
 from api.doc_flow import length_hint
 from pipeline import length_fit
 from pipeline.length_fit import cap_seconds, estimate_outline_seconds, recommended_minutes
-from pipeline.outline import budget, content_sha256, MAX_MINUTES, MIN_MINUTES
+from pipeline.outline import content_sha256, MAX_MINUTES, MIN_MINUTES
 from pipeline.outline_to_scenes import TARGET_CHARS
 
 PER_SCENE = TARGET_CHARS["body"] * length_fit.REAL_SEC_PER_CHAR + length_fit.PADDING_SEC
@@ -30,42 +30,30 @@ def test_estimate_reuses_length_fit_constants():
 
 
 @pytest.mark.parametrize("minutes", range(MIN_MINUTES, MAX_MINUTES + 1))
-def test_over_needs_both_cap_exceeded_and_beyond_budget_range(minutes):
-    # 경고는 길이 어림이 한도를 넘고 항목 수도 목차 예산 허용 폭(points_range 위쪽)을 넘을 때만.
-    # (기존 시험은 한도만 봤다: 예산 허용 폭 안으로 만든 목차가 경고돼 업로드 추천과 어긋났다)
+def test_over_starts_at_smallest_point_count_above_cap(minutes):
+    # 통일 계산: 경고는 길이 어림이 한도를 넘을 때만 (#211 의 "예산 허용 폭" 조건은 없앴다: 업로드 추천과 같은 한 가지 기준)
     cap = cap_seconds(minutes)
-    top = budget(minutes).points_range[1]
     n = 0
     while estimate_outline_seconds(n + 1) <= cap:  # 한도 안(같으면 통과)에서 가장 큰 개수
         n += 1
-    first_over = max(n, top) + 1
-    assert length_hint(_outline(minutes, first_over - 1)) == {}
-    hint = length_hint(_outline(minutes, first_over))["length_hint"]
-    assert hint["over"] is True and hint["minutes"] == minutes
-    assert hint["points"] == first_over and hint["max_points"] == top
+    assert length_hint(_outline(minutes, n)) == {}
+    hint = length_hint(_outline(minutes, n + 1))["length_hint"]
+    assert hint["over"] is True and hint["minutes"] == minutes and hint["points"] == n + 1
     assert hint["estimated_seconds"] > hint["cap_seconds"] - 0.05
     assert hint["recommended_minutes"] is None or hint["recommended_minutes"] > minutes
 
 
-@pytest.mark.parametrize("minutes", range(MIN_MINUTES, MAX_MINUTES + 1))
-def test_outline_within_budget_range_never_warns(minutes):
-    # Claude 목차는 예산의 +1 까지 허용된다 (4분: 9개 = 사용자가 본 "분량 4분 · 섹션 2개"). 이 목차에 경고가 뜨면 안 된다
-    for n in range(budget(minutes).points_range[0], budget(minutes).points_range[1] + 1):
-        assert length_hint(_outline(minutes, n)) == {}
-
-
-def test_four_minutes_nine_points_regression():
-    assert estimate_outline_seconds(9) > cap_seconds(4)  # 예전 판정은 넘침 (5분 권장)
-    assert length_hint(_outline(4, 9)) == {}
-    assert "length_hint" in length_hint(_outline(4, 10))
+def test_four_minutes_nine_points_is_over_again_with_reason_data():
+    # 예산이 허용하는 9개(4분)는 한도(8개)를 넘는다: #211 은 조용히 통과시켰지만 이제 업로드와 같은 기준으로 알린다
+    hint = length_hint(_outline(4, 9), estimated=8)["length_hint"]
+    assert hint["recommended_minutes"] == 5 and hint["points"] == 9 and hint["estimated_points"] == 8
 
 
 def test_exactly_at_cap_passes(monkeypatch):
     monkeypatch.setattr("api.doc_flow.estimate_outline_seconds", lambda n: cap_seconds(3))
-    assert length_hint(_outline(3, 9)) == {}
+    assert length_hint(_outline(3, 5)) == {}
     monkeypatch.setattr("api.doc_flow.estimate_outline_seconds", lambda n: cap_seconds(3) + 0.01)
-    assert "length_hint" in length_hint(_outline(3, 9))
-    assert length_hint(_outline(3, 6)) == {}  # 예산 안이면 한도를 넘어도 경고 없음
+    assert "length_hint" in length_hint(_outline(3, 5))
 
 
 def test_recommended_minutes_smallest_none_and_two_to_three_boundary():
@@ -85,7 +73,7 @@ def test_estimate_makes_no_llm_or_network_call(monkeypatch):
         raise AssertionError("external call")
 
     monkeypatch.setattr(socket, "socket", boom)
-    assert length_hint(_outline(2, 5))["length_hint"]["recommended_minutes"] == 3
+    assert length_hint(_outline(2, 4))["length_hint"]["recommended_minutes"] == 3
 
 
 def test_bad_minutes_value_gives_no_hint():
