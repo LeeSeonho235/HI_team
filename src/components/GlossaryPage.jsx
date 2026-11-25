@@ -9,14 +9,24 @@ import BackIcon from './BackIcon'
 // 칸은 lib/glossaryEdit 의 COLUMNS 로 정하고 표 모양은 CSS 변수(--cols)가 따라가서, 칸이 더 늘어도 이 파일의 틀은 그대로다.
 const EMPTY = Object.fromEntries(COLUMNS.map((c) => [c.key, '']))
 
+// 낱말 칸에서 Enter 를 누르면 저장하지 않고 다음 칸(읽는 법)으로 커서를 옮긴다. 마지막 칸의 Enter 는 지금처럼 추가·저장.
+// 한글 입력 중(조합 중)의 Enter 는 글자 확정이라 건너뛴다 (안 그러면 마지막 글자가 다음 칸으로 넘어가거나 두 번 옮겨진다)
 function Fields({ values, onChange, disabled, idPrefix, labelHidden, focusKey }) {
-  return COLUMNS.map((c) => (
-    <div className="glossary-cell" key={c.key} data-col={c.key}>
-      <label htmlFor={`${idPrefix}-${c.key}`} className={labelHidden ? 'sr-only' : undefined}>{c.label}</label>
-      <input id={`${idPrefix}-${c.key}`} autoComplete="off" value={values[c.key]} maxLength={c.maxLength} placeholder={c.placeholder} autoFocus={focusKey === c.key}
-        disabled={disabled} onChange={(e) => onChange({ ...values, [c.key]: e.target.value })} />
-    </div>
-  ))
+  return COLUMNS.map((c, i) => {
+    const next = COLUMNS[i + 1]
+    return (
+      <div className="glossary-cell" key={c.key} data-col={c.key}>
+        <label htmlFor={`${idPrefix}-${c.key}`} className={labelHidden ? 'sr-only' : undefined}>{c.label}</label>
+        <input id={`${idPrefix}-${c.key}`} autoComplete="off" value={values[c.key]} maxLength={c.maxLength} placeholder={c.placeholder} autoFocus={focusKey === c.key}
+          disabled={disabled} onChange={(e) => onChange({ ...values, [c.key]: e.target.value })}
+          onKeyDown={next ? (e) => {
+            if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return
+            e.preventDefault()
+            document.getElementById(`${idPrefix}-${next.key}`)?.focus()
+          } : undefined} />
+      </div>
+    )
+  })
 }
 
 export default function GlossaryPage({ onBack }) {
