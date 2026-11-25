@@ -254,6 +254,9 @@ test('lengthHintText: 넘칠 때만 안내, 권장 분량이 없으면 버튼 �
   assert.equal(lengthHintText({ over: false, recommended_minutes: 3 }), null)
   assert.deepEqual(lengthHintText({ over: true, recommended_minutes: 3 }),
     { text: '항목이 많아 3분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.', minutes: 3, button: '3분으로 바꾸기' })
+  // 근거(항목 수와 한도)가 오면 문구에 보인다
+  assert.deepEqual(lengthHintText({ over: true, minutes: 4, points: 12, max_points: 9, recommended_minutes: 5 }),
+    { text: '항목 12개는 4분의 한도(9개)보다 많아 5분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.', minutes: 5, button: '5분으로 바꾸기' })
   assert.deepEqual(lengthHintText({ over: true, recommended_minutes: null }), { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null })
 })
 
@@ -289,4 +292,17 @@ test('sceneRanges: 누적 시간 구간 + 장면 길이', () => {
 
 test('목차를 만들지 못했을 때 안내 문구 (outline_failed)', () => {
   assert.equal(errorText('outline_failed'), '목차를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요')
+})
+
+test('autoMinutes: 추천이 오면 기본값을 따르고, 직접 고른 값·이어 만들기·바뀐 값은 둔다', async () => {
+  const { autoMinutes } = await import('./format.js')
+  const base = { picked: false, continued: false, current: 4, base: 4, lastAuto: null }
+  assert.equal(autoMinutes({ ...base, rec: { minutes: 3, points: 5, over: false } }), 3)
+  assert.equal(autoMinutes({ ...base, rec: { minutes: 4 } }), null) // 이미 같다
+  assert.equal(autoMinutes({ ...base, rec: null }), null)
+  assert.equal(autoMinutes({ ...base, rec: { minutes: null, reason: 'sources_empty' } }), null)
+  assert.equal(autoMinutes({ ...base, picked: true, rec: { minutes: 3 } }), null) // 직접 고름
+  assert.equal(autoMinutes({ ...base, continued: true, rec: { minutes: 3 } }), null)
+  assert.equal(autoMinutes({ ...base, current: 7, rec: { minutes: 3 } }), null) // 저장돼 있던 다른 값
+  assert.equal(autoMinutes({ ...base, current: 3, lastAuto: 3, rec: { minutes: 6 } }), 6) // 파일이 바뀌어 추천이 달라지면 따라감
 })
