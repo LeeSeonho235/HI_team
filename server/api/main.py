@@ -82,9 +82,9 @@ RETRY_BODY_MAX_BYTES = 1024  # 다시 시도 요청에도 본문은 없다
 CANCEL_BODY_MAX_BYTES = 1024  # 취소 요청에는 본문이 없다
 DELETE_BODY_MAX_BYTES = 1024  # 삭제 요청에도 본문은 없다
 DELETE_STOP_WAIT_SEC = 10.0  # 만드는 중인 작업을 지울 때 멈추길 기다리는 상한. 넘으면 지우지 않고 not_deletable (취소는 이미 걸려 있어 다시 누르면 지워진다)
-DELETABLE_STATES = frozenset({"pending", "running", "review", "failed"})  # 다 만든 영상(done)은 아직 지우지 않는다
+DELETABLE_STATES = frozenset({"pending", "running", "review", "failed", "done"})  # 다 만든 영상도 지운다 (2026-11-25, 마이페이지 영상 휴지통). 예시·대본 수정 중은 아래에서 막는다
 OUTLINE_EDIT_MAX_BYTES = 64 * 1024  # 목차 편집 저장 본문 (JSON) 상한
-LIST_LIMIT = 20
+LIST_LIMIT = None  # 작업 목록 상한 없음 (예전 20: 끝나지 못한 작업이 쌓이면 예전 영상·작업이 마이페이지에서 밀려나 안 보였다. 마이페이지는 화면에서 쪽을 나눈다, 2026-11-25)
 GLOSSARY_HINT_WORD_MAX = 40  # 용어 사전 추천 읽는 법: 낱말 글자 수 상한 (용어 사전 낱말과 같다)
 GLOSSARY_HINT_MAX = 5  # 추천은 다섯 개까지
 ALLOWED_FORM_FIELDS = {"file", subtitles.FIELD}
@@ -1308,8 +1308,8 @@ def create_app(
 
     @app.delete("/api/jobs/{job_id}")
     async def delete_job(request: Request, job_id: str):
-        """[휴지통]: 만들다 만 내 작업(대기 중, 만드는 중, 목차 확인 대기, 실패)의 작업 폴더를 지운다. 본문은 없다. 만든 사람과 관리자만
-        (GET 이 아니라 미들웨어가 can_edit 로 거른다. 남의 작업은 job_not_found). 다 만든 영상, 예시, 대본 수정 중인 작업은 not_deletable.
+        """[휴지통]: 내 작업(대기 중, 만드는 중, 목차 확인 대기, 실패, 다 만든 영상)의 작업 폴더를 지운다. 본문은 없다. 만든 사람과 관리자만
+        (GET 이 아니라 미들웨어가 can_edit 로 거른다. 남의 작업은 job_not_found. 관리자는 남의 영상도 지운다). 예시, 대본 수정 중인 작업은 not_deletable.
         만드는 중이면 먼저 취소하고 러너가 끝나길 DELETE_STOP_WAIT_SEC 까지 기다린다 (못 멈추면 지우지 않는다).
         공유 캐시(TTS·LLM, 작업 폴더 밖)와 하루 한도 카운터는 건드리지 않는다."""
         precheck(request, forms=(), busy=False, edit=True)

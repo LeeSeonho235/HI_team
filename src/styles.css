@@ -1666,6 +1666,7 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
   display: grid;
   grid-template-columns: repeat(var(--grid-columns), minmax(0, 1fr));
   gap: var(--space-5) var(--grid-gap);
+  align-content: start; /* 쪽 넘기기로 높이를 잡아 둔 마지막 쪽(useKeepHeight)에서 줄이 늘어나지 않고 위에 붙게 */
 }
 
 .pin-card {
@@ -3535,6 +3536,8 @@ button.ghost.pron-remove {
   padding: 0;
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-start; /* 높이를 잡아 둔 마지막 쪽(useKeepHeight)에서 알약이 세로로 늘어나지 않게 */
+  align-items: flex-start;
   gap: var(--space-2);
 }
 
@@ -3550,7 +3553,7 @@ button.ghost.pron-remove {
   margin-bottom: var(--space-5);
 }
 .mypage-unfinished-head .section-title { margin: 0; }
-.mypage-unfinished button.mypage-icon {
+:is(.mypage-unfinished, .gallery) button.mypage-icon {
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -3565,14 +3568,14 @@ button.ghost.pron-remove {
   color: var(--color-body);
   transition: background-color 0.2s var(--ease-out-soft), color 0.2s var(--ease-out-soft), border-color 0.2s var(--ease-out-soft);
 }
-.mypage-unfinished button.mypage-icon:disabled { border-color: var(--color-hairline); color: var(--color-stone); }
-.mypage-unfinished button.mypage-icon-confirm { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
-.mypage-unfinished button.mypage-icon-confirm:disabled { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); opacity: 0.4; }
+:is(.mypage-unfinished, .gallery) button.mypage-icon:disabled { border-color: var(--color-hairline); color: var(--color-stone); }
+:is(.mypage-unfinished, .gallery) button.mypage-icon-confirm { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); }
+:is(.mypage-unfinished, .gallery) button.mypage-icon-confirm:disabled { background: var(--color-primary); border-color: var(--color-primary); color: var(--color-on-primary); opacity: 0.4; }
 @media (hover: hover) {
-  .mypage-unfinished button.mypage-icon:hover:not(:disabled) { background: var(--color-surface-card); border-color: var(--color-ash); }
-  .mypage-unfinished button.mypage-icon-confirm:hover:not(:disabled) { background: var(--color-primary-pressed); border-color: var(--color-primary-pressed); }
+  :is(.mypage-unfinished, .gallery) button.mypage-icon:hover:not(:disabled) { background: var(--color-surface-card); border-color: var(--color-ash); }
+  :is(.mypage-unfinished, .gallery) button.mypage-icon-confirm:hover:not(:disabled) { background: var(--color-primary-pressed); border-color: var(--color-primary-pressed); }
 }
-@media (max-width: 640px) { .mypage-unfinished button.mypage-icon { width: 40px; min-width: 40px; height: 40px; min-height: 40px; } } /* 휴대폰은 누르기 쉽게 */
+@media (max-width: 640px) { :is(.mypage-unfinished, .gallery) button.mypage-icon { width: 40px; min-width: 40px; height: 40px; min-height: 40px; } } /* 휴대폰은 누르기 쉽게 */
 .mypage-pick-bar {
   display: flex;
   flex-wrap: wrap; /* 좁은 화면에서 "지울까요?" 문구가 넘치지 않게 */
@@ -3583,17 +3586,25 @@ button.ghost.pron-remove {
 .mypage-pick-hint strong { font-weight: 700; color: var(--color-ink); }
 /* 한 번 더 묻는 동안: 버건디 휴지통 둘레로 연한 버건디 고리가 퍼졌다 사라진다 (1.5초마다, "한 번 더 누르세요").
    box-shadow 라 버튼 크기·자리는 그대로 (옆 문구·알약이 움직이지 않는다). 움직임을 줄인 사용자는 멈춘 고리만 */
-.mypage-unfinished button.mypage-icon-confirm.is-asking { animation: mypage-trash-pulse 1.5s var(--ease-out-soft) infinite; }
+:is(.mypage-unfinished, .gallery) button.mypage-icon-confirm.is-asking { animation: mypage-trash-pulse 1.5s var(--ease-out-soft) infinite; }
 @keyframes mypage-trash-pulse {
   0% { box-shadow: 0 0 0 0 rgb(165 0 52 / 0.45); }
   70% { box-shadow: 0 0 0 10px rgb(165 0 52 / 0); }
   100% { box-shadow: 0 0 0 0 rgb(165 0 52 / 0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mypage-unfinished button.mypage-icon-confirm.is-asking { animation: none; box-shadow: 0 0 0 3px rgb(165 0 52 / 0.25); }
+  :is(.mypage-unfinished, .gallery) button.mypage-icon-confirm.is-asking { animation: none; box-shadow: 0 0 0 3px rgb(165 0 52 / 0.25); }
 }
 .mypage-unfinished button.chip { position: relative; }
 .mypage-unfinished button.chip.is-picked { background: var(--color-primary-pale); color: var(--color-primary); box-shadow: inset 0 0 0 1px #e8c3d1; }
+/* 마이페이지 영상 휴지통 (Gallery + DeletePick): 제목 옆에 끝나지 못한 작업과 같은 휴지통·✕·안내.
+   고른 카드는 썸네일에 버건디 테두리 3px + 오른쪽 위 모서리의 버건디 ✓ 동그라미 (알약과 같은 표시를 조금 크게) */
+.gallery-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.gallery-title-row .section-title { margin: 0; }
+.pin-button { position: relative; }
+.pin-button:disabled { background: none; }
+.pin-button.is-picked .pin-thumb { box-shadow: inset 0 0 0 3px var(--color-primary); }
+.mypage-picked-mark.pin-picked-mark { top: -7px; right: -7px; width: 24px; height: 24px; font-size: 13px; z-index: 1; }
 .mypage-picked-mark {
   position: absolute;
   top: -5px;

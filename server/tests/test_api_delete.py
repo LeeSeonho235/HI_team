@@ -67,6 +67,24 @@ def test_admin_deletes_someone_elses_job(tmp_path):
     assert not (e.root / job_id).exists()
 
 
+def test_admin_deletes_someone_elses_public_done_video_and_owner_deletes_own(tmp_path):
+    """다 만든 영상: 관리자는 남의 전체 공개 영상도, 만든 사람은 자기 영상을 지운다. 남은 전체 공개여도 못 지운다 (404)."""
+    e = Env(tmp_path)
+    public_id, own_id = made_by(e, ALICE), made_by(e, ALICE)
+    for job_id in (public_id, own_id):
+        set_state(e.root, job_id, "done")
+    set_meta(e.root, public_id, visibility="public")
+    with e.client(BOB) as c:
+        r = c.delete(f"/api/jobs/{public_id}")
+        assert r.status_code == 404 and r.json()["error"] == "job_not_found"
+    assert (e.root / public_id).is_dir()
+    with e.client(ADMIN) as c:
+        assert c.delete(f"/api/jobs/{public_id}").status_code == 200
+    with e.client(ALICE) as c:
+        assert c.delete(f"/api/jobs/{own_id}").status_code == 200
+    assert not (e.root / public_id).exists() and not (e.root / own_id).exists()
+
+
 def test_other_users_job_is_404_and_untouched(tmp_path):
     e = Env(tmp_path)
     job_id = made_by(e, ALICE)
@@ -111,13 +129,27 @@ def test_signed_urls_of_a_deleted_job_are_404(tmp_path):
 # ---------------------------------------------------------------- 상태
 
 
-def test_done_job_is_not_deletable(tmp_path):
+def test_done_job_is_deletable(tmp_path):
+    """다 만든 영상도 지운다 (2026-11-25, 마이페이지 영상 휴지통). 영상 파일까지 폴더째 사라지고 목록에서도 빠진다."""
     app, manager, settings = make(tmp_path)
+    root = settings.resolved_jobs_dir()
     with TestClient(app) as c:
         job_id = done_job(c, manager)
+        assert c.delete(f"/api/jobs/{job_id}").status_code == 200
+        assert not (root / job_id).exists()
+        assert c.get(f"/api/jobs/{job_id}").status_code == 404
+        assert job_id not in [j["job_id"] for j in c.get("/api/jobs").json()["jobs"]]
+
+
+def test_done_job_being_edited_is_not_deletable(tmp_path):
+    app, manager, settings = make(tmp_path)
+    root = settings.resolved_jobs_dir()
+    with TestClient(app) as c:
+        job_id = done_job(c, manager)
+        set_state(root, job_id, "done", edit={"state": "running", "scene": 1})
         r = c.delete(f"/api/jobs/{job_id}")
         assert r.status_code == 409 and r.json()["error"] == "not_deletable"
-        assert c.get(f"/api/jobs/{job_id}").json()["state"] == "done"
+    assert (root / job_id).is_dir()
 
 
 def test_pending_review_and_failed_jobs_are_deletable(tmp_path):

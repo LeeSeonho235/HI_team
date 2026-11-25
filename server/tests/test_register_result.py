@@ -154,7 +154,7 @@ def test_examples_survive_many_recent_uploads_in_list(tmp_path):
         write_json_atomic(d / "job.json", {"display_name": f"d{i}", "created_at": f"2030-01-01T00:00:{i:02d}+00:00"})
     with client_for(jobs) as c:
         items = c.get("/api/jobs").json()["jobs"]
-    assert len(items) == 21 and [j["job_id"] for j in items if j["kind"] == "example"] == [example_id]
+    assert len(items) == 26 and [j["job_id"] for j in items if j["kind"] == "example"] == [example_id]  # 목록 상한 없음 (예전 20 + 예시 1)
 
 
 def test_cleanup_never_selects_examples(tmp_path):

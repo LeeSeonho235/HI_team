@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { cardMeta, compareNames, madeJobs, publicFirst } from '../lib/galleryView'
 import { clampPage, pageCount } from '../lib/glossaryEdit'
+import { useKeepHeight } from '../lib/useKeepHeight'
+import { useDeletePick } from './DeletePick'
 
 // 위에는 [가나다순] [시간순] 두 칩만. [시간순]을 누르면 아래로 작은 메뉴가 열려 최신순·오래된 순·날짜별을 고른다
 const TIME_ORDERS = [
@@ -16,6 +18,7 @@ const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const SLIDE_MS = 400 // 칩 폭이 바뀌는 시간 (다른 칩 색 바뀜과 같은 0.4초)
 const PAGE_ROWS = 2 // 마이페이지: 한 쪽에 카드 두 줄 (줄당 카드 수는 화면 폭에 따라 CSS --grid-columns 4·3·2·1)
 const MIN_PAGE = 4 // 한 줄에 하나뿐인 좁은 화면에서도 한 쪽에 4개는 보이게
+const BROWSE_MAX = 20 // 첫 화면 둘러보기는 쪽 넘기기가 없어 최신 20개만 (서버 목록은 상한이 없어졌다. 예전 서버 상한과 같은 수)
 // CSS 의 --grid-columns 를 읽어 한 쪽 카드 수를 정한다. 화면 폭이 바뀌면 다시 센다.
 function usePageSize(on) {
   const read = () => {
@@ -82,7 +85,8 @@ function CardThumb({ job, name, tone }) {
 }
 
 // rise: 스크롤해서 화면에 들어올 때 첫 화면처럼 아래에서 떠오르며 나타난다 (한 번만). intro: 제목 아래 한 줄 안내
-export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보기', emptyText = '아직 만든 영상이 없어요', mode, rise = false, intro = '' }) {
+// onDelete 가 있으면(마이페이지) 제목 옆 휴지통으로 영상을 골라 지운다 (DeletePick.jsx, 끝나지 못한 작업과 같은 방식). 고르는 중에는 카드를 누르면 고른다
+export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보기', emptyText = '아직 만든 영상이 없어요', mode, rise = false, intro = '', onDelete, onDeleted }) {
   // 스크롤해서 둘러보기가 화면에 15% 들어오면 그때 한 번 떠오른다. 관찰할 수 없는 브라우저·움직임 줄이기 설정이면 바로 보인다
   const revealRef = useRef(null)
   const [shown, setShown] = useState(!rise)
@@ -149,7 +153,7 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
       document.removeEventListener('keydown', onKey)
     }
   }, [menu])
-  const made = madeJobs(jobs, mode).sort((a, b) => time(b) - time(a))
+  const made = madeJobs(jobs, mode).sort((a, b) => time(b) - time(a)).slice(0, mode === 'mine' ? undefined : BROWSE_MAX)
   const months = [...new Set(made.map(monthOf))] // 최신 달부터
   const picked = months.includes(month) ? month : months[0] || ''
   let items = made
@@ -161,12 +165,17 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
   const pages = paged ? pageCount(items.length, pageSize) : 1
   const current = paged ? clampPage(page, items.length, pageSize) : 0 // 화면이 넓어져 쪽 수가 줄면 마지막 쪽
   const shownItems = paged ? items.slice(current * pageSize, (current + 1) * pageSize) : items
+  const [gridRef, gridStyle] = useKeepHeight(paged && pages > 1, shownItems.length === pageSize, pageSize) // 마지막 쪽에 카드가 적어도 높이 그대로 (쪽 넘기기 버튼·화면이 움직이지 않게)
+  const { picking, picked: pickedIds, deleting, toggle, controls, errorLine } = useDeletePick({ ids: items.map((j) => j.job_id), onDelete: items.length > 0 ? onDelete : undefined, onDeleted, noun: '영상' })
 
   return (
-    <section ref={revealRef} className={rise ? `gallery reveal${shown ? ' is-in' : ''}` : 'gallery'} aria-labelledby="gallery-title">
+    <section ref={revealRef} className={`${rise ? `gallery reveal${shown ? ' is-in' : ''}` : 'gallery'}${picking ? ' is-picking' : ''}`} aria-labelledby="gallery-title">
       <div className="gallery-head">
         <div className="gallery-title-wrap">
-          <h2 id="gallery-title" className="section-title">{title}</h2>
+          <div className="gallery-title-row">
+            <h2 id="gallery-title" className="section-title">{title}</h2>
+            {controls}
+          </div>
           {intro && <p className="muted gallery-intro">{intro}</p>}
         </div>
         <div className="row" role="group" aria-label="정렬">
@@ -241,7 +250,7 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
           </div>
         </>
       ) : (
-        <ul className="gallery-grid">
+        <ul className="gallery-grid" ref={gridRef} style={gridStyle}>
           {shownItems.map((j) => {
             const name = j.name || j.job_id.slice(0, 8)
             const date = new Date(time(j)).toLocaleDateString('ko-KR')
@@ -250,11 +259,13 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
               <li key={j.job_id} className="pin-card">
                 <button
                   type="button"
-                  className="pin-button"
-                  aria-pressed={j.job_id === selectedId}
-                  onClick={() => onSelect(j.job_id)}
+                  className={`pin-button${picking && pickedIds.has(j.job_id) ? ' is-picked' : ''}`}
+                  aria-pressed={picking ? pickedIds.has(j.job_id) : j.job_id === selectedId}
+                  disabled={picking && deleting}
+                  onClick={() => (picking ? toggle(j.job_id) : onSelect(j.job_id))}
                 >
                   <CardThumb job={j} name={name} tone={CARD_TONE} />
+                  {picking && pickedIds.has(j.job_id) && <span className="mypage-picked-mark pin-picked-mark" aria-hidden="true">✓</span>}
                   <span className="pin-meta">
                     {date}
                     {/* 공개 범위 (로그인이 켜진 서버만): 공개 범위는 아이콘만(🌐 전체 공개 / 🔒 나만 보기, 올리면 글), 둘러보기는 만든 사람 이메일(예시는 예시 배지) (src/lib/galleryView.js) */}
@@ -286,6 +297,7 @@ export default function Gallery({ jobs, selectedId, onSelect, title = '둘러보
           </button>
         </nav>
       )}
+      {errorLine}
     </section>
   )
 }
