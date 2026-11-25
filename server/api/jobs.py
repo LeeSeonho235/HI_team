@@ -32,6 +32,7 @@ INPUT_NAME = "input.pptx"
 MOCK_STYLE = "explainer"  # 웹 mock 실행(흐름 A)의 화면 스타일. 서버 상수이고 요청에서는 받지 않는다 (진짜 실행도 deck_real.STYLE 로 explainer)
 LECTURE_FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}\.mp4$")
 STATE_KEYS = ("pending", "running", "done", "failed")
+THUMB_WAIT_SEC = 35.0  # 같은 작업의 앞선 썸네일을 기다리는 최대 시간 (썸네일 제한 시간 30초보다 조금 길게)
 EDIT_PENDING_NAME = ".edit_pending.json"  # 씬 수정을 시작하기 전 3_script/scenes.json 복사본 (서버가 끊겼을 때 되돌리는 용도)
 FLOW_DECK, FLOW_DOC = "deck", "doc"
 KIND_UPLOAD, KIND_EXAMPLE = "upload", "example"  # example = 서버 관리자가 register_result 로 등록한 미리 만든 결과
@@ -378,6 +379,7 @@ class JobManager:
         self._active: dict[str, threading.Thread] = {}
         self._cancellable: set[str] = set()  # 취소할 수 있는 실행 (대본 수정·읽는 법 수정은 빠진다)
         self._progress: dict[str, dict] = {}
+        self._thumbs: dict[str, threading.Thread] = {}  # 슬롯을 돌려준 뒤 썸네일을 만드는 중인 스레드 (슬롯과 별개. 삭제가 기다리고, 같은 작업의 썸네일은 한 번에 하나)
 
     # --- 동시 실행 상한 (큐 없음: 가득 차면 busy)
     def running_count(self) -> int:
@@ -431,13 +433,19 @@ class JobManager:
         """이 작업의 러너 스레드가 끝나길 최대 timeout 초 기다린다 (작업 삭제용). 끝났거나 돌고 있지 않았으면 True."""
         with self._lock:
             t = self._active.get(job_id)
-        if t is None:
-            return True
-        t.join(timeout)
-        if t.is_alive():
-            return False
-        with self._lock:  # join 이 끝나도 finally 의 슬롯 반납이 막 끝난 참이다: 같은 스레드가 아직 남아 있으면 기다린 것이 아니다
-            return self._active.get(job_id) is not t
+        if t is not None:
+            t.join(timeout)
+            if t.is_alive():
+                return False
+            with self._lock:  # join 이 끝나도 finally 의 슬롯 반납이 막 끝난 참이다: 같은 스레드가 아직 남아 있으면 기다린 것이 아니다
+                if self._active.get(job_id) is t:
+                    return False
+        with self._lock:  # 슬롯을 돌려준 뒤 썸네일을 만드는 스레드도 끝나길 기다린다 (지운 폴더에 파일을 만들지 않게)
+            th = self._thumbs.get(job_id)
+        if th is not None:
+            th.join(timeout)
+            return not th.is_alive()
+        return True
 
     def _run_deck(self, job_dir: Path, on_progress: ProgressFn) -> None:
         # 인자가 고정이다: mock, 확인 단계 우회 없음(yes=False 이지만 mock 이라 묻지 않는다), 키 없는 설정, provider 직접 주입 없음
@@ -457,6 +465,8 @@ class JobManager:
                 self._progress[job_id] = {"stage": stage, "state": state, **{k: v for k, v in info.items() if isinstance(v, int | bool)}}
             proc.check_cancelled()  # 단계 사이에서도 취소 표시를 본다
 
+        want_thumb = False
+        prev: threading.Thread | None = None
         proc.bind(job_id)
         try:
             work(job_dir, on_progress)
@@ -469,11 +479,7 @@ class JobManager:
                 self.store.mark_failed(job_dir, code or "unexpected_error")
         else:
             log.info("job %s step finished", job_id)
-            if self.thumb_fn is not None and not proc.is_cancelled(job_id) and self.store.status(job_dir).get("state") == "done":
-                try:
-                    self.thumb_fn(job_dir)
-                except Exception as e:  # noqa: BLE001  (썸네일이 작업을 실패시키지 않게)
-                    log.info("job %s thumbnail failed: %s", job_id, type(e).__name__)
+            want_thumb = self.thumb_fn is not None and not proc.is_cancelled(job_id) and self.store.status(job_dir).get("state") == "done"
         finally:
             if proc.is_cancelled(job_id):
                 self.store.mark_cancelled(job_dir)  # 어떤 코드로 멈췄든 사용자가 취소한 작업은 cancelled 로 남긴다
@@ -481,5 +487,26 @@ class JobManager:
             proc.close_group(job_id)
             with self._lock:
                 self._cancellable.discard(job_id)
-                self._active.pop(job_id, None)
+                self._active.pop(job_id, None)  # 썸네일보다 먼저: status 가 done 이 된 뒤 곧바로 다음 수정이 시작될 수 있다
                 self._progress.pop(job_id, None)
+                if want_thumb:  # 같은 잠금 안에서 등록한다: 슬롯이 비었는데 썸네일 스레드도 안 보이는 틈이 없다 (삭제가 그 사이에 지우지 않게)
+                    prev = self._thumbs.get(job_id)
+                    self._thumbs[job_id] = threading.current_thread()
+        if want_thumb:
+            self._make_thumb(job_id, job_dir, prev)
+
+    def _make_thumb(self, job_id: str, job_dir: Path, prev: threading.Thread | None) -> None:
+        """슬롯을 돌려준 뒤 썸네일을 만든다. 실패해도 작업은 성공이다. 이 사이에 다음 수정이 시작돼도 안전하다:
+        같은 작업의 이전 썸네일이 끝나길 먼저 기다리고(thumb.tmp.jpg 를 같이 쓰지 않게), 이 작업이 다시 done 이 아니면 만들지 않는다."""
+        me = threading.current_thread()
+        try:
+            if prev is not None and prev is not me:
+                prev.join(THUMB_WAIT_SEC)
+            if self.thumb_fn is not None and job_dir.is_dir() and self.store.status(job_dir).get("state") == "done":
+                self.thumb_fn(job_dir)
+        except Exception as e:  # noqa: BLE001  (썸네일이 작업을 실패시키지 않게)
+            log.info("job %s thumbnail failed: %s", job_id, type(e).__name__)
+        finally:
+            with self._lock:
+                if self._thumbs.get(job_id) is me:
+                    del self._thumbs[job_id]

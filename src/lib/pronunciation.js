@@ -98,6 +98,16 @@ export function rowsToEntries(rows) {
   return { entries: ok ? entries : null, errors, count: Object.keys(entries).length }
 }
 
+// 고른 낱말 줄을 취소한다 (아직 적용 전이라 서버와 상관없이 입력줄만 뺀다). 마지막 줄이면 빈 줄 하나를 남긴다 (fresh: 새 빈 줄)
+export const dropRow = (rows, id, fresh) => {
+  const rest = rows.filter((r) => r.id !== id)
+  return rest.length ? rest : [fresh]
+}
+// 이미 적용한 읽는 법을 지울 때의 안내: 지우면 이 영상에서 그 낱말이 든 장면의 목소리를 원래 읽는 법으로 다시 만든다 (이미 만든 영상에도 바로 반영).
+// 용어 사전에 있는 낱말은 사전에서도 지워져 다음 영상부터 원래대로 읽는다
+export const REMOVE_NOTE = '✕로 지우면 이 영상에서 그 낱말이 든 장면의 목소리가 원래 읽는 법으로 다시 만들어져요. 용어 사전에 있는 낱말은 사전에서도 지워져 다음 영상부터 원래대로 읽어요.'
+export const PICK_NOTE = '낱말을 다시 누르거나 줄 끝의 ✕를 누르면 선택이 취소돼요. [적용하기]를 누르기 전에는 아무것도 바뀌지 않아요.'
+
 // ---- 고친 대본이 있어도 읽는 법을 저장해 두고(rebuild=false), 아직 안 만든 씬(낡은 씬)을 [이대로 만들기]와 함께 다시 만드는 계산
 // 서버 계약: GET .../pronunciation/stale → {stale: [씬 번호], tts?: {new_chars, batches: [{scenes, new_chars}], edits_used, edits_max, exceeded}} (tts 는 진짜 음성만)
 //            POST .../pronunciation/check (detail: true) → reasons: {낱말: not_found | same_reading | not_registered}

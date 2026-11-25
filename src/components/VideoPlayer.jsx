@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  RATES, RATE_KEY, SKIP_SEC, formatTime, parseRate, percent, rateLabel, shortcutFor, skipTo, stepRate, timeAtX,
+  RATES, RATE_KEY, SKIP_SEC, barDragStarts, barMoveAction, formatTime, makeSeekThrottle, parseRate, percent, rateLabel, shortcutFor, skipTo, stepRate, timeAtX,
 } from '../lib/videoControls'
 import './VideoPlayer.css'
 
@@ -72,6 +72,7 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
   const [active, setActive] = useState(false) // 마우스를 움직인 지 얼마 안 됐다 (재생바 보이기)
   const [menu, setMenu] = useState(false) // 배속 메뉴
   const [dragT, setDragT] = useState(null) // 진행바를 끄는 중이면 그 시각
+  const [hoverT, setHoverT] = useState(null) // 눌리지 않은 채 진행바 위에 올린 자리의 시각 (미리보기 표시만, 영상은 옮기지 않는다)
   const [full, setFull] = useState(false)
   const [tapHidden, setTapHidden] = useState(false) // 손가락으로 눌러 재생바를 숨겼다 (멈춤이어도 숨긴다)
   const [loadFailed, setLoadFailed] = useState(false) // 영상을 불러오지 못했다 (주소가 만료됐거나 파일이 없다)
@@ -215,21 +216,38 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
     const r = bar.getBoundingClientRect()
     return timeAtX(e.clientX, r.left, r.width, v.duration)
   }
+  // 끄는 동안 영상 위치는 100ms 마다 한 번만 옮기고 (SEEK_THROTTLE_MS), 손을 떼면 마지막 위치로 한 번 더 옮긴다
+  const seeker = useRef(null)
+  if (!seeker.current) seeker.current = makeSeekThrottle((t) => { const v = videoRef.current; if (v) v.currentTime = t })
+  const lastDragT = useRef(0)
+  useEffect(() => () => seeker.current.cancel(), [])
+  const dragging = useRef(false) // 누르고 끄는 중 (state 는 다음 그림 전까지 옛값이라 move 가 연달아 올 때를 위해 ref 로 따로 둔다)
   function onBarDown(e) {
+    if (!barDragStarts(e)) return
     const t = seekAt(e)
     if (t === null) return
     e.currentTarget.setPointerCapture(e.pointerId)
+    dragging.current = true
+    lastDragT.current = t
     setDragT(t)
-    video().currentTime = t
+    setHoverT(null)
+    seeker.current.flush(t)
   }
+  // 눌렀을 때만 옮긴다. 누르지 않은 hover 는 미리보기 시각만 갱신 (영상 위치는 그대로)
   function onBarMove(e) {
-    if (dragT === null) return
     const t = seekAt(e)
     if (t === null) return
+    const action = barMoveAction(dragging.current, e)
+    if (action === 'hover') { if (e.pointerType === 'mouse') setHoverT(t); return }
+    if (action === 'end') { onBarUp(); return }
+    lastDragT.current = t
     setDragT(t)
-    video().currentTime = t
+    seeker.current.push(t)
   }
+  // 놓으면(또는 끌기가 끊기면) 마지막 위치로 정확히 한 번 옮기고 끝낸다
   function onBarUp() {
+    if (dragging.current) seeker.current.flush(lastDragT.current)
+    dragging.current = false
     setDragT(null)
   }
 
@@ -297,8 +315,12 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
           aria-valuemin={0} aria-valuemax={Math.round(st.dur)} aria-valuenow={Math.round(shownT)}
           aria-valuetext={`${formatTime(shownT)} / ${formatTime(st.dur)}`}
           style={{ '--played': `${percent(shownT, st.dur)}%` }}
-          onPointerDown={onBarDown} onPointerMove={onBarMove} onPointerUp={onBarUp} onPointerCancel={onBarUp}
+          onPointerDown={onBarDown} onPointerMove={onBarMove} onPointerUp={onBarUp} onPointerCancel={onBarUp} onLostPointerCapture={onBarUp}
+          onPointerLeave={() => setHoverT(null)}
         >
+          {hoverT !== null && dragT === null && (
+            <span className="player-progress-hover" aria-hidden="true" style={{ left: `${percent(hoverT, st.dur)}%` }}>{formatTime(hoverT)}</span>
+          )}
           <div className="player-progress-track"><div className="player-progress-fill" /></div>
           <div className="player-progress-thumb" />
         </div>

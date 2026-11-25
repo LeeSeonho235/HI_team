@@ -148,6 +148,7 @@ const ERROR_TEXT = {
   pptx_in_doc: 'PPT 파일은 문서로 올릴 수 없어요. PPT로 만들기에서 올려 주세요',
   not_a_pdf: '올바른 PDF 파일이 아니에요',
   sources_empty: '올린 문서에서 읽을 글을 찾지 못했어요',
+  outline_failed: '목차를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요',
   read_failed: '글자를 읽는 중 문제가 생겼어요. 잠시 뒤 다시 올려 주세요',
   read_limit_exceeded: '오늘 읽을 수 있는 쪽 수를 넘었어요. 내일 다시 올려 주세요',
   pdf_scanned: "이 PDF는 글자가 그림으로만 들어 있어 읽지 못했어요. PPT 파일을 그대로 올리거나 'PDF 내보내기'로 다시 만들어 올려 주세요.",
@@ -305,12 +306,14 @@ export const realEditNotice = (data) => (data && data.real
     : 'AI 목소리로 만든 영상이에요. 고친 장면만 목소리를 다시 만들고, 이때 사용량이 들어요')
   : null)
 // 자동으로 소리 있는 영상을 만드는 서버(config.real_auto)일 때만 업로드 화면에 보이는 안내 (없으면 null)
+// 업로드 화면과 목차 확인 화면이 같이 쓰는 추천 문구 형식
+export const recommendLine = (minutes, points) => `${minutes}분을 추천해요 · 핵심 내용 ${points}개`
 // 문서 화면의 추천 분량 안내 한 줄. rec: 'loading' | { minutes, points, over } | { minutes: null, reason } | null
 export const recommendText = (rec) => {
   if (rec === 'loading') return '자료를 읽고 추천 분량을 계산하고 있어요…'
   if (!rec || !rec.minutes) return '' // 읽을 글이 없으면 [목차 만들기]에서 이유를 알려 준다
-  if (rec.over) return `자료가 많아 ${rec.minutes}분을 추천해요. ${rec.minutes}분에도 자료의 일부만 담겨요`
-  return `이 자료는 ${rec.minutes}분을 추천해요. 핵심 내용 ${rec.points}개가 모두 담겨요`
+  if (rec.over) return `자료가 많아 ${rec.minutes}분을 추천해요 · ${rec.minutes}분에도 자료의 일부만 담겨요`
+  return recommendLine(rec.minutes, rec.points)
 }
 
 // PPT 화면: 분량을 고를 수 없다는 안내와, 파일을 넣으면 예상 길이 한 줄. est: 'loading' | { slides, minutes | null } | null
@@ -405,8 +408,21 @@ export const sentenceEnd = (text) => (/[.?!]$/.test(text.trim()) ? text : `${tex
 export function lengthHintText(hint) {
   if (!hint || !hint.over) return null
   const rec = hint.recommended_minutes
-  if (!rec) return { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null }
-  return { text: `항목이 많아 ${rec}분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.`, minutes: rec, button: `${rec}분으로 바꾸기` }
+  const n = hint.points
+  if (!rec) return { text: n ? `핵심 내용 ${n}개는 10분에도 다 담기지 않아요. 항목을 줄여 주세요.` : '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null }
+  if (!n) return { text: `항목이 많아 ${rec}분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.`, minutes: rec, button: `${rec}분으로 바꾸기` }
+  // 업로드 화면과 같은 계산·같은 문구 형식. 실제 항목이 업로드 때 어림한 개수보다 많으면 그 이유를 보인다
+  const est = hint.estimated_points
+  const more = est && n > est ? `, 자료 글자 수로 어림한 ${est}개보다 실제 항목이 ${n - est}개 더 많아요` : ''
+  return { text: `${recommendLine(rec, n)} (${hint.minutes}분에는 다 담기지 않아요${more}). 분량을 늘리거나 항목을 줄여 주세요.`, minutes: rec, button: `${rec}분으로 바꾸기` }
+}
+
+// 분량 칸 기본값: 추천이 도착하면 추천값을 따른다. 사용자가 직접 고른 값(picked)·이어 만들기·이미 다른 값으로 바뀐 칸은 그대로 둔다.
+// current: 지금 칸 값, base: 처음 기본값, lastAuto: 직전에 자동으로 넣은 값. 바꿀 값이 없으면 null
+export function autoMinutes({ rec, picked, continued, current, base, lastAuto }) {
+  if (!rec || !rec.minutes || picked || continued) return null
+  if (current !== base && current !== lastAuto) return null
+  return rec.minutes === current ? null : rec.minutes
 }
 
 // 화면 종류(템플릿 id) → 사용자용 이름. 표시에만 쓴다 (데이터·API 는 id 그대로). 모르는 id 는 '일반 화면'

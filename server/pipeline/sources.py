@@ -149,13 +149,26 @@ def _sections(
     return pptx_sections(parse_pptx(path).data)
 
 
+def _split_budget(sizes: list[int], total: int) -> list[int]:
+    """파일별 글자 수 몫. 합이 total 이하면 전부 그대로. 넘으면 작은 파일부터 "남은 몫 / 남은 파일 수"와 비교해 작으면 전부 주고, 남는 몫은 큰 파일들이 똑같이 나눈다."""
+    if sum(sizes) <= total:
+        return list(sizes)
+    out = [0] * len(sizes)
+    left, remaining = total, len(sizes)
+    for i in sorted(range(len(sizes)), key=lambda k: sizes[k]):
+        share = left // remaining
+        out[i] = min(sizes[i], share)
+        left -= out[i]
+        remaining -= 1
+    return out
+
+
 def build_sources(paths: list[Path], root: Path = REPO_ROOT, limits: Limits | None = None, read_dir: Path | None = None) -> dict:
     limits = limits or Limits()
     warnings: list[dict] = []
     sources: list[dict] = []
     seen: dict[str, str] = {}
-    total = 0
-    budget_hit = False
+    prepared: list[dict] = []  # 읽은 파일들 (글자 수를 나누기 전)
 
     if len(paths) > limits.max_files:
         dropped = [display_name(str(p)) for p in paths[limits.max_files :]]
@@ -164,9 +177,6 @@ def build_sources(paths: list[Path], root: Path = REPO_ROOT, limits: Limits | No
 
     for path in paths:
         name = display_name(str(path))
-        if budget_hit:
-            _warn(warnings, "source_skipped_limit", name, f"전체 글자 상한 {limits.max_total_chars}자에 이미 닿음")
-            continue
         reason = _check_path(path, root)
         if reason:
             _warn(warnings, "path_rejected", name, reason)
@@ -198,30 +208,39 @@ def build_sources(paths: list[Path], root: Path = REPO_ROOT, limits: Limits | No
             _warn(warnings, "empty_source", name, "읽을 글이 없음", sid)
             continue
 
+        prepared.append({"name": name, "sid": sid, "kind": kind, "digest": digest, "meta": meta, "pieces": pieces})
+
+    # 합계가 상한을 넘으면 파일마다 몫을 나눈다 (앞 파일이 다 차지하고 뒤 파일이 통째로 빠지지 않게): 작은 파일은 전부 쓰고, 남는 몫은 큰 파일들이 똑같이 나눠 가진다
+    budgets = _split_budget([sum(len(pc.text) for pc in e["pieces"]) for e in prepared], limits.max_total_chars)
+    total = 0
+    for e, budget in zip(prepared, budgets, strict=True):
+        name, sid = e["name"], e["sid"]
         chunks: list[dict] = []
         counter: dict[str, int] = {}
-        for i, pc in enumerate(pieces):
+        used = 0
+        cut_from = None
+        for i, pc in enumerate(e["pieces"]):
+            n = len(pc.text)
+            if chunks and used + n > budget:  # 파일마다 첫 조각은 늘 넣는다 (일부라도 들어가게)
+                cut_from = i
+                break
             (key, val), = pc.loc.items()
             loc_key = f"{_LOC_PREFIX[key]}{val}"
             counter[loc_key] = counter.get(loc_key, 0) + 1
             cid = f"{sid}:{loc_key}:{counter[loc_key]}"
-            n = len(pc.text)
-            if total + n > limits.max_total_chars:
-                rest = sum(len(p.text) for p in pieces[i:])
-                _warn(
-                    warnings, "total_chars_truncated", name,
-                    f"전체 글자 상한 {limits.max_total_chars}자: 이 조각부터 {len(pieces) - i}조각 {rest}자를 넣지 않음",
-                    sid, cid,
-                )  # fmt: skip
-                budget_hit = True
-                break
-            total += n
+            used += n
             chunks.append({"id": cid, "loc": pc.loc, "heading": pc.heading, "origin": pc.origin, "text": pc.text, "char_count": n})
-        if not chunks:
-            continue
-        src = {"id": sid, "file": name, "kind": kind, "sha256": digest, **meta}
-        src["truncated"] = budget_hit
-        src["char_count"] = sum(c["char_count"] for c in chunks)
+        if cut_from is not None:
+            rest = sum(len(p.text) for p in e["pieces"][cut_from:])
+            _warn(
+                warnings, "total_chars_truncated", name,
+                f"전체 글자 상한 {limits.max_total_chars}자를 파일마다 나눔: 이 파일은 앞 {used}자만 넣고 {len(e['pieces']) - cut_from}조각 {rest}자를 넣지 않음",
+                sid, chunks[-1]["id"],
+            )  # fmt: skip
+        total += used
+        src = {"id": sid, "file": name, "kind": e["kind"], "sha256": e["digest"], **e["meta"]}
+        src["truncated"] = cut_from is not None
+        src["char_count"] = used
         src["chunks"] = chunks
         sources.append(src)
 

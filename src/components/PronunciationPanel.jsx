@@ -4,7 +4,7 @@ import { getGlossary } from '../api'
 import { editLimitText } from '../lib/format'
 import { useConfirm } from './ConfirmDialog'
 import { smoothScrollTo } from '../lib/revealBelow'
-import { MAX_ROWS, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesWithWord, speechSegments } from '../lib/pronunciation'
+import { MAX_ROWS, PICK_NOTE, REMOVE_NOTE, dropRow, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesWithWord, speechSegments } from '../lib/pronunciation'
 
 // 발음 교정 (대본 수정 화면의 씬 아래, 기본 접힘): 목소리가 실제로 읽는 글을 보여 주고, 낱말의 읽는 법을 정한다.
 // 등록하는 곳은 하나: 낱말 + 읽는 법 줄을 여러 개 적고(+ 낱말 추가) [적용하기] 한 번에 모두 이 영상에 적용한다 (다시 만들기도 한 번).
@@ -132,7 +132,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     if (disabled) return
     setError('')
     const same = rows.find((r) => r.word.trim() === w)
-    if (same) return focusSay(same.id)
+    if (same) return setRows(dropRow(rows, same.id, newRow())) // 이미 고른 낱말을 다시 누르면 선택 취소
     const say = glossary[w] || current || ''
     const empty = rows.find((r) => !r.word.trim() && !r.say.trim())
     if (empty) {
@@ -144,6 +144,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     setRows([...rows, row])
     focusSay(row.id)
   }
+  const unpick = (id) => { setRows(dropRow(rows, id, newRow())); setError('') } // 고른 줄 취소 (적용 전이라 입력줄만 뺀다)
   const setRow = (id, patch) => { setRows(rows.map((r) => (r.id === id ? { ...r, ...patch } : r))); setError('') }
   function addRow() {
     if (rows.length >= MAX_ROWS) return setError(`한 번에 ${MAX_ROWS}개까지 적용할 수 있어요`)
@@ -221,6 +222,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
                 </li>
               ))}
             </ul>
+            <p className="muted pron-note">{REMOVE_NOTE}</p>
           </div>
         )}
         {rows.map((r) => {
@@ -243,6 +245,8 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
                   <input type="checkbox" checked={r.all} disabled={saving || disabled} onChange={(e) => setRow(r.id, { all: e.target.checked })} />
                   용어 사전에 추가
                 </label>
+                <button type="button" className="ghost pron-remove" aria-label={r.word.trim() ? `${r.word.trim()} 선택 취소` : '이 줄 지우기'} title="선택 취소"
+                  disabled={saving || disabled} onClick={() => unpick(r.id)}>✕</button>
               </div>
               {hints.length > 0 && (
                 <p className="pron-row pron-hints">
@@ -256,6 +260,7 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
             </div>
           )
         })}
+        <p className="muted pron-note">{PICK_NOTE}</p>
         <p className="pron-add">
           <button type="button" className="ghost" disabled={saving || disabled || rows.length >= MAX_ROWS} onClick={addRow}>+ 낱말 추가</button>
           {/* [+ 낱말 추가] 옆: 줄마다 있는 "용어 사전에 추가"의 뜻 */}

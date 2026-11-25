@@ -31,14 +31,22 @@ def test_estimate_reuses_length_fit_constants():
 
 @pytest.mark.parametrize("minutes", range(MIN_MINUTES, MAX_MINUTES + 1))
 def test_over_starts_at_smallest_point_count_above_cap(minutes):
+    # 통일 계산: 경고는 길이 어림이 한도를 넘을 때만 (#211 의 "예산 허용 폭" 조건은 없앴다: 업로드 추천과 같은 한 가지 기준)
     cap = cap_seconds(minutes)
     n = 0
     while estimate_outline_seconds(n + 1) <= cap:  # 한도 안(같으면 통과)에서 가장 큰 개수
         n += 1
     assert length_hint(_outline(minutes, n)) == {}
     hint = length_hint(_outline(minutes, n + 1))["length_hint"]
-    assert hint["over"] is True and hint["minutes"] == minutes
+    assert hint["over"] is True and hint["minutes"] == minutes and hint["points"] == n + 1
     assert hint["estimated_seconds"] > hint["cap_seconds"] - 0.05
+    assert hint["recommended_minutes"] is None or hint["recommended_minutes"] > minutes
+
+
+def test_four_minutes_nine_points_is_over_again_with_reason_data():
+    # 예산이 허용하는 9개(4분)는 한도(8개)를 넘는다: #211 은 조용히 통과시켰지만 이제 업로드와 같은 기준으로 알린다
+    hint = length_hint(_outline(4, 9), estimated=8)["length_hint"]
+    assert hint["recommended_minutes"] == 5 and hint["points"] == 9 and hint["estimated_points"] == 8
 
 
 def test_exactly_at_cap_passes(monkeypatch):

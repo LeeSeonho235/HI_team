@@ -268,16 +268,31 @@ def test_too_many_files(tmp_path):
     assert codes(data) == ["too_many_files"] and data["warnings"][0]["file"] == "f2.md, f3.md"
 
 
-def test_total_chars_truncated_records_where(tmp_path):
-    first = _md(tmp_path, "first.md", "\n\n".join(f"## 절 {i}\n\n" + "가" * 200 for i in range(5)))
+def test_total_chars_is_split_fairly_so_every_file_gets_in(tmp_path):
+    first = _md(tmp_path, "first.md", "\n\n".join(f"## 절 {i}\n\n" + "가" * 200 for i in range(5)))  # 1000자 이상
     second = _md(tmp_path, "second.md", "둘째 자료")
     data = build([first, second], tmp_path, max_total_chars=500)
-    (src,) = data["sources"]
-    assert len(src["chunks"]) == 2 and src["truncated"] is True and data["total_chars"] == 400
-    w1, w2 = data["warnings"]
-    assert w1["code"] == "total_chars_truncated" and w1["source"] == src["id"]
-    assert w1["chunk"] == f"{src['id']}:l11:1" and "3조각 600자" in w1["detail"]
-    assert w2["code"] == "source_skipped_limit" and w2["file"] == "second.md"
+    s1, s2 = data["sources"]  # 둘 다 들어간다 (예전에는 둘째가 통째로 빠졌다)
+    assert s2["file"] == "second.md" and s2["truncated"] is False and s2["char_count"] == len("둘째 자료")
+    assert s1["truncated"] is True and len(s1["chunks"]) >= 1 and s1["char_count"] <= 500 - s2["char_count"]
+    (w,) = data["warnings"]
+    assert w["code"] == "total_chars_truncated" and w["file"] == "first.md" and w["source"] == s1["id"]
+    assert "source_skipped_limit" not in [x["code"] for x in data["warnings"]]
+    assert data["total_chars"] == s1["char_count"] + s2["char_count"]
+
+
+def test_split_budget_small_files_keep_all_and_big_files_share_the_rest():
+    from pipeline.sources import _split_budget
+
+    assert _split_budget([10, 20], 100) == [10, 20]  # 합이 상한 이하면 그대로
+    assert _split_budget([10, 1000, 1000], 100) == [10, 45, 45]  # 작은 파일은 전부, 남은 몫은 큰 파일이 똑같이
+    assert sum(_split_budget([300, 300, 300, 300], 500)) <= 500 and min(_split_budget([300, 300, 300, 300], 500)) == 125
+
+
+def test_every_file_keeps_at_least_its_first_chunk_even_with_a_tiny_share(tmp_path):
+    files = [_md(tmp_path, f"f{i}.md", f"{i}번 자료 " + "나" * 300) for i in range(4)]  # 내용이 같으면 중복으로 빠지므로 다르게
+    data = build(files, tmp_path, max_total_chars=100)
+    assert len(data["sources"]) == 4 and all(len(s["chunks"]) >= 1 for s in data["sources"])
 
 
 # ---------- 결정성, CLI ----------

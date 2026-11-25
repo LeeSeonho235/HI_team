@@ -166,9 +166,9 @@ def test_prompt_roles():
     intro = sg.build_prompts(scene(role="intro"))[0]
     outro = sg.build_prompts(scene(role="outro"))[0]
     body = sg.build_prompts(scene(role="body"))[0]
-    assert "공감 질문(훅)" in intro and "다음 강의 예고" not in intro
-    assert "다음 강의 예고" in outro and "공감 질문(훅)" not in outro
-    assert "공감 질문" not in body and "다음 강의 예고" not in body
+    assert "공감 질문(훅)" in intro and "마무리 문장" not in intro
+    assert "마무리 문장은 정해 둔 문구가 없습니다" in outro and "공감 질문(훅)" not in outro
+    assert "공감 질문" not in body and "마무리 문장" not in body
 
 
 def test_prompt_injection_in_source_not_expanded():
@@ -204,7 +204,7 @@ def test_mock_role_content():
     assert "?" in sg.template_script(scene(role="intro"))
     assert "?" not in sg.template_script(scene(role="body", target_chars=70)).split("괜찮죠")[0]
     outro = sg.template_script(scene(role="outro", target_chars=90))
-    assert "다음 강의" in outro and "정리하면" in outro
+    assert "다음 강의" not in outro and "정리하면" in outro
 
 
 def test_mock_run_outputs_lecture_format(tmp_path):
@@ -775,6 +775,8 @@ def test_three_item_mock_script_unchanged_except_over_long_sentences():
     for g in GOLDEN["template_script"]:
         sc = {**g["scene"], "template": "title_bullets"}
         new = sg.template_script(sc)
+        # 마무리 고정 문장이 "다음 강의에서 이어서 만나요."(예고) -> "지금까지 핵심을 짚어 봤어요."로 바뀐 것만 맞춰 비교한다
+        g = {**g, "script": g["script"].replace("다음 강의에서 이어서 만나요.", "지금까지 핵심을 짚어 봤어요.")}
         if new == g["script"]:
             continue
         # 달라도 되는 경우: 예전 대본에 50자 초과 문장이 있어 mock 이 실패하던 때뿐

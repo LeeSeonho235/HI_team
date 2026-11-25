@@ -2,13 +2,17 @@
 
 import json
 import math
+
+import pytest
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 from test_api_doc import MD, make, no_network  # noqa: F401  (no_network: 자동 적용 fixture)
 
-from pipeline.outline import MAX_MINUTES, budget, load_sources
-from pipeline.recommend_minutes import needed_points, points_at, recommend
+from api.doc_flow import length_hint
+from pipeline.length_fit import estimate_outline_seconds, cap_seconds, max_points_at, recommend_for_points, recommended_minutes
+from pipeline.outline import MAX_MINUTES, MIN_MINUTES, load_sources
+from pipeline.recommend_minutes import estimated_points, needed_points, points_at, recommend
 
 
 def sources_of(tmp_path, chunks, name="a.md"):
@@ -36,12 +40,14 @@ def test_plain_text_is_measured_by_characters_not_sentences(tmp_path):
     assert needed_points(src) == math.ceil(len(text) / 180)
     rec = recommend(src)
     assert not rec["over"] and rec["minutes"] < MAX_MINUTES
-    assert budget(rec["minutes"]).points >= needed_points(src) > budget(rec["minutes"] - 1).points  # 1분 짧으면 덜 담긴다
-    assert rec["points"] == points_at(src, rec["minutes"])  # 화면 숫자는 그 분량 목차의 실제 개수
+    assert recommended_minutes(needed_points(src)) == rec["minutes"]  # 목차 화면과 같은 계산
+    assert estimate_outline_seconds(needed_points(src)) <= cap_seconds(rec["minutes"])
+    assert estimate_outline_seconds(needed_points(src)) > cap_seconds(rec["minutes"] - 1)  # 1분 짧으면 한도를 넘는다
+    assert rec["points"] == needed_points(src)  # 화면 숫자는 어림한 개수 그대로
 
 
 def test_long_material_is_marked_over(tmp_path):
-    src = sources_of(tmp_path, [(None, sentences(200))], name="a.txt")  # 약 5천 자: 10분 칸(22개 x 180자)보다 많다
+    src = sources_of(tmp_path, [(None, sentences(200))], name="a.txt")  # 약 5천 자: 10분 한도(개수)보다 많다
     rec = recommend(src)
     assert rec["minutes"] == MAX_MINUTES and rec["over"]
 
@@ -52,7 +58,7 @@ def test_markdown_headings_need_at_least_one_point_per_section(tmp_path):
     src = sources_of(tmp_path, chunks)
     assert needed_points(src) == 3
     rec = recommend(src)
-    assert rec == {"minutes": 2, "points": points_at(src, 2), "over": False}
+    assert rec == {"minutes": 2, "points": 3, "over": False}  # 섹션 3개 = 어림 3개 (2분 한도 3개)
 
 
 def test_markdown_short_sentences_do_not_stretch_the_length(tmp_path):
@@ -69,7 +75,61 @@ def test_markdown_all_used_is_not_over(tmp_path):
     long = "가" * 3000 + "는 긴 한 문장이다."  # 한 섹션 한 문장: 글자 어림은 17개지만 목차에는 1개뿐
     src = sources_of(tmp_path, [("제목 > 1장", long), ("제목 > 2장", sentences(1))])
     rec = recommend(src)
-    assert not rec["over"] and rec["points"] == points_at(src, rec["minutes"])
+    assert not rec["over"] and rec["points"] == estimated_points(src) == points_at(src, MAX_MINUTES)
+
+
+# ---------------------------------------------------------------- 두 화면이 같은 계산 (업로드 추천 = 목차 확인 추천)
+
+
+def _outline(minutes, n):
+    return {"minutes": minutes, "sections": [{"points": [{"text": "가"}] * n}]}
+
+
+@pytest.mark.parametrize("n", range(1, 24))
+def test_upload_and_outline_screens_agree_when_counts_match(n):
+    rec = recommend_for_points(n)
+    for chosen in range(MIN_MINUTES, MAX_MINUTES + 1):
+        hint = length_hint(_outline(chosen, n), estimated=n).get("length_hint")
+        if chosen >= rec["minutes"] or rec["over"] and chosen == MAX_MINUTES:
+            assert hint is None  # 추천 분량 이상을 골랐으면 경고 없음 (업로드 추천을 따른 경우 항상 여기)
+        else:
+            assert hint["recommended_minutes"] == (None if rec["over"] else rec["minutes"])
+            assert hint["points"] == n and hint["estimated_points"] == n
+
+
+def test_followed_upload_recommendation_never_warns_in_outline(tmp_path):
+    for k in (1, 3, 8, 14, 30, 60):
+        src = sources_of(tmp_path, [(None, sentences(k))], name="a.txt")
+        rec = recommend(src)
+        assert length_hint(_outline(rec["minutes"], rec["points"]), estimated=rec["points"]) == {} or rec["over"]
+
+
+@pytest.mark.parametrize("minutes", range(MIN_MINUTES, MAX_MINUTES + 1))
+def test_boundary_at_each_minute(minutes):
+    top = max_points_at(minutes)
+    assert recommended_minutes(top) <= minutes and recommend_for_points(top)["minutes"] <= minutes
+    assert recommended_minutes(top + 1) is None or recommended_minutes(top + 1) > minutes
+    assert length_hint(_outline(minutes, top)) == {}
+    hint = length_hint(_outline(minutes, top + 1))["length_hint"]
+    assert hint["recommended_minutes"] in (None, *range(minutes + 1, MAX_MINUTES + 1))
+
+
+def test_boundary_values_are_pinned():
+    assert [max_points_at(m) for m in (2, 3, 4, 5, 10)] == [3, 5, 8, 11, 24]
+    assert recommend_for_points(3) == {"minutes": 2, "points": 3, "over": False}
+    assert recommend_for_points(4)["minutes"] == 3
+    assert recommend_for_points(24) == {"minutes": 10, "points": 24, "over": False}
+    assert recommend_for_points(25) == {"minutes": 10, "points": 24, "over": True}
+
+
+def test_outline_with_more_items_than_estimated_shows_the_difference():
+    hint = length_hint(_outline(3, 7), estimated=5)["length_hint"]  # 업로드 때 5개(3분), Claude 가 7개
+    assert hint["points"] == 7 and hint["estimated_points"] == 5 and hint["recommended_minutes"] == 4
+
+
+def test_estimated_points_matches_upload_recommendation(tmp_path):
+    src = sources_of(tmp_path, [(None, sentences(45))], name="a.txt")
+    assert recommend(src)["points"] == estimated_points(src)
 
 
 # ---------------------------------------------------------------- API

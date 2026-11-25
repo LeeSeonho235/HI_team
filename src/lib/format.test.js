@@ -185,8 +185,8 @@ test('다시 만든 영상 주소: 서명 주소에는 ?v= 를 붙이지 않는�
 
 test('recommendText: 계산 중·추천·자료가 많을 때, 읽을 글이 없으면 빈 문자열', () => {
   assert.equal(recommendText('loading'), '자료를 읽고 추천 분량을 계산하고 있어요…')
-  assert.equal(recommendText({ minutes: 6, points: 12, over: false }), '이 자료는 6분을 추천해요. 핵심 내용 12개가 모두 담겨요')
-  assert.equal(recommendText({ minutes: 10, points: 22, over: true }), '자료가 많아 10분을 추천해요. 10분에도 자료의 일부만 담겨요')
+  assert.equal(recommendText({ minutes: 6, points: 12, over: false }), '6분을 추천해요 · 핵심 내용 12개')
+  assert.equal(recommendText({ minutes: 10, points: 22, over: true }), '자료가 많아 10분을 추천해요 · 10분에도 자료의 일부만 담겨요')
   assert.equal(recommendText({ minutes: null, reason: 'pdf_scanned' }), '')
   assert.equal(recommendText(null), '')
 })
@@ -254,6 +254,12 @@ test('lengthHintText: 넘칠 때만 안내, 권장 분량이 없으면 버튼 �
   assert.equal(lengthHintText({ over: false, recommended_minutes: 3 }), null)
   assert.deepEqual(lengthHintText({ over: true, recommended_minutes: 3 }),
     { text: '항목이 많아 3분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.', minutes: 3, button: '3분으로 바꾸기' })
+  // 업로드 화면과 같은 형식 + 실제 항목이 어림보다 많으면 이유
+  assert.deepEqual(lengthHintText({ over: true, minutes: 4, points: 9, estimated_points: 8, recommended_minutes: 5 }),
+    { text: '5분을 추천해요 · 핵심 내용 9개 (4분에는 다 담기지 않아요, 자료 글자 수로 어림한 8개보다 실제 항목이 1개 더 많아요). 분량을 늘리거나 항목을 줄여 주세요.', minutes: 5, button: '5분으로 바꾸기' })
+  assert.deepEqual(lengthHintText({ over: true, minutes: 3, points: 5, estimated_points: 5, recommended_minutes: 4 }),
+    { text: '4분을 추천해요 · 핵심 내용 5개 (3분에는 다 담기지 않아요). 분량을 늘리거나 항목을 줄여 주세요.', minutes: 4, button: '4분으로 바꾸기' })
+  assert.match(lengthHintText({ over: true, points: 30, recommended_minutes: null }).text, /30개는 10분에도/)
   assert.deepEqual(lengthHintText({ over: true, recommended_minutes: null }), { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null })
 })
 
@@ -285,4 +291,21 @@ test('sceneRanges: 누적 시간 구간 + 장면 길이', () => {
   assert.deepEqual(sceneRanges([{ duration_sec: 10.4 }, { duration_sec: 10.4 }]), ['0:00~0:10 (10초)', '0:10~0:21 (11초)'])
   assert.deepEqual(sceneRanges([{ duration_sec: 59.6 }, { duration_sec: 0.4 }]), ['0:00~1:00 (1분)', '1:00~1:00 (0초)'])
   assert.deepEqual(sceneRanges([{}, { duration_sec: 5 }]), ['0:00~0:00 (0초)', '0:00~0:05 (5초)'])
+})
+
+test('목차를 만들지 못했을 때 안내 문구 (outline_failed)', () => {
+  assert.equal(errorText('outline_failed'), '목차를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요')
+})
+
+test('autoMinutes: 추천이 오면 기본값을 따르고, 직접 고른 값·이어 만들기·바뀐 값은 둔다', async () => {
+  const { autoMinutes } = await import('./format.js')
+  const base = { picked: false, continued: false, current: 4, base: 4, lastAuto: null }
+  assert.equal(autoMinutes({ ...base, rec: { minutes: 3, points: 5, over: false } }), 3)
+  assert.equal(autoMinutes({ ...base, rec: { minutes: 4 } }), null) // 이미 같다
+  assert.equal(autoMinutes({ ...base, rec: null }), null)
+  assert.equal(autoMinutes({ ...base, rec: { minutes: null, reason: 'sources_empty' } }), null)
+  assert.equal(autoMinutes({ ...base, picked: true, rec: { minutes: 3 } }), null) // 직접 고름
+  assert.equal(autoMinutes({ ...base, continued: true, rec: { minutes: 3 } }), null)
+  assert.equal(autoMinutes({ ...base, current: 7, rec: { minutes: 3 } }), null) // 저장돼 있던 다른 값
+  assert.equal(autoMinutes({ ...base, current: 3, lastAuto: 3, rec: { minutes: 6 } }), 6) // 파일이 바뀌어 추천이 달라지면 따라감
 })

@@ -16,7 +16,7 @@ def test_guide_appends_section_only_when_given():
     assert guided[1] == plain[1]
     assert guided[0].startswith(plain[0]) and guided[0][len(plain[0]):].startswith("\n\n## 이 장면: 강의 목차 미리 보기")
     recap = build_prompts(validate_slides({"scenes": [{**BASE, "role": "outro", "guide": "recap"}]})[0])[0]
-    assert recap.endswith("요약과 예고 문장은 항목 문장과 따로 씁니다.")
+    assert recap.endswith("요약과 마무리 문장은 항목 문장과 따로 씁니다. 다음 강의나 후속 내용을 암시하지 않습니다.")
 
 
 def test_bad_guide_is_rejected():

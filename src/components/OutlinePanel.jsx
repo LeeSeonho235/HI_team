@@ -9,7 +9,7 @@ import BackIcon from './BackIcon'
 // 입력 처리 중 조용히 일어난 일의 안내 문구 (서버는 {code, files}만 보낸다)
 const names = (files) => files.map((f) => `'${f}'`).join(', ')
 const NOTICE_TEXT = {
-  total_chars_truncated: () => '글이 너무 길어서 앞쪽 약 5만 자까지만 썼어요. 뒤쪽 내용은 이 목차에 없어요.',
+  total_chars_truncated: (f) => `${names(f)}은(는) 올린 글이 너무 길어서(모든 파일 합계 약 5만 자까지 파일마다 나눠 읽어요) 앞쪽만 썼어요. 뒤쪽 내용은 이 목차에 없어요.`,
   source_skipped_limit: (f) => `${names(f)}은(는) 글자 수 한도에 걸려 읽지 못했어요.`,
   duplicate_source: (f) => `'${f[0]}'은(는) '${f[1]}'와 내용이 같아서 한 번만 읽었어요.`,
   empty_source: (f) => `${names(f)}은(는) 읽을 글이 없어서 쓰지 않았어요.`,

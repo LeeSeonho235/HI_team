@@ -77,6 +77,8 @@ from pipeline.outline_to_video import COPYRIGHT_NOTICE as DOC_NOTICE
 
 log = logging.getLogger("api")
 BODY_OVERHEAD = 64 * 1024  # multipart 경계·필드 헤더 여유
+# 영상 응답의 캐시: 이 브라우저만(private) 5분. 서명 주소 만료(AUTH_URL_TTL_SEC, 기본 1시간)보다 짧게 둬서 주소가 만료된 뒤까지 남지 않게 한다
+VIDEO_CACHE_CONTROL = "private, max-age=300"
 NAME_BODY_MAX_BYTES = 4096  # 제목 저장 본문 (JSON, 80자 + 여유)
 RETRY_BODY_MAX_BYTES = 1024  # 다시 시도 요청에도 본문은 없다
 CANCEL_BODY_MAX_BYTES = 1024  # 취소 요청에는 본문이 없다
@@ -526,7 +528,8 @@ def create_app(
             raise ApiError("lecture_not_found")
         path = store.lecture_file(d, int(n), *([doc_flow.LECTURE_DIR] if store.flow(d) == FLOW_DOC else []))
         return FileResponse(  # Range 요청(206)은 FileResponse 가 처리한다
-            path, media_type="video/mp4", content_disposition_type="inline", filename=f"lecture_{int(n)}.mp4"
+            path, media_type="video/mp4", content_disposition_type="inline", filename=f"lecture_{int(n)}.mp4",
+            headers={"Cache-Control": VIDEO_CACHE_CONTROL},  # 영상만: 탐색할 때마다 다시 받지 않게 (아래 상수 설명). 나머지 응답은 위 미들웨어의 no-store 그대로
         )
 
     @app.get("/api/jobs/{job_id}/lectures/{n}/subtitles.{ext}")
@@ -1334,8 +1337,8 @@ def create_app(
             if manager.is_active(job_id):  # 만드는 중: 멈춘 것을 확인한 뒤에만 지운다 (돌던 러너가 지운 폴더에 다시 쓰지 않게)
                 if not manager.cancel(job_id) and manager.is_active(job_id):
                     raise ApiError("not_deletable")  # 취소할 수 없는 실행 (대본·읽는 법 수정)
-                if not manager.wait_stopped(job_id, DELETE_STOP_WAIT_SEC):
-                    raise ApiError("not_deletable")
+            if not manager.wait_stopped(job_id, DELETE_STOP_WAIT_SEC):  # 슬롯을 돌려준 뒤 썸네일을 만드는 중이어도 끝나길 기다린다
+                raise ApiError("not_deletable")
             trash = store.root / f".deleting-{job_id}"  # JOB_ID_RE 와 맞지 않아 목록·주소에서 바로 사라진다
             with approve_lock:  # 기다리는 사이 다시 시도·승인으로 다시 시작되지 않았는지 이 잠금 안에서 다시 본다
                 if not d.is_dir():

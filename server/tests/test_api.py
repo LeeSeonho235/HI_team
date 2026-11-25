@@ -366,6 +366,19 @@ def test_symlinked_job_dir_is_not_followed(tmp_path):
         assert c.get("/api/jobs").json()["jobs"] == []
 
 
+def test_video_response_is_privately_cacheable_but_other_responses_stay_no_store(tmp_path):
+    app, manager, _ = make(tmp_path)
+    with TestClient(app) as c:
+        job_id = upload(c).json()["job_id"]
+        wait_state(c, job_id, ("done",))
+        v = c.get(f"/api/jobs/{job_id}/lectures/1/video")
+        assert v.status_code == 200 and v.headers["cache-control"] == "private, max-age=300"  # no-store 아님, 서명 주소 만료(1시간)보다 짧음
+        part = c.get(f"/api/jobs/{job_id}/lectures/1/video", headers={"Range": "bytes=0-1"})
+        assert part.status_code == 206 and part.headers["cache-control"] == "private, max-age=300"
+        assert c.get(f"/api/jobs/{job_id}").headers["cache-control"] == "no-store"  # 다른 응답은 그대로
+        assert c.get("/api/config").headers["cache-control"] == "no-store"
+
+
 def test_video_only_serves_files_listed_in_lectures_json(tmp_path):
     app, manager, _ = make(tmp_path)
     with TestClient(app) as c:
