@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { recommendDocMinutes } from '../api'
-import { DOC_EXTENSIONS, formatBytes, recommendText, splitDocFiles, validateDocFiles } from '../lib/format'
+import { DOC_EXTENSIONS, autoMinutes, formatBytes, recommendText, splitDocFiles, validateDocFiles } from '../lib/format'
 import { REVEAL_DELAY_MS, REVEAL_WAIT_MS, backToTop, revealBelow } from '../lib/revealBelow'
 
 const RECOMMEND_DELAY_MS = 150 // 파일을 연달아 넣고 뺄 때 마지막 한 번만 묻는다
@@ -58,6 +58,13 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
   }, [files, filesError])
   const shownRec = slow ? 'loading' : rec
   const recMinutes = rec ? rec.minutes : null
+  // 분량 칸 기본값은 추천값을 따른다 (직접 고른 값은 그대로). 칸에 넣는 값만 바꾸고 안내 문구는 그대로다
+  const picked = useRef(false)
+  const lastAuto = useRef(null)
+  useEffect(() => {
+    const next = autoMinutes({ rec, picked: picked.current, continued, current: form.minutes, base: doc ? doc.default_minutes : null, lastAuto: lastAuto.current })
+    if (next != null && minutes.includes(next)) { lastAuto.current = next; onFormChange({ ...form, minutes: next }) }
+  }, [rec]) // eslint-disable-line react-hooks/exhaustive-deps
   const recLine = recommendText(shownRec)
   // 추천이 나오면 넘치든 아니든 연한 브랜드색 (넘칠 때는 문구의 "일부"만 진하게), 오래 걸리면 회색 "계산 중"
   const recTone = shownRec && shownRec !== 'loading' ? 'ok' : 'loading'
@@ -170,7 +177,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       <div className="actions doc-actions">
         <div className="doc-minutes">
           <span id="doc-minutes-label" className="field-label">분량</span>
-          <MinutesPicker options={minutes} value={form.minutes} recommended={recMinutes} onChange={(m) => set('minutes', m)} />
+          <MinutesPicker options={minutes} value={form.minutes} recommended={recMinutes} onChange={(m) => { picked.current = true; set('minutes', m) }} />
         </div>
         <button type="button" className="primary" disabled={!canSubmit} onClick={onSubmit}>
           {submitting ? '올리는 중…' : '목차 만들기'}

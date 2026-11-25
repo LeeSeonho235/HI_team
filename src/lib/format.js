@@ -407,7 +407,17 @@ export function lengthHintText(hint) {
   if (!hint || !hint.over) return null
   const rec = hint.recommended_minutes
   if (!rec) return { text: '항목이 너무 많아요. 항목을 줄여 주세요.', minutes: null }
-  return { text: `항목이 많아 ${rec}분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.`, minutes: rec, button: `${rec}분으로 바꾸기` }
+  // 근거: 항목 수와 이 분량의 항목 수 한도 (서버가 보낼 때만). 업로드 때 추천과 같은 예산 기준이다
+  const why = hint.points && hint.max_points ? `항목 ${hint.points}개는 ${hint.minutes}분의 한도(${hint.max_points}개)보다 많아 ` : '항목이 많아 '
+  return { text: `${why}${rec}분 이상을 권장해요. 분량을 늘리거나 항목을 줄여 주세요.`, minutes: rec, button: `${rec}분으로 바꾸기` }
+}
+
+// 분량 칸 기본값: 추천이 도착하면 추천값을 따른다. 사용자가 직접 고른 값(picked)·이어 만들기·이미 다른 값으로 바뀐 칸은 그대로 둔다.
+// current: 지금 칸 값, base: 처음 기본값, lastAuto: 직전에 자동으로 넣은 값. 바꿀 값이 없으면 null
+export function autoMinutes({ rec, picked, continued, current, base, lastAuto }) {
+  if (!rec || !rec.minutes || picked || continued) return null
+  if (current !== base && current !== lastAuto) return null
+  return rec.minutes === current ? null : rec.minutes
 }
 
 // 화면 종류(템플릿 id) → 사용자용 이름. 표시에만 쓴다 (데이터·API 는 id 그대로). 모르는 id 는 '일반 화면'
