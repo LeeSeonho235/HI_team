@@ -3,6 +3,7 @@
 대본·clean_text 는 그대로 두고 TTS 에 보낼 때만 바꾼다. 바꾼 구간을 남겨 두어
 (1) 마커 위치를 음성 글자 위치로 옮겨 큐를 계산하고 (2) 원래 글자별 시각(timing.json)을 만든다.
 사전에 걸리는 단어가 없으면 입력 ParsedScript 를 그대로 돌려준다 (큐·음성 요청이 바이트까지 같음).
+고유어로 세는 단위 앞 숫자(12장면, 3편)도 여기서 고유어로 바꾼다 (NATIVE_UNITS, 사람이 등록한 읽는 법이 우선).
 """
 
 import hashlib
@@ -255,6 +256,39 @@ def to_speech_index(k: int, replacements: tuple[Replacement, ...]) -> int:
     return k + shift
 
 
+# 고유어로 세는 단위: "12장면" -> "열두 장면" (음성 글자만, 대본·자막은 그대로). 99까지만, 2026-11-26 윤서가 고른 단위.
+# 일부러 뺀 것: 번(5번 수정 / 5번 문제), 장(예순 장 / 육십 장), 시, 그리고 한자어로 읽는 단위(분·초·년·월·일·주·개월·층·원·쪽·단계·%)
+NATIVE_UNITS = ("장면", "편", "개", "명", "가지", "시간", "번째", "줄", "군데", "곳", "권", "마리", "살")
+_NATIVE_ONES = {1: "한", 2: "두", 3: "세", 4: "네", 5: "다섯", 6: "여섯", 7: "일곱", 8: "여덟", 9: "아홉"}
+_NATIVE_TENS = {1: "열", 2: "스물", 3: "서른", 4: "마흔", 5: "쉰", 6: "예순", 7: "일흔", 8: "여든", 9: "아흔"}
+# 숫자 덩어리 전체(앞뒤에 숫자·소수점·쉼표·영어가 붙지 않고, 범위·비율(10~20명, 1:1)의 뒤 숫자도 아님) + 띄어쓰기 0~1칸 + 단위. 개월·개국·개년은 한자어라 native_number_spans 에서 뺀다
+_NATIVE_NUMBER = re.compile(
+    r"(?<![0-9A-Za-z.,~:/-])([1-9][0-9]?)(?![0-9]|[.,][0-9])( ?)(?=(?:" + "|".join(sorted(NATIVE_UNITS, key=len, reverse=True)) + r"))"
+)
+
+
+def native_number(n: int, unit: str = "") -> str:
+    """1~99 를 단위 앞에서 읽는 고유어로: 1 한, 20 스무, 21 스물한. "번째" 앞의 1 은 첫."""
+    if unit == "번째" and n == 1:
+        return "첫"
+    tens, ones = divmod(n, 10)
+    if tens == 2 and ones == 0:
+        return "스무"
+    return _NATIVE_TENS.get(tens, "") + _NATIVE_ONES.get(ones, "")
+
+
+def native_number_spans(clean: str) -> list[tuple[int, int, str]]:
+    """clean_text 에서 고유어로 바꿀 숫자 구간: (시작, 끝, 읽는 글자). 숫자 뒤 띄어쓰기가 없으면 읽는 글자 끝에 한 칸을 넣는다 (12장면 -> 열두 장면)."""
+    out = []
+    for m in _NATIVE_NUMBER.finditer(clean):
+        unit = next(u for u in sorted(NATIVE_UNITS, key=len, reverse=True) if clean.startswith(u, m.end()))
+        if unit == "개" and clean.startswith(("개월", "개국", "개년"), m.end()):
+            continue
+        say = native_number(int(m.group(1)), unit)
+        out.append((m.start(1), m.end(1), say if m.group(2) else say + " "))
+    return out
+
+
 def to_speech(parsed: ParsedScript, words: dict[str, str] | None = None,
               phrases: dict[str, str] | None = None, lexicon: Lexicon | None = None) -> Speech:  # fmt: skip
     """lexicon 을 주면 그 표(공통 사전 + 용어집)를 쓴다. 없으면 words/phrases, 그것도 없으면 공통 사전."""
@@ -269,17 +303,20 @@ def to_speech(parsed: ParsedScript, words: dict[str, str] | None = None,
     clean = parsed.clean_text
     matches = [m for m in pat.finditer(clean)
                if not (m.group(0) in glued and glued_to_word(clean, m.start(), m.end()))] if pat else []  # fmt: skip
-    if not matches:
+    spans = [(m.start(), m.end(), table[m.group(0)]) for m in matches]
+    # 고유어 숫자 (12장면 -> 열두 장면): 사전·용어집에 걸린 구간과 겹치면 사람이 등록한 쪽이 우선
+    spans += [sp for sp in native_number_spans(clean) if not any(a < sp[1] and sp[0] < b for a, b, _ in spans)]
+    spans.sort()
+    if not spans:
         return Speech(clean, parsed, ())
     parts, reps, pos, out_len = [], [], 0, 0
-    for m in matches:
-        parts.append(clean[pos : m.start()])
-        out_len += m.start() - pos
-        say = table[m.group(0)]
-        reps.append(Replacement(m.group(0), say, (m.start(), m.end()), (out_len, out_len + len(say))))
+    for start, end, say in spans:
+        parts.append(clean[pos:start])
+        out_len += start - pos
+        reps.append(Replacement(clean[start:end], say, (start, end), (out_len, out_len + len(say))))
         parts.append(say)
         out_len += len(say)
-        pos = m.end()
+        pos = end
     parts.append(clean[pos:])
     text = "".join(parts)
     reps_t = tuple(reps)

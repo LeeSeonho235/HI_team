@@ -115,7 +115,7 @@ function pronView(table = glossary) {
     }
   })
   const unsure = [...found.values()].sort((a, b) => b.count - a.count)
-  return { job_id: 'demo', editable: true, reason: null, glossary: { ...table }, scenes, unsure }
+  return { job_id: 'demo', editable: true, reason: null, glossary: { ...table }, added: Object.keys(table), scenes, unsure } // 가짜는 용어 사전을 복사해 오지 않으므로 모두 이 영상에서 추가한 낱말
 }
 
 function applyEntries(entries) {

@@ -457,8 +457,10 @@ def target_chars(role: str, n_points: int, n_sections: int = 0) -> int:
     return min(MAX_TARGET_CHARS, MERGED_CHARS_PER_POINT * n_points)
 
 
-def finalize(ctx: Context, slots: list[Slot]) -> tuple[list[dict], list[dict], list[dict]]:
-    """(scenes_input 장면들, plan 장면 기록들, 덱 경고들). 대신 쓰는 장면이 핵심 내용마다 나뉘면 칸 하나가 장면 여럿이 된다."""
+def finalize(ctx: Context, slots: list[Slot], fit_info: dict | None = None) -> tuple[list[dict], list[dict], list[dict]]:
+    """(scenes_input 장면들, plan 장면 기록들, 덱 경고들). 대신 쓰는 장면이 핵심 내용마다 나뉘면 칸 하나가 장면 여럿이 된다.
+    fit_info 를 주면(진짜 Claude 실행만) 장면 목표 글자의 예상 길이 합이 고른 분량의 한도를 넘을 때 한도의 92% 이내로 줄이고(length_fit.fit_targets) 줄였으면 fit_info 를 채운다.
+    주지 않으면(mock) 목표는 예전 그대로다: mock 대본은 문장이 고정이라 목표를 줄이면 ±10% 검사에 걸린다."""
     scenes: list[dict] = []
     rows: list[dict] = []
     warnings: list[dict] = []
@@ -506,6 +508,14 @@ def finalize(ctx: Context, slots: list[Slot]) -> tuple[list[dict], list[dict], l
                 warnings.append({"scene": len(scenes), **w})
             if truncated:
                 warnings.append({"scene": len(scenes), "code": "source_text_truncated", "chars": SOURCE_TEXT_MAX_CHARS})
+    from pipeline.length_fit import fit_targets  # length_fit 이 이 모듈을 가져오므로 여기서 가져온다
+
+    if fit_info is not None:
+        fitted, info = fit_targets([sc["role"] for sc in scenes], [sc["target_chars"] for sc in scenes], ctx.outline.get("minutes"))
+        if info is not None:
+            for sc, t in zip(scenes, fitted, strict=True):
+                sc["target_chars"] = t
+            fit_info.update(info)
     templates = [sc["template"] for sc in scenes]
     for i in range(len(templates) - REPEAT_LIMIT + 1):  # mock·real 공통 (경고만)
         if len(set(templates[i : i + REPEAT_LIMIT])) == 1 and (i == 0 or templates[i - 1] != templates[i]):
@@ -943,10 +953,14 @@ def make_scenes(ctx: Context, llm: LLMProvider | None, model_label: str = "mock"
     else:
         gen = generate(llm, ctx)
         slots, gen_warnings, llm_info = gen.slots, gen.warnings, {"mode": "real", "model": model_label, "calls": gen.calls}
-    scenes, rows, warnings = finalize(ctx, slots)
+    fit_info: dict | None = {} if llm is not None else None  # 목표 줄이기는 진짜 실행만 (mock 결과는 그대로)
+    scenes, rows, warnings = finalize(ctx, slots, fit_info)
     if llm is not None:  # mock 은 이 검사를 타지 않는다 (mock 결과 바이트 그대로)
         warnings += adjacent_warnings(scenes)
-    return scenes, build_plan(ctx, scenes, rows, gen_warnings + warnings, llm_info)
+    plan = build_plan(ctx, scenes, rows, gen_warnings + warnings, llm_info)
+    if fit_info:  # 목표를 줄인 때만 (그렇지 않으면 plan 은 예전과 같다)
+        plan["target_fit"] = fit_info
+    return scenes, plan
 
 
 def run_outline_to_scenes(

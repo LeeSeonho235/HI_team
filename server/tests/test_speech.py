@@ -634,3 +634,41 @@ def test_one_letter_glossary_word_is_not_replaced_after_number(words, script):
 def test_common_dictionary_word_keeps_number_boundary_with_glossary():
     assert glossary_speech("10GET", {"mb": "메가바이트"}) == "10GET"
     assert glossary_speech("10 GET", {"mb": "메가바이트"}) == "10 겟"
+
+
+# ---------------------------------------------------------------- 고유어 숫자 (12장면 -> 열두 장면, 2026-11-26)
+
+
+def test_native_units_read_in_native_numbers_only_in_speech():
+    from media.speech import to_speech as ts
+
+    sp = ts(parse_markers("영상 한 편은 최대 12장면, 수정은 5번까지, 계정당 하루 3편까지예요."), {}, {})
+    assert sp.text == "영상 한 편은 최대 열두 장면, 수정은 5번까지, 계정당 하루 세 편까지예요."  # '번'은 애매해서 그대로
+    assert [(r.word, r.say) for r in sp.replacements] == [("12", "열두 "), ("3", "세 ")]
+
+
+def test_native_number_forms():
+    from media.speech import native_number
+
+    assert [native_number(n) for n in (1, 2, 3, 4, 10, 11, 20, 21, 35, 99)] == [
+        "한", "두", "세", "네", "열", "열한", "스무", "스물한", "서른다섯", "아흔아홉"]  # fmt: skip
+    assert native_number(1, "번째") == "첫" and native_number(2, "번째") == "두"
+
+
+def test_native_numbers_leave_sino_units_ranges_decimals_and_big_numbers():
+    from media.speech import to_speech as ts
+
+    same = "5개월, 3개국, 10개년, 30분, 100개, 1.5개, 2,000개, 10~20명, A12장면, 3시, 5번 문제, 60장"
+    assert ts(parse_markers(same), {}, {}).text == same
+    assert ts(parse_markers("2시간 동안 3 곳, 4가지와 1번째"), {}, {}).text == "두 시간 동안 세 곳, 네 가지와 첫 번째"
+
+
+def test_native_numbers_keep_markers_and_glossary_wins():
+    from media.speech import build_lexicon, check_glossary
+    from media.speech import to_speech as ts
+
+    sp = ts(parse_markers("{{e1}}12장면을 만들고 {{e2}}3편을 봐요."), {}, {})
+    assert sp.text == "열두 장면을 만들고 세 편을 봐요."
+    assert [(m.id, sp.text[m.char_index:m.char_index + 2]) for m in sp.parsed.markers] == [("e1", "열두"), ("e2", "세 ")]
+    lex = build_lexicon(check_glossary({"phrases": {"12장면": "십이 장면"}}))  # 사람이 등록한 읽는 법이 우선
+    assert ts(parse_markers("12장면과 3편"), lexicon=lex).text == "십이 장면과 세 편"
