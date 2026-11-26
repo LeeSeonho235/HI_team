@@ -97,7 +97,9 @@ class LLMTruncatedError(LLMError):
 
 
 class LLMResponseError(LLMError):
-    """응답은 왔지만 JSON 이 아니거나 스키마에 맞지 않음."""
+    """응답은 왔지만 JSON 이 아니거나 스키마에 맞지 않음. detail: 로그용 짧은 사유 (필드 경로·오류 종류만, 응답 글은 넣지 않는다)."""
+
+    detail: str = ""
 
 
 def estimate_cost(input_tokens: int, output_tokens: int, model: str) -> float | None:
@@ -247,8 +249,14 @@ class ClaudeLLM:
     def _validate(self, text: str, schema: type[T]) -> T:
         try:
             return schema.model_validate(json.loads(_strip_fence(text)))
-        except (ValueError, ValidationError):
-            raise LLMResponseError(f"응답이 {schema.__name__} 형식의 JSON이 아닙니다") from None
+        except (ValueError, ValidationError) as e:
+            err = LLMResponseError(f"응답이 {schema.__name__} 형식의 JSON이 아닙니다")
+            if isinstance(e, ValidationError):  # 어느 필드가 어떤 종류로 틀렸는지만 (입력 값은 글이 들어갈 수 있어 뺀다)
+                errs = e.errors(include_input=False, include_url=False)
+                err.detail = "schema: " + ", ".join(f"{'.'.join(str(x) for x in d['loc'])}={d['type']}" for d in errs[:5]) + (f" 외 {len(errs) - 5}건" if len(errs) > 5 else "")
+            else:
+                err.detail = f"not_json: 응답 {len(text)}자"
+            raise err from None
 
     # --- LLMProvider --------------------------------------------------------
     def generate_json(

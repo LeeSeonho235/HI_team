@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { changeOutlineMinutes, getOutline, getOutlineEdit, saveOutline } from '../api'
-import { NEW_SOURCE_LABEL, errorText, lengthHintText, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
+import { NEW_SOURCE_LABEL, errorText, lengthHintText, showLengthHint, pointMarkLabel, pointMarks, sentenceEnd, sourceLabel } from '../lib/format'
 
 // 분량 안내 상자 ("…분에는 다 담기지 않아요" + [N분으로 바꾸기]): 잠시 끈다 (2026-11-26 윤서).
 // 목차를 만들 때는 핵심 내용을 목표 + 1개까지 허용하는데(2분이면 4개), 안내는 그 개수를 2분 한도 초과로 계산해
+// (서버가 over_budget 으로 알리는 "만들 때 허용 개수 초과"는 이 값과 상관없이 보인다: showLengthHint)
 // 처음 목차부터 늘 "3분으로 바꾸기"가 떴다. 두 기준을 맞춘 뒤 true 로 되살린다 (서버 length_hint·분량 바꾸기 API 는 그대로)
 const SHOW_LENGTH_HINT = false
 import { draftFromView, draftToBody, moveTo } from '../lib/outlineEdit'
@@ -178,7 +179,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
               </ul>
             </div>
           )}
-          {SHOW_LENGTH_HINT && (() => {
+          {showLengthHint(outline.length_hint, SHOW_LENGTH_HINT) && (() => {
             const hint = lengthHintText(outline.length_hint)
             return hint && (
               <div className="guide" role="note">

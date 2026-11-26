@@ -197,6 +197,7 @@ const ERROR_TEXT = {
   real_not_configured: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',
   scenes_gen_failed: '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.',
   scenes_failed: '목차 글 일부가 화면에 들어가지 않아요. 해당 항목을 줄이거나 나눠서 다시 올려 주세요.', // 일반 승인의 백그라운드 장면 구성 실패 (상태 폴링 코드)
+  scenes_response_invalid: '장면을 구성하는 AI의 답을 읽지 못했어요. 같은 목차로 한 번 더 만들어 주세요. 계속 실패하면 분량을 늘리거나 항목을 줄여 보세요',
   estimate_timeout: '계산하는 데 시간이 너무 오래 걸렸어요. 잠시 뒤에 다시 시도해 주세요',
   too_long_for_minutes: '대본이 고른 분량보다 너무 길게 나왔어요. 다시 만들어 주세요',
   // 요청·응답이 어긋난 경우: 원인을 단정하지 않고 다음 행동을 알려 준다
@@ -405,6 +406,10 @@ export function sourceLabel(src) {
 export const sentenceEnd = (text) => (/[.?!]$/.test(text.trim()) ? text : `${text.trimEnd()}.`)
 
 // 목차 확인의 분량 안내 (GET /outline 의 length_hint 는 넘칠 때만 온다). 없거나 넘치지 않으면 null
+// 분량 안내 상자를 보일지: 서버가 "목차를 만들 때 허용하는 개수(목표 ±1)를 넘었다"(over_budget)고 알린 때는 늘 보인다.
+// 그 이하(2분에 4개처럼 처음 만든 목차)는 always(OutlinePanel 의 SHOW_LENGTH_HINT)가 켜진 때만 (그 기준을 맞추기 전까지 끄기로 한 결정은 그대로)
+export const showLengthHint = (hint, always) => Boolean(hint && hint.over && (always || hint.over_budget))
+
 export function lengthHintText(hint) {
   if (!hint || !hint.over) return null
   const rec = hint.recommended_minutes

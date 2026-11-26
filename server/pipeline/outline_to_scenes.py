@@ -92,7 +92,11 @@ class ScenesAborted(RuntimeError):
 
 
 class ScenesGenError(RuntimeError):
-    pass
+    reason: str = ""  # 로그용 한 줄 사유 (글 내용 없이 개수·필드 경로만). api 가 로그에 남긴다
+
+
+class ScenesResponseError(ScenesGenError):
+    """Claude 응답이 두 번 다 형식(JSON·스키마)에 맞지 않았다. 목차 글 문제가 아니라 다시 만들면 될 수 있다."""
 
 
 # ---------------------------------------------------------------- LLM 응답 스키마
@@ -712,16 +716,20 @@ def generate(llm: LLMProvider, ctx: Context) -> GenResult:
     """덱 하나에 한 번 호출. 문제 있는 장면만 모아 한 번 더 (최대 2회). JSON 이 두 번 다 아니면 ScenesGenError. LLMError 는 그대로."""
     calls = 0
     out: ScenesOut | None = None
+    details: list[str] = []
     for attempt in (1, 2):
         system, user = build_prompts(ctx, invalid_json=attempt == 2)
         calls += 1
         try:
             out = llm.generate_json(system, user, ScenesOut)
             break
-        except LLMResponseError:
+        except LLMResponseError as e:
+            details.append(f"[{attempt}] {e.detail or 'invalid'}")
             continue
     if out is None:
-        raise ScenesGenError("invalid_json")
+        err = ScenesResponseError("invalid_json")
+        err.reason = f"invalid_json x{calls}: {'; '.join(details)} (핵심 내용 {len(ctx.points)}개, 섹션 {len(ctx.section_titles)}개, {ctx.outline.get('minutes')}분)"
+        raise err
     slots, warnings = arrange(ctx, out)
     if calls == 2:
         warnings.append({"code": "retry_invalid_json"})
@@ -925,7 +933,9 @@ def run_outline_to_scenes(
         if isinstance(e, LLMError):
             raise ScenesGenError(f"Claude 호출 실패로 중단했습니다 (errors.json): {type(e).__name__}") from e
         if str(e) == "invalid_json":
-            raise ScenesGenError("두 번 모두 JSON 형식이 아니어서 장면을 만들지 못했습니다 (errors.json)") from None
+            new = ScenesResponseError("두 번 모두 JSON 형식이 아니어서 장면을 만들지 못했습니다 (errors.json)")
+            new.reason = getattr(e, "reason", "")  # 새로 던져도 로그용 사유는 이어 준다
+            raise new from None
         raise
     write_outputs(out_dir, scenes, plan)
     return plan

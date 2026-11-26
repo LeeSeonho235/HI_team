@@ -220,3 +220,24 @@ def test_minutes_api_rejects_after_approve(tmp_path):
         r = c.put(f"/api/jobs/{job.name}/outline/minutes", json={"base_sha256": sha, "minutes": 5})
         assert r.status_code == 409 and r.json()["error"] == "not_in_review"
         assert _snapshot(job / "outline") == before
+
+
+@pytest.mark.parametrize("minutes", range(MIN_MINUTES, MAX_MINUTES + 1))
+def test_over_budget_flag_marks_only_counts_above_what_the_outline_generator_allows(minutes):
+    from pipeline.outline import budget
+
+    top = budget(minutes).points_range[1]  # 목차를 만들 때 허용하는 개수 (목표 + 1)
+    shown = 0
+    for n in range(1, top + 4):
+        hint = length_hint(_outline(minutes, n)).get("length_hint")
+        if hint is None:  # 큰 분량은 목표 + 1 도 한도(110%) 안이라 안내 자체가 없다
+            continue
+        shown += 1
+        assert hint["over_budget"] is (n > top)  # 한도는 넘지만 만들 때 허용한 개수면 False, 그 위면 True
+    assert shown >= 1  # 허용 개수를 3개 넘기면 어느 분량이든 안내가 뜬다
+
+
+def test_two_minutes_four_points_is_the_failed_jobs_case_not_over_budget():
+    hint = length_hint(_outline(2, 4))["length_hint"]  # c42ad759·4cabdaa2: 2분 4개 (허용 2~4)
+    assert hint["over"] is True and hint["over_budget"] is False and hint["recommended_minutes"] == 3
+    assert length_hint(_outline(2, 5))["length_hint"]["over_budget"] is True

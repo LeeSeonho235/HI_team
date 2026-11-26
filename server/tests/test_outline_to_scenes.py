@@ -543,3 +543,52 @@ def test_extreme_input_that_split_cannot_fix_still_raises_scenes_gen_error(tmp_p
     ctx = fake_ctx(tmp_path, [("가짜 섹션", [(NO_FIT_WORD, [])])])
     with pytest.raises(ScenesGenError):
         make_scenes(ctx, None)
+
+
+# ---------------------------------------------------------------- 실패 사유 (2분 작업 c42ad759·4cabdaa2 사건: 응답 두 번 다 형식 검증 실패, 로그에 이유가 없었다)
+
+
+def test_invalid_json_twice_is_response_error_with_reason_line(tmp_path, outline_path, sources_path):
+    from pipeline.outline_to_scenes import ScenesResponseError
+
+    bad = LLMResponseError("x")
+    bad.detail = "schema: scenes.2.bullets=list_type, scenes.4.template=missing"
+    llm = FakeLLM(bad, LLMResponseError("y"))
+    with pytest.raises(ScenesResponseError) as ei:
+        real(tmp_path, outline_path, sources_path, llm)
+    r = ei.value.reason
+    assert r.startswith("invalid_json x2: [1] schema: scenes.2.bullets=list_type, scenes.4.template=missing; [2] invalid")
+    assert "핵심 내용 " in r and "섹션 " in r and "분)" in r  # 어떤 목차에서 났는지 (개수만, 글 내용 없음)
+    assert isinstance(ei.value, ScenesGenError)  # 기존 except ScenesGenError 는 그대로 잡는다
+
+
+def test_error_ids_split_response_failure_from_text_failure():
+    from pipeline.outline_to_scenes import ScenesResponseError
+    from pipeline.outline_to_video import _err_id
+
+    assert _err_id(ScenesResponseError("invalid_json")) == "scenes_response_invalid"
+    assert _err_id(ScenesGenError("body 장면을 만들지 못했습니다")) == "scenes_failed"  # 목차 글이 안 들어가는 경우는 예전 코드 그대로
+
+
+def test_claude_validate_detail_has_field_paths_but_not_content():
+    from providers.llm.claude import ClaudeLLM
+
+    llm = ClaudeLLM.__new__(ClaudeLLM)  # _validate 는 상태를 쓰지 않는다
+    secret = "비밀문장XYZ"
+    with pytest.raises(LLMResponseError) as ei:
+        llm._validate(json.dumps({"scenes": [{"template": "explain_lines", "title": secret, "bullets": "문자열"}]}), ots.ScenesOut)
+    assert "scenes.0.bullets=list_type" in ei.value.detail and secret not in ei.value.detail and "문자열" not in ei.value.detail
+    with pytest.raises(LLMResponseError) as ei2:
+        llm._validate("설명 글입니다", ots.ScenesOut)
+    assert ei2.value.detail.startswith("not_json")
+
+
+def test_more_points_than_minutes_budget_is_not_by_itself_a_scenes_failure(tmp_path, sources_path):
+    """재현 경로: 2분(목표 3개, 허용 2~4)에 4개를 넣은 목차. 응답이 맞으면 장면 만들기는 통과한다 (항목 수가 원인이 아님을 못 박는다)."""
+    out = make_outline(sources_path, approve=False)
+    out["minutes"] = 2
+    out["review"] = {"status": "approved", "content_sha256": content_sha256(out), "by": "테스트"}  # 분량을 바꿨으니 승인 해시를 다시 계산
+    ctx = ots.load_context(write_outline(tmp_path, out), sources_path)
+    assert len(ctx.points) > 3
+    scenes, _ = ots.make_scenes(ctx, FakeLLM(good_response()), "claude-haiku-5-5")
+    assert len(scenes) >= len(ctx.points)
