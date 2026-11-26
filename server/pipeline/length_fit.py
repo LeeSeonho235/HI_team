@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -31,6 +33,59 @@ from providers.base import LLMProvider
 from providers.llm.claude import LLMResponseError
 
 OVER_RATIO = 1.10  # 고른 분량의 이 배수까지 허용
+ERRORS_NAME = "length_fit_errors.json"  # 줄여 쓰기가 버려진 이유 (작업 폴더 2_script/)
+RAW_KEEP_CHARS = 4000  # 이유와 함께 남기는 응답 원문 앞부분 글자 수
+_SECRET = re.compile(
+    r"sk-[A-Za-z0-9_\-]{8,}|Bearer\s+\S+|(?i:(?:api[_-]?key|token|secret|password|authorization)\s*[\"':=]+\s*)\S+|[A-Za-z0-9_\-]{32,}"
+)  # 키 형태(sk-…), Bearer 토큰, 키=값 꼴, 공백 없이 긴 토큰 모양
+
+
+def mask(text: str) -> str:
+    """응답 원문에 키·토큰 모양이 섞였을 수 있어 가린 뒤 앞 RAW_KEEP_CHARS 자만 남긴다."""
+    return _SECRET.sub("***", text)[:RAW_KEEP_CHARS]
+
+
+TARGET_FIT_RATIO = 0.92  # 장면 목표 글자 합이 한도를 넘을 때 줄여 맞추는 비율 (한도의 92%): 대본이 목표보다 조금 길어도 한도 안에 든다
+# 줄일 때 장면 종류별 하한 (목표가 이보다 작은 장면은 키우지 않고 그대로). 최소 문장 수(도입 1+항목, 정리 2+항목)와 문장당 15자 이상을 지킬 수 있는 값
+MIN_TARGET_CHARS = {"intro": 80, "body": 110, "outro": 130}
+
+
+def fit_targets(roles: list[str], targets: list[int], minutes: int | None) -> tuple[list[int], dict | None]:
+    """장면 목표 글자(targets)의 예상 길이 합이 고른 분량의 한도(cap_seconds)를 넘으면, 한도의 TARGET_FIT_RATIO 이내가 되게 비율대로 줄인다.
+    한도 안이면 그대로(같은 값)다. 장면마다 하한(MIN_TARGET_CHARS, 원래 목표가 더 작으면 그 값)을 두고, 하한에 걸린 장면은 고정한 채 나머지를 다시 줄인다.
+    돌려주는 것: (새 목표 목록, 줄였으면 {"minutes","scale","before_seconds","after_seconds","cap_seconds"} 아니면 None). 외부 호출 없음."""
+    if not minutes or not targets:
+        return list(targets), None
+    n = len(targets)
+    seconds = lambda chars: chars * REAL_SEC_PER_CHAR + n * PADDING_SEC  # noqa: E731 (n 장면 전체: 글자 합 -> 초)
+    cap = cap_seconds(minutes)
+    before = seconds(sum(targets))
+    if before <= cap:
+        return list(targets), None
+    allowed = (cap * TARGET_FIT_RATIO - n * PADDING_SEC) / REAL_SEC_PER_CHAR  # 목표 글자 합의 허용치
+    floors = [min(MIN_TARGET_CHARS.get(r, MIN_TARGET_CHARS["body"]), t) for r, t in zip(roles, targets, strict=True)]
+    new = list(targets)
+    fixed: set[int] = set()
+    while True:
+        free = [i for i in range(n) if i not in fixed]
+        base = sum(targets[i] for i in free)
+        budget = allowed - sum(new[i] for i in fixed)
+        if not free or base <= 0 or budget <= 0:
+            for i in free:
+                new[i] = floors[i]
+            break
+        k = budget / base
+        low = [i for i in free if int(targets[i] * k) < floors[i]]
+        if not low:
+            for i in free:
+                new[i] = int(targets[i] * k)
+            break
+        for i in low:
+            new[i] = floors[i]
+            fixed.add(i)
+    info = {"minutes": minutes, "scale": round(sum(new) / sum(targets), 3), "before_seconds": round(before, 1),
+            "after_seconds": round(seconds(sum(new)), 1), "cap_seconds": round(cap, 1)}  # fmt: skip
+    return new, info
 
 
 def cap_seconds(minutes: int) -> float:
@@ -85,24 +140,26 @@ def _over_violations(scene: dict, script: str) -> list:
     return vs if over else []
 
 
-def _shorten(llm: LLMProvider, scenes_in: list[dict], i: int, previous: str) -> str | None:
-    """장면 i 를 줄여 달라고 한 번 부른다. 검사를 모두 통과한 대본(마커 위치 맞춤 뒤)이나 None."""
+def _shorten(llm: LLMProvider, scenes_in: list[dict], i: int, previous: str) -> tuple[str | None, dict | None]:
+    """장면 i 를 줄여 달라고 한 번 부른다. (검사를 모두 통과한 대본(마커 위치 맞춤 뒤) 또는 None, 버려진 이유 또는 None).
+    이유: {"reason": "response_format"|"validation", ...}. 줄일 이유가 없어 부르지 않았으면 (None, None)."""
     scene = {**scenes_in[i]}
     scene.setdefault("context", neighbor_context(scenes_in, i))
     violations = _over_violations(scene, previous)
     if not violations:
-        return None
+        return None, None
     system, user = build_prompts(scene, violations, previous)
     try:
         script = llm.generate_json(system, user, ScriptOut).script
-    except LLMResponseError:
-        return None
-    if validate_script(script, scene["target_chars"], len(scene_markers(scene)), scene.get("template") in ANY_ORDER_TEMPLATES):
-        return None
+    except LLMResponseError as e:
+        return None, {"reason": "response_format", "detail": e.detail or "invalid", "raw": mask(getattr(e, "raw", None) or "")}
+    found = validate_script(script, scene["target_chars"], len(scene_markers(scene)), scene.get("template") in ANY_ORDER_TEMPLATES)
+    if found:
+        return None, {"reason": "validation", "kinds": sorted({v.kind for v in found}), "violations": [v.as_dict() for v in found], "raw": mask(script)}
     by_id = dict(zip(scene_markers(scene), cue_targets(scene), strict=True))
     order = [m.id for m in parse_markers(script).markers]
     targets = [by_id[mid] for mid in order] if set(order) == set(by_id) else cue_targets(scene)
-    return align_markers(script, targets)[0]
+    return align_markers(script, targets)[0], None
 
 
 def fit_to_minutes(
@@ -120,6 +177,7 @@ def fit_to_minutes(
     secs = [scene_seconds(sc["script"]) for sc in scenes_out]
     before = sum(secs)
     rewritten: list[int] = []
+    errors: list[dict] = []
 
     if before > cap and llm is not None:
         target_secs = [sc["target_chars"] * REAL_SEC_PER_CHAR + PADDING_SEC for sc in scenes_in]
@@ -128,8 +186,10 @@ def fit_to_minutes(
         for i in order:
             if sum(secs) <= cap or secs[i] <= target_secs[i]:
                 break
-            new = _shorten(llm, scenes_in, i, scenes_out[i]["script"])
+            new, why = _shorten(llm, scenes_in, i, scenes_out[i]["script"])
             if new is None:
+                if why is not None:
+                    errors.append({"scene": i, "target_chars": scenes_in[i]["target_chars"], **why})
                 say(f"  씬 {i}: 줄인 대본이 검사를 통과하지 못해 그대로 둡니다")
                 continue
             scenes_out[i]["script"] = new
@@ -148,6 +208,10 @@ def fit_to_minutes(
     info = {"minutes": minutes, "cap_seconds": round(cap, 1), "estimated_seconds_before": round(before, 1),
             "estimated_seconds": round(after, 1), "rewritten_scenes": rewritten, "over": after > cap}  # fmt: skip
     result["length_fit"] = info
+    if errors:  # 버려진 줄여 쓰기의 이유 (없으면 파일을 만들지 않고, 이전 시도의 파일이 남아 있으면 지운다)
+        _write_json_atomic(script_dir / ERRORS_NAME, {"minutes": minutes, "attempts": errors})
+    else:
+        (script_dir / ERRORS_NAME).unlink(missing_ok=True)
     if rewritten:
         _write_json_atomic(script_dir / "scenes.json", out)
     _write_json_atomic(script_dir / "result.json", result)
