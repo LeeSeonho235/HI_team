@@ -288,7 +288,6 @@ BAD = [
     ("many_objectives", lambda b: b.update(objectives=[f"목표{i}" for i in range(7)]), "outline_too_many"),
     ("newline", lambda b: b["sections"][0]["points"][0].update(text="한 줄\n두 줄"), "bad_outline"),
     ("line_separator", lambda b: b.update(title="제목\u2028둘"), "bad_outline"),
-    ("objectives_heading", lambda b: b["sections"][0].update(title="학습 목표"), "bad_outline"),
     ("unknown_from", lambda b: b["sections"][0]["points"][0].update({"from": "S9.P9"}), "bad_outline"),
     ("duplicate_from", lambda b: b["sections"][0]["points"].append(dict(b["sections"][0]["points"][0])), "bad_outline"),
     ("extra_key", lambda b: b.update(topic="다른 주제"), "bad_outline"),
@@ -296,6 +295,20 @@ BAD = [
     ("not_text", lambda b: b["sections"][0]["points"][0].update(text=3), "bad_outline"),
     ("not_list", lambda b: b.update(sections={"title": "x"}), "bad_outline"),
 ]
+
+
+def test_section_titled_like_the_objectives_heading_is_kept(tmp_path):
+    """섹션 제목이 "학습 목표"여도 섹션으로 남는다 (outline.md 에서 "## 1. 학습 목표"는 섹션, 번호 없는 "## 학습 목표"만 학습 목표 칸).
+    예전에는 저장이 bad_outline 으로 거절됐다 (2026-11-26)."""
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        body = _body(c.get(f"/api/jobs/{job.name}/outline/edit").json())
+        body["sections"][0]["title"] = "학습 목표"
+        save_edit(job, body)
+        now = _read(job / "outline")
+        assert now["sections"][0]["title"] == "학습 목표" and len(now["sections"]) == len(body["sections"])
+        assert now["objectives"] == body["objectives"]
 
 
 @pytest.mark.parametrize("change,code", [(c, code) for _, c, code in BAD], ids=[name for name, _, _ in BAD])

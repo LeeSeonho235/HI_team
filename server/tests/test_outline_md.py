@@ -225,3 +225,12 @@ def test_lock_rule_is_not_incident_rule():
     res = chk.check(outline, {"c": "30분 동안 잠긴다. 내선 7700"}, rules)
     assert res["rules"][7]["status"] == "MISSING"
 
+
+
+def test_numbered_section_named_like_the_objectives_heading_stays_a_section():
+    """번호 없는 "## 학습 목표"만 학습 목표 칸이다. 문서 제목이 "학습 목표"인 섹션("## 1. 학습 목표")은 섹션으로 남는다.
+    예전에는 학습 목표로 읽혀 승인할 때 그 섹션이 사라졌다 (2026-11-26)."""
+    md, errors = parse_md("# 파이썬\n- 주제: 파이썬\n- 분량: 3\n\n## 학습 목표\n\n- 변수를 안다\n\n## 1. 학습 목표\n\n- 무엇을 배우나 [s1]\n\n## 2. 변수\n\n- 변수는 상자 [s2]\n")
+    assert errors == []
+    assert md.objectives == ["변수를 안다"]
+    assert [s["title"] for s in md.sections] == ["학습 목표", "변수"]

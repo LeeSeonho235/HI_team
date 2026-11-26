@@ -340,6 +340,43 @@ def test_mock_strips_heading_numbers(sources):
     assert not any(s.title[0].isdigit() for s in out.sections)
 
 
+def _sources_of(tmp_path, name: str, text: str):
+    f = tmp_path / name
+    f.write_text(text, encoding="utf-8")
+    return load_sources(write_sources([f], tmp_path / "src", root=tmp_path))
+
+
+def test_mock_with_only_short_sentences_makes_an_outline(tmp_path):
+    """10자 이상 문장이 하나도 없는 자료: 예전에는 고른 문장이 비어 IndexError (2026-11-26)."""
+    out = mock_outline("T", None, budget(3), _sources_of(tmp_path, "01.md", "# T\n## 개요\n가나다 라마바. 사아자 차카타."))
+    assert out.sections and all(sec.points for sec in out.sections)
+    assert [p.text for sec in out.sections for p in sec.points] == ["가나다 라마바.", "사아자 차카타."]
+    # 번호 조각("1.")은 글자가 든 문장이 있으면 고르지 않는다
+    (tmp_path / "n").mkdir()
+    out = mock_outline("T", None, budget(3), _sources_of(tmp_path / "n", "01.md", "# T\n## 개요\n1. 회의 일정. 2. 장소 확인."))
+    assert [p.text for sec in out.sections for p in sec.points] == ["회의 일정.", "장소 확인."]
+    # 숫자뿐인 자료도 멈추지 않는다
+    (tmp_path / "d").mkdir()
+    out = mock_outline("T", None, budget(3), _sources_of(tmp_path / "d", "01.txt", "1\n2\n3"))
+    assert out.sections and all(sec.points for sec in out.sections)
+
+
+def test_mock_section_titles_of_untitled_files(tmp_path):
+    """제목 없는 자료의 섹션 제목: 웹이 저장한 이름("01.txt")은 쓰지 않고 "주제 N부" (주제가 길면 "N부"), 사람이 붙인 이름은 확장자를 뺀 이름."""
+    body = "회사 보안 규정은 모든 직원이 지켜야 하는 기본 원칙입니다. 비밀번호는 석 달마다 바꿉니다.\n\n" * 12
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    web = _sources_of(tmp_path / "a", "01.txt", body)
+    titles = [s.title for s in mock_outline("보안", None, budget(5), web).sections]
+    assert len(titles) >= 2 and titles == [f"보안 {i}부" for i in range(1, len(titles) + 1)]
+    long_topic = "회사 보안 규정은 모든 직원이 지켜야 하는 기본 원칙입니다"
+    long_out = mock_outline(long_topic, None, budget(5), web)
+    assert [s.title for s in long_out.sections] == [f"{i}부" for i in range(1, len(titles) + 1)]
+    assert long_out.objectives == ["이 자료의 핵심 내용을 말할 수 있다"]  # "1부의 핵심 내용…"은 어색하다
+    named = _sources_of(tmp_path / "b", "보안규정.txt", body)
+    assert {s.title for s in mock_outline("보안", None, budget(5), named).sections} == {"보안규정"}
+
+
 def test_does_not_overwrite_outline_md(tmp_path, sources_path):
     run_outline(topic="t", out_dir=tmp_path / "o", sources_path=sources_path, minutes=5, say=lambda s: None)
     with pytest.raises(OutlineInputError, match="덮어쓰지"):

@@ -481,12 +481,19 @@ def _cut(sentence: str, limit: int = POINT_MAX_CHARS) -> str:
     return head[: head.rfind(" ")] if " " in head else head
 
 
-def _section_title(chunk: Chunk) -> str:
+SECTION_TOPIC_MAX_CHARS = 20  # 제목 없는 자료의 섹션 제목 "주제 N부"에 주제를 넣는 길이 상한
+_HAS_LETTER = re.compile(r"[가-힣A-Za-z]")
+_PART_ONLY = re.compile(r"\d+부")
+
+
+def _section_title(chunk: Chunk) -> str | None:
+    """조각의 제목으로 섹션 제목. 제목이 없으면 파일 이름(확장자 뺌)이고, 웹이 저장한 이름("01.txt")처럼 숫자뿐이면 None (부르는 쪽이 "주제 N부")."""
     if chunk.heading:
         parts = [p.strip() for p in chunk.heading.split(" > ")]
         title = re.sub(r"^\d+(?:\.\d+)*\.?\s+", "", parts[1] if len(parts) > 1 else parts[0])  # "6. 사고 신고" -> "사고 신고"
         return title[:30]
-    return chunk.file
+    stem = Path(chunk.file).stem.strip()
+    return None if not stem or stem.isdigit() else stem[:30]
 
 
 def mock_outline(topic: str, audience: str | None, b: Budget, sources: Sources) -> OutlineOut:
@@ -494,6 +501,10 @@ def mock_outline(topic: str, audience: str | None, b: Budget, sources: Sources) 
     if sources.grounded:
         # 10자 미만 조각(번호 "1." 같은 것)은 문장으로 보지 않는다
         cands = [(c, s) for c in sources.chunks.values() for s in _first_sentences(c.text) if len(squash(s)) >= 10]
+        if not cands:  # 짧은 문장뿐인 자료("회의 일정. 장소 확인."): 길이 하한 없이 글자(한글·영어)가 든 문장을 고른다 (예전에는 빈 목록이라 IndexError, 2026-11-26)
+            cands = [(c, s) for c in sources.chunks.values() for s in _first_sentences(c.text) if _HAS_LETTER.search(s)]
+        if not cands:  # 글자가 하나도 없는 자료(숫자·기호뿐)도 멈추지 않게 아무 조각이나
+            cands = [(c, s) for c in sources.chunks.values() for s in _first_sentences(c.text) if squash(s)]
         n = len(cands)
         if n >= b.points:
             idx = [math.floor(i * (n - 1) / max(1, b.points - 1) + 0.5) for i in range(b.points)]
@@ -508,11 +519,16 @@ def mock_outline(topic: str, audience: str | None, b: Budget, sources: Sources) 
         size = len(picked) // s + (1 if si < len(picked) % s else 0)
         group = picked[start : start + size]
         start += size
-        first = group[0][0]
-        title = _section_title(first) if first else f"{topic} {si + 1}부"
+        first = group[0][0] if group else None
+        if first:  # 제목 없는 자료(웹이 저장한 "01.txt")는 "주제 N부". 주제가 길면(제목 없는 글의 첫 문장 등) 화면 한 줄에 안 들어가 "N부"
+            title = _section_title(first) or (f"{topic} {si + 1}부" if len(topic) <= SECTION_TOPIC_MAX_CHARS else f"{si + 1}부")
+        else:
+            title = f"{topic} {si + 1}부"
         points = [PointOut(text=_cut(t), sources=[c.id] if c else []) for c, t in group]
         sections.append(SectionOut(title=title, points=points))
-    objectives = list(dict.fromkeys(f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections))  # 제목이 같은 섹션(파일 1개를 나눈 경우)은 같은 문장을 한 번만
+    # 제목이 같은 섹션(파일 1개를 나눈 경우)은 같은 문장을 한 번만. 제목이 번호뿐("1부")이면 "1부의 핵심 내용"이 어색해 "이 자료의 핵심 내용"
+    objectives = list(dict.fromkeys(
+        "이 자료의 핵심 내용을 말할 수 있다" if _PART_ONLY.fullmatch(sec.title) else f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections))
     return OutlineOut(title=topic, audience=audience or "입문자", objectives=objectives, sections=sections)
 
 

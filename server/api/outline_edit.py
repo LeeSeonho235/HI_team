@@ -49,7 +49,7 @@ from pipeline.outline import (
     validate_outline,
     write_outline,
 )
-from pipeline.outline_md import OBJECTIVES_HEADING, parse_md, render_md
+from pipeline.outline_md import parse_md, render_md
 from pipeline.recommend_minutes import clean_text
 
 ORIG_NAME, EDITS_NAME = "outline.orig.json", "edits.json"
@@ -211,8 +211,6 @@ def parse_edit(body: object, current: dict, chunks: dict | None = None) -> tuple
     for raw_sec in raw_sections:
         sec = _fields(raw_sec, {"title", "points"})
         sec_title = _text(sec["title"])
-        if sec_title == OBJECTIVES_HEADING:  # outline.md 에서 학습 목표 제목과 구별되지 않는다
-            raise ApiError("bad_outline")
         points: list[PointOut] = []
         for raw_point in _list(sec["points"]):
             point = _fields(raw_point, {"text", "from", "source"})

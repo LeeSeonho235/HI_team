@@ -54,7 +54,7 @@ EXCERPT_CHARS = 60
 
 _COMMENT = re.compile(r"^<!--.*-->$")
 _POINT = re.compile(r"^- (.*?)\s*\[([^\[\]]*)\]$")
-_SECTION = re.compile(r"^##\s+(?:\d+\.\s*)?(.+)$")
+_SECTION = re.compile(r"^##\s+(\d+\.\s*)?(.+)$")  # (번호, 제목). 학습 목표는 번호 없이 쓰고(render_md) 섹션은 늘 번호가 있다
 _MINUTES = re.compile(r"^(\d+)\s*분?$")
 _SHA = re.compile(r"sha256 ([0-9a-f]{12})")
 
@@ -175,8 +175,9 @@ def parse_md(text: str) -> tuple[ParsedMd, list[tuple[int, str]]]:
             if not m:
                 errors.append((no, "섹션 제목 형식이 아닙니다: '## 번호. 제목'"))
                 continue
-            name = m.group(1).strip()
-            if name == OBJECTIVES_HEADING and not md.sections:
+            name = m.group(2).strip()
+            # 번호 없는 "## 학습 목표"만 학습 목표 칸이다. "## 1. 학습 목표"는 문서 제목이 "학습 목표"인 섹션 (예전에는 학습 목표로 읽혀 섹션이 사라졌다, 2026-11-26)
+            if name == OBJECTIVES_HEADING and not m.group(1) and not md.sections:
                 mode = "objectives"
             else:
                 mode = "section"
