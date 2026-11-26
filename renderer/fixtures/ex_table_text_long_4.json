@@ -1,0 +1,67 @@
+{
+  "template": "explain_table",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "title": "요금제별 한도",
+  "columns": [
+    "무료",
+    "기본",
+    "팀",
+    "기업"
+  ],
+  "bullets": [
+    "영상 수",
+    "저장 기간",
+    "편집 인원",
+    "지원"
+  ],
+  "texts": [
+    [
+      "3편",
+      "10편",
+      "30편",
+      "협의"
+    ],
+    [
+      "7일",
+      "30일",
+      "90일",
+      "1년"
+    ],
+    [
+      "1명",
+      "2명",
+      "10명",
+      "제한 없음"
+    ],
+    [
+      "없음",
+      "메일",
+      "메일·전화",
+      "담당자 배정"
+    ]
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.5,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

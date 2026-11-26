@@ -186,6 +186,22 @@ export const textAt = (texts: unknown, r: number, c: number): string => {
   return typeof v === "string" ? v : "";
 };
 
+// 글 칸 표 숫자 강조 (표시만, 계약 계산 tableTextStep 은 그대로): 칸 글이 숫자로 시작하면("12장면", "1,000원", "2.5배")
+// 숫자는 포인트 색·굵게·NUMBER_SCALE 배, 나머지(단위)는 본문 색. 넘침을 막기 위해 숫자 칸이 모두 숫자 폭을 NUMBER_SCALE 배로 셌을 때
+// 한 줄에 들어가야 켠다 (하나라도 넘으면 장면 전체를 평소처럼: 칸마다 모양이 달라지지 않게). 숫자 칸이 없으면 끈다.
+export const NUMBER_SCALE = 1.25;
+const LEAD_NUMBER = /^\d+(?:[.,]\d+)*/;
+export const numberLead = (text: string): { num: string; rest: string } | null => {
+  const m = LEAD_NUMBER.exec(text);
+  return m ? { num: m[0], rest: text.slice(m[0].length) } : null;
+};
+export const numberEmphasis = (texts: unknown, columns: number, cellSize: number): boolean => {
+  if (!Array.isArray(texts)) return false;
+  const w = TABLE_TEXT_W[columns] ?? TABLE_TEXT_W[LIMITS.table.maxCols];
+  const leads = texts.flat().filter((v): v is string => typeof v === "string").map((t) => numberLead(t.trim())).filter((x): x is { num: string; rest: string } => x !== null);
+  return leads.length > 0 && leads.every(({ num, rest }) => widthEm(num) * NUMBER_SCALE + widthEm(rest) <= cap(w, cellSize));
+};
+
 // explain_flow: 모든 단계가 2줄 안에 들어가고 단어 중간에서 끊기지 않는 가장 큰 단계 하나를 장면 전체에 쓴다 (48 -> 44 -> 40, 글 폭은 단계 수에 따라 FLOW_TEXT_W).
 // 계약 = 가장 작은 단계(40)에서 그렇게 되는 것, 단계 2~4개. lines 는 가장 줄이 많은 단계의 줄 수 (상자 높이를 맞춘다).
 export const flowStep = (steps: string[]) => {
