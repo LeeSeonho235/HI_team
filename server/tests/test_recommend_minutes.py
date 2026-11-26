@@ -181,3 +181,51 @@ def test_api_other_field_without_files_is_rejected(tmp_path):
     with TestClient(app) as c:
         r = c.post("/api/doc-recommend", files=[("other", ("a.md", b"# a", "text/plain"))])
         assert r.json()["error"] == "unsupported_param"
+
+
+# ---- md 와 PDF 의 글자 수 셈 맞추기 (같은 내용이면 같은 추천)
+
+SAMPLES = Path(__file__).resolve().parents[2] / "samples" / "sources"
+
+
+def pdf_sources_of(tmp_path, chunks):
+    data = {"version": 1, "sources": [{"file": "a.pdf", "chunks": [
+        {"id": f"p{i}", "loc": {"page": i + 1}, "heading": h, "text": t} for i, (h, t) in enumerate(chunks)]}]}  # fmt: skip
+    p = tmp_path / "sources.json"
+    p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return load_sources(p)
+
+
+def test_pdf_spacing_and_numbered_heading_lines_are_not_counted(tmp_path):
+    from pipeline.recommend_minutes import counted_chars
+
+    md = sources_of(tmp_path, [("2.1 비밀번호 만들기", "비밀번호는 12자 이상 (영문 포함)으로 만든다. '모래톡'으로 보내지 않는다.")])
+    pdf = pdf_sources_of(tmp_path, [("2. 계정과 비밀번호", "2. 계정과 비밀번호\n2.1 비밀번호 만들기\n비밀번호는 12 자 이상 ( 영문 포함 ) 으로 만든다 . ' 모래톡 ' 으로 보내지 않는다 .")])
+    (m,), (p,) = md.chunks.values(), pdf.chunks.values()
+    assert counted_chars(p) == counted_chars(m) == len(m.text)
+
+
+def test_pdf_short_lines_without_numbers_still_count(tmp_path):
+    """번호 없는 짧은 줄(표 칸·그림 글자)과 번호로 시작하는 문장은 제목이 아니므로 센다."""
+    from pipeline.recommend_minutes import counted_chars
+
+    text = "필수\n코드 작성\n1. 회사 자료는 사내 메일로만 보낸다."
+    (c,) = pdf_sources_of(tmp_path, [(None, text)]).chunks.values()
+    assert counted_chars(c) == len(text)
+
+
+@pytest.mark.skipif(not (SAMPLES / "security_rules.pdf").exists(), reason="샘플 없음")
+def test_same_document_as_md_and_pdf_gets_the_same_recommendation(tmp_path):
+    import shutil
+
+    from pipeline.sources import write_sources
+
+    if shutil.which("pdftotext") is None:
+        pytest.skip("pdftotext 없음")
+    recs = []
+    for name in ("security_rules.md", "security_rules.pdf"):
+        d = tmp_path / name.split(".")[1]
+        d.mkdir()
+        shutil.copy(SAMPLES / name, d / name)
+        recs.append(recommend(load_sources(write_sources([d / name], d / "src", root=d))))
+    assert recs[0]["minutes"] == recs[1]["minutes"]

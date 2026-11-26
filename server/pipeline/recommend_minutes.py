@@ -13,9 +13,10 @@
 from __future__ import annotations
 
 import math
+import re
 
 from pipeline.length_fit import recommend_for_points
-from pipeline.outline import FIXED_SCENES, MAX_MINUTES, Sources, _heading_groups_with_items, _heading_outline, budget, mock_outline
+from pipeline.outline import FIXED_SCENES, MAX_MINUTES, Chunk, Sources, _heading_groups_with_items, _heading_outline, budget, mock_outline
 from pipeline.outline_to_scenes import TARGET_CHARS
 
 TOPIC = "자료"  # 목차 제목에만 쓰인다 (개수 계산에는 영향 없음)
@@ -29,9 +30,43 @@ def points_at(sources: Sources, minutes: int) -> int:
     return sum(len(s.points) for s in out.sections)
 
 
+# 글자 수 셈 (추천 분량에만 쓴다. 목차·대본에 쓰는 원문 조각은 그대로 둔다).
+# 같은 내용의 md 와 PDF 가 같은 분량으로 추천되게, PDF 에서 꺼낸 글에만 붙는 것을 빼고 센다 (11/26 security_rules: md 5분, PDF 6분이던 것):
+# - 띄어쓰기: PDF 글자 꺼내기가 문장부호·괄호·따옴표 앞뒤와 "숫자 단위" 사이에 넣는 칸 ("( 가상 ) 의", "12 자", "정한다 .")
+# - 제목 줄: md 는 제목(#)이 조각 글에 들어가지 않지만 PDF 는 "2. 계정과 비밀번호", "2.1 비밀번호 만들기" 같은 줄이 글에 남는다
+_SPACE_BEFORE = re.compile(r"[ \t]+(?=[.,;:!?)\]}」』])")
+_SPACE_AFTER = re.compile(r"(?<=[(\[{「『])[ \t]+")
+_SPACE_IN_QUOTES = re.compile(r"(['\"‘“])[ \t]+([^'\"’”\n]*?)[ \t]+(['\"’”])")
+_SPACE_NUMBER_UNIT = re.compile(r"(?<=[0-9])[ \t]+(?=[가-힣])")
+_SPACE_BEFORE_PARTICLE = re.compile(r"(?<=[)\]}」』'\"’”])[ \t]+(?=[가-힣])")  # "( 영문 ) 으로" → "(영문)으로" (닫는 괄호·따옴표 뒤 조사)
+_NUMBERED_HEADING = re.compile(r"^[0-9]{1,2}(?:[.\-][0-9]{1,2})*\.?[ \t]+\S")  # "2. 계정과 비밀번호", "2.1 비밀번호 만들기", "1-2 핵심 개념"
+_SENTENCE_END = re.compile(r"[.!?…。:;,]$|[다요죠]\s*[.!?]?$")
+HEADING_MAX_CHARS = 40
+
+
+def _pdf_heading_lines(chunk: Chunk, lines: list[str]) -> set[int]:
+    """PDF 조각에서 빼고 셀 제목 줄 번호: 조각 제목과 같은 줄, 그리고 번호로 시작하는 짧은 줄 중 문장으로 끝나지 않는 줄.
+    번호 없는 짧은 줄은 표 칸·그림 글자일 수 있어(슬라이드 같은 PDF) 그대로 센다."""
+    heading = (chunk.heading or "").strip()
+    return {
+        i for i, x in enumerate(lines)
+        if x and (x == heading or (len(x) <= HEADING_MAX_CHARS and _NUMBERED_HEADING.match(x) and not _SENTENCE_END.search(x)))
+    }
+
+
+def counted_chars(chunk: Chunk) -> int:
+    """추천 분량을 셀 때의 글자 수: 띄어쓰기를 md 처럼 맞추고, PDF 조각이면 제목 줄을 뺀다."""
+    lines = [x.strip() for x in chunk.text.split("\n")]
+    drop = _pdf_heading_lines(chunk, lines) if "page" in chunk.loc else set()
+    text = "\n".join(x for i, x in enumerate(lines) if i not in drop)
+    for pat, rep in ((_SPACE_BEFORE, ""), (_SPACE_AFTER, ""), (_SPACE_IN_QUOTES, r"\1\2\3"), (_SPACE_NUMBER_UNIT, ""), (_SPACE_BEFORE_PARTICLE, "")):
+        text = pat.sub(rep, text)
+    return len(text)
+
+
 def needed_points(sources: Sources) -> int:
     """글자 수로 어림한 필요한 핵심 내용 수 (제목으로 나뉘는 자료면 섹션 수 이상). 자료를 다 썼는지는 recommend 가 본다."""
-    chars = sum(len(c.text) for c in sources.chunks.values())
+    chars = sum(counted_chars(c) for c in sources.chunks.values())
     need = max(1, math.ceil(chars / TARGET_CHARS["body"]))
     groups = _heading_groups_with_items(sources)
     return need if groups is None else max(need, len(groups))
