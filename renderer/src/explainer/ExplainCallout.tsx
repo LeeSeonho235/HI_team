@@ -4,7 +4,7 @@ import { EX, EX_BODY_TOP } from "../theme/explainer";
 import { useTheme } from "../theme/ThemeContext";
 import { Icon } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
-import { ExTitle, MarkedText, appearFrame, dimmed, progress } from "./common";
+import { BodyV2, ExTitle, MarkedText, appearFrame, dimmed, isLayoutV2, progress } from "./common";
 import { TEXT_W, calloutBadgeStep, calloutStep, validMark } from "./textBudget";
 
 import type { ExplainCalloutProps } from "../types";
@@ -23,7 +23,7 @@ const ENTER_STAGGER = 15;
 const UNDERLINE_DELAY = 8;
 const UNDERLINE_FRAMES = 12;
 
-export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, durationInSeconds, cues }: ExplainCalloutProps) => {
+export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainCalloutProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
@@ -37,65 +37,62 @@ export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, d
   const rowH = Math.max(ICON, badgeStep.lines * badgeStep.lineH); // 넘는 라벨(계약 위반)은 줄 수만큼 높인다
   const boxEnter = fadeUp(frame, 6);
   const iconScale = interpolate(frame, [6, 18], [0.6, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  // 테두리 상자 (버전 1: EX_BODY_TOP 에 붙임, 버전 2: BodyV2 가 세로 자리를 정함). 속성 순서는 예전 인라인 스타일과 같다
+  const boxStyle = { boxSizing: "border-box", width: 1600, padding: PAD, border: `${EX.lineStroke}px solid ${color}`, borderRadius: 24, ...boxEnter } as const;
+  const inner = (
+    <>
+      <div style={{ display: "flex", alignItems: "center", gap: ICON_GAP, height: rowH }}>
+        <div style={{ width: ICON, height: ICON, flexShrink: 0, transform: `scale(${iconScale.toFixed(4)})` }}>
+          <Icon name={warn ? "triangle-alert" : "info"} size={ICON} color={color} strokePx={EX.iconStrokePx} />
+        </div>
+        <div
+          style={{
+            width: TEXT_W.badge,
+            fontSize: badgeStep.size,
+            lineHeight: `${badgeStep.lineH}px`,
+            fontWeight: 700,
+            color,
+            wordBreak: "keep-all",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {label}
+        </div>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: ROW_GAP, marginTop: BADGE_GAP, paddingLeft: ICON + ICON_GAP }}>
+        {bullets.map((text, i) => {
+          const start = appearFrame(valid, i, 24 + i * ENTER_STAGGER);
+          const enter = fadeUp(frame, start);
+          return (
+            <div
+              key={i}
+              style={{
+                width: TEXT_W.callout,
+                fontSize: body.size,
+                lineHeight: `${body.lineH}px`,
+                color: EX.text,
+                wordBreak: "keep-all",
+                overflowWrap: "anywhere",
+                opacity: enter.opacity * dimmed(state.dim[i]),
+                transform: enter.transform,
+              }}
+            >
+              <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} />
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
   return (
     <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
       <ExTitle title={title} frame={frame} point={theme.primary} />
-      <div
-        style={{
-          position: "absolute",
-          left: EX.padX,
-          top: EX_BODY_TOP,
-          boxSizing: "border-box",
-          width: 1600,
-          padding: PAD,
-          border: `${EX.lineStroke}px solid ${color}`,
-          borderRadius: 24,
-          ...boxEnter,
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: ICON_GAP, height: rowH }}>
-          <div style={{ width: ICON, height: ICON, flexShrink: 0, transform: `scale(${iconScale.toFixed(4)})` }}>
-            <Icon name={warn ? "triangle-alert" : "info"} size={ICON} color={color} strokePx={EX.iconStrokePx} />
-          </div>
-          <div
-            style={{
-              width: TEXT_W.badge,
-              fontSize: badgeStep.size,
-              lineHeight: `${badgeStep.lineH}px`,
-              fontWeight: 700,
-              color,
-              wordBreak: "keep-all",
-              overflowWrap: "anywhere",
-            }}
-          >
-            {label}
-          </div>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: ROW_GAP, marginTop: BADGE_GAP, paddingLeft: ICON + ICON_GAP }}>
-          {bullets.map((text, i) => {
-            const start = appearFrame(valid, i, 24 + i * ENTER_STAGGER);
-            const enter = fadeUp(frame, start);
-            return (
-              <div
-                key={i}
-                style={{
-                  width: TEXT_W.callout,
-                  fontSize: body.size,
-                  lineHeight: `${body.lineH}px`,
-                  color: EX.text,
-                  wordBreak: "keep-all",
-                  overflowWrap: "anywhere",
-                  opacity: enter.opacity * dimmed(state.dim[i]),
-                  transform: enter.transform,
-                }}
-              >
-                <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} />
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      {isLayoutV2(layoutVersion) ? (
+        <BodyV2 style={boxStyle}>{inner}</BodyV2>
+      ) : (
+        <div style={{ position: "absolute", left: EX.padX, top: EX_BODY_TOP, ...boxStyle }}>{inner}</div>
+      )}
     </AbsoluteFill>
   );
 };

@@ -4,7 +4,7 @@ import { EX, EX_BODY_TOP } from "../theme/explainer";
 import { useTheme } from "../theme/ThemeContext";
 import { Icon } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
-import { ExTitle, appearFrame, dimmed, progress } from "./common";
+import { BodyV2, ExTitle, appearFrame, dimmed, isLayoutV2, progress } from "./common";
 import { TEXT_W, checklistStep } from "./textBudget";
 
 import type { ExplainChecklistProps } from "../types";
@@ -21,7 +21,7 @@ const CHECK_DELAY = 8;
 const CHECK_FRAMES = 10;
 const OFF_COLOR = "#B8BEC9"; // 켜지기 전 동그라미 (글자가 아닌 도형이라 대비 기준 없음)
 
-export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, cues }: ExplainChecklistProps) => {
+export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainChecklistProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
@@ -29,42 +29,49 @@ export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, 
   const state = cueState(frame, n, valid);
   const { size: fontSize, lineH } = checklistStep(bullets);
   const ring = EX.iconBox / 2;
+  const rows = (
+    <>
+      {bullets.map((text, i) => {
+        const start = appearFrame(valid, i, 20 + i * ENTER_STAGGER);
+        const enter = fadeUp(frame, start);
+        const on = progress(frame, start + CHECK_DELAY, CHECK_FRAMES);
+        return (
+          <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: EX.iconGap, opacity: enter.opacity * dimmed(state.dim[i]), transform: enter.transform }}>
+            <div style={{ position: "relative", width: EX.iconBox, height: lineH, flexShrink: 0 }}>
+              <svg width={EX.iconBox} height={EX.iconBox} style={{ position: "absolute", left: 0, top: (lineH - EX.iconBox) / 2 }} fill="none">
+                <circle cx={ring} cy={ring} r={(ring * 10) / 12} stroke={OFF_COLOR} strokeWidth={EX.iconStrokePx} />
+              </svg>
+              <div style={{ position: "absolute", left: 0, top: (lineH - EX.iconBox) / 2, opacity: on, transform: `scale(${(0.8 + 0.2 * on).toFixed(3)})` }}>
+                <Icon name="circle-check" size={EX.iconBox} color={theme.primary} strokePx={EX.iconStrokePx} />
+              </div>
+            </div>
+            <div
+              style={{
+                width: TEXT_W.checklist,
+                fontSize,
+                lineHeight: `${lineH}px`,
+                fontWeight: 500,
+                color: EX.text,
+                wordBreak: "keep-all",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {text}
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
   return (
     <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
       <ExTitle title={title} frame={frame} point={theme.primary} />
-      <div style={{ position: "absolute", top: EX_BODY_TOP, left: EX.padX, display: "flex", flexDirection: "column", gap: ROW_GAP }}>
-        {bullets.map((text, i) => {
-          const start = appearFrame(valid, i, 20 + i * ENTER_STAGGER);
-          const enter = fadeUp(frame, start);
-          const on = progress(frame, start + CHECK_DELAY, CHECK_FRAMES);
-          return (
-            <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: EX.iconGap, opacity: enter.opacity * dimmed(state.dim[i]), transform: enter.transform }}>
-              <div style={{ position: "relative", width: EX.iconBox, height: lineH, flexShrink: 0 }}>
-                <svg width={EX.iconBox} height={EX.iconBox} style={{ position: "absolute", left: 0, top: (lineH - EX.iconBox) / 2 }} fill="none">
-                  <circle cx={ring} cy={ring} r={(ring * 10) / 12} stroke={OFF_COLOR} strokeWidth={EX.iconStrokePx} />
-                </svg>
-                <div style={{ position: "absolute", left: 0, top: (lineH - EX.iconBox) / 2, opacity: on, transform: `scale(${(0.8 + 0.2 * on).toFixed(3)})` }}>
-                  <Icon name="circle-check" size={EX.iconBox} color={theme.primary} strokePx={EX.iconStrokePx} />
-                </div>
-              </div>
-              <div
-                style={{
-                  width: TEXT_W.checklist,
-                  fontSize,
-                  lineHeight: `${lineH}px`,
-                  fontWeight: 500,
-                  color: EX.text,
-                  wordBreak: "keep-all",
-                  overflowWrap: "anywhere",
-                }}
-              >
-                {text}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      {isLayoutV2(layoutVersion) ? (
+        <BodyV2 style={{ display: "flex", flexDirection: "column", gap: ROW_GAP }}>{rows}</BodyV2>
+      ) : (
+        <div style={{ position: "absolute", top: EX_BODY_TOP, left: EX.padX, display: "flex", flexDirection: "column", gap: ROW_GAP }}>{rows}</div>
+      )}
     </AbsoluteFill>
   );
 };

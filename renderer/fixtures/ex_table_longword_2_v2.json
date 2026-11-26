@@ -1,0 +1,42 @@
+{
+  "template": "explain_table",
+  "title": "띄어쓰기 없는 긴 행 이름",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "layoutVersion": 2,
+  "columns": [
+    "무료요금제사용자",
+    "유료요금제사용자"
+  ],
+  "bullets": [
+    "관계형데이터베이스백업기능",
+    "외부서비스연동자동화기능"
+  ],
+  "cells": [
+    [
+      "x",
+      "check"
+    ],
+    [
+      "check",
+      "check"
+    ]
+  ],
+  "tones": [
+    "warn",
+    "normal"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

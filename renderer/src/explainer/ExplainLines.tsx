@@ -4,7 +4,7 @@ import { EX, EX_BODY_TOP } from "../theme/explainer";
 import { useTheme } from "../theme/ThemeContext";
 import { Icon, isIconName } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
-import { ExTitle, MarkedText, appearFrame, dimmed, progress, toneAt } from "./common";
+import { BodyV2, ExTitle, MarkedText, appearFrame, dimmed, isLayoutV2, progress, toneAt } from "./common";
 import { TEXT_W, linesStep, validMark } from "./textBudget";
 
 import type { ExplainLinesProps } from "../types";
@@ -20,7 +20,7 @@ const ENTER_STAGGER = 15; // 큐가 없을 때 예비 등장 간격
 const UNDERLINE_DELAY = 8;
 const UNDERLINE_FRAMES = 12;
 
-export const ExplainLines = ({ title, bullets, icons, marks, tones, audioSrc, durationInSeconds, cues }: ExplainLinesProps) => {
+export const ExplainLines = ({ title, bullets, icons, marks, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainLinesProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
@@ -29,38 +29,45 @@ export const ExplainLines = ({ title, bullets, icons, marks, tones, audioSrc, du
   const { size: fontSize, lineH } = linesStep(bullets, marks);
   const iconAt = (i: number) => (toneAt(tones, i) === "warn" ? "triangle-alert" : icons?.[i]);
   const iconColumn = bullets.some((_, i) => isIconName(iconAt(i))); // 하나라도 있으면 열을 두어 글 시작 위치를 맞춘다
+  const rows = (
+    <>
+      {bullets.map((text, i) => {
+        const start = appearFrame(valid, i, 20 + i * ENTER_STAGGER);
+        const enter = fadeUp(frame, start);
+        const color = toneAt(tones, i) === "warn" ? EX.warn : theme.primary;
+        return (
+          <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: EX.iconGap, opacity: enter.opacity * dimmed(state.dim[i]), transform: enter.transform }}>
+            {iconColumn ? (
+              <div style={{ width: EX.iconBox, height: lineH, display: "flex", alignItems: "center", flexShrink: 0 }}>
+                <Icon name={iconAt(i)} size={EX.iconBox} color={color} strokePx={EX.iconStrokePx} />
+              </div>
+            ) : null}
+            <div
+              style={{
+                width: TEXT_W.lines,
+                fontSize,
+                lineHeight: `${lineH}px`,
+                color: EX.text,
+                wordBreak: "keep-all",
+                overflowWrap: "anywhere",
+              }}
+            >
+              <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} />
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
   return (
     <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
       <ExTitle title={title} frame={frame} point={theme.primary} />
-      <div style={{ position: "absolute", top: EX_BODY_TOP, left: EX.padX, display: "flex", flexDirection: "column", gap: ROW_GAP }}>
-        {bullets.map((text, i) => {
-          const start = appearFrame(valid, i, 20 + i * ENTER_STAGGER);
-          const enter = fadeUp(frame, start);
-          const color = toneAt(tones, i) === "warn" ? EX.warn : theme.primary;
-          return (
-            <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: EX.iconGap, opacity: enter.opacity * dimmed(state.dim[i]), transform: enter.transform }}>
-              {iconColumn ? (
-                <div style={{ width: EX.iconBox, height: lineH, display: "flex", alignItems: "center", flexShrink: 0 }}>
-                  <Icon name={iconAt(i)} size={EX.iconBox} color={color} strokePx={EX.iconStrokePx} />
-                </div>
-              ) : null}
-              <div
-                style={{
-                  width: TEXT_W.lines,
-                  fontSize,
-                  lineHeight: `${lineH}px`,
-                  color: EX.text,
-                  wordBreak: "keep-all",
-                  overflowWrap: "anywhere",
-                }}
-              >
-                <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} />
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      {isLayoutV2(layoutVersion) ? (
+        <BodyV2 style={{ display: "flex", flexDirection: "column", gap: ROW_GAP }}>{rows}</BodyV2>
+      ) : (
+        <div style={{ position: "absolute", top: EX_BODY_TOP, left: EX.padX, display: "flex", flexDirection: "column", gap: ROW_GAP }}>{rows}</div>
+      )}
     </AbsoluteFill>
   );
 };

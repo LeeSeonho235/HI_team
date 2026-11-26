@@ -85,6 +85,11 @@ SLIDE_FIELDS = ("slideIn", "slideOut")
 ALL_EXPLAINER_KEYS = frozenset(k for fs in EXPLAINER_FIELDS.values() for k in fs) | frozenset(SLIDE_FIELDS)
 # 설명형 장면에 theme 이 없을 때 쓰는 팔레트 (burgundy·orange 는 경고 빨강과 가까워 비권장, Architecture 7장)
 EXPLAINER_DEFAULT_THEME = "navy"
+# 설명형 배치 버전 (scene 의 layout_version -> props.layoutVersion, renderer/src/explainer/common.tsx BodyV2).
+# 키가 없으면 1(예전 배치)이고 props 에도 넣지 않아 이미 만든 영상의 props·렌더 지문이 바이트까지 같다.
+# 2: explain_lines·explain_checklist·explain_callout 본문 세로 배치 + 체크 표 폭 1600. 문서 흐름 새 작업만 넣는다 (pipeline.outline_to_scenes).
+LAYOUT_VERSIONS = (1, 2)
+LAYOUT_VERSION_DOC = 2
 
 # 렌더러(renderer/src)에 실제로 구현된 템플릿. renderer/src/Scene.tsx 의 LAYOUTS 키와 같아야 한다 (테스트가 확인).
 # 새 템플릿은 TEMPLATES, 렌더러 구현, 여기를 함께 추가한다.
