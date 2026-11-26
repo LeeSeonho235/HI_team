@@ -309,3 +309,19 @@ test('autoMinutes: 추천이 오면 기본값을 따르고, 직접 고른 값·�
   assert.equal(autoMinutes({ ...base, current: 7, rec: { minutes: 3 } }), null) // 저장돼 있던 다른 값
   assert.equal(autoMinutes({ ...base, current: 3, lastAuto: 3, rec: { minutes: 6 } }), 6) // 파일이 바뀌어 추천이 달라지면 따라감
 })
+
+test('outlineEditAllOpen: 섹션 추가 → 삭제해도 남은 섹션·항목은 계속 고칠 수 있다', async () => {
+  const { outlineEditAllOpen, outlineEditHasDoneButtons } = await import('./format.js')
+  const orig = [{ key: 'a' }, { key: 'b' }]
+  const added = { key: 'new' }
+  // 1) "+ 섹션 추가"로 연 편집: 새 섹션만 입력 칸
+  const openKeys = new Set(['new'])
+  assert.equal(outlineEditAllOpen({ focus: 'new-section', sections: [...orig, added], openKeys }), false)
+  // 2) 그 섹션 삭제: 열린 박스가 없어지면 전체 편집으로 (원래 섹션들이 입력 칸 + 버튼)
+  assert.equal(outlineEditAllOpen({ focus: 'new-section', sections: orig, openKeys }), true)
+  assert.equal(outlineEditHasDoneButtons({ allOpen: true, objectivesOpen: true, sections: orig, openKeys }), true)
+  // 연필로 연 섹션이 남아 있거나 학습 목표 박스면 그대로 박스 편집
+  assert.equal(outlineEditAllOpen({ focus: 0, sections: orig, openKeys: new Set(['a']) }), false)
+  assert.equal(outlineEditAllOpen({ focus: 'objectives', sections: orig, openKeys: new Set() }), false)
+  assert.equal(outlineEditAllOpen({ focus: null, sections: orig, openKeys: new Set() }), true)
+})
