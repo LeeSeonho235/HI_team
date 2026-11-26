@@ -15,7 +15,7 @@ from pathlib import Path
 
 from api import real_run
 from api import scene_edit as se
-from api.jobs import EDIT_PENDING_NAME, JobManager, JobStore, write_json_atomic
+from api.jobs import EDIT_PENDING_NAME, JobManager, JobStore, read_json, write_json_atomic
 from api.settings import ApiSettings
 from api.uploads import ApiError
 from media.cues import parse_markers
@@ -29,6 +29,7 @@ log = logging.getLogger("api.pronunciation")
 
 MAX_BODY_BYTES = 16 * 1024
 MAX_ENTRIES = 50  # 한 번에 등록·삭제할 낱말 수
+ADDED_FILE = "pron_added.json"  # 작업 폴더: 이 영상의 읽는 법 고치기에서 사람이 추가한 낱말 {"words": [...]} (용어 사전에서 복사해 온 낱말은 없다)
 MAX_WORD_CHARS, MAX_SAY_CHARS = 40, 60
 
 
@@ -100,12 +101,30 @@ def _flat(folder: Path) -> dict[str, str]:
     return {**g.words, **g.phrases}
 
 
+def added_words(job_dir: Path) -> list[str]:
+    """이 영상에서 추가한 낱말 (추가한 순서). 기록이 없으면(예전 작업 포함) []."""
+    data = read_json(Path(job_dir) / ADDED_FILE)
+    words = data.get("words") if isinstance(data, dict) else None
+    return [w for w in words if isinstance(w, str)] if isinstance(words, list) else []
+
+
+def record_added(job_dir: Path, entries: dict) -> None:
+    """저장한 entries 를 기록에 반영: 읽는 법이 있으면 더하고(이미 있으면 자리 그대로), None(지우기)이면 뺀다."""
+    words = added_words(job_dir)
+    for w, say in entries.items():
+        if say is None:
+            words = [x for x in words if x != w]
+        elif w not in words:
+            words.append(w)
+    write_json_atomic(Path(job_dir) / ADDED_FILE, {"words": words})
+
+
 def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> dict:
     """읽는 법 화면을 여는 응답. 씬마다 음성 글자(목소리가 실제로 읽는 글)와 바꾼 낱말의 위치(대본 글자·음성 글자 기준)."""
     job_dir = store.job_dir(job_id)
     code = se.reason(store, job_dir, bool(settings and settings.real_auto_enabled()))
     if code:
-        return {"job_id": job_id, "editable": False, "reason": code, "glossary": {}, "scenes": [], "unsure": []}
+        return {"job_id": job_id, "editable": False, "reason": code, "glossary": {}, "added": [], "scenes": [], "unsure": []}
     rd, cur, _ = se._scene_files(store, job_dir)
     try:
         lexicon = job_lexicon(rd.out)
@@ -120,7 +139,9 @@ def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> d
             "replacements": [{"word": r.word, "say": r.say, "text": list(r.clean), "speech": list(r.speech)} for r in sp.replacements],
         })  # fmt: skip
     unsure = [u.as_dict() for u in find_unsure_words([s.get("script", "") for s in cur], lexicon)]
-    return {"job_id": job_id, "editable": True, "reason": None, "glossary": _flat(rd.out), "scenes": scenes, "unsure": unsure}
+    glossary = _flat(rd.out)
+    added = [w for w in added_words(job_dir) if w in glossary]  # 화면의 "바뀐 낱말": 이 영상에서 추가한 것만 (용어 사전에서 온 낱말은 대본 속 파란 글로만)
+    return {"job_id": job_id, "editable": True, "reason": None, "glossary": glossary, "added": added, "scenes": scenes, "unsure": unsure}
 
 
 def _plan(store: JobStore, job_dir: Path, entries: dict) -> tuple[es.ResultDir, list[dict], list[int], object]:
@@ -170,6 +191,7 @@ def start(job_id: str, entries: dict, manager: JobManager, usage: real_run.Usage
     if not changed or not rebuild:  # 지금 대본에 그 낱말이 없다 / 저장만 하기로 했다: 저장만 (렌더 없음, 바로 끝난다)
         manager.glossary_fn(out, entries, say=lambda _m: None, **extra, **({} if rebuild else {"rebuild": False}),
                             **({"allow_real": True, "tts": _NoTTS()} if voice else {}))  # fmt: skip
+        record_added(job_dir, entries)
         return {"job_id": job_id, "state": "done", "changed": False, "scenes": []}
     hold, tts_extra = None, {}
     if voice:
@@ -195,6 +217,7 @@ def start(job_id: str, entries: dict, manager: JobManager, usage: real_run.Usage
             store.finish_edit_failed(d, saved, code if isinstance(code, str) else "unexpected_error")
             log.warning("job %s pronunciation edit failed: %s", job_id, type(e).__name__)
         else:
+            record_added(d, entries)
             store.finish_edit_ok(d)  # 대본(슬라이드 노트)은 그대로라 흐름 B 의 PPT 받기 파일도 그대로다
 
     try:

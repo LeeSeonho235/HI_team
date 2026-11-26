@@ -2981,8 +2981,17 @@ button.ghost.pron-remove {
   align-self: center;
 }
 
+/* 바뀐 낱말 목록의 ✕ 는 낱말 줄 ✕(40px)보다 작게: 옆 "용어 사전"·"장면 1" 알약(24px)과 어울리게 28px (11/26) */
+.pron-registered button.ghost.pron-remove {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  font-size: var(--font-size-caption);
+}
+
 .pron-registered-label {
-  line-height: 40px; /* 목록 첫 줄(✕ 버튼 높이 40px)과 같은 높이에 글자를 맞춘다 */
+  line-height: 28px; /* 목록 첫 줄(✕ 버튼 높이 28px)과 같은 높이에 글자를 맞춘다 */
 }
 
 /* 위쪽 [접기]: 글자와 버튼 위아래가 붙어 보이지 않게 높이·여백을 준다 (낱말 줄의 ✕ 는 그대로 작게) */

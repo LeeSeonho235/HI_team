@@ -2,9 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { getGlossary } from '../api'
 import { editLimitText } from '../lib/format'
-import { useConfirm } from './ConfirmDialog'
 import { smoothScrollTo } from '../lib/revealBelow'
-import { MAX_ROWS, PICK_NOTE, REMOVE_NOTE, dropRow, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesWithWord, speechSegments } from '../lib/pronunciation'
+import { MAX_ROWS, PICK_NOTE, dropRow, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesWithWord, speechSegments } from '../lib/pronunciation'
 
 // 발음 교정 (대본 수정 화면의 씬 아래, 기본 접힘): 목소리가 실제로 읽는 글을 보여 주고, 낱말의 읽는 법을 정한다.
 // 등록하는 곳은 하나: 낱말 + 읽는 법 줄을 여러 개 적고(+ 낱말 추가) [적용하기] 한 번에 모두 이 영상에 적용한다 (다시 만들기도 한 번).
@@ -25,7 +24,6 @@ const focusSay = (id) => setTimeout(() => { const el = document.getElementById(`
 // draftsPending: 고친 대본이 있다 (적용하기는 저장만 하고 [이대로 만들기]가 고친 씬에 함께 적용한다). onRows: 아직 저장 안 한 입력줄(entries, accountEntries)을 부모에 알린다
 // (부모가 [이대로 만들기] 때 먼저 저장). resetToken 이 바뀌면 입력줄을 비운다. staleScenes: 저장만 해 두고 아직 안 만든 씬 (onRebuildStale: 지금 만들기)
 export default function PronunciationPanel({ pron, sceneN, disabled, draftsPending, onCheck, onSave, onRows, resetToken, staleScenes = [], staleLabel, onRebuildStale }) {
-  const [askConfirm, confirmDialog] = useConfirm() // 용어 사전에서도 지우기 확인
   const [shown, setShown] = useState(readOpen) // 펼침 (기본 접힘: 대본 수정 화면을 간단하게)
   const [rows, setRows] = useState(() => [newRow()]) // 낱말·읽는 법 줄들 (한 번에 적용)
   const [account, setAccount] = useState({}) // 계정 용어집 = 나만의 용어 사전 (목록의 "용어 사전" 표시)
@@ -163,9 +161,9 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
     setRows([newRow()])
   }
 
-  async function remove(w) {
+  // "바뀐 낱말"의 ✕: 이 영상에서 추가한 낱말이라 추가를 취소하는 것으로 본다. 묻지 않고, 용어 사전에도 넣었던 낱말이면 사전에서도 함께 지운다 (11/26)
+  function remove(w) {
     const inAll = account[w] !== undefined
-    if (inAll && !(await askConfirm({ title: '용어 사전에서도 지울까요?', text: `${w}은(는) 나만의 용어 사전에 들어 있어요. 지우면 다음 영상부터도 적용되지 않아요.`, confirmLabel: '지우기' }))) return
     apply({ [w]: null }, inAll ? { [w]: null } : null)
   }
 
@@ -176,11 +174,12 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
   const accountEntries = entries ? Object.fromEntries(rows.filter((r) => r.all && entries[r.word.trim()] !== undefined).map((r) => [r.word.trim(), r.say.trim()])) : null
   const hintsOf = (w) => ((unsure.find((x) => x.word === w.trim()) || {}).hints || [])
   const picked = new Set(rows.map((r) => r.word.trim()).filter(Boolean))
-  const registered = Object.entries(glossary)
+  // "바뀐 낱말": 이 영상의 읽는 법 고치기에서 추가한 낱말만 (서버 added). 용어 사전에서 복사해 온 낱말은 대본 속 파란 글로만 보인다
+  const added = new Set(pron && pron.added ? pron.added : [])
+  const registered = Object.entries(glossary).filter(([w]) => added.has(w))
 
   return (
     <section className="pron" aria-labelledby="pron-title" ref={rootRef}>
-      {confirmDialog}
       <div className="pron-head">
         <h4 id="pron-title" className="pron-title">목소리가 읽는 글</h4>
         <button type="button" className="ghost pron-remove" aria-expanded="true" onClick={close}>접기</button>
@@ -222,7 +221,6 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
                 </li>
               ))}
             </ul>
-            <p className="muted pron-note">{REMOVE_NOTE}</p>
           </div>
         )}
         {rows.map((r) => {

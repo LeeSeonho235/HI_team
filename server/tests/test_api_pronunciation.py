@@ -49,8 +49,8 @@ def env(tmp_path):
 
 def test_view_shows_speech_preview_and_unsure_words(env):
     body = env.view()
-    assert set(body) == {"job_id", "editable", "reason", "glossary", "scenes", "unsure"}
-    assert body["editable"] is True and body["glossary"] == {}
+    assert set(body) == {"job_id", "editable", "reason", "glossary", "added", "scenes", "unsure"}
+    assert body["editable"] is True and body["glossary"] == {} and body["added"] == []
     s = body["scenes"][0]
     assert set(s) == {"n", "text", "speech_text", "replacements"} and s["n"] == 1
     assert all(set(u) == {"word", "kind", "hint", "hints", "count", "scenes"} for u in body["unsure"])
@@ -79,7 +79,7 @@ def test_save_rerenders_only_scenes_with_the_word(env):
     assert job["edit"]["state"] == "done" and job["edit"]["scene"] is None and job["state"] == "done"
     assert sorted(set(env.render.scenes)) == expected  # 그 낱말이 든 씬만 다시 렌더
     body = env.view()
-    assert body["glossary"] == {word: LONG} and word not in [u["word"] for u in body["unsure"]]
+    assert body["glossary"] == {word: LONG} and body["added"] == [word] and word not in [u["word"] for u in body["unsure"]]
     n = expected[0]
     assert LONG in body["scenes"][n - 1]["speech_text"] and word in body["scenes"][n - 1]["text"]  # 대본(자막)은 그대로
     hist = env.scenes()["edits"]["history"]
@@ -87,7 +87,19 @@ def test_save_rerenders_only_scenes_with_the_word(env):
     # 지우면 원래대로
     assert env.save({word: None}).status_code == 202
     env.wait_edit()
-    assert env.view()["glossary"] == {}
+    assert env.view()["glossary"] == {} and env.view()["added"] == []
+
+
+def test_added_lists_only_words_added_in_this_video(env):
+    """용어 사전에서 복사해 온 낱말(업로드 때 glossary.json)은 glossary 에만, 이 영상에서 추가한 낱말은 added 에도. 지우면 added 에서도 빠진다."""
+    (env.dir / GLOSSARY_FILE).write_text(json.dumps({"words": {"Claude": "클로드"}}, ensure_ascii=False), encoding="utf-8")
+    body = env.view()
+    assert body["glossary"] == {"Claude": "클로드"} and body["added"] == []
+    assert env.save({"ElevenLabs": "일레븐랩스"}).status_code == 200
+    body = env.view()
+    assert body["glossary"] == {"Claude": "클로드", "ElevenLabs": "일레븐랩스"} and body["added"] == ["ElevenLabs"]
+    assert env.save({"ElevenLabs": None}).status_code == 200
+    assert env.view()["added"] == []
 
 
 def test_word_not_in_script_is_saved_without_rendering(env):
