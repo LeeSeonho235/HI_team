@@ -101,15 +101,18 @@ def _min(values):
 
 
 def _para_text(para) -> str:
-    """run 글을 잇는다. 수식이 있는 문단은 run 과 수식(m:t)을 문단 안 순서대로 잇는다."""
+    """run 글을 잇는다. 수식이 있는 문단은 run 과 수식(m:t)을 문단 안 순서대로 잇는다.
+    문단 안 줄바꿈(Shift+Enter, a:br)은 "\\n" 으로 남긴다: 예전에는 빠져서 "디지털 전환의↵핵심 전략"이 "디지털 전환의핵심 전략"으로 붙었다.
+    받는 쪽은 줄을 빈칸으로 잇거나(norm) 손 글머리 줄마다 나눈다 (slides_to_scenes._body_paragraphs) (2026-11-26)"""
     p = para._p
-    if next(p.iter(f"{{{_M}}}t"), None) is None:
-        return "".join(r.text for r in para.runs)
+    has_math = next(p.iter(f"{{{_M}}}t"), None) is not None
     parts = []
     for child in p:
         if child.tag == f"{{{_A}}}r":
             parts.append("".join(t.text or "" for t in child.iter(f"{{{_A}}}t")))
-        else:  # mc:AlternateContent / a14:m 안의 수식. Fallback 쪽의 a:t(대개 그림)는 쓰지 않는다
+        elif child.tag == f"{{{_A}}}br":
+            parts.append("\n")
+        elif has_math:  # mc:AlternateContent / a14:m 안의 수식. Fallback 쪽의 a:t(대개 그림)는 쓰지 않는다
             parts.append("".join(t.text or "" for t in child.iter(f"{{{_M}}}t")))
     return "".join(parts)
 

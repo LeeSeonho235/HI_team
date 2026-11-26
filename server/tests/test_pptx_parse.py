@@ -97,3 +97,23 @@ def test_ids_unique_and_boxes_in_canvas(good, bad):
 
 def test_deterministic():
     assert parse_pptx(BAD).data == parse_pptx(BAD).data
+
+
+def test_soft_line_breaks_are_kept_as_newlines(tmp_path):
+    """문단 안 줄바꿈(Shift+Enter, a:br)은 "\\n" 으로 남는다. 예전에는 빠져서 두 줄이 띄어쓰기 없이 붙었다 (2026-11-26)."""
+    from pptx import Presentation
+
+    from media.source_parse import pptx_sections
+    from pipeline.slides_to_scenes import norm
+
+    p = Presentation()
+    s = p.slides.add_slide(p.slide_layouts[1])
+    s.shapes.title.text_frame.paragraphs[0].text = "디지털 전환의\v핵심 전략"
+    s.placeholders[1].text_frame.paragraphs[0].text = "- 가\v- 나"
+    path = tmp_path / "br.pptx"
+    p.save(path)
+    data = parse_pptx(path).data
+    texts = [e for e in data["slides"][0]["elements"] if e["type"] == "text"]
+    assert [e["paragraphs"][0]["text"] for e in texts] == ["디지털 전환의\n핵심 전략", "- 가\n- 나"]
+    assert norm(texts[0]["paragraphs"][0]["text"]) == "디지털 전환의 핵심 전략"
+    assert pptx_sections(data)[0].heading == "디지털 전환의 핵심 전략"  # 문서 흐름 섹션 제목에는 줄바꿈이 없다
