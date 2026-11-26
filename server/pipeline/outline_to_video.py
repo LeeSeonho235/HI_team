@@ -52,6 +52,7 @@ from pipeline.length_fit import fit_to_minutes
 from pipeline.outline_md import OutlineNotApproved
 from pipeline.outline_to_scenes import (
     MARKER_KINDS,
+    MAX_FORMAT_ATTEMPTS,
     ScenesGenError,
     ScenesResponseError,
     ScenesInputError,
@@ -61,6 +62,7 @@ from pipeline.outline_to_scenes import (
     make_scenes_llm,
     scene_rows_text,
     simplify_scene,
+    write_format_failure,
     write_outputs,
     add_guide,
 )
@@ -126,14 +128,14 @@ def _err_id(e: BaseException) -> str:
 
 def build_video_estimate(ctx, scenes: list[dict], *, llm_mode: str, tts_mode: str, model: str, voice: str | None,  # noqa: ANN001
                          settings: DeckSettings, max_scenes: int, max_chars: int) -> dict:  # fmt: skip
-    """deck_to_video 의 예상에 장면 구성 호출(1회, 최대 2회)을 더한다. 씬 수와 글자 수는 mock 장면 기준 (real 은 묶으면 줄어든다)."""
+    """deck_to_video 의 예상에 장면 구성 호출(1회, 최대 3회)을 더한다. 씬 수와 글자 수는 mock 장면 기준 (real 은 묶으면 줄어든다)."""
     est = build_estimate(scenes, llm_mode=llm_mode, tts_mode=tts_mode, model=model, voice=voice, settings=settings,
                          max_scenes=max_scenes, max_chars=max_chars, max_lectures=None)  # fmt: skip
     sc_est = scenes_estimate(ctx, model, settings.llm_scenes_max_tokens, settings.llm_scenes_max_input_chars)
     real_llm = llm_mode == "real"
     est["llm"]["scene_calls"] = 1 if real_llm else 0
     est["llm"]["min_calls"] += 1 if real_llm else 0
-    est["llm"]["max_calls"] += 2 if real_llm else 0
+    est["llm"]["max_calls"] += MAX_FORMAT_ATTEMPTS if real_llm else 0
     if real_llm and ctx.outline.get("minutes"):  # 고른 분량을 넘으면 길이 맞춤(length_fit)이 긴 장면을 한 번씩 다시 부른다: 장면당 최대 1회 (호출 횟수 계획에 포함)
         est["llm"]["fit_calls"] = est["scenes"]
         est["llm"]["max_calls"] += est["scenes"]
@@ -147,7 +149,7 @@ def format_video_estimate(est: dict, *, for_confirm: bool) -> list[str]:
     llm, tts, lim, sp = est["llm"], est["tts"], est["limits"], est["scenes_prompt"]
     lines = ["예상 호출 (실행 전 근사, 씬 수·글자 수는 mock 장면 기준)"]
     if llm["mode"] == "real":
-        lines.append(f"  Claude: 장면 구성 1회(최대 2회) + 대본 {est['scenes']}씬 {est['scenes']}회(최대 {2 * est['scenes']}회)"
+        lines.append(f"  Claude: 장면 구성 1회(최대 {MAX_FORMAT_ATTEMPTS}회) + 대본 {est['scenes']}씬 {est['scenes']}회(최대 {2 * est['scenes']}회)"
                      f" = 호출 {llm['min_calls']}회 (재요청 포함 최대 {llm['max_calls']}회"
                      + (f", 분량 맞춤 다시 쓰기 최대 {llm['fit_calls']}회 포함" if llm.get("fit_calls") else "") + f"), 모델 {llm['model']}")  # fmt: skip
         lines.append(f"    장면 구성 프롬프트 {sp['input_chars']:,}자 / 상한 {sp['max_input_chars']:,}자, 출력 약 "
@@ -353,7 +355,11 @@ def run_outline_to_video(
 
     # --- 7) 1단계: 장면 (real 이면 장면 구성 호출. 씬이 상한을 넘으면 대본 전에 종료)
     def do_scenes() -> dict:
-        scenes, plan = make_scenes(ctx, scenes_proxy, model) if scenes_proxy is not None else make_scenes(ctx, None)
+        try:
+            scenes, plan = make_scenes(ctx, scenes_proxy, model) if scenes_proxy is not None else make_scenes(ctx, None)
+        except ScenesResponseError as e:
+            write_format_failure(dirs["scenes"], e)  # 형식 실패 응답 원문 앞부분을 작업 폴더 errors.json 에 (화면·api.log 에는 원문 없음)
+            raise
         write_outputs(dirs["scenes"], scenes, plan)
         return summarize_plan(plan)
 

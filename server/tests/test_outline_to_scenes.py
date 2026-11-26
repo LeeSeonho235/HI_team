@@ -368,8 +368,8 @@ def test_unknown_icon_is_null_without_retry(tmp_path, outline_path, sources_path
     assert "icon_unknown" in plan["scenes"][4]["warnings"]
 
 
-def test_invalid_json_twice_writes_errors(tmp_path, outline_path, sources_path):
-    llm = FakeLLM(LLMResponseError("x"), LLMResponseError("y"))
+def test_invalid_json_three_times_writes_errors(tmp_path, outline_path, sources_path):
+    llm = FakeLLM(LLMResponseError("x"), LLMResponseError("y"), LLMResponseError("z"))  # 세 번째 시도까지 모두 형식 실패해야 끝난다
     with pytest.raises(ScenesGenError, match="JSON"):
         real(tmp_path, outline_path, sources_path, llm)
     assert json.loads((tmp_path / "out" / "errors.json").read_text())["code"] == "invalid_json"
@@ -446,7 +446,7 @@ def test_contract_fallback_keeps_merged_points(tmp_path, outline_path, sources_p
 def test_dry_run_writes_nothing_and_calls_nothing(tmp_path, outline_path, sources_path):
     lines: list[str] = []
     res = run(tmp_path, outline_path, sources_path, dry_run=True, say=lines.append)
-    assert res["dry_run"] and res["scenes"] == 9 and res["estimate"]["calls"] == 1 and res["estimate"]["calls_max"] == 2
+    assert res["dry_run"] and res["scenes"] == 9 and res["estimate"]["calls"] == 1 and res["estimate"]["calls_max"] == 3  # 형식 실패 세 번째 시도까지
     assert not (tmp_path / "out").exists()
     assert any("장면 구성 프롬프트" in ln for ln in lines)
 
@@ -548,16 +548,16 @@ def test_extreme_input_that_split_cannot_fix_still_raises_scenes_gen_error(tmp_p
 # ---------------------------------------------------------------- 실패 사유 (2분 작업 c42ad759·4cabdaa2 사건: 응답 두 번 다 형식 검증 실패, 로그에 이유가 없었다)
 
 
-def test_invalid_json_twice_is_response_error_with_reason_line(tmp_path, outline_path, sources_path):
+def test_invalid_json_three_times_is_response_error_with_reason_line(tmp_path, outline_path, sources_path):
     from pipeline.outline_to_scenes import ScenesResponseError
 
     bad = LLMResponseError("x")
     bad.detail = "schema: scenes.2.bullets=list_type, scenes.4.template=missing"
-    llm = FakeLLM(bad, LLMResponseError("y"))
+    llm = FakeLLM(bad, LLMResponseError("y"), LLMResponseError("z"))
     with pytest.raises(ScenesResponseError) as ei:
         real(tmp_path, outline_path, sources_path, llm)
     r = ei.value.reason
-    assert r.startswith("invalid_json x2: [1] schema: scenes.2.bullets=list_type, scenes.4.template=missing; [2] invalid")
+    assert r.startswith("invalid_json x3: [1] schema: scenes.2.bullets=list_type, scenes.4.template=missing; [2] invalid; [3] invalid")
     assert "핵심 내용 " in r and "섹션 " in r and "분)" in r  # 어떤 목차에서 났는지 (개수만, 글 내용 없음)
     assert isinstance(ei.value, ScenesGenError)  # 기존 except ScenesGenError 는 그대로 잡는다
 
@@ -592,3 +592,143 @@ def test_more_points_than_minutes_budget_is_not_by_itself_a_scenes_failure(tmp_p
     assert len(ctx.points) > 3
     scenes, _ = ots.make_scenes(ctx, FakeLLM(good_response()), "claude-haiku-5-5")
     assert len(scenes) >= len(ctx.points)
+
+
+# ---------------------------------------------------------------- 표(cells) 모양 보정, 재요청 안내, 세 번째 시도, 원문 기록 (fix/scenes-table-cells)
+
+
+def table_response(cells, columns=("현재 한도", "조정"), rows=("지금 제한", "도입 뒤", "비용")) -> dict:
+    resp = good_response()
+    resp["scenes"][2] = S("body", ["S1.P2"], "explain_table", "한도 비교", list(rows), columns=list(columns), cells=cells)
+    return resp
+
+
+def test_flat_table_cells_are_reshaped_to_rows(caplog):
+    flat = ["check", "check", "check", "x", "none", "check"]  # 3행 x 2열
+    with caplog.at_level("INFO", logger="pipeline.outline_to_scenes"):
+        out = ots.ScenesOut.model_validate(table_response(flat))
+    assert out.scenes[2].cells == [["check", "check"], ["check", "x"], ["none", "check"]]
+    assert any("scene 3" in r.getMessage() and "reshaped" in r.getMessage() for r in caplog.records)  # 장면 번호(1부터)와 보정 종류가 로그에 남는다
+
+
+@pytest.mark.parametrize("cells", [
+    ["check"] * 5,  # 길이가 행 x 열(6)과 다르다
+    ["check"] * 7,
+    ["check", "check", "check", "x", "none", None],  # 문자열이 아닌 값이 섞임
+    ["check", "check", ["x"], "x", "none", "check"],
+])
+def test_flat_table_cells_with_wrong_shape_stay_validation_errors(cells):
+    with pytest.raises(Exception) as ei:
+        ots.ScenesOut.model_validate(table_response(cells))
+    assert "cells" in str(ei.value)  # 보정하지 않고 지금처럼 cells 필드 오류
+
+
+def test_nested_table_cells_pass_unchanged(caplog):
+    nested = [["check", "x"], ["x", "check"], ["check", "check"]]
+    with caplog.at_level("INFO", logger="pipeline.outline_to_scenes"):
+        out = ots.ScenesOut.model_validate(table_response(nested))
+    assert out.scenes[2].cells == nested and not caplog.records
+
+
+def test_reshape_does_not_touch_other_templates_or_mutate_input():
+    resp = table_response(["check"] * 6)
+    before = json.dumps(resp, ensure_ascii=False)
+    ots.reshape_table_cells(resp)
+    assert json.dumps(resp, ensure_ascii=False) == before  # 받은 dict 는 그대로
+    other = good_response()
+    other["scenes"][2]["cells"] = ["a", "b", "c", "d"]  # explain_table 이 아니면 건드리지 않는다 (SceneOut 스키마가 오류로 본다)
+    assert ots.reshape_table_cells(other) is other
+
+
+def test_retry_prompt_names_failed_field_path_and_shows_cells_example(tmp_path, outline_path, sources_path):
+    bad = LLMResponseError("x")
+    bad.detail = "schema: scenes.2.cells.0=list_type, scenes.2.cells.1=list_type, scenes.2.cells.2=list_type 외 3건"
+    llm = FakeLLM(bad, good_response())
+    real(tmp_path, outline_path, sources_path, llm)
+    first, second = llm.calls[0][1], llm.calls[1][1]
+    assert "scenes.2.cells" in second and '[["check","x"]' in second and "형식이 맞지 않았던 필드" in second
+    assert "형식이 맞지 않았던 필드" not in first  # 첫 호출 프롬프트에는 안내가 없다
+    assert "scenes.2.cells.0" not in second  # 필드 경로만 (하위 칸 번호까지 늘어놓지 않는다)
+
+
+def test_retry_prompt_without_paths_keeps_plain_invalid_json_line(tmp_path, outline_path, sources_path):
+    llm = FakeLLM(LLMResponseError("x"), good_response())  # detail 이 없는(JSON 이 아닌) 실패
+    real(tmp_path, outline_path, sources_path, llm)
+    assert "형식의 JSON이 아니었습니다" in llm.calls[1][1] and "형식이 맞지 않았던 필드" not in llm.calls[1][1]
+
+
+def test_third_attempt_runs_after_two_format_failures(tmp_path, outline_path, sources_path):
+    bad = LLMResponseError("x")
+    bad.detail = "schema: scenes.3.cells.0=list_type"
+    llm = FakeLLM(bad, LLMResponseError("y"), good_response())
+    plan = real(tmp_path, outline_path, sources_path, llm)
+    assert len(llm.calls) == 3 and "형식이 맞지 않았던 필드" not in llm.calls[2][1]  # 둘째 실패는 detail 이 없어 경로 안내가 없다
+    assert "retry_invalid_json" in plan["summary"]["warnings"]
+    assert plan["llm"]["calls"] == 3
+
+
+def test_no_fourth_attempt_and_no_violation_retry_after_third(tmp_path, outline_path, sources_path):
+    llm = FakeLLM(LLMResponseError("x"), LLMResponseError("y"), LLMResponseError("z"), good_response())
+    with pytest.raises(ots.ScenesResponseError):
+        real(tmp_path, outline_path, sources_path, llm)
+    assert len(llm.calls) == 3  # 최대 호출 3회
+
+
+def test_format_failure_record_keeps_raw_prefix_only_in_errors_json(tmp_path, outline_path, sources_path):
+    errs = []
+    for i, n in enumerate((10, 5000, 7)):
+        e = LLMResponseError("x")
+        e.detail = f"schema: scenes.{i}.cells.0=list_type"
+        e.raw = "R" * n
+        errs.append(e)
+    with pytest.raises(ots.ScenesResponseError) as ei:
+        real(tmp_path, outline_path, sources_path, FakeLLM(*errs))
+    assert "RRR" not in ei.value.reason and "RRR" not in str(ei.value)  # 사유 한 줄(api.log)과 메시지에는 원문이 없다
+    rec = json.loads((tmp_path / "out" / "errors.json").read_text())
+    assert rec["code"] == "invalid_json" and [a["attempt"] for a in rec["attempts"]] == [1, 2, 3]
+    assert [len(a["raw"]) for a in rec["attempts"]] == [10, 4000, 7]  # 앞 4,000자까지
+
+
+def test_claude_validate_keeps_scrubbed_raw_without_key():
+    from providers.llm.claude import ClaudeLLM
+
+    llm = ClaudeLLM("sk-ant-SECRETKEY123", model="claude-haiku-5-5")
+    text = '{"scenes": "sk-ant-SECRETKEY123 sk-ant-other_456"}' + "가" * 5000
+    with pytest.raises(LLMResponseError) as ei:
+        llm._validate(text, ots.ScenesOut)
+    assert len(ei.value.raw) == 4000 and "SECRETKEY123" not in ei.value.raw and "other_456" not in ei.value.raw and "sk-ant-***" in ei.value.raw
+    assert "SECRETKEY123" not in str(ei.value) and "SECRETKEY123" not in ei.value.detail
+
+
+def test_flat_cells_response_goes_through_claude_cache_and_validation(tmp_path):
+    """검증을 통과한(보정된) 응답만 캐시에 쓰고, 캐시에서 읽어도 같은 보정이 적용된다."""
+    from providers.llm.claude import ClaudeLLM
+
+    flat = json.dumps(table_response(["check", "x"] * 3))
+    body = json.dumps({"stop_reason": "end_turn", "content": [{"type": "text", "text": flat}], "usage": {"input_tokens": 1, "output_tokens": 1}}).encode()
+    posts = []
+
+    def post(url, headers, payload, timeout=None):
+        posts.append(1)
+        return 200, body
+
+    llm = ClaudeLLM("k-test", model="claude-haiku-5-5", max_tokens=100, max_input_chars=10000, http_post=post, cache_dir=tmp_path / "c", cost_log_path=tmp_path / "log.jsonl")
+    a = llm.generate_json("s", "p", ots.ScenesOut)
+    b = llm.generate_json("s", "p", ots.ScenesOut)
+    assert a.scenes[2].cells == [["check", "x"]] * 3 == b.scenes[2].cells and len(posts) == 1
+
+
+def test_unfixable_response_is_not_cached(tmp_path):
+    from providers.llm.claude import ClaudeLLM
+
+    flat = json.dumps(table_response(["check"] * 5))  # 길이가 안 맞아 보정 불가
+    body = json.dumps({"stop_reason": "end_turn", "content": [{"type": "text", "text": flat}], "usage": {"input_tokens": 1, "output_tokens": 1}}).encode()
+    llm = ClaudeLLM("k-test", model="claude-haiku-5-5", max_tokens=100, max_input_chars=10000, http_post=lambda *a, **k: (200, body), cache_dir=tmp_path / "c", cost_log_path=tmp_path / "log.jsonl")
+    with pytest.raises(LLMResponseError):
+        llm.generate_json("s", "p", ots.ScenesOut)
+    assert not (tmp_path / "c").exists() or not list((tmp_path / "c").glob("*.json"))
+
+
+def test_prompt_cells_description_says_nested_list_with_example():
+    text = ots.PROMPT_PATH.read_text(encoding="utf-8")
+    assert '[["check","x"],["x","check"],["check","check"]]' in text and "중첩 리스트이며 평평한 리스트가 아닙니다" in text

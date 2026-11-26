@@ -17,7 +17,7 @@
 - explain_lines (나열): 짧은 문장 1~4개. 다른 모양이 맞지 않을 때만 씁니다(아래 "템플릿 배분" 의 1/3 이하).
 - explain_fanout (하나에서 갈라짐): 개념 하나(hub)가 2~4가지 종류나 구성으로 나뉠 때. bullets 는 갈래 이름.
 - explain_flow (순서): 2~4단계가 차례로 일어날 때. 5단계 이상이면 explain_checklist 를 씁니다. bullets 는 단계 이름.
-- explain_table (비교): 대상 2~4개(bullets, 행)를 기준 2~4개(columns, 열)로 비교할 때. cells 는 행마다 열 수만큼 "check" | "x" | "none".
+- explain_table (비교): 대상 2~4개(bullets, 행)를 기준 2~4개(columns, 열)로 비교할 때. cells 는 행마다 리스트 하나이고, 그 안에 열 수만큼 "check" | "x" | "none" 을 씁니다. cells 는 중첩 리스트이며 평평한 리스트가 아닙니다. 예: 3행 x 2열이면 [["check","x"],["x","check"],["check","check"]]. "check" 를 행 구분 없이 한 줄로 나열한 평평한 리스트로 쓰면 안 됩니다.
 - explain_callout (경고·주의): 금지, 경고, 꼭 지켜야 할 규칙. badge 는 "주의" 또는 "중요", tone 은 경고면 "warn", 아니면 "info". bullets 는 문장 1~2개.
 - explain_contrast (전/후 비교): 같은 일의 잘못된 방법과 올바른 방법, 또는 바꾸기 전과 뒤를 짝지어 말할 때. bullets 는 정확히 2개 [전, 후]. labels 는 선택(칸 라벨 2개, 없으면 "잘못된 예", "올바른 예"). 셋 이상을 비교하면 explain_table, 장단점 나열은 explain_lines.
 - 짝 내용은 explain_contrast: 한 장면의 내용에 잘못된 예와 올바른 예, 하지 말 것과 할 것(금지/허용), 바꾸기 전과 뒤, 하기 전에 할 일과 한 뒤에 할 일이 함께 있으면 explain_lines 가 아니라 explain_contrast 를 씁니다. 금지만 있고 바른 방법이 없으면 explain_callout, 세 단계 이상 네 단계 이하가 차례로 이어지면 explain_flow, 다섯 단계 이상이면 explain_checklist 입니다. 예시는 고르는 방법만 보여 주며, 예시의 글을 화면에 옮기지 않습니다.
@@ -99,6 +99,12 @@ role 과 points 는 그대로 둡니다. 형식은 {"scenes": [...]} 입니다.
 
 <!-- violation:invalid_json -->
 이전 응답이 요구한 형식의 JSON이 아니었습니다. JSON 객체 하나만, 지정한 키로 출력하세요.
+
+<!-- violation:invalid_fields -->
+- 이전 응답에서 형식이 맞지 않았던 필드: {{PATHS}} (scenes 다음 숫자는 0부터 센 장면 위치).
+
+<!-- violation:invalid_cells -->
+- cells 는 행마다 리스트 하나를 담은 중첩 리스트입니다. 예: 3행 x 2열이면 [["check","x"],["x","check"],["check","check"]] (평평한 리스트는 안 됩니다).
 
 <!-- violation:contract -->
 - 화면 계약 위반: {{DETAIL}}. 글을 줄이거나 다른 템플릿을 고르세요.

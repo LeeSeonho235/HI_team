@@ -12,7 +12,7 @@
   - theme 은 모두 navy, 전환(slideIn·slideOut)은 pipeline.lecture 가 정한다.
 
 mock(결정적): 경고·금지 낱말이 있으면 explain_callout(주의), 아니면 explain_lines [핵심 내용 글]. 아이콘은 media/icon_pick.rule_icon.
-real: 덱 하나에 한 번 호출(prompts/scenes_from_outline.md). 문제 있는 장면만 모아 한 번 더 부른다 (최대 2회).
+real: 덱 하나에 한 번 호출(prompts/scenes_from_outline.md). 문제 있는 장면만 모아 한 번 더 부른다. 응답이 형식에 안 맞으면 최대 3회까지 다시 부른다.
   바로 이웃한 LLM 장면의 템플릿이 같으면 뒤 장면(3연속이면 가운데)도 함께 다시 요청한다. 그래도 남으면 경고(template_adjacent)만.
 검증: 계약(media/explainer.check_explainer, 가장 작은 글자 단계로 들어가는지), 화면 글의 숫자·따옴표 낱말·영문이 근거 글에 있는지
   (pipeline.outline.grounding_check, 공백 무시). 재요청 뒤에도 남으면 그 장면만 explain_lines [핵심 내용 글]로 대신하고 경고.
@@ -22,6 +22,7 @@ real: 덱 하나에 한 번 호출(prompts/scenes_from_outline.md). 문제 있�
 
 import argparse
 import json
+import logging
 import os
 import re
 import sys
@@ -30,8 +31,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from core import proc
 from core.config import Settings, get_settings
 from media import icon_pick
 from media import text_budget as tb
@@ -76,7 +78,12 @@ OUTRO_TITLE = "오늘의 정리"  # 정리 장면 제목 (사실이 아닌 화�
 _SUBJECT_SKIP = ("있는", "없는", "하는", "되는", "않는")  # "~는" 으로 끝나도 주제어가 아닌 낱말
 _SENTENCE_SPLIT = re.compile(r"(?<=[.?!。])\s+")
 _PLACEHOLDER = re.compile(r"\{\{([A-Z0-9_]+)\}\}")
+MAX_FORMAT_ATTEMPTS = 3  # 응답이 형식(JSON·스키마)에 안 맞을 때 같은 요청을 다시 보내는 최대 횟수 (첫 호출 포함)
+RAW_KEEP_CHARS = 4000  # 형식 실패 응답 원문을 오류 기록에 남기는 앞부분 글자 수
 OUTPUT_CHARS_PER_SCENE = 420  # 예상 출력: 장면 JSON 하나 (필드 이름 포함)
+
+
+log = logging.getLogger(__name__)
 
 
 class ScenesInputError(ValueError):
@@ -93,6 +100,7 @@ class ScenesAborted(RuntimeError):
 
 class ScenesGenError(RuntimeError):
     reason: str = ""  # 로그용 한 줄 사유 (글 내용 없이 개수·필드 경로만). api 가 로그에 남긴다
+    attempts: list  # 시도별 {"attempt", "detail", "raw"}. raw 는 응답 원문 앞부분이라 작업 폴더 오류 기록(errors.json)에만 쓴다. 로그·화면에는 싣지 않는다
 
 
 class ScenesResponseError(ScenesGenError):
@@ -119,8 +127,35 @@ class SceneOut(BaseModel):
     labels: list[str] | None = None  # explain_contrast 칸 라벨 (없으면 _raw 가 키를 빼서 다른 장면의 재요청 글은 예전과 같다)
 
 
+def reshape_table_cells(data: object) -> object:
+    """explain_table 의 cells 가 문자열 평평한 목록이고 길이가 행 수(bullets) x 열 수(columns) 와 정확히 같으면 열 수 단위로 잘라 중첩 목록으로 바꾼다.
+    그 밖의 모양(길이가 안 맞음, 문자열이 아닌 값이 섞임, 이미 중첩, 비어 있음)은 건드리지 않아 검증이 지금처럼 오류로 처리한다.
+    받은 data 는 고치지 않고 (바뀔 때만) 복사본을 돌려준다."""
+    if not isinstance(data, dict) or not isinstance(data.get("scenes"), list):
+        return data
+    scenes: list | None = None
+    for i, sc in enumerate(data["scenes"]):
+        if not (isinstance(sc, dict) and sc.get("template") == "explain_table"):
+            continue
+        cells, cols, rows = sc.get("cells"), sc.get("columns"), sc.get("bullets")
+        if not (isinstance(cells, list) and cells and isinstance(cols, list) and cols and isinstance(rows, list) and rows):
+            continue
+        if not all(isinstance(c, str) for c in cells) or len(cells) != len(rows) * len(cols):
+            continue
+        n = len(cols)
+        scenes = list(data["scenes"]) if scenes is None else scenes
+        scenes[i] = {**sc, "cells": [cells[k:k + n] for k in range(0, len(cells), n)]}
+        log.info("job %s scene %d: explain_table cells reshaped (flat list -> %d rows x %d cols)", (proc.bound_token() or "-")[:8], i + 1, len(rows), n)
+    return data if scenes is None else {**data, "scenes": scenes}
+
+
 class ScenesOut(BaseModel):
     scenes: list[SceneOut] = Field(min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reshape_cells(cls, data: object) -> object:
+        return reshape_table_cells(data)
 
 
 # ---------------------------------------------------------------- 입력 (승인된 목차 + 자료)
@@ -556,7 +591,15 @@ def _chunks_block(ctx: Context, ids: list[str]) -> str:
     return "\n\n".join(f"[{cid}]\n{ctx.chunk_text(cid)}" for cid in ids)
 
 
-def build_prompts(ctx: Context, invalid_json: bool = False) -> tuple[str, str]:
+FIELD_PATH = re.compile(r"scenes\.\d+\.[a-z_]+")
+
+
+def failed_paths(detail: str | None) -> list[str]:
+    """형식 오류 설명(LLMResponseError.detail)에서 어느 필드가 틀렸는지 경로만 (예: scenes.2.cells). 글 내용은 detail 에 없다."""
+    return list(dict.fromkeys(FIELD_PATH.findall(detail or "")))[:4]
+
+
+def build_prompts(ctx: Context, invalid_json: bool = False, field_paths: list[str] | None = None) -> tuple[str, str]:
     sec = load_prompt_sections()
     o = ctx.outline
     sources = (sec["sources:list"] + "\n" + _chunks_block(ctx, ctx.cited_ids())) if ctx.grounded else sec["sources:none"]
@@ -571,6 +614,10 @@ def build_prompts(ctx: Context, invalid_json: bool = False) -> tuple[str, str]:
     })  # fmt: skip
     if invalid_json:
         user += "\n\n" + sec["violation:invalid_json"]
+        if field_paths:  # 어느 필드가 틀렸는지 경로만 알려 준다 (응답 원문은 붙이지 않는다)
+            user += "\n" + _fill(sec["violation:invalid_fields"], {"PATHS": ", ".join(field_paths)})
+            if any(path.endswith(".cells") for path in field_paths):
+                user += "\n" + sec["violation:invalid_cells"]
     return _system(sec), user
 
 
@@ -713,25 +760,31 @@ class GenResult:
 
 
 def generate(llm: LLMProvider, ctx: Context) -> GenResult:
-    """덱 하나에 한 번 호출. 문제 있는 장면만 모아 한 번 더 (최대 2회). JSON 이 두 번 다 아니면 ScenesGenError. LLMError 는 그대로."""
+    """덱 하나에 한 번 호출. 응답이 형식에 안 맞으면 틀린 필드 경로를 알려 주며 최대 MAX_FORMAT_ATTEMPTS 회까지 다시 부른다.
+    그래도 안 맞으면 ScenesGenError. 형식이 맞은 뒤 문제 있는 장면만 모아 한 번 더 부르는 재요청은 첫 호출이 통과했을 때만 (총 호출 최대 3회). LLMError 는 그대로."""
     calls = 0
     out: ScenesOut | None = None
     details: list[str] = []
-    for attempt in (1, 2):
-        system, user = build_prompts(ctx, invalid_json=attempt == 2)
+    attempts: list[dict] = []
+    paths: list[str] = []
+    for attempt in range(1, MAX_FORMAT_ATTEMPTS + 1):
+        system, user = build_prompts(ctx, invalid_json=attempt > 1, field_paths=paths)
         calls += 1
         try:
             out = llm.generate_json(system, user, ScenesOut)
             break
         except LLMResponseError as e:
             details.append(f"[{attempt}] {e.detail or 'invalid'}")
+            attempts.append({"attempt": attempt, "detail": e.detail or "invalid", "raw": getattr(e, "raw", None)})
+            paths = failed_paths(e.detail)
             continue
     if out is None:
         err = ScenesResponseError("invalid_json")
+        err.attempts = attempts
         err.reason = f"invalid_json x{calls}: {'; '.join(details)} (핵심 내용 {len(ctx.points)}개, 섹션 {len(ctx.section_titles)}개, {ctx.outline.get('minutes')}분)"
         raise err
     slots, warnings = arrange(ctx, out)
-    if calls == 2:
+    if calls > 1:
         warnings.append({"code": "retry_invalid_json"})
     for s in slots:
         if s.raw is None:
@@ -793,7 +846,7 @@ def estimate(ctx: Context, model: str, max_tokens: int, max_input_chars: int) ->
         costs[m] = {"min_usd": round(lo, 5), "max_usd": round(hi, 5), "price_note": PRICE_NOTES.get(m)}
     return {"input_chars": chars, "max_input_chars": max_input_chars, "exceeded": chars > max_input_chars,
             "retry_input_chars": retry_chars, "input_tokens": list(in_tok), "output_tokens": list(out_tok),
-            "max_tokens": max_tokens, "calls": 1, "calls_max": 2, "model": model, "costs": costs,
+            "max_tokens": max_tokens, "calls": 1, "calls_max": MAX_FORMAT_ATTEMPTS, "model": model, "costs": costs,
             "tokens_per_char": list(TOKENS_PER_CHAR)}  # fmt: skip
 
 
@@ -871,6 +924,18 @@ def write_outputs(out_dir: Path, scenes: list[dict], plan: dict) -> None:
     (out_dir / "plan.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def format_failure_record(e: ScenesGenError) -> dict:
+    """형식 실패의 오류 기록 (작업 폴더 errors.json). 시도별 틀린 필드 설명과 응답 원문 앞 RAW_KEEP_CHARS 자. 키·헤더는 없다."""
+    attempts = [{"attempt": a["attempt"], "detail": a["detail"], "raw": (a.get("raw") or "")[:RAW_KEEP_CHARS]} for a in getattr(e, "attempts", [])]
+    return {"code": "invalid_json", "reason": getattr(e, "reason", ""), "attempts": attempts}
+
+
+def write_format_failure(out_dir: Path, e: ScenesGenError) -> None:
+    """형식 실패 응답 원문을 out_dir/errors.json 에 남긴다. 다음에 새 모양이 나오면 이 파일을 본다 (사용자 화면·api.log 에는 원문이 없다)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "errors.json").write_text(json.dumps(format_failure_record(e), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def make_scenes(ctx: Context, llm: LLMProvider | None, model_label: str = "mock") -> tuple[list[dict], dict]:
     """(scenes_input 장면들, plan dict). 파일을 쓰지 않는다. llm=None 이면 mock."""
     if llm is None:
@@ -927,6 +992,8 @@ def run_outline_to_scenes(
     except (ScenesGenError, LLMError) as e:
         out_dir.mkdir(parents=True, exist_ok=True)
         err = {"code": "llm_error" if isinstance(e, LLMError) else ("invalid_json" if str(e) == "invalid_json" else "scene_failed")}
+        if isinstance(e, ScenesResponseError) and getattr(e, "attempts", None):
+            err = format_failure_record(e)  # 시도별 틀린 필드와 응답 원문 앞부분 (code 는 그대로 invalid_json)
         if isinstance(e, LLMError):
             err.update({k: getattr(e, k) for k in ("status", "error_type", "request_id") if getattr(e, k, None)})
         (out_dir / "errors.json").write_text(json.dumps(err, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -935,6 +1002,7 @@ def run_outline_to_scenes(
         if str(e) == "invalid_json":
             new = ScenesResponseError("두 번 모두 JSON 형식이 아니어서 장면을 만들지 못했습니다 (errors.json)")
             new.reason = getattr(e, "reason", "")  # 새로 던져도 로그용 사유는 이어 준다
+            new.attempts = getattr(e, "attempts", [])
             raise new from None
         raise
     write_outputs(out_dir, scenes, plan)
