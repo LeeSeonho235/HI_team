@@ -283,7 +283,7 @@ def test_fit_calls_are_counted_in_the_planned_max_calls(tmp_path):
     base = dict(llm_mode="real", tts_mode="real", model="claude-haiku-5-5", voice="V", settings=DeckSettings(_env_file=None), max_scenes=12, max_chars=2500)
     est = build_video_estimate(ctx, scenes, **base)
     n = len(scenes)
-    assert est["llm"]["fit_calls"] == n and est["llm"]["max_calls"] == 2 * n + 2 + n and est["llm"]["min_calls"] == n + 1
+    assert est["llm"]["fit_calls"] == n and est["llm"]["max_calls"] == 2 * n + 3 + n and est["llm"]["min_calls"] == n + 1
     mock = build_video_estimate(ctx, scenes, **{**base, "llm_mode": "mock", "tts_mode": "mock"})
     assert "fit_calls" not in mock["llm"] and mock["llm"]["max_calls"] == 0
 
