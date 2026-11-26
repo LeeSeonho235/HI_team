@@ -29,7 +29,7 @@ def _edits(outline: dict, froms: dict) -> dict:
 
 
 def _without_edit_keys(view: dict) -> dict:
-    view = {k: v for k, v in view.items() if k not in ("editable", "base_sha256")}
+    view = {k: v for k, v in view.items() if k not in ("editable", "base_sha256", "unused_sources")}
     view["sections"] = [{"title": s["title"], "points": [{k: v for k, v in p.items() if k not in ("id", "mark")} for p in s["points"]]}
                         for s in view["sections"]]  # fmt: skip
     return view
@@ -539,7 +539,75 @@ def test_put_and_edit_view_do_not_leak_paths_keys_or_chunk_text(tmp_path):
         error = _put(c, job.name, dict(body, title=" ")).json()
         chunks = [ch.text for ch in load_sources(job / "src" / "sources.json").chunks.values() if len(ch.text) > 80]
         assert chunks
-        for s in strings([view, saved, error]):
+        picks = [u["text"] for u in [*view["unused_sources"], *saved["unused_sources"]]]
+        for s in strings([{k: v for k, v in x.items() if k != "unused_sources"} for x in (view, saved)] + [error]):
             assert KEY not in s and "sk-ant" not in s and str(settings.resolved_jobs_dir()) not in s and str(tmp_path) not in s
             assert not any(name in s for name in ("sources.json", "outline.json", "outline.md", "edits.json", "outline.orig.json"))
-            assert not any(ch in s for ch in chunks)  # 출처는 이름만, 조각 원문은 보내지 않는다
+            assert not any(ch in s for ch in chunks)  # 출처는 이름만, 조각 원문은 보내지 않는다 (자료에서 고르기 목록만 예외)
+        for s in strings([view["unused_sources"], saved["unused_sources"]]):
+            assert KEY not in s and str(tmp_path) not in s and "sources.json" not in s
+        outline = json.loads((job / "outline" / "outline.json").read_text(encoding="utf-8"))
+        cited = {i for sec in outline["sections"] for p in sec["points"] for i in p["sources"]}
+        assert picks and not any(u["id"] in cited for u in saved["unused_sources"])  # 목차가 인용한 조각은 목록에 없다
+
+
+# ---------------------------------------------------------------- 자료에서 고르기 (목차가 인용하지 않은 원문 조각)
+
+
+def test_unused_sources_list_uncited_chunks_in_plain_text(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        view = c.get(f"/api/jobs/{job.name}/outline/edit").json()
+        unused = view["unused_sources"]
+        cited = {i for sec in json.loads((job / "outline" / "outline.json").read_text(encoding="utf-8"))["sections"]
+                 for p in sec["points"] for i in p["sources"]}  # fmt: skip
+        chunks = load_sources(job / "src" / "sources.json").chunks
+        assert unused and all(set(u) == {"id", "label", "text", "suggestion"} for u in unused)
+        assert all(u["id"] in chunks and u["id"] not in cited for u in unused)
+        assert [u["id"] for u in unused] == [i for i in chunks if i in {u["id"] for u in unused}]  # 원문 순서
+        assert all("**" not in u["text"] and not u["text"].startswith(">") for u in unused)  # md 표시는 뺀다
+        assert all(u["text"].startswith(u["suggestion"]) and not u["suggestion"].endswith(".") for u in unused)
+
+
+def test_picked_point_cites_the_chunk_and_leaves_the_list(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        view = c.get(f"/api/jobs/{job.name}/outline/edit").json()
+        pick = view["unused_sources"][0]
+        body = _put_body(view)
+        body["sections"][0]["points"].append({"text": pick["suggestion"], "from": None, "source": pick["id"]})
+        r = _put(c, job.name, body)
+        assert r.status_code == 200, r.text
+        saved = r.json()
+        added = saved["sections"][0]["points"][-1]
+        assert added["text"] == pick["suggestion"] and added["mark"] == "picked" and added["sources"] == [pick["label"]]
+        assert pick["id"] not in [u["id"] for u in saved["unused_sources"]]
+        outline = json.loads((job / "outline" / "outline.json").read_text(encoding="utf-8"))
+        assert outline["sections"][0]["points"][-1]["sources"] == [pick["id"]]
+        # 다시 열어도 표시는 그대로 (edits.json 기록)
+        again = c.get(f"/api/jobs/{job.name}/outline/edit").json()
+        assert again["sections"][0]["points"][-1]["mark"] == "picked"
+
+
+def test_picked_point_rules(tmp_path):
+    app, _, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job = _job(c, settings)
+        view = c.get(f"/api/jobs/{job.name}/outline/edit").json()
+        pick = view["unused_sources"][0]
+        first = view["sections"][0]["points"][0]
+
+        def put_with(point):
+            body = _put_body(view)
+            body["sections"][0]["points"].append(point)
+            return _put(c, job.name, body)
+
+        assert put_with({"text": "x", "from": None, "source": "없는조각"}).json()["error"] == "bad_outline"
+        assert put_with({"text": "x", "from": first["id"], "source": pick["id"]}).json()["error"] == "bad_outline"  # 고른 조각은 새 항목에만
+        long_own = "가" * 61
+        assert put_with({"text": long_own, "from": None, "source": pick["id"]}).json()["error"] == "outline_too_long"
+        if len(pick["text"]) > 60:  # 고른 조각의 문장 그대로면 길어도 받는다
+            r = put_with({"text": pick["text"][:80].strip(), "from": None, "source": pick["id"]})
+            assert r.status_code == 200, r.text

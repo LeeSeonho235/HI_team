@@ -54,14 +54,25 @@ def _pdf_heading_lines(chunk: Chunk, lines: list[str]) -> set[int]:
     }
 
 
-def counted_chars(chunk: Chunk) -> int:
-    """추천 분량을 셀 때의 글자 수: 띄어쓰기를 md 처럼 맞추고, PDF 조각이면 제목 줄을 뺀다."""
+def clean_text(chunk: Chunk, *, quotes: bool = True) -> str:
+    """띄어쓰기를 md 처럼 맞추고, PDF 조각이면 제목 줄을 뺀 글 (줄은 그대로). 추천 분량 셈과 목차의 "자료에서 고르기"가 같이 쓴다.
+    quotes=False: 따옴표 안쪽·닫는 괄호와 따옴표 뒤 띄어쓰기는 그대로 둔다. 이 둘은 md 의 "'대외비' 이상"도 붙여 버려서
+    (셈에는 몇 글자라 괜찮지만) 사람에게 보이는 글에는 쓰지 않는다."""
     lines = [x.strip() for x in chunk.text.split("\n")]
     drop = _pdf_heading_lines(chunk, lines) if "page" in chunk.loc else set()
     text = "\n".join(x for i, x in enumerate(lines) if i not in drop)
-    for pat, rep in ((_SPACE_BEFORE, ""), (_SPACE_AFTER, ""), (_SPACE_IN_QUOTES, r"\1\2\3"), (_SPACE_NUMBER_UNIT, ""), (_SPACE_BEFORE_PARTICLE, "")):
+    rules = [(_SPACE_BEFORE, ""), (_SPACE_AFTER, ""), (_SPACE_NUMBER_UNIT, "")]
+    if quotes:
+        rules[2:2] = [(_SPACE_IN_QUOTES, r"\1\2\3")]
+        rules.append((_SPACE_BEFORE_PARTICLE, ""))
+    for pat, rep in rules:
         text = pat.sub(rep, text)
-    return len(text)
+    return text
+
+
+def counted_chars(chunk: Chunk) -> int:
+    """추천 분량을 셀 때의 글자 수 (clean_text 의 길이)."""
+    return len(clean_text(chunk))
 
 
 def needed_points(sources: Sources) -> int:

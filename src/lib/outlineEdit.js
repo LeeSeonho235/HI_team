@@ -34,6 +34,9 @@ export function draftFromView(view) {
 
 export const newObjective = () => ({ key: newKey(), text: '', fresh: true })
 export const newPoint = () => ({ key: newKey(), text: '', from: null, before: null, sources: [], mark: null })
+// 자료에서 고르기: 목차가 인용하지 않은 원문 조각(GET /outline/edit 의 unused_sources 한 줄)을 핵심 내용으로. 처음 글은 그 조각의 첫 문장이고 출처는 그 조각.
+// before 를 처음 글로 둬서, 고치지 않으면 길이 상한을 넘어도 받는다 (서버도 조각의 문장 그대로면 받는다)
+export const newPicked = (item) => ({ key: newKey(), text: item.suggestion, from: null, before: item.suggestion, source: item.id, sources: [item.label], mark: 'picked' })
 export const newSection = () => ({ key: newKey(), title: '', points: [newPoint()], fresh: true })
 
 // 저장 직전: 추가만 하고 아무것도 안 쓴 칸은 빼고 저장한다 ("비어 있는 칸" 안내 대신).
@@ -74,8 +77,9 @@ export function slotToIndex(from, slot) {
   return slot > from ? slot - 1 : slot
 }
 
-// 편집 중 표시: 새로 쓴 항목은 출처 없음, 글을 고쳤거나 전에 고친 항목은 수정됨
+// 편집 중 표시: 자료에서 고른 항목은 자료에서 고름, 새로 쓴 항목은 출처 없음, 글을 고쳤거나 전에 고친 항목은 수정됨
 export function draftMark(point) {
+  if (point.source || point.mark === 'picked') return 'picked'
   if (point.from === null || point.mark === 'added') return 'added'
   if (point.text.trim() !== point.before || point.mark === 'edited') return 'edited'
   return null
@@ -128,7 +132,7 @@ export function draftToBody(draft, baseSha256) {
     objectives: draft.objectives.map((o) => o.text.trim()),
     sections: draft.sections.map((sec) => ({
       title: sec.title.trim(),
-      points: sec.points.map((p) => ({ text: p.text.trim(), from: p.from })),
+      points: sec.points.map((p) => ({ text: p.text.trim(), from: p.from, ...(p.source ? { source: p.source } : {}) })),
     })),
   }
 }
