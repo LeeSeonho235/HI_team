@@ -21,11 +21,30 @@ test('숫자·영문 끝', () => {
   assert.equal(eulReul('방법 10'), '을') // 영
   assert.equal(eulReul('방법 5'), '를') // 오
   assert.equal(eulReul('df'), '를') // 에프
-  assert.equal(eulReul('countplot'), '를') // 티
+  assert.equal(eulReul('countplot'), '을') // 카운트플롯 (영어 낱말로 읽는다)
   assert.equal(eulReul('Address1'), '을') // 일
   assert.equal(eulReul('column'), '을') // 엔
   assert.equal(eulReul('chart'), '를')
   assert.equal(eulReul('SQL'), '을') // 엘
+})
+
+test('영어 낱말은 영어로 읽은 소리로, 대문자 약어는 알파벳 이름으로', () => {
+  // 받침 있음
+  for (const w of ['Excel', 'Zoom', 'Python', 'Spring', 'Slack', 'Outlook', 'App', 'Chat', 'Mac', 'matplotlib', 'Apple', 'Google', 'iPhone', 'Game']) {
+    assert.equal(eulReul(w), '을', w)
+  }
+  // 받침 없음
+  for (const w of ['Docker', 'Server', 'Cloud', 'Android', 'Desk', 'Test', 'Script', 'React', 'Blog', 'GitHub', 'Code', 'Slide', 'Azure', 'Linux', 'Windows', 'Figma', 'YouTube', 'Wi-Fi']) {
+    assert.equal(eulReul(w), '를', w)
+  }
+  // 대문자로 끝나는 약어·한 글자·모음 없는 덩어리는 알파벳 이름
+  assert.equal(eulReul('PPT'), '를') // 티
+  assert.equal(eulReul('API'), '를') // 아이
+  assert.equal(eulReul('ChatGPT'), '를') // 티
+  assert.equal(eulReul('macOS'), '를') // 에스
+  assert.equal(eulReul('GPT-4o'), '를') // 오
+  assert.equal(eulReul('Node.js'), '를') // 에스
+  assert.equal(eulReul("'Docker'"), '를')
 })
 
 test('따옴표·괄호 끝은 건너뛴다', () => {
