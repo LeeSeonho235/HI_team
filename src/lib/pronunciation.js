@@ -103,6 +103,21 @@ export const dropRow = (rows, id, fresh) => {
   const rest = rows.filter((r) => r.id !== id)
   return rest.length ? rest : [fresh]
 }
+
+// "바뀐 낱말"의 ✕ = 이 영상에서 고친 것 취소. 저장할 것 { video: {낱말: 읽는 법 | null}, account: {낱말: null} | null }
+// - 이 영상에 원래 있던 낱말(before: 업로드 때 복사해 온 용어 사전 등)이면 그 읽는 법으로 되돌리고, 원래 없던 낱말이면 지운다
+// - 용어 사전은 이 영상에서 바꾼 것으로 보이는 경우(사전 값이 이 영상 값과 같을 때)에만 함께 되돌린다:
+//   원래 없던 낱말이면 사전에서 지우고, 원래 있던 낱말이면 처음 읽는 법으로 돌린다 (줄의 "용어 사전에 추가"가 기본으로 체크돼 함께 바뀐 경우).
+//   사전 값이 이 영상 값과 다르면(다른 영상·용어 사전 화면에서 정한 값) 건드리지 않는다 (2026-11-26)
+export function undoEntries(word, { glossary = {}, account = {}, before = {} } = {}) {
+  const orig = Object.hasOwn(before, word) ? before[word] : undefined
+  const changedHere = account[word] !== undefined && account[word] === glossary[word] && account[word] !== orig
+  return {
+    video: { [word]: orig === undefined ? null : orig },
+    account: changedHere ? { [word]: orig === undefined ? null : orig } : null,
+  }
+}
+
 export const PICK_NOTE = '낱말을 다시 누르거나 줄 끝의 ✕를 누르면 선택이 취소돼요. [적용하기]를 누르기 전에는 아무것도 바뀌지 않아요.'
 
 // ---- 고친 대본이 있어도 읽는 법을 저장해 두고(rebuild=false), 아직 안 만든 씬(낡은 씬)을 [이대로 만들기]와 함께 다시 만드는 계산

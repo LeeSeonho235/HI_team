@@ -36,6 +36,7 @@ class Replacement:
     say: str
     clean: tuple[int, int]  # clean_text[a:b] == word
     speech: tuple[int, int]  # speech_text[c:d] == say
+    native: bool = False  # 고유어 숫자(12장면 -> 열두 장면)로 바꾼 것: 사람이 등록한 낱말이 아니라 발음 교정 화면에 "바꾼 낱말"로 보이지 않는다
 
 
 @dataclass(frozen=True)
@@ -303,17 +304,17 @@ def to_speech(parsed: ParsedScript, words: dict[str, str] | None = None,
     clean = parsed.clean_text
     matches = [m for m in pat.finditer(clean)
                if not (m.group(0) in glued and glued_to_word(clean, m.start(), m.end()))] if pat else []  # fmt: skip
-    spans = [(m.start(), m.end(), table[m.group(0)]) for m in matches]
+    spans = [(m.start(), m.end(), table[m.group(0)], False) for m in matches]
     # 고유어 숫자 (12장면 -> 열두 장면): 사전·용어집에 걸린 구간과 겹치면 사람이 등록한 쪽이 우선
-    spans += [sp for sp in native_number_spans(clean) if not any(a < sp[1] and sp[0] < b for a, b, _ in spans)]
+    spans += [(a, b, say, True) for a, b, say in native_number_spans(clean) if not any(x < b and a < y for x, y, _, _ in spans)]
     spans.sort()
     if not spans:
         return Speech(clean, parsed, ())
     parts, reps, pos, out_len = [], [], 0, 0
-    for start, end, say in spans:
+    for start, end, say, native in spans:
         parts.append(clean[pos:start])
         out_len += start - pos
-        reps.append(Replacement(clean[start:end], say, (start, end), (out_len, out_len + len(say))))
+        reps.append(Replacement(clean[start:end], say, (start, end), (out_len, out_len + len(say)), native))
         parts.append(say)
         out_len += len(say)
         pos = end

@@ -227,7 +227,8 @@ const pronUrl = (jobId, action = '') => `/api/jobs/${encodeURIComponent(jobId)}/
 const postEntries = (url, entries) => request(url, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entries }),
 })
-// {editable, reason, glossary: {낱말: 읽는 법}, scenes: [{n, text, speech_text, replacements}], unsure: [{word, kind, hint, count, scenes}]}
+// {editable, reason, glossary: {낱말: 읽는 법}, added: [이 영상에서 고친 낱말], before: {고친 낱말: 처음 읽는 법 (원래 있던 낱말만)},
+//  scenes: [{n, text, speech_text, replacements (고유어 숫자는 빠진다)}], unsure: [{word, kind, hint, count, scenes}]}
 export const getPronunciation = (jobId) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.getPronunciation(jobId))
   : request(pronUrl(jobId)))

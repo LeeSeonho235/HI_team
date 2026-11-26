@@ -644,7 +644,9 @@ def test_native_units_read_in_native_numbers_only_in_speech():
 
     sp = ts(parse_markers("영상 한 편은 최대 12장면, 수정은 5번까지, 계정당 하루 3편까지예요."), {}, {})
     assert sp.text == "영상 한 편은 최대 열두 장면, 수정은 5번까지, 계정당 하루 세 편까지예요."  # '번'은 애매해서 그대로
-    assert [(r.word, r.say) for r in sp.replacements] == [("12", "열두 "), ("3", "세 ")]
+    assert [(r.word, r.say, r.native) for r in sp.replacements] == [("12", "열두 ", True), ("3", "세 ", True)]
+    lex_sp = ts(parse_markers("ElevenLabs 로 12장면"), {"ElevenLabs": "일레븐랩스"}, {})
+    assert [(r.word, r.native) for r in lex_sp.replacements] == [("ElevenLabs", False), ("12", True)]
 
 
 def test_native_number_forms():
