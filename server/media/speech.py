@@ -94,6 +94,8 @@ class Lexicon:
     words: dict[str, str]
     phrases: dict[str, str]
     display: dict[str, str] = field(default_factory=dict)  # 낱말 -> 표시 글자 (대본·자막 글자를 바꾼다. 음성 표에는 쓰지 않는다. 비어 있으면 예전과 같다)
+    # 사람이 등록한 영어 낱말(대소문자 변형·표시 글자 포함). 두 글자 이상이면 숫자 바로 뒤(10MB)에서도 바꾼다. 비어 있으면 예전과 같다
+    user_words: frozenset[str] = frozenset()
 
     def digest(self) -> str:
         """내용 지문 (단계 재사용 키). 같은 표면 같은 값."""
@@ -176,12 +178,14 @@ def build_lexicon(*glossaries: Lexicon | None) -> Lexicon | None:
                     explicit.add(shown)
     # 대소문자 묶기: 사람이 등록한 낱말은 ELEVENLABS·elevenlabs·Elevenlabs 에도 적용한다 (공통 사전은 지금처럼 구분: GET 겟, get 그대로).
     # 직접 등록한 표기와 공통 사전의 표기는 덮어쓰지 않는다. 뒤 용어집이 우선.
+    user = set(explicit)
     for g in layers:
         for k, v in g.words.items():
             for var in (k.upper(), k.lower(), k.capitalize()):
                 if var != k and var not in explicit and var not in common:
                     words[var] = v
-    return Lexicon(words, phrases)
+                    user.add(var)
+    return Lexicon(words, phrases, user_words=frozenset(user))
 
 
 def job_lexicon(folder: Path) -> Lexicon | None:
@@ -210,17 +214,32 @@ def _alt(w: str) -> str:
     return rf"(?<![가-힣ㄱ-ㅎㅏ-ㅣA-Za-z0-9]){re.escape(w)}{tail}"
 
 
-def _pattern(words: dict[str, str], phrases: dict[str, str] | None = None) -> re.Pattern | None:
-    if not phrases:
+def _pattern(words: dict[str, str], phrases: dict[str, str] | None = None,
+             glued: frozenset[str] = frozenset()) -> re.Pattern | None:  # fmt: skip
+    """glued: 숫자 바로 뒤에서도 바꿀 영어 낱말 (사람이 등록한 두 글자 이상 낱말). 비어 있으면 예전과 같은 패턴."""
+    if not phrases and not glued:
         if not words:
             return None
         alts = "|".join(re.escape(w) for w in sorted(words, key=lambda w: (-len(w), w)))  # 긴 단어 먼저
         return re.compile(rf"(?<![A-Za-z0-9])(?:{alts})(?![A-Za-z0-9])")  # 대소문자 구분, 영어 단어 경계만
     # 한국어 구절이 있으면 단어마다 경계를 붙여 한 패턴으로 (긴 항목 먼저, 영어 단어 경계는 위와 같음)
+    # glued 낱말은 앞이 영어 글자가 아닐 때만 (숫자는 된다: 10MB). 뒤 경계는 같다 (MBps 는 그대로)
     eng = "(?<![A-Za-z0-9])(?:{})(?![A-Za-z0-9])"
-    alts = [eng.format(_alt(w)) if w in words else _alt(w)
-            for w in sorted({**words, **phrases}, key=lambda w: (-len(w), w))]  # fmt: skip
+    eng_glued = "(?<![A-Za-z])(?:{})(?![A-Za-z0-9])"
+    alts = [(eng_glued if w in glued else eng).format(_alt(w)) if w in words else _alt(w)
+            for w in sorted({**words, **(phrases or {})}, key=lambda w: (-len(w), w))]  # fmt: skip
     return re.compile("|".join(alts))
+
+
+def glued_to_word(text: str, start: int, end: int) -> bool:
+    """text[start:end] 낱말이 숫자 바로 뒤에 붙었는데 숫자에서 바꾸면 안 되는 경우:
+    숫자 덩어리 앞이 영어 글자이거나 (B2B, A4MB, v1.5MB), 숫자와 합쳐 기호 표기(3x, 3.5X)가 되는 경우 (기호 표기 규칙이 우선)."""
+    if start == 0 or not text[start - 1].isdigit():
+        return False
+    i = start
+    while i > 0 and (text[i - 1].isdigit() or text[i - 1] == "."):
+        i -= 1
+    return (i > 0 and re.match(r"[A-Za-z]", text[i - 1]) is not None) or _NUMTOKEN.fullmatch(text[i:end]) is not None
 
 
 def to_speech_index(k: int, replacements: tuple[Replacement, ...]) -> int:
@@ -239,14 +258,17 @@ def to_speech_index(k: int, replacements: tuple[Replacement, ...]) -> int:
 def to_speech(parsed: ParsedScript, words: dict[str, str] | None = None,
               phrases: dict[str, str] | None = None, lexicon: Lexicon | None = None) -> Speech:  # fmt: skip
     """lexicon 을 주면 그 표(공통 사전 + 용어집)를 쓴다. 없으면 words/phrases, 그것도 없으면 공통 사전."""
+    glued: frozenset[str] = frozenset()
     if lexicon is not None:
         words, phrases = lexicon.words, lexicon.phrases
+        glued = frozenset(w for w in lexicon.user_words if len(w) >= 2 and w in words)  # 한 글자(x, B)는 예전처럼 숫자 뒤에서 안 바꾼다
     words = load_dictionary() if words is None else words
     phrases = load_phrases() if phrases is None else phrases
     table = {**words, **phrases}  # 구절에는 한글이 있어 영어 단어와 겹치지 않는다
-    pat = _pattern(words, phrases)
+    pat = _pattern(words, phrases, glued)
     clean = parsed.clean_text
-    matches = list(pat.finditer(clean)) if pat else []
+    matches = [m for m in pat.finditer(clean)
+               if not (m.group(0) in glued and glued_to_word(clean, m.start(), m.end()))] if pat else []  # fmt: skip
     if not matches:
         return Speech(clean, parsed, ())
     parts, reps, pos, out_len = [], [], 0, 0

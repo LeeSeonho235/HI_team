@@ -16,7 +16,9 @@ from media.cues import compute_cues, parse_markers
 from media.speech import (
     DICTIONARY_PATH,
     PronunciationError,
+    build_lexicon,
     check_dictionary,
+    check_glossary,
     check_phrases,
     clean_char_times,
     load_dictionary,
@@ -595,3 +597,40 @@ def test_no_stamp_tts_still_ok(tmp_path):
     res = run_scene(_scene_input(tmp_path, SCRIPT), tmp_path / "o", tts=NoStamp(), render=lambda *a: None)
     assert res["cues"] == [] and res["reason"]
     assert json.loads((tmp_path / "o" / "timing.json").read_text(encoding="utf-8"))["chars"] is None
+
+
+# ---------------------------------------------------------------- 용어집 낱말: 숫자 바로 뒤(10MB)에서도 바꾸기
+
+
+def glossary_speech(script, words):
+    return to_speech(parse_markers(script), lexicon=build_lexicon(check_glossary({"words": words}))).text
+
+
+@pytest.mark.parametrize("script, want", [
+    ("10MB", "10메가바이트"),
+    ("1.5MB", "1.5메가바이트"),
+    ("500MB/s", "500메가바이트/s"),
+    ("10mb", "10메가바이트"),
+])  # fmt: skip
+def test_glossary_word_glued_to_number_is_replaced(script, want):
+    assert glossary_speech(script, {"mb": "메가바이트"}) == want
+
+
+def test_glossary_word_glued_to_number_replaces_only_the_word():
+    sp = to_speech(parse_markers("용량 10MB"), lexicon=build_lexicon(check_glossary({"words": {"mb": "메가바이트"}})))
+    assert [(r.word, r.clean) for r in sp.replacements] == [("MB", (5, 7))]
+
+
+@pytest.mark.parametrize("script", ["mbti", "MBps", "xMB", "A4MB", "v1.5MB", "B2B"])
+def test_glossary_word_inside_other_words_is_kept(script):
+    assert glossary_speech(script, {"mb": "메가바이트", "b": "비"}) == script
+
+
+@pytest.mark.parametrize("words, script", [({"x": "엑스"}, "3x"), ({"B": "비"}, "2B")])
+def test_one_letter_glossary_word_is_not_replaced_after_number(words, script):
+    assert glossary_speech(script, words) == script
+
+
+def test_common_dictionary_word_keeps_number_boundary_with_glossary():
+    assert glossary_speech("10GET", {"mb": "메가바이트"}) == "10GET"
+    assert glossary_speech("10 GET", {"mb": "메가바이트"}) == "10 겟"
