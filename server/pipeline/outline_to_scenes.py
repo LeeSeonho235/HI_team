@@ -68,7 +68,9 @@ REPEAT_LIMIT = 3  # 같은 템플릿이 이만큼 이어지면 경고만
 WEAK_RATIO = 0.5
 THEME = EXPLAINER_DEFAULT_THEME
 EXPLAINER_NAMES = tuple(name for name, s in TEMPLATES.items() if s.explainer)
-SCREEN_FIELDS = ("hub", "columns", "cells", "badge", "tone", "tones", "icons", "marks", "labels")
+SCREEN_FIELDS = ("hub", "columns", "cells", "texts", "badge", "tone", "tones", "icons", "marks", "labels")
+# explain_table 열 이름이 이런 수치어인데 칸이 체크 표시뿐이면 숫자가 화면에서 빠졌을 수 있다 (거절하지 않고 경고만: 오탐이 있을 수 있다)
+TABLE_NUMBER_WORDS = ("최대", "최소", "단위", "한도", "수량", "개수", "횟수", "크기", "용량", "기간", "금액", "값")
 
 # mock: 경고·금지를 뜻하는 낱말이 있으면 강조(주의) 장면
 WARN_PATTERN = re.compile(r"않는다|않습니다|말고|말아야|금지|잠긴다|잠깁니다|의심|주의|경고")
@@ -119,6 +121,7 @@ class SceneOut(BaseModel):
     hub: str | None = None
     columns: list[str] | None = None
     cells: list[list[str]] | None = None
+    texts: list[list[str]] | None = None  # explain_table 글 칸 표 (cells 대신. 없으면 _raw 가 키를 뺀다)
     badge: str | None = None
     tone: str | None = None
     tones: list[str] | None = None
@@ -128,8 +131,8 @@ class SceneOut(BaseModel):
 
 
 def reshape_table_cells(data: object) -> object:
-    """explain_table 의 cells 가 문자열 평평한 목록이고 길이가 행 수(bullets) x 열 수(columns) 와 정확히 같으면 열 수 단위로 잘라 중첩 목록으로 바꾼다.
-    그 밖의 모양(길이가 안 맞음, 문자열이 아닌 값이 섞임, 이미 중첩, 비어 있음)은 건드리지 않아 검증이 지금처럼 오류로 처리한다.
+    """explain_table 의 cells(또는 texts)가 문자열 평평한 목록이고 길이가 행 수(bullets) x 열 수(columns) 와 정확히 같으면 열 수 단위로 잘라 중첩 목록으로 바꾼다.
+    값은 바꾸지 않는다. 그 밖의 모양(길이가 안 맞음, 문자열이 아닌 값이 섞임, 이미 중첩, 비어 있음)은 건드리지 않아 검증이 지금처럼 오류로 처리한다.
     받은 data 는 고치지 않고 (바뀔 때만) 복사본을 돌려준다."""
     if not isinstance(data, dict) or not isinstance(data.get("scenes"), list):
         return data
@@ -137,15 +140,17 @@ def reshape_table_cells(data: object) -> object:
     for i, sc in enumerate(data["scenes"]):
         if not (isinstance(sc, dict) and sc.get("template") == "explain_table"):
             continue
-        cells, cols, rows = sc.get("cells"), sc.get("columns"), sc.get("bullets")
-        if not (isinstance(cells, list) and cells and isinstance(cols, list) and cols and isinstance(rows, list) and rows):
-            continue
-        if not all(isinstance(c, str) for c in cells) or len(cells) != len(rows) * len(cols):
+        cols, rows = sc.get("columns"), sc.get("bullets")
+        if not (isinstance(cols, list) and cols and isinstance(rows, list) and rows):
             continue
         n = len(cols)
-        scenes = list(data["scenes"]) if scenes is None else scenes
-        scenes[i] = {**sc, "cells": [cells[k:k + n] for k in range(0, len(cells), n)]}
-        log.info("job %s scene %d: explain_table cells reshaped (flat list -> %d rows x %d cols)", (proc.bound_token() or "-")[:8], i + 1, len(rows), n)
+        for key in ("cells", "texts"):
+            flat = sc.get(key)
+            if not (isinstance(flat, list) and flat and all(isinstance(c, str) for c in flat) and len(flat) == len(rows) * n):
+                continue
+            scenes = list(data["scenes"]) if scenes is None else scenes
+            scenes[i] = {**scenes[i], key: [flat[k:k + n] for k in range(0, len(flat), n)]}
+            log.info("job %s scene %d: explain_table %s reshaped (flat list -> %d rows x %d cols)", (proc.bound_token() or "-")[:8], i + 1, key, len(rows), n)
     return data if scenes is None else {**data, "scenes": scenes}
 
 
@@ -292,9 +297,29 @@ def screen_text(scene: dict) -> str:
     if scene.get("hub"):
         parts.append(scene["hub"])
     parts += scene.get("columns") or []
+    parts += [v for r in scene.get("texts") or [] for v in r]  # 글 칸 표의 숫자도 근거 글 그대로인지 본다
     if scene.get("badge") and scene["badge"].strip() not in BADGE_WORDS:
         parts.append(scene["badge"])
     return "\n".join(p for p in parts if isinstance(p, str))
+
+
+def table_problems(scene: dict) -> list[str]:
+    """문서 흐름에서만 쓰는 표 검사 (공용 계약 check_explainer 는 그대로라 기존 영상의 수정·재렌더에는 영향이 없다).
+    체크 표(cells)의 모든 칸이 같은 표시면 아무것도 비교하지 않는 표라 계약 위반으로 돌려 기존 재요청 경로를 탄다."""
+    if scene.get("template") != "explain_table" or scene.get("texts"):
+        return []
+    flat = [v for r in scene.get("cells") or [] for v in r]
+    if flat and all(v in tb.CELL_VALUES for v in flat) and len(set(flat)) == 1:
+        return ["explain_table 의 모든 칸이 같은 값입니다. 숫자·수량이 있으면 cells 대신 texts 로 칸에 그 값을 글로 쓰고, 비교할 것이 없으면 explain_lines 를 쓰세요"]
+    return []
+
+
+def table_warnings(scene: dict) -> list[dict]:
+    """열 이름이 수치어(최대, 단위 등)인데 칸이 체크 표시뿐이면 숫자가 빠졌을 수 있다. 오탐이 있을 수 있어 경고만."""
+    if scene.get("template") != "explain_table" or scene.get("texts"):
+        return []
+    hit = [c for c in scene.get("columns") or [] if any(w in c for w in TABLE_NUMBER_WORDS)]
+    return [{"code": "table_number_columns", "columns": hit}] if hit else []
 
 
 def check_scene(raw: dict, hay: str) -> Checked:
@@ -315,11 +340,16 @@ def check_scene(raw: dict, hay: str) -> Checked:
     warnings = [{"code": "field_dropped", "field": k} for k in SCREEN_FIELDS if k not in allowed and raw.get(k) is not None]
     data = {"title": title.strip(), "bullets": [b.strip() for b in bullets]}
     data.update({k: raw[k] for k in allowed if raw.get(k) is not None})
+    if "texts" in data and "cells" in data:  # 글 칸 표에 표시까지 함께 오면 글을 쓴다 (둘 다는 계약 위반, scene_assist 와 같은 처리)
+        del data["cells"]
+        warnings.append({"code": "field_dropped", "field": "cells"})
     chk = check_explainer(t, data, snap_marks=True)
     if chk.error:
         return Checked(None, [{"code": "contract", "detail": chk.error}], warnings)
     scene = {"title": data["title"], "template": t, "bullets": data["bullets"], **chk.fields}
-    warnings += chk.warnings
+    if problems := table_problems(scene):
+        return Checked(None, [{"code": "contract", "detail": problems[0]}], warnings)
+    warnings += chk.warnings + table_warnings(scene)
     missing, ratio = grounding_check(screen_text(scene), hay)
     violations = [{"code": "ungrounded", "words": missing}] if missing else []
     if ratio is not None and ratio < WEAK_RATIO:
@@ -626,7 +656,7 @@ def build_prompts(ctx: Context, invalid_json: bool = False, field_paths: list[st
         user += "\n\n" + sec["violation:invalid_json"]
         if field_paths:  # 어느 필드가 틀렸는지 경로만 알려 준다 (응답 원문은 붙이지 않는다)
             user += "\n" + _fill(sec["violation:invalid_fields"], {"PATHS": ", ".join(field_paths)})
-            if any(path.endswith(".cells") for path in field_paths):
+            if any(path.endswith((".cells", ".texts")) for path in field_paths):
                 user += "\n" + sec["violation:invalid_cells"]
     return _system(sec), user
 
@@ -669,8 +699,9 @@ def build_retry_prompts(ctx: Context, problems: list[tuple[int, Slot]]) -> tuple
 
 def _raw(sc: SceneOut) -> dict:
     raw = sc.model_dump()
-    if raw.get("labels") is None:
-        del raw["labels"]
+    for k in ("labels", "texts"):  # 새로 생긴 선택 필드는 없으면 키를 빼서, 쓰지 않는 장면의 재요청 글이 예전과 같게
+        if raw.get(k) is None:
+            del raw[k]
     return raw
 
 

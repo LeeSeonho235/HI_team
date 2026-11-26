@@ -5,7 +5,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { Icon } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
 import { ExTitle, appearFrame, dimmed, toneAt } from "./common";
-import { TEXT_W, cellAt, tableStep, tableTextStep, textAt } from "./textBudget";
+import { NUMBER_SCALE, TEXT_W, cellAt, numberEmphasis, numberLead, tableStep, tableTextStep, textAt } from "./textBudget";
 
 import type { ExplainTableProps } from "../types";
 
@@ -16,6 +16,7 @@ export type { ExplainTableProps };
 // 글자 크기는 textBudget.ts 의 tableStep: 행 이름 48 -> 44 -> 40px 한 줄, 열 이름 40 -> 36 -> 32px 한 줄 (장면 전체에 한 크기).
 // 글 칸 표(texts 가 있을 때): 행 이름 칸과 열 칸을 같은 폭 floor(1600 / (열 수 + 1))으로 나누고, 열 이름과 칸 글은 왼쪽 정렬.
 // 칸 글은 본문 색으로 표시처럼 왼쪽부터 차례로 나타난다. 크기는 tableTextStep (칸 글 40 -> 36 -> 32px, 두 줄 이내).
+// 칸 글이 숫자로 시작하면 숫자만 포인트 색·굵게·1.25배 (numberEmphasis: 숫자 칸이 모두 한 줄에 들어갈 때만, 아니면 평소처럼).
 const LABEL_W = 28 + TEXT_W.tableRow + 32; // 620: 안쪽 여백 28 + 글 폭 + 32
 const LABEL_PAD = 28;
 const COL_W: Record<number, number> = { 2: 320, 3: 280, 4: 240 };
@@ -41,6 +42,7 @@ export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, aud
   const textMode = Array.isArray(texts);
   const textStep = textMode ? tableTextStep(bullets, columns, texts) : null;
   const step = textStep ?? tableStep(bullets, columns, cells);
+  const emphasis = textStep ? numberEmphasis(texts, k, textStep.cell.size) : false;
   const colW = textMode ? Math.floor(TEXT_TABLE_W / (k + 1)) : COL_W[k] ?? Math.floor((1600 - LABEL_W) / Math.max(k, 1));
   const labelW = textMode ? colW : LABEL_W;
   const rowH = ROW_H[n] ?? 120;
@@ -109,6 +111,7 @@ export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, aud
             {columns.map((_, c) => {
               if (textStep) {
                 const t = textAt(texts, r, c);
+                const lead = emphasis ? numberLead(t.trim()) : null;
                 const s0 = start + CELL_DELAY + c * CELL_STAGGER;
                 const p = interpolate(frame, [s0, s0 + CELL_FRAMES], [0, 1], clampOpts);
                 return (
@@ -130,7 +133,14 @@ export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, aud
                       opacity: p,
                     }}
                   >
-                    {t}
+                    {lead ? (
+                      <span style={{ whiteSpace: "nowrap" }}>
+                        <span style={{ color: theme.primary, fontWeight: 700, fontSize: textStep.cell.size * NUMBER_SCALE }}>{lead.num}</span>
+                        {lead.rest}
+                      </span>
+                    ) : (
+                      t
+                    )}
                   </div>
                 );
               }
