@@ -16,9 +16,11 @@ from pathlib import Path
 from lxml import etree
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.shapes.picture import Picture
 from pptx.util import Emu
 
 CANVAS_W, CANVAS_H = 1920, 1080
+DEFAULT_SLIDE_EMU = (12192000, 6858000)  # presentation.xml 에 슬라이드 크기(p:sldSz)가 없을 때: PowerPoint 기본 16:9
 _BULLET_TAGS = ("buChar", "buAutoNum", "buBlip")
 _BULLET_KINDS = {"buChar": "char", "buAutoNum": "autonum", "buBlip": "blip"}
 _A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -214,7 +216,11 @@ def _smartart_element(shape, box, slide):
 
 
 def _image_element(shape, box, slide_no, img_no, media):
-    image = shape.image
+    """그림 요소. 그림 파일이 PPT 안에 없으면(삽입 → "파일에 연결") None: 못 쓰는 도형으로 센다."""
+    try:
+        image = shape.image
+    except (ValueError, KeyError):  # python-pptx: "no embedded image" (연결된 그림) / 깨진 관계
+        return None
     rel = f"media/slide{slide_no:02d}_img{img_no}.{image.ext}"
     media[rel] = image.blob
     return {
@@ -239,9 +245,11 @@ def _walk(shapes, tf, slide_w, slide_h, slide_no, media, out, counters, slide):
             box = _bbox_px(tf.apply(shape.left, shape.top, shape.width, shape.height), slide_w, slide_h)
 
         el = None
-        if st == MSO_SHAPE_TYPE.PICTURE:
-            counters["img"] += 1
-            el = _image_element(shape, box, slide_no, counters["img"], media)
+        # 그림: 그림 틀(개체 틀)에 넣은 사진(PlaceholderPicture)은 shape_type 이 PLACEHOLDER 라 isinstance 로 본다 (예전에는 빠졌다)
+        if st == MSO_SHAPE_TYPE.PICTURE or isinstance(shape, Picture):
+            el = _image_element(shape, box, slide_no, counters["img"] + 1, media)
+            if el is not None:
+                counters["img"] += 1
         elif getattr(shape, "has_table", False) and shape.has_table:
             el = _table_element(shape, box)
         elif getattr(shape, "has_chart", False) and shape.has_chart:
@@ -277,14 +285,16 @@ def _stats(elements, empty_shapes) -> dict:
 def parse_pptx(path: str | Path) -> ParsedDeck:
     path = Path(path)
     prs = Presentation(str(path))
-    slide_w, slide_h = int(prs.slide_width), int(prs.slide_height)
+    w, h = prs.slide_width, prs.slide_height
+    slide_w, slide_h = (int(w), int(h)) if w and h else DEFAULT_SLIDE_EMU
     media: dict[str, bytes] = {}
     slides = []
     for no, slide in enumerate(prs.slides, start=1):
         elements: list[dict] = []
         counters = {"n": 0, "img": 0, "empty_shapes": 0}
         _walk(slide.shapes, _Transform(), slide_w, slide_h, no, media, elements, counters, slide)
-        notes = slide.notes_slide.notes_text_frame.text if slide.has_notes_slide else ""
+        notes_tf = slide.notes_slide.notes_text_frame if slide.has_notes_slide else None  # 노트 본문 틀이 없는 노트(다른 도구로 만든 PPT)는 None
+        notes = notes_tf.text if notes_tf is not None else ""
         entry = {
             "index": no,
             "notes": notes,

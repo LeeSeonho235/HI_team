@@ -117,3 +117,81 @@ def test_soft_line_breaks_are_kept_as_newlines(tmp_path):
     assert [e["paragraphs"][0]["text"] for e in texts] == ["디지털 전환의\n핵심 전략", "- 가\n- 나"]
     assert norm(texts[0]["paragraphs"][0]["text"]) == "디지털 전환의 핵심 전략"
     assert pptx_sections(data)[0].heading == "디지털 전환의 핵심 전략"  # 문서 흐름 섹션 제목에는 줄바꿈이 없다
+
+
+def _png() -> bytes:
+    import io
+
+    from PIL import Image
+
+    b = io.BytesIO()
+    Image.new("RGB", (40, 30), "red").save(b, "PNG")
+    return b.getvalue()
+
+
+def test_picture_in_a_placeholder_is_an_image(tmp_path):
+    """그림 틀(개체 틀)에 넣은 사진은 shape_type 이 PLACEHOLDER 라 예전에는 빠졌다 (2026-11-26)."""
+    import io
+
+    from pptx import Presentation
+
+    p = Presentation()
+    s = p.slides.add_slide(p.slide_layouts[8])  # 기본 템플릿 "Picture with Caption"
+    for ph in s.placeholders:
+        if ph.placeholder_format.type.name == "PICTURE":
+            ph.insert_picture(io.BytesIO(_png()))
+    path = tmp_path / "ph.pptx"
+    p.save(path)
+    deck = parse_pptx(path)
+    (img,) = of_type(deck.data["slides"][0], "image")
+    assert img["path"] in deck.media and img["pixel_size"] == [40, 30] and img["box"] is not None
+    assert deck.data["slides"][0]["stats"]["image_count"] == 1
+
+
+def _rewrite(src, dst, fn):
+    import zipfile
+
+    with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zo:
+        for i in zi.infolist():
+            zo.writestr(i.filename, fn(i.filename, zi.read(i.filename)))
+
+
+def test_unusual_decks_are_read_instead_of_failing(tmp_path):
+    """다른 도구로 만든 PPT 등에서 생기는 세 경우가 예전에는 작업 전체를 unexpected_error 로 실패시켰다 (2026-11-26).
+    연결된 그림(파일에 연결) → 못 쓰는 도형, 노트 본문 틀이 없는 노트 → 빈 노트, 슬라이드 크기(p:sldSz) 없음 → 기본 16:9."""
+    import io
+    import re
+
+    from pptx import Presentation
+
+    p = Presentation()
+    s = p.slides.add_slide(p.slide_layouts[1])
+    s.shapes.title.text = "A"
+    s.shapes.add_picture(io.BytesIO(_png()), 0, 0)
+    s.notes_slide.notes_text_frame.text = "노트"
+    base = tmp_path / "base.pptx"
+    p.save(base)
+
+    def linked(n, d):
+        if n == "ppt/slides/slide1.xml":
+            return d.replace(b'r:embed="', b'r:link="')
+        if n == "ppt/slides/_rels/slide1.xml.rels":
+            return re.sub(rb'Target="\.\./media/image1\.png"', b'Target="file:///C:/x.png" TargetMode="External"', d)
+        return d
+
+    def no_notes_body(n, d):
+        if n.startswith("ppt/notesSlides/notesSlide") and n.endswith(".xml"):
+            return re.sub(rb'<p:sp>(?:(?!</p:sp>).)*type="body"(?:(?!</p:sp>).)*</p:sp>', b"", d, flags=re.S)
+        return d
+
+    def no_size(n, d):
+        return re.sub(rb"<p:sldSz[^>]*/>", b"", d) if n == "ppt/presentation.xml" else d
+
+    for name, fn in (("linked", linked), ("notes", no_notes_body), ("size", no_size)):
+        _rewrite(base, tmp_path / f"{name}.pptx", fn)
+    before = parse_pptx(base).data["slides"][0]["stats"]["empty_shape_count"]
+    sl = parse_pptx(tmp_path / "linked.pptx").data["slides"][0]
+    assert of_type(sl, "image") == [] and sl["stats"]["empty_shape_count"] == before + 1 and sl["notes"] == "노트"
+    assert parse_pptx(tmp_path / "notes.pptx").data["slides"][0]["notes"] == ""
+    size = parse_pptx(tmp_path / "size.pptx").data["slide_size"]
+    assert (size["width_emu"], size["height_emu"]) == (12192000, 6858000)
