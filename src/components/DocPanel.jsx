@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { recommendDocMinutes } from '../api'
-import { DOC_EXTENSIONS, autoMinutes, formatBytes, recommendText, splitDocFiles, validateDocFiles } from '../lib/format'
+import { DOC_AUTO_NOTE, DOC_EXTENSIONS, autoMinutes, docLengthMode, formatBytes, recommendText, splitDocFiles, validateDocFiles } from '../lib/format'
 import { REVEAL_DELAY_MS, REVEAL_WAIT_MS, backToTop, revealBelow } from '../lib/revealBelow'
 
 const RECOMMEND_DELAY_MS = 150 // 파일을 연달아 넣고 뺄 때 마지막 한 번만 묻는다
 const RECOMMEND_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다
 
-// 문서로 만들기 (흐름 B): 문서 파일(1개 이상) + 분량 → "목차 만들기". 주제 칸은 없다: 서버가 문서를 읽고 정한다 (제목은 목차·결과 화면에서 고칠 수 있다)
+// 문서로 만들기 (흐름 B): 문서 파일(1개 이상) → "목차 만들기". 분량은 서버 추천값이 곧 영상 분량 (추천이 없거나 10분을 넘을 때만 분량 칸). 주제 칸은 없다: 서버가 문서를 읽고 정한다 (제목은 목차·결과 화면에서 고칠 수 있다)
 // PPT 나 지원하지 않는 형식이 들어오면 목록에 넣지 않고 안내를 띄운다 (PPT 는 "PPT로 만들기"로 옮길 수 있다).
 export default function DocPanel({ config, configError, form, onFormChange, onSubmit, submitting, submitError, onBusyRetry, onUsePptx, continued = false, hasWorking = false }) {
   const inputRef = useRef(null)
@@ -35,51 +35,63 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
   const doc = config && config.doc
   const filesError = validateDocFiles(form.files, doc)
   const minutes = doc ? range(doc.min_minutes, doc.max_minutes) : []
-  // 추천 분량: 파일이 바뀌면 서버가 읽고 계산한다. 안내만 하고 고른 분량은 바꾸지 않는다
-  // 계산은 보통 0.1초 안에 끝나므로 "계산 중" 안내는 오래 걸릴 때만 보이고, 다시 계산하는 동안은 앞 결과를 그대로 둔다
-  const [rec, setRec] = useState(null) // { minutes, points, over } | { minutes: null, reason } | null
+  // 추천 분량: 파일이 바뀌면 서버가 읽고 계산한다. 추천이 정상이면 분량 칸을 숨기고 추천값을 그대로 분량으로 보낸다.
+  // 추천은 계산한 파일 목록과 함께 둔다: 지금 목록의 추천이 오기 전에는 'loading' 이라 [목차 만들기]를 끈다
+  // (분량 칸이 숨은 채 먼저 누르면 기본값 4분이 서버로 갔다). 늦게 온 이전 목록의 응답은 alive 로 버린다
+  const [recState, setRecState] = useState(null) // { files, rec } | null. rec: { minutes, points, over } | { minutes: null, reason } | null(요청 실패)
   const [slow, setSlow] = useState(false)
   const files = form.files
+  const picked = useRef(false) // 지금 파일들에서 분량 칸을 직접 골랐는가 (over·manual 때만 보인다). 파일이 바뀌면 다시 추천을 따른다
   useEffect(() => {
     setSlow(false)
+    picked.current = false
     if (!files.length || filesError) {
-      setRec(null)
+      setRecState(null)
       return undefined
     }
     let alive = true
     const slowTimer = setTimeout(() => alive && setSlow(true), RECOMMEND_SLOW_MS)
     const timer = setTimeout(() => {
       recommendDocMinutes(files)
-        .then((r) => alive && setRec(r))
-        .catch(() => alive && setRec(null)) // 실패하면 안내 없이 (만들기는 그대로 된다)
+        .then((r) => alive && setRecState({ files, rec: r }))
+        .catch(() => alive && setRecState({ files, rec: null })) // 실패하면 분량 칸을 대신 보인다
         .finally(() => { if (alive) { clearTimeout(slowTimer); setSlow(false) } })
     }, RECOMMEND_DELAY_MS)
     return () => { alive = false; clearTimeout(timer); clearTimeout(slowTimer) }
   }, [files, filesError])
-  const shownRec = slow ? 'loading' : rec
-  const recMinutes = rec ? rec.minutes : null
-  // 분량 칸 기본값은 추천값을 따른다 (직접 고른 값은 그대로). 칸에 넣는 값만 바꾸고 안내 문구는 그대로다
-  const picked = useRef(false)
-  const lastAuto = useRef(null)
+  const active = files.length > 0 && !filesError
+  const rec = recState && recState.files === files ? recState.rec : null
+  const mode = active ? docLengthMode({ ready: Boolean(recState && recState.files === files), rec }) : null
+  const recMinutes = rec && rec.minutes ? rec.minutes : null
+  // auto 면 분량 칸 값을 늘 추천값으로 (이어 만들기·돌아가기로 채운 이전 분량도), over 면 직접 고르기 전까지 추천값
   useEffect(() => {
-    const next = autoMinutes({ rec, picked: picked.current, continued, current: form.minutes, base: doc ? doc.default_minutes : null, lastAuto: lastAuto.current })
-    if (next != null && minutes.includes(next)) { lastAuto.current = next; onFormChange({ ...form, minutes: next }) }
-  }, [rec]) // eslint-disable-line react-hooks/exhaustive-deps
-  const recLine = recommendText(shownRec)
-  // 추천이 나오면 넘치든 아니든 연한 브랜드색 (넘칠 때는 문구의 "일부"만 진하게), 오래 걸리면 회색 "계산 중"
-  const recTone = shownRec && shownRec !== 'loading' ? 'ok' : 'loading'
-  // 안내가 사라질 때도 접히는 동안 마지막 문구와 색을 보여 준다 (글이 먼저 없어지면 빈 상자가 접혀 보인다)
-  const lastRec = useRef({ line: '', tone: 'loading' })
-  if (recLine) lastRec.current = { line: recLine, tone: recTone }
-  const shown = recLine ? { line: recLine, tone: recTone } : lastRec.current
+    if (!mode) return
+    const next = autoMinutes({ mode, rec, picked: picked.current, current: form.minutes })
+    if (next != null && minutes.includes(next)) onFormChange({ ...form, minutes: next })
+  }, [mode, rec]) // eslint-disable-line react-hooks/exhaustive-deps
+  // 분량 칸은 추천이 없거나(manual) 10분을 넘을 때(over)만. 다시 계산하는 동안은 앞 모양을 그대로 둔다 (칸이 깜빡이지 않게)
+  const lastPicker = useRef(false)
+  if (mode && mode !== 'loading') lastPicker.current = mode === 'manual' || mode === 'over'
+  if (!active) lastPicker.current = false
+  const showPicker = mode === 'loading' ? lastPicker.current : mode === 'manual' || mode === 'over'
+  // 안내 줄: 계산은 보통 0.1초 안에 끝나므로 "계산 중"은 오래 걸릴 때만, 다시 계산하는 동안은 앞 문구를 그대로 둔다
+  const lineMode = mode === 'loading' ? (slow ? 'loading' : null) : mode
+  const recLine = lineMode ? recommendText(lineMode, rec) : ''
+  // 추천이 나오면 연한 브랜드색 (넘칠 때는 문구의 "일부"만 진하게), 오래 걸리면 회색 "계산 중"
+  const recTone = lineMode === 'loading' ? 'loading' : 'ok'
+  // 안내가 사라질 때도 접히는 동안 마지막 문구와 색을 보여 준다 (글이 먼저 없어지면 빈 상자가 접혀 보인다). 계산 중에는 앞 문구를 둔다
+  const lastRec = useRef({ line: '', tone: 'loading', auto: false })
+  if (recLine) lastRec.current = { line: recLine, tone: recTone, auto: lineMode === 'auto' }
+  const shown = lastRec.current
+  const lineOpen = Boolean(recLine) || (mode === 'loading' && Boolean(shown.line))
   // 접혀 있다가 펼쳐질 때는 색을 바로 바꾼다 (접힐 때 남긴 앞 색, 예: 분홍이 회색으로 바뀌며 비치지 않게)
   const wasOpen = useRef(false)
-  const recInstant = Boolean(recLine) && !wasOpen.current
-  useEffect(() => { wasOpen.current = Boolean(recLine) })
+  const recInstant = lineOpen && !wasOpen.current
+  useEffect(() => { wasOpen.current = lineOpen })
   // 추천이 도착하면(넣은 뒤 기다리는 중일 때만) 추천 줄이 다 펼쳐진 다음 내린다
   useEffect(() => {
     if (reveal.current.pending) revealSoon(REVEAL_DELAY_MS)
-  }, [rec, filesError]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [recState, filesError]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (key, value) => onFormChange({ ...form, [key]: value })
   function add(list) {
@@ -92,7 +104,8 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
   const movable = rejected && rejected.pptx.length === 1 && rejected.pptx[0].name.toLowerCase().endsWith('.pptx') ? rejected.pptx[0] : null
   const remove = (i) => set('files', form.files.filter((_, k) => k !== i))
 
-  const canSubmit = config && !submitting && form.files.length > 0 && !filesError
+  // 계산 중에는 끈다. auto 면 분량 칸 값이 추천값으로 바뀐 뒤에만 켠다 (바뀌기 전 한 순간에 눌려 이전 분량이 가지 않게)
+  const canSubmit = config && !submitting && active && mode !== 'loading' && (mode !== 'auto' || form.minutes === recMinutes)
 
   return (
     <section className="panel rise rise-3" aria-labelledby="doc-title" ref={panelRef}>
@@ -166,20 +179,24 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       {submitError && <p className="error-text" role="alert">{submitError}</p>}
       {onBusyRetry && <p className="actions busy-retry"><button type="button" className="primary" disabled={submitting} onClick={onBusyRetry}>다시 시도</button></p>}
 
-      {/* 추천 분량 줄: 아래 [분량]·[목차 만들기] 줄 바로 위. 늘 그려 두고 높이를 0 ↔ 내용 높이로 부드럽게 펼친다 (갑자기 생기며 아래가 밀리지 않게) */}
-      <div className={`recommend-wrap${recLine ? ' is-open' : ''}`} aria-hidden={!recLine}>
+      {/* 분량 안내 줄: 아래 [목차 만들기] 줄 바로 위. 늘 그려 두고 높이를 0 ↔ 내용 높이로 부드럽게 펼친다 (갑자기 생기며 아래가 밀리지 않게).
+          추천 정상이면 PPT 화면과 같은 말투로 "약 N분 영상으로 만들어져요" + 회색 글 한 줄 */}
+      <div className={`recommend-wrap${lineOpen ? ' is-open' : ''}`} aria-hidden={!lineOpen}>
         <div className="recommend-inner">
-          <p className={`recommend-line is-${shown.tone}${recInstant ? ' is-instant' : ''}`} role="status">{emphasizePart(shown.line)}</p>
+          <p className={`recommend-line is-${shown.tone}${recInstant ? ' is-instant' : ''}`} role="status">{shown.auto ? emphasizeLength(shown.line) : emphasizePart(shown.line)}</p>
+          {shown.auto && <p className="muted recommend-note">{DOC_AUTO_NOTE}</p>}
         </div>
       </div>
 
-      {/* 분량과 [목차 만들기]를 같은 줄에: 분량은 왼쪽 끝, 버튼은 오른쪽 끝. 메뉴는 위로 열린다 */}
+      {/* 분량(추천이 없거나 넘칠 때만)과 [목차 만들기]를 같은 줄에: 분량은 왼쪽 끝, 버튼은 오른쪽 끝. 메뉴는 위로 열린다 */}
       <div className="actions doc-actions">
-        <div className="doc-minutes">
-          <span id="doc-minutes-label" className="field-label">분량</span>
-          <MinutesPicker options={minutes} value={form.minutes} recommended={recMinutes} onChange={(m) => { picked.current = true; set('minutes', m) }} />
-        </div>
-        <button type="button" className="primary" disabled={!canSubmit} onClick={onSubmit}>
+        {showPicker && (
+          <div className="doc-minutes">
+            <span id="doc-minutes-label" className="field-label">분량</span>
+            <MinutesPicker options={minutes} value={form.minutes} recommended={recMinutes} onChange={(m) => { picked.current = true; set('minutes', m) }} />
+          </div>
+        )}
+        <button type="button" className="primary doc-submit" disabled={!canSubmit} onClick={onSubmit}>
           {submitting ? '올리는 중…' : '목차 만들기'}
         </button>
       </div>
@@ -250,7 +267,13 @@ const CheckMark = () => (
   </svg>
 )
 
-// "자료의 일부만 담겨요"의 "일부"를 진하게 (넘칠 때 문구에만 있다)
+// "약 N분 영상으로 만들어져요"의 "약 N분"을 진하게 (PPT 화면과 같은 모양)
+function emphasizeLength(line) {
+  const m = /^(약 \d+분)(.*)$/.exec(line)
+  return m ? <><strong>{m[1]}</strong>{m[2]}</> : line
+}
+
+// "내용이 많아 일부만 담겨요"의 "일부"를 진하게 (넘칠 때 문구에만 있다)
 function emphasizePart(line) {
   const at = line.indexOf('일부')
   if (at < 0) return line

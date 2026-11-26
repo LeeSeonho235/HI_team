@@ -309,12 +309,20 @@ export const realEditNotice = (data) => (data && data.real
 // 자동으로 소리 있는 영상을 만드는 서버(config.real_auto)일 때만 업로드 화면에 보이는 안내 (없으면 null)
 // 업로드 화면과 목차 확인 화면이 같이 쓰는 추천 문구 형식
 export const recommendLine = (minutes, points) => `${minutes}분을 추천해요 · 핵심 내용 ${points}개`
-// 문서 화면의 추천 분량 안내 한 줄. rec: 'loading' | { minutes, points, over } | { minutes: null, reason } | null
-export const recommendText = (rec) => {
-  if (rec === 'loading') return '자료를 읽고 추천 분량을 계산하고 있어요…'
-  if (!rec || !rec.minutes) return '' // 읽을 글이 없으면 [목차 만들기]에서 이유를 알려 준다
-  if (rec.over) return `자료가 많아 ${rec.minutes}분을 추천해요 · ${rec.minutes}분에도 자료의 일부만 담겨요`
-  return recommendLine(rec.minutes, rec.points)
+// 문서 화면의 분량 상태. ready: 지금 파일로 계산한 추천이 도착했는가, rec: 그 추천 ({ minutes, points, over } | { minutes: null, reason } | null)
+// 'loading' 계산 중([목차 만들기] 끔) · 'auto' 추천값이 곧 분량(분량 칸 숨김) · 'over' 10분에도 다 안 담김(분량 칸 + 안내) · 'manual' 추천 실패(분량 칸)
+export function docLengthMode({ ready, rec }) {
+  if (!ready) return 'loading'
+  if (!rec || !rec.minutes) return 'manual'
+  return rec.over ? 'over' : 'auto'
+}
+// 문서 화면의 분량 안내 한 줄 (모드별). auto 는 화면이 "약 N분"만 진하게 그린다
+export const DOC_AUTO_NOTE = '내용에 맞춰 분량이 정해져요. 더 길게는 자료를 추가하고, 더 짧게는 자료를 줄여 주세요.'
+export const recommendText = (mode, rec) => {
+  if (mode === 'loading') return '분량을 계산하고 있어요…'
+  if (mode === 'over') return '내용이 많아 일부만 담겨요'
+  if (mode === 'auto') return `약 ${rec.minutes}분 영상으로 만들어져요`
+  return '' // 추천이 없으면 안내 없이 분량 칸만 (틀린 "약 4분"을 보이지 않는다)
 }
 
 // PPT 화면: 분량을 고를 수 없다는 안내와, 파일을 넣으면 예상 길이 한 줄. est: 'loading' | { slides, minutes | null } | null
@@ -422,11 +430,10 @@ export function lengthHintText(hint) {
   return { text: `${recommendLine(rec, n)} (${hint.minutes}분에는 다 담기지 않아요${more}). 분량을 늘리거나 항목을 줄여 주세요.`, minutes: rec, button: `${rec}분으로 바꾸기` }
 }
 
-// 분량 칸 기본값: 추천이 도착하면 추천값을 따른다. 사용자가 직접 고른 값(picked)·이어 만들기·이미 다른 값으로 바뀐 칸은 그대로 둔다.
-// current: 지금 칸 값, base: 처음 기본값, lastAuto: 직전에 자동으로 넣은 값. 바꿀 값이 없으면 null
-export function autoMinutes({ rec, picked, continued, current, base, lastAuto }) {
-  if (!rec || !rec.minutes || picked || continued) return null
-  if (current !== base && current !== lastAuto) return null
+// 분량 칸에 넣을 값: auto 면 늘 추천값 (이어 만들기·돌아가기로 채운 이전 분량도 덮어쓴다).
+// over 면 이 파일들에서 직접 고르지 않은 동안만 추천값(최대 분량). manual·loading 은 그대로. 바꿀 값이 없으면 null
+export function autoMinutes({ mode, rec, picked, current }) {
+  if (mode !== 'auto' && (mode !== 'over' || picked)) return null
   return rec.minutes === current ? null : rec.minutes
 }
 

@@ -183,12 +183,21 @@ test('다시 만든 영상 주소: 서명 주소에는 ?v= 를 붙이지 않는�
   assert.equal(versionedUrl(undefined, 1), undefined)
 })
 
-test('recommendText: 계산 중·추천·자료가 많을 때, 읽을 글이 없으면 빈 문자열', () => {
-  assert.equal(recommendText('loading'), '자료를 읽고 추천 분량을 계산하고 있어요…')
-  assert.equal(recommendText({ minutes: 6, points: 12, over: false }), '6분을 추천해요 · 핵심 내용 12개')
-  assert.equal(recommendText({ minutes: 10, points: 22, over: true }), '자료가 많아 10분을 추천해요 · 10분에도 자료의 일부만 담겨요')
-  assert.equal(recommendText({ minutes: null, reason: 'pdf_scanned' }), '')
-  assert.equal(recommendText(null), '')
+test('docLengthMode: 계산 전·추천 정상·10분 초과·추천 실패', async () => {
+  const { docLengthMode } = await import('./format.js')
+  assert.equal(docLengthMode({ ready: false, rec: { minutes: 3, points: 5, over: false } }), 'loading') // 앞 파일의 추천이 남아 있어도
+  assert.equal(docLengthMode({ ready: true, rec: { minutes: 3, points: 5, over: false } }), 'auto')
+  assert.equal(docLengthMode({ ready: true, rec: { minutes: 10, points: 22, over: true } }), 'over')
+  assert.equal(docLengthMode({ ready: true, rec: { minutes: null, reason: 'pdf_scanned' } }), 'manual')
+  assert.equal(docLengthMode({ ready: true, rec: null }), 'manual') // 요청 실패
+})
+
+test('recommendText: 모드별 한 줄, 추천이 없으면 빈 문자열 (틀린 "약 4분"을 보이지 않는다)', () => {
+  assert.equal(recommendText('loading'), '분량을 계산하고 있어요…')
+  assert.equal(recommendText('auto', { minutes: 3, points: 5, over: false }), '약 3분 영상으로 만들어져요')
+  assert.equal(recommendText('over', { minutes: 10, points: 22, over: true }), '내용이 많아 일부만 담겨요')
+  assert.equal(recommendText('manual', { minutes: null, reason: 'pdf_scanned' }), '')
+  assert.equal(recommendText('manual', null), '')
 })
 
 test('remainingTimeText: 해요체 남은 시간, 정확히 분 단위면 0초를 쓰지 않는다, 10초 미만은 곧 끝나요', () => {
@@ -297,17 +306,17 @@ test('목차를 만들지 못했을 때 안내 문구 (outline_failed)', () => {
   assert.equal(errorText('outline_failed'), '목차를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요')
 })
 
-test('autoMinutes: 추천이 오면 기본값을 따르고, 직접 고른 값·이어 만들기·바뀐 값은 둔다', async () => {
+test('autoMinutes: auto 는 늘 추천값, over 는 직접 고르기 전까지만, manual·loading 은 그대로', async () => {
   const { autoMinutes } = await import('./format.js')
-  const base = { picked: false, continued: false, current: 4, base: 4, lastAuto: null }
-  assert.equal(autoMinutes({ ...base, rec: { minutes: 3, points: 5, over: false } }), 3)
-  assert.equal(autoMinutes({ ...base, rec: { minutes: 4 } }), null) // 이미 같다
-  assert.equal(autoMinutes({ ...base, rec: null }), null)
-  assert.equal(autoMinutes({ ...base, rec: { minutes: null, reason: 'sources_empty' } }), null)
-  assert.equal(autoMinutes({ ...base, picked: true, rec: { minutes: 3 } }), null) // 직접 고름
-  assert.equal(autoMinutes({ ...base, continued: true, rec: { minutes: 3 } }), null)
-  assert.equal(autoMinutes({ ...base, current: 7, rec: { minutes: 3 } }), null) // 저장돼 있던 다른 값
-  assert.equal(autoMinutes({ ...base, current: 3, lastAuto: 3, rec: { minutes: 6 } }), 6) // 파일이 바뀌어 추천이 달라지면 따라감
+  const ok = { minutes: 3, points: 5, over: false }
+  const over = { minutes: 10, points: 22, over: true }
+  assert.equal(autoMinutes({ mode: 'auto', rec: ok, picked: false, current: 4 }), 3)
+  assert.equal(autoMinutes({ mode: 'auto', rec: ok, picked: false, current: 3 }), null) // 이미 같다
+  assert.equal(autoMinutes({ mode: 'auto', rec: ok, picked: true, current: 7 }), 3) // 이어 만들기·돌아가기로 채운 이전 분량도 덮어쓴다
+  assert.equal(autoMinutes({ mode: 'over', rec: over, picked: false, current: 6 }), 10)
+  assert.equal(autoMinutes({ mode: 'over', rec: over, picked: true, current: 6 }), null) // 이 파일들에서 직접 고름
+  assert.equal(autoMinutes({ mode: 'manual', rec: null, picked: false, current: 4 }), null)
+  assert.equal(autoMinutes({ mode: 'loading', rec: ok, picked: false, current: 4 }), null)
 })
 
 test('outlineEditAllOpen: 섹션 추가 → 삭제해도 남은 섹션·항목은 계속 고칠 수 있다', async () => {
