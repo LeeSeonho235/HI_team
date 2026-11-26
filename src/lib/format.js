@@ -398,7 +398,7 @@ export const parseJobHash = (hash) => parseHash(hash).jobId
 export const jobHash = (jobId, view = null) => (jobId ? `#job=${jobId}${view ? `&view=${view}` : ''}` : '')
 
 // 목차 핵심 내용의 표시 (GET /outline/edit 의 mark): 그대로 둔 것(kept)과 모르는 값(null)은 표시하지 않는다
-const POINT_MARK_LABELS = { edited: '수정됨', added: '출처 없음(직접 추가)' }
+const POINT_MARK_LABELS = { edited: '수정됨', added: '출처 없음(직접 추가)', picked: '자료에서 고름' }
 export const NEW_SOURCE_LABEL = '새로 추가' // 이어 만들기에서 새로 올린 파일에서 온 핵심 내용 (GET /outline 의 points[].is_new)
 export const pointMarkLabel = (mark) => POINT_MARK_LABELS[mark] || null
 // 편집 화면 응답 → [섹션 순서][핵심 내용 순서] 의 mark (확인 화면은 GET /outline 의 순서로 맞춰 쓴다)

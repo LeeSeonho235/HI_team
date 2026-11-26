@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { saveOutline } from '../api'
-import { errorText, outlineEditAllOpen, outlineEditHasDoneButtons, pointMarkLabel, sentenceEnd } from '../lib/format'
+import { errorText, outlineEditAllOpen, outlineEditHasDoneButtons, pointMarkLabel, sentenceEnd, sourceLabel } from '../lib/format'
 import {
-  LIMITS, draftFromView, draftMark, draftToBody, dropBlankNew, fieldId, move, moveTo, newObjective, newPoint, newSection, oneLine, validateDraft,
+  LIMITS, draftFromView, draftMark, draftToBody, dropBlankNew, fieldId, move, moveTo, newObjective, newPicked, newSection, oneLine, validateDraft,
 } from '../lib/outlineEdit'
 
 // 목차 확인 화면 안에서 바로 고치기 (흐름 B): 확인 화면과 같은 카드 모양에서 글이 입력 칸으로 바뀐다.
@@ -12,6 +12,7 @@ import {
 // 주면 그 박스만 입력 칸이 되고 나머지(강의 제목 포함)는 확인 화면처럼 글로만 보인다. 열면 그 박스로 화면을 옮기고 첫 칸에 커서를 둔다.
 // 저장은 그대로 목차 전체를 보낸다 (안 연 박스는 바뀌지 않는다). 연 박스 오른쪽 아래 [취소] [완료]로 닫는다 ([완료] = 저장).
 // focus 가 없으면 예전처럼 전부 입력 칸이고 맨 아래 [취소] [저장].
+// 핵심 내용은 직접 새로 쓰지 않고 [+ 자료에서 고르기]로만 더한다 (목차가 인용하지 않은 원문 조각, view.unused_sources). 섹션 추가도 없다 (11/26)
 
 const ICON_PATHS = {
   up: 'M6 15l6-6 6 6',
@@ -80,8 +81,36 @@ function LineField({ value, onChange, onShiftEnter, onEnter, ...rest }) {
 const FLASH_MS = 1000 // 옮긴 섹션 카드 강조 시간
 const cardId = (key) => `outline-edit-card-${key}`
 const sectionButtonId = (key, which) => `outline-edit-${key}-${which}`
-const ADD_SECTION_ID = 'outline-edit-add-section'
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+// 자료에서 고르기 목록: 목차에 안 들어간 원문 조각마다 한 줄 (앞부분만, 누르면 전체) + 동그란 [+] (누르면 그 섹션 끝에 첫 문장을 넣는다).
+// 문장에 커서를 올리면 글자만 진하게, [+]는 커서가 버튼 위일 때만 한 단계 어두운 회색 (styles.css .outline-pick-*)
+function PickList({ id, items, disabled, full, onPick }) {
+  const [open, setOpen] = useState(() => new Set()) // 전체를 펼친 조각 id
+  const toggle = (key) => setOpen((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n })
+  return (
+    <div className="outline-pick" id={id}>
+      {items.length === 0
+        ? <p className="outline-pick-empty">목차에 안 들어간 자료가 없어요.</p>
+        : <p className="outline-pick-title">목차에 안 들어간 자료 {items.length}곳</p>}
+      {full && items.length > 0 && <p className="outline-pick-empty">이 섹션은 핵심 내용이 {LIMITS.points}개라 더 넣을 수 없어요.</p>}
+      {items.length > 0 && (
+        <ul className="outline-pick-list">
+          {items.map((u) => (
+            <li key={u.id} className="outline-pick-item">
+              <button type="button" className="outline-pick-text" aria-expanded={open.has(u.id)} title="눌러서 전체 보기" onClick={() => toggle(u.id)}>
+                <span className="outline-pick-loc">{sourceLabel(u.label)} ·</span>{u.text}
+              </button>
+              <button type="button" className="chip outline-pick-add" aria-label="목차에 넣기" title="목차에 넣기" disabled={disabled || full} onClick={() => onPick(u)}>
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
 
 export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, onChanged, onDirtyChange }) {
   const [draft, setDraft] = useState(() => {
@@ -162,7 +191,6 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
     setConfirmKey(null)
   }
   function removeSection(key) {
-    after.current = { focus: [ADD_SECTION_ID] }
     setConfirmKey(null)
     update((d) => ({ ...d, sections: d.sections.filter((x) => x.key !== key) }))
   }
@@ -178,28 +206,15 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
     update((d) => ({ ...d, objectives: [...d.objectives.slice(0, i + 1), o, ...d.objectives.slice(i + 1)] }))
     return o
   })
-  const pointAt = (si, at, field) => addBelow(draft.sections[si].points, LIMITS.points, field, () => {
-    const p = newPoint()
-    setPoints(si, (ps) => [...ps.slice(0, at), p, ...ps.slice(at)])
+  // 자료에서 고르기: 섹션 끝에 고른 조각을 핵심 내용으로 넣고 그 칸에 커서 (고친 줄에서 바로 줄여 쓸 수 있게). 이미 고른 조각은 목록에서 뺀다
+  const [pickOpen, setPickOpen] = useState(null) // 목록을 펼친 섹션 key
+  const pickedIds = new Set(draft.sections.flatMap((s) => s.points.map((p) => p.source).filter(Boolean)))
+  const pool = (view.unused_sources || []).filter((u) => !pickedIds.has(u.id))
+  const pick = (si, item) => addBelow(draft.sections[si].points, LIMITS.points, fieldId(draft.sections[si].key), () => {
+    const p = newPicked(item)
+    setPoints(si, (ps) => [...ps, p])
     return p
   })
-
-  // 새로 추가한 섹션 칸에서 Enter = [완료]: 제목과 핵심 내용(하나 이상)을 다 썼으면 저장, 아니면 빈 칸으로 커서를 옮기고 [완료]와 같은 문구.
-  // 단, 제목 칸에서 제목만 쓰고 Enter 면 문구 없이 핵심 내용 칸으로 내려간다 (그다음 Enter 부터 문구).
-  function finishNewSection(si, fromTitle) {
-    const sec = draft.sections[si]
-    if (!sec.title.trim()) { setError({ code: 'outline_empty', field: fieldId(sec.key) }); return }
-    if (!sec.points.some((p) => p.text.trim())) {
-      if (fromTitle) {
-        if (sec.points[0]) document.getElementById(fieldId(sec.points[0].key))?.focus()
-        else pointAt(si, 0, fieldId(sec.key))
-        return
-      }
-      setError(sec.points[0] ? { code: 'outline_empty', field: fieldId(sec.points[0].key) } : { code: 'outline_empty_section', field: fieldId(sec.key) })
-      return
-    }
-    save()
-  }
 
   async function save() {
     const cleaned = dropBlankNew(draft)
@@ -308,8 +323,7 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
               <span className="outline-label outline-edit-number">{si + 1}.</span>
               <LineField
                 id={fieldId(sec.key)} value={sec.title} disabled={saving} aria-label={`섹션 ${si + 1} 제목`}
-                aria-invalid={invalid(fieldId(sec.key))} onShiftEnter={() => pointAt(si, 0, fieldId(sec.key))}
-                onEnter={sec.fresh ? () => finishNewSection(si, true) : undefined}
+                aria-invalid={invalid(fieldId(sec.key))}
                 onChange={(text) => setSection(si, (s) => ({ ...s, title: text }))}
               />
               <span className="outline-edit-section-tools" role="group" aria-label={`섹션 ${si + 1}`}>
@@ -339,8 +353,7 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
                     <div className="outline-edit-row">
                       <LineField
                         id={fieldId(p.key)} value={p.text} disabled={saving} aria-label={`섹션 ${si + 1} 핵심 내용 ${pi + 1}`}
-                        aria-invalid={invalid(fieldId(p.key))} onShiftEnter={() => pointAt(si, pi + 1, fieldId(p.key))}
-                        onEnter={sec.fresh ? () => finishNewSection(si) : undefined}
+                        aria-invalid={invalid(fieldId(p.key))}
                         onChange={(text) => setPoints(si, (ps) => ps.map((x) => (x.key === p.key ? { ...x, text } : x)))}
                       />
                       {rowButtons(sec.points, pi,
@@ -350,6 +363,7 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
                     {mark && (
                       <div className="outline-edit-tags">
                         {mark && <span className={`mark-tag${mark === 'added' ? ' is-added' : ''}`}>{pointMarkLabel(mark)}</span>}
+                        {p.source && p.sources[0] && <span className="source-tag">{sourceLabel(p.sources[0])}</span>}
                       </div>
                     )}
                   </li>
@@ -358,23 +372,18 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
             </ul>
             <div className="outline-edit-points">
               <button
-                type="button" className="outline-edit-add" disabled={saving || sec.points.length >= LIMITS.points}
-                onClick={() => setPoints(si, (ps) => [...ps, newPoint()])}
-              >+ 내용 추가</button>
+                type="button" className="outline-edit-add" disabled={saving} aria-expanded={pickOpen === sec.key}
+                aria-controls={`${cardId(sec.key)}-pick`} onClick={() => setPickOpen((k) => (k === sec.key ? null : sec.key))}
+              >{pickOpen === sec.key ? '자료 목록 닫기' : '+ 자료에서 고르기'}</button>
             </div>
+            {pickOpen === sec.key && (
+              <PickList id={`${cardId(sec.key)}-pick`} items={pool} disabled={saving} full={sec.points.length >= LIMITS.points}
+                onPick={(item) => pick(si, item)} />
+            )}
             {boxDone}
           </li>
         )))}
       </ol>
-      <button
-        type="button" id={ADD_SECTION_ID} className="outline-edit-add" disabled={saving || draft.sections.length >= LIMITS.sections}
-        onClick={() => {
-          const sec = newSection()
-          setOpenKeys((keys) => new Set([...keys, sec.key])) // 새 섹션은 바로 입력 칸으로
-          after.current = { focus: [fieldId(sec.key)], scroll: cardId(sec.key) }
-          update((d) => ({ ...d, sections: [...d.sections, sec] }))
-        }}
-      >+ 섹션 추가</button>
 
       {error && <p className="error-text" role="alert">{errorText(error.code)}</p>}
       {(allOpen || !outlineEditHasDoneButtons({ allOpen, objectivesOpen, sections: draft.sections, openKeys })) && (

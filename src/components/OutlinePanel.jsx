@@ -261,9 +261,7 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
         </>
       )}
 
-      {outline && (
-        <button type="button" className="outline-edit-add" disabled={!canEdit} onClick={() => startEdit('new-section')}>+ 섹션 추가</button>
-      )}
+      {/* [+ 섹션 추가]는 없앴다 (11/26): 직접 쓴 섹션은 원문 근거가 없고 분량도 늘지 않는다. 빠진 내용은 섹션 연필의 [+ 자료에서 고르기]로 */}
 
       {approveError && <p className="error-text" role="alert">{approveError}</p>}
       {onBusyRetry && <p className="actions busy-retry"><button type="button" className="primary" disabled={approving} onClick={onBusyRetry}>다시 시도</button></p>}

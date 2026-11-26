@@ -2272,6 +2272,63 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
   color: var(--color-ash);
 }
 
+/* 목차 편집의 [+ 자료에서 고르기] 목록 (11/26): 목차에 안 들어간 원문 조각마다 한 줄 + 동그란 [+].
+   평소 문장은 회색, 커서를 올리면 글자만 검정 (바탕·굵기는 그대로라 줄바꿈·… 위치가 안 움직인다).
+   [+]는 커서가 버튼 위일 때만 한 단계 어두운 회색 (상단 [마이페이지]·첫 화면 [문서로] 칩과 같은 색) */
+.outline-pick {
+  margin: var(--space-2) 0 var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-stone);
+  border-radius: var(--radius);
+  background: var(--color-canvas);
+}
+.outline-pick-title,
+.outline-pick-empty {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-small);
+}
+.outline-pick-title { font-weight: 700; color: var(--color-body); }
+.outline-pick-empty { color: var(--color-mute); }
+.outline-pick-empty:last-child { margin-bottom: 0; }
+.outline-pick-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+/* 문장과 [+]를 한 줄에: 접힌 문장은 줄 높이를 [+] 높이와 같게, 펼친 문장은 첫 줄이 [+] 가운데에 오게 */
+.outline-pick-item { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2); align-items: start; }
+button.outline-pick-text {
+  all: unset;
+  cursor: pointer;
+  font-size: var(--font-size-small);
+  color: var(--color-mute);
+  line-height: var(--chip-height);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  transition: color 0.15s;
+}
+button.outline-pick-text[aria-expanded='true'] {
+  -webkit-line-clamp: unset;
+  line-height: 1.5;
+  padding-top: calc((var(--chip-height) - 1.5em) / 2);
+}
+.outline-pick-loc { margin-right: 6px; color: var(--color-ash); }
+/* 마우스로 누른 뒤 남는 포커스로는 진해지지 않게 키보드 포커스(:focus-visible)만 */
+.outline-pick-item:hover .outline-pick-text,
+.outline-pick-item:has(:focus-visible) .outline-pick-text { color: var(--color-ink); }
+button.chip.outline-pick-add {
+  width: var(--chip-height);
+  min-width: var(--chip-height);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--color-body);
+}
+@media (hover: hover) {
+  button.chip.outline-pick-add:hover:not(:disabled) { background: var(--color-surface-pressed); }
+}
+button.chip.outline-pick-add:focus-visible { background: var(--color-surface-pressed); }
+
 @media (prefers-reduced-motion: reduce) {
   .outline-edit-card,
   .outline-edit-icon { transition: none; }
