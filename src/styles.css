@@ -717,6 +717,8 @@ a:focus-visible {
 
 /* 문서 화면 맨 아래 줄: [분량 4분 ▾] 는 왼쪽 끝, [목차 만들기] 는 오른쪽 끝. 분량 메뉴는 아래가 화면 끝이라 위로 열린다 */
 .doc-actions { align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); }
+/* 분량 칸이 숨어도(추천 정상) [목차 만들기]는 오른쪽 끝 */
+.doc-actions .doc-submit { margin-left: auto; }
 .doc-minutes { display: flex; align-items: center; gap: var(--space-2); }
 .doc-minutes .field-label { font-size: var(--font-size-small); font-weight: 600; color: var(--color-body); }
 .doc-minutes .picker { min-width: 120px; }
@@ -806,6 +808,13 @@ a:focus-visible {
 .recommend-line.is-ok {
   background: var(--color-primary-pale);
   color: var(--color-primary-pressed);
+}
+
+/* 문서 화면: "약 N분" 상자 아래 회색 글 한 줄 (분량을 바꾸는 방법) */
+.recommend-note {
+  margin: calc(var(--space-4) * -1 + var(--space-2)) 0 var(--space-4);
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-small);
 }
 
 .recommend-line strong {
