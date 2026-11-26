@@ -231,6 +231,33 @@ def test_retry_fixes_violation(tmp_path, sources_path):
     assert "이전 응답:" in retry and "비밀번호는 90일마다 바꾼다." in retry
 
 
+def test_long_title_is_retried_not_cut(tmp_path, sources_path):
+    """AI 가 지은 제목이 20자를 넘으면 자르지 않고 한 번 다시 짓게 한다 (2026-11-26). 다시 지은 짧은 제목을 쓴다."""
+    long = good_outline()
+    long["title"] = "모래시계소프트 임직원이 꼭 알아야 할 정보 보안 수칙"
+    llm = FakeLLM(long, good_outline())
+    outline = _run(tmp_path, sources_path, llm)
+    assert len(llm.calls) == 2 and outline["title"] == "모래시계소프트 보안 수칙" and outline["warnings"] == []
+    retry = llm.calls[1][1]
+    assert f"강의 제목(title)이 공백 포함 {len(long['title'])}자입니다" in retry and "20자 이내" in retry
+
+
+def test_long_title_left_after_retry_becomes_warning(tmp_path, sources_path):
+    long = good_outline()
+    long["title"] = "모래시계소프트 임직원이 꼭 알아야 할 정보 보안 수칙"
+    llm = FakeLLM(long, long)
+    outline = _run(tmp_path, sources_path, llm)
+    assert len(llm.calls) == 2 and outline["title"] == long["title"]  # 여기서는 자르지 않는다 (웹은 doc_flow.cap_title)
+    assert [w["code"] for w in outline["warnings"]] == ["title_too_long"]
+
+
+def test_title_at_limit_is_not_retried(tmp_path, sources_path):
+    ok = good_outline()
+    ok["title"] = "가" * 20
+    llm = FakeLLM(ok)
+    assert _run(tmp_path, sources_path, llm)["title"] == "가" * 20 and len(llm.calls) == 1
+
+
 def test_violation_left_after_retry_becomes_warning(tmp_path, sources_path):
     bad = good_outline()
     bad["sections"][0]["points"][0]["sources"] = ["sd9c7d9aa:l999:1", L20]

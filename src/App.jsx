@@ -121,6 +121,7 @@ export default function App() {
     setJobId(null)
     setJobView(null)
     setView('mine')
+    refreshJobs() // 들어올 때마다 목록을 새로 받는다 (안 그러면 다른 탭·다른 사람이 만든 영상이 F5 전까지 안 보였다)
     if (window.location.hash !== MYPAGE_HASH) window.history.pushState(acctState(true), '', MYPAGE_HASH)
   }
 
