@@ -5,7 +5,6 @@ export const LIMITS = {
   title: 100, objective: 100, sectionTitle: 60, point: 60,
   sections: 8, points: 8, objectives: 6,
 }
-const OBJECTIVES_HEADING = '학습 목표' // outline.md 에서 학습 목표 제목과 구별되지 않아 섹션 제목으로 쓸 수 없다
 const BAD_CHAR = /[\p{C}\u2028\u2029]/u // 줄바꿈·제어 문자 (outline.md 의 한 줄에 들어가지 않는 글자)
 
 let nextKey = 0
@@ -111,7 +110,7 @@ export function validateDraft(draft, view) {
   for (const sec of draft.sections) {
     err = check(sec.title, fieldId(sec.key), LIMITS.sectionTitle, (t) => titles.has(t))
     if (err) return err
-    if (sec.title.trim() === OBJECTIVES_HEADING) return { code: 'outline_reserved_title', field: fieldId(sec.key) }
+    // 섹션 제목 '학습 목표'도 된다: outline.md 에서 섹션은 늘 번호가 붙어(## 1. 학습 목표) 학습 목표 칸(## 학습 목표)과 구별된다 (2026-11-26)
     if (sec.points.length === 0) return { code: 'outline_empty_section', field: fieldId(sec.key) }
     if (sec.points.length > LIMITS.points) return { code: 'outline_too_many', field: fieldId(sec.key) }
     for (const p of sec.points) {

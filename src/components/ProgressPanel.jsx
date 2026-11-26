@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { useConfirm } from './ConfirmDialog'
+import { isRebuilding } from '../lib/jobMerge'
 import { computeStages, errorText, failureCode, formatDuration, knownErrorText, lectureElapsedMs, readProgressText, remainingTimeText, stageElapsedMs } from '../lib/format'
 
 const DOING = {
@@ -9,7 +10,7 @@ const DOING = {
 
 // 진행 영역: 박스 하나에 지금 하는 일(씬 만드는 중… 대본 만드는 중… 영상 만드는 중…)이 차례로 바뀌어 뜨고,
 // 아래 막대가 전체 진행을 채운다 (영상 만들기는 씬 진행만큼 조금씩, 남은 시간 어림도 함께). 실패하면 멈춘 단계와 (아는 오류면) 안내, 오른쪽 아래 [다시 시도]. 오류 식별자는 화면에 보이지 않는다
-export default function ProgressPanel({ job, nowMs, onRetry, onNew, onCancel, retryError, disconnected = false }) {
+export default function ProgressPanel({ job, nowMs, onRetry, onNew, onCancel, retryError, retrying = false, disconnected = false }) {
   const [askConfirm, confirmDialog] = useConfirm() // [취소] 확인
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState('')
@@ -29,7 +30,9 @@ export default function ProgressPanel({ job, nowMs, onRetry, onNew, onCancel, re
   if (index < 0) index = stages.length - 1
   const now = stages[index]
   const readText = now.key === 'sources' && now.state === 'running' ? readProgressText(job) : '' // 글자 없는 PDF를 읽는 동안
-  const doingText = readText || (cancelled ? '취소했어요' : now.state === 'failed' ? '영상을 만들지 못했어요' : job.state === 'pending' ? '곧 시작해요…' : `${DOING[now.key] || now.label} 중…`)
+  // 새로고침해서 결과를 아직 모르는 채로 장면 다시 만들기 중인 작업을 연 경우: 취소할 수 없는 작업이라 [취소]를 숨기고 그렇게 알린다 (끝나면 결과 화면으로 바뀐다)
+  const rebuilding = isRebuilding(job)
+  const doingText = rebuilding ? '고친 장면을 다시 만드는 중… 끝나면 영상 화면으로 돌아가요' : readText || (cancelled ? '취소했어요' : now.state === 'failed' ? '영상을 만들지 못했어요' : job.state === 'pending' ? '곧 시작해요…' : `${DOING[now.key] || now.label} 중…`)
   // 진행 막대: 끝난 단계 + 지금 단계의 일부 (영상 만들기는 씬 진행만큼, 나머지는 반쯤으로 본다)
   const done = stages.filter((s) => s.state === 'done').length
   const progress = job.progress
@@ -102,7 +105,7 @@ export default function ProgressPanel({ job, nowMs, onRetry, onNew, onCancel, re
         )}
       </div>
 
-      {!failed && onCancel && job.state === 'running' && (
+      {!failed && onCancel && job.state === 'running' && !rebuilding && (
         <div>
           {cancelError && <p className="error-text" role="alert">{cancelError}</p>}
           <p className="actions progress-retry">
@@ -120,7 +123,7 @@ export default function ProgressPanel({ job, nowMs, onRetry, onNew, onCancel, re
           {retryError && <p className="error-text">{retryError}</p>}
           <p className="actions progress-retry">
             {onNew && <button type="button" className="ghost" onClick={onNew}>새로 만들기</button>}
-            <button type="button" className={sameAgain ? 'ghost' : 'primary'} onClick={onRetry}>다시 시도</button>
+            <button type="button" className={sameAgain ? 'ghost' : 'primary'} disabled={retrying} onClick={onRetry}>{retrying ? '다시 시도하는 중…' : '다시 시도'}</button>
           </p>
         </div>
       )}

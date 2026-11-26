@@ -164,7 +164,6 @@ const ERROR_TEXT = {
   outline_changed: '다른 곳에서 목차가 바뀌었어요. 최신 목차를 다시 불러왔으니 확인한 뒤 다시 고쳐 주세요',
   outline_too_large: '보낸 목차가 너무 커요',
   outline_bad_char: '줄바꿈이나 제어 문자는 쓸 수 없어요',
-  outline_reserved_title: "섹션 제목으로 '학습 목표'는 쓸 수 없어요",
   script_invalid: '만들기 전에 대본을 다시 확인해야 해요. [이대로 만들기]를 다시 눌러 주세요',
   edit_busy: '이 영상을 다시 만드는 중이에요',
   scene_out_of_range: '장면을 찾을 수 없어요',

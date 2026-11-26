@@ -15,6 +15,7 @@ import UploadPanel from './components/UploadPanel'
 import { accountKey, clearJobStorage, closeAction, formBackAction, historyState, isOtherAccountEntry, mustAskLeave, shouldResetForAccount } from './lib/accountSwitch'
 import { GLOSSARY_HASH } from './lib/glossaryEdit'
 import { BUSY_RETRY_TEXT, MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash, submitErrorText } from './lib/format'
+import { mergeJob } from './lib/jobMerge'
 
 const POLL_MS = 2000
 // 작업을 열거나 만든 직후 이 시간 동안은 더 자주 묻는다: mock 은 목차가 0.1초 안에 끝나는데 2초 간격이면 그만큼 진행 화면에서 기다린다
@@ -58,6 +59,7 @@ export default function App() {
   const [submitError, setSubmitError] = useState('')
   const [busyRetry, setBusyRetry] = useState(null) // busy 로 거절됐을 때 [다시 시도]가 다시 보낼 함수 (없으면 null)
   const [approving, setApproving] = useState(false)
+  const [retryingId, setRetryingId] = useState(null) // [다시 시도] 요청 중인 작업 id (두 번 눌러 같은 영상이 또 만들어지지 않게. 다른 작업의 버튼은 그대로)
   const [jobs, setJobs] = useState([])
   const [admin, setAdmin] = useState(false) // 로그인이 켜진 서버의 관리자 (마이페이지가 모두의 영상을 보여 준다)
   const [nowMs, setNowMs] = useState(() => Date.now())
@@ -233,6 +235,13 @@ export default function App() {
   // 대본 수정 화면에 만들지 않은 수정이 있으면 먼저 묻고, 남기로 하면 대본 수정 기록을 다시 넣는다
   const jobIdRef = useRef(jobId)
   jobIdRef.current = jobId
+  // 작업 상태 응답을 화면에 넣는다: 그사이 다른 작업·첫 화면으로 옮겼으면 늦게 온 응답은 버리고 (예전에는 떠난 작업이 화면을 덮었다),
+  // 장면 다시 만들기 중이면 결과 화면을 유지한다 (mergeJob). 2026-11-26
+  const applyJob = useCallback((j) => {
+    if (!j || j.job_id !== jobIdRef.current) return
+    setJob((cur) => mergeJob(cur, j))
+  }, [])
+  const setJobIfCurrent = (id, next) => { if (id === jobIdRef.current) setJob(next) }
   const jobViewRef = useRef(jobView)
   jobViewRef.current = jobView
   useEffect(() => {
@@ -288,7 +297,8 @@ export default function App() {
 
   // 작업 상태 폴링: 끝나거나(done/failed) 목차 확인을 기다리면(review) 멈춘다. 일시적인 네트워크 오류는 다음 주기에 다시 시도한다.
   // 처음 몇 초는 자주 묻는다 (FAST_POLL_MS)
-  const finished = job && WAIT_STATES.includes(job.state)
+  // 결과를 보던 작업이 장면 다시 만들기 중이면(mergeJob 이 done 으로 둔다) 끝날 때까지 계속 묻는다: 다른 탭에서 시작한 다시 만들기도 새 영상으로 이어진다
+  const finished = job && WAIT_STATES.includes(job.state) && !(job.edit && job.edit.state === 'running')
   useEffect(() => {
     if (!jobId || finished || !auth.ready || needLogin) return undefined
     let cancelled = false
@@ -296,7 +306,7 @@ export default function App() {
       getJob(jobId)
         .then((j) => {
           if (cancelled) return
-          setJob(j)
+          applyJob(j)
           setJobError('')
           setNowMs(Date.now())
           if (WAIT_STATES.includes(j.state)) refreshJobs()
@@ -323,15 +333,15 @@ export default function App() {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [jobId, finished, auth.ready, needLogin, refreshJobs, select])
+  }, [jobId, finished, auth.ready, needLogin, refreshJobs, select, applyJob])
 
   // 끝난 작업을 오래 열어 두면 서명 주소가 만료된다: 로그인이 켜진 서버에서만 주기적으로 다시 받는다
   const doneJobId = job && job.state === 'done' ? job.job_id : null
   useEffect(() => {
     if (!doneJobId || !loggedIn) return undefined
-    const timer = setInterval(() => getJob(doneJobId).then(setJob).catch(() => {}), SIGNED_URL_REFRESH_MS)
+    const timer = setInterval(() => getJob(doneJobId).then(applyJob).catch(() => {}), SIGNED_URL_REFRESH_MS)
     return () => clearInterval(timer)
-  }, [doneJobId, loggedIn])
+  }, [doneJobId, loggedIn, applyJob])
 
   // 경과 시간이 폴링 사이에도 흐르도록 1초마다 갱신 (진행 중일 때만)
   const running = job && !finished
@@ -359,48 +369,59 @@ export default function App() {
   }
 
   async function approve() {
+    const id = job.job_id
     setApproving(true)
     setSubmitError('')
     setBusyRetry(null)
     try {
-      await approveJob(job.job_id)
-      setJob({ ...job, state: 'running' }) // 폴링을 다시 시작한다 (다음 응답이 실제 단계를 채운다)
+      await approveJob(id)
+      setJobIfCurrent(id, { ...job, state: 'running' }) // 폴링을 다시 시작한다 (다음 응답이 실제 단계를 채운다)
       refreshJobs()
     } catch (e) {
+      if (id !== jobIdRef.current) return // 그사이 다른 화면으로 옮겼다
       setSubmitError(submitErrorText(e.code, e.exceeded))
       if (e.code === 'busy') setBusyRetry(() => approve)
-      if (e.code === 'not_in_review') getJob(job.job_id).then(setJob).catch(() => {})
+      if (e.code === 'not_in_review') getJob(id).then(applyJob).catch(() => {})
     } finally {
       setApproving(false)
     }
   }
 
   // 실패 화면의 [다시 시도]: 같은 작업에서 멈춘 곳부터 이어서 만든다 (새로고침해도 된다). 이어서 만들 수 없는 작업만 예전처럼 같은 요청을 새로 보낸다
+  // 요청 중에는 버튼을 끄고 다시 누르기를 무시한다: 두 번째 요청은 서버가 not_retryable(이미 도는 중)로 거절하는데, 그걸 "이어서 못 만드는 작업"으로 보고
+  // 같은 파일로 새 작업을 또 만들거나 첫 화면으로 보냈다 (2026-11-26)
   async function retry() {
+    const id = job.job_id
+    if (retryingId === id) return
+    setRetryingId(id)
     setSubmitError('')
     setBusyRetry(null)
     try {
-      await retryJob(job.job_id)
-      setJob({ ...job, state: 'running' }) // 폴링을 다시 시작한다 (다음 응답이 실제 단계를 채운다)
+      await retryJob(id)
+      setJobIfCurrent(id, { ...job, state: 'running' }) // 폴링을 다시 시작한다 (다음 응답이 실제 단계를 채운다)
       refreshJobs()
     } catch (e) {
+      if (id !== jobIdRef.current) return // 그사이 다른 화면으로 옮겼다
       if (e.code === 'not_retryable') {
         if (lastSubmit.current) submit(lastSubmit.current)
         else startNew()
         return
       }
       setSubmitError(submitErrorText(e.code, e.exceeded))
+    } finally {
+      setRetryingId((cur) => (cur === id ? null : cur))
     }
   }
 
   async function cancel() {
+    const id = job.job_id
     try {
-      await cancelJob(job.job_id)
+      await cancelJob(id)
     } catch (e) {
-      getJob(job.job_id).then(setJob).catch(() => {}) // 이미 끝났거나 취소됐을 수 있다: 서버의 지금 상태를 다시 읽는다
+      getJob(id).then(applyJob).catch(() => {}) // 이미 끝났거나 취소됐을 수 있다: 서버의 지금 상태를 다시 읽는다
       throw e // 화면이 안내 문구를 띄운다 (끝났으면 화면이 바뀌어 사라진다)
     }
-    getJob(job.job_id).then(setJob).catch(() => {})
+    getJob(id).then(applyJob).catch(() => {})
   }
 
   function startNew() {
@@ -508,7 +529,7 @@ export default function App() {
   } else if (job && job.state === 'done') {
     main = (
       <ResultPanel
-        key={job.job_id} job={job} onNew={startNew} onRefresh={() => getJob(job.job_id).then(setJob).catch(() => {})}
+        key={job.job_id} job={job} onNew={startNew} onRefresh={() => getJob(job.job_id).then(applyJob).catch(() => {})}
         view={jobView} onView={openView} onDirtyChange={setEditDirty}
         onContinue={job.can_continue ? () => continueFrom(job) : undefined}
         onRenamed={(name) => { setJob((j) => (j && j.job_id === job.job_id ? { ...j, name } : j)); refreshJobs() }}
@@ -523,6 +544,7 @@ export default function App() {
         onCancel={cancel}
         disconnected={Boolean(jobError)}
         onRetry={retry}
+        retrying={retryingId === job.job_id}
         onNew={startNew}
       />
     )
