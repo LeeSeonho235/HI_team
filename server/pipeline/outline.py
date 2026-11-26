@@ -482,6 +482,8 @@ def _cut(sentence: str, limit: int = POINT_MAX_CHARS) -> str:
 
 
 SECTION_TOPIC_MAX_CHARS = 20  # 제목 없는 자료의 섹션 제목 "주제 N부"에 주제를 넣는 길이 상한
+_HAS_LETTER = re.compile(r"[가-힣A-Za-z]")
+_PART_ONLY = re.compile(r"\d+부")
 
 
 def _section_title(chunk: Chunk) -> str | None:
@@ -499,7 +501,9 @@ def mock_outline(topic: str, audience: str | None, b: Budget, sources: Sources) 
     if sources.grounded:
         # 10자 미만 조각(번호 "1." 같은 것)은 문장으로 보지 않는다
         cands = [(c, s) for c in sources.chunks.values() for s in _first_sentences(c.text) if len(squash(s)) >= 10]
-        if not cands:  # 짧은 문장뿐인 자료("회의 일정. 장소 확인."): 길이 하한 없이 고른다 (예전에는 빈 목록이라 IndexError, 2026-11-26)
+        if not cands:  # 짧은 문장뿐인 자료("회의 일정. 장소 확인."): 길이 하한 없이 글자(한글·영어)가 든 문장을 고른다 (예전에는 빈 목록이라 IndexError, 2026-11-26)
+            cands = [(c, s) for c in sources.chunks.values() for s in _first_sentences(c.text) if _HAS_LETTER.search(s)]
+        if not cands:  # 글자가 하나도 없는 자료(숫자·기호뿐)도 멈추지 않게 아무 조각이나
             cands = [(c, s) for c in sources.chunks.values() for s in _first_sentences(c.text) if squash(s)]
         n = len(cands)
         if n >= b.points:
@@ -522,7 +526,9 @@ def mock_outline(topic: str, audience: str | None, b: Budget, sources: Sources) 
             title = f"{topic} {si + 1}부"
         points = [PointOut(text=_cut(t), sources=[c.id] if c else []) for c, t in group]
         sections.append(SectionOut(title=title, points=points))
-    objectives = list(dict.fromkeys(f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections))  # 제목이 같은 섹션(파일 1개를 나눈 경우)은 같은 문장을 한 번만
+    # 제목이 같은 섹션(파일 1개를 나눈 경우)은 같은 문장을 한 번만. 제목이 번호뿐("1부")이면 "1부의 핵심 내용"이 어색해 "이 자료의 핵심 내용"
+    objectives = list(dict.fromkeys(
+        "이 자료의 핵심 내용을 말할 수 있다" if _PART_ONLY.fullmatch(sec.title) else f"{sec.title}의 핵심 내용을 말할 수 있다" for sec in sections))
     return OutlineOut(title=topic, audience=audience or "입문자", objectives=objectives, sections=sections)
 
 
