@@ -101,7 +101,8 @@ def test_count_phrase_ignored(text):
 
 
 def test_count_phrase_ignore_list_is_fixed():
-    assert COUNT_PHRASE_IGNORE == ("한 가지", "한가지", "한 번", "한번", "한편", "한 마디", "한마디", "한 쪽", "한쪽", "한 번에", "한번에", "한꺼번에")
+    assert COUNT_PHRASE_IGNORE == ("한 가지", "한가지", "한 번", "한번", "한편", "한 마디", "한마디", "한 쪽", "한쪽", "한 번에", "한번에", "한꺼번에", "한 걸음")
+    assert qr.LIST_COUNT_WORDS == ("가지", "곳", "갈래", "단계", "부분", "종류", "가닥", "측면")
 
 
 def test_count_phrase_caught():
@@ -169,6 +170,51 @@ def test_script_check_exclusion_rules(script):
 def test_exclusion_is_per_occurrence():
     # 같은 숫자가 "제1편" 으로 한 번, 그냥 "1편" 으로 한 번 나오면 그냥 쓴 자리는 확인한다 (근거에 1편이 없을 때)
     assert check_norms("{{e1}}제1편 {{e2}}그리고 1편도 {{e3}}다") == {"1편"}
+
+
+# ---------------------------------------------------------------- 마무리 잡음 규칙: 목록 세는 말, "열", "한 걸음", 날짜 / 기간
+
+
+@pytest.mark.parametrize("text", ["세 가지", "두 곳", "두 갈래로", "세 단계", "두 부분", "세 종류", "두 가닥", "두 측면", "3가지", "2곳", "3단계"])
+def test_list_count_words_are_not_checked(text):
+    assert check_norms("{{e1}}" + text + " {{e2}}나 {{e3}}다") == set() and checks(text) == []
+
+
+@pytest.mark.parametrize("text", ["열 이름을 지정해요", "회의를 열 때는", "열다", "열 예정이에요"])
+def test_yeol_is_a_number_only_with_unit(text):
+    assert snorms(text) == [] and checks(text) == []
+
+
+def test_yeol_with_unit_is_a_number():
+    assert snorms("열 명") == ["10명"] and check_norms("{{e1}}열 명이 와요 {{e2}}나 {{e3}}다") == {"10명"}
+
+
+def test_han_georeum_is_ignored():
+    assert checks("한 걸음 더 나아가요") == []
+
+
+@pytest.mark.parametrize("text", ["2025년 3월 15일", "3월에", "14:00", "오후 2시 14:00부터", "2025.1.1", "2025-01-01", "11월 21일 토요일"])
+def test_dates_are_not_checked(text):
+    assert check_norms("{{e1}}" + text + " {{e2}}나 {{e3}}다") == set()
+
+
+@pytest.mark.parametrize(("text", "norm"), [("3개월", "3개월"), ("7일 이내", "7일"), ("3년 계약", "3년"), ("2주", "2주")])
+def test_periods_are_still_checked(text, norm):
+    assert check_norms("{{e1}}" + text + " {{e2}}나 {{e3}}다") == {norm}
+
+
+def test_known_limit_lone_day_is_a_period():
+    assert check_norms("{{e1}}1일부터 {{e2}}나 {{e3}}다") == {"1일"}  # 형태로만 구분: 혼자 쓴 날짜는 기간으로 보고 확인 대상에 남는다
+
+
+def test_bare_numbers_are_recorded_but_not_counted_as_missing():
+    e = scene_entry(2, body(bullets=["가", "나", "다"]), {}, "{{e1}}가 {{e2}}나 {{e3}}다", "오후 14 시작, 회의실 3, 12장면", "", "")
+    bare = [n for n in e["numbers"] if n["bare"]]
+    assert {n["norm"] for n in bare} == {"14", "3"} and all(n["status"] == "missing" for n in bare)
+    assert e["missing"] == ["12장면"] and e["screen_missing"] == []
+    rep = qr.build_report({"sections": [{"points": [{"id": "A", "text": "오후 14 시작, 회의실 3, 12장면"}]}]}, lambda c: "", [body()],
+                          {"scenes": [{"points": ["A"]}]}, [{"script": "{{e1}}14 {{e2}}3 {{e3}}다"}])  # fmt: skip
+    assert rep["summary"]["bare_numbers"] == 2 and rep["summary"]["screen_missing"] == 0 and rep["summary"]["missing"] == 1
 
 
 def test_no_number_scene():

@@ -52,8 +52,11 @@ NATIVE_NUMBERS.update({t + o: tv + ov for t, tv in _TENS.items() for o, ov in _O
 _NATIVE = re.compile(r"(?<![가-힣])(" + "|".join(sorted(NATIVE_NUMBERS, key=len, reverse=True)) + r")( ?)")
 
 # script_check(b) 에서 잡지 않는 굳은 표현 (뜻이 수량이 아니거나 너무 흔하다)
-COUNT_PHRASE_IGNORE = ("한 가지", "한가지", "한 번", "한번", "한편", "한 마디", "한마디", "한 쪽", "한쪽", "한 번에", "한번에", "한꺼번에")
-_COUNT_PHRASE_WORDS = tuple(w for w in NATIVE_NUMBERS if w != "네")  # "네" 는 대답("네 맞아요")과 섞여 잡음이 커서 뺀다
+COUNT_PHRASE_IGNORE = ("한 가지", "한가지", "한 번", "한번", "한편", "한 마디", "한마디", "한 쪽", "한쪽", "한 번에", "한번에", "한꺼번에", "한 걸음")
+# 목록을 세는 말: 숫자(고유어 포함) 뒤에 붙으면 script_check 에서 뺀다 ("세 가지", "두 곳", "두 갈래", "3단계")
+LIST_COUNT_WORDS = ("가지", "곳", "갈래", "단계", "부분", "종류", "가닥", "측면")
+# "네" 는 대답("네 맞아요"), "열" 은 열다·열(column)과 섞여 잡음이 커서 뺀다 ("열" 은 알려진 단위가 붙을 때만 수: native_spans)
+_COUNT_PHRASE_WORDS = tuple(w for w in NATIVE_NUMBERS if w not in ("네", "열"))
 
 
 # ---------------------------------------------------------------- 추출
@@ -89,10 +92,31 @@ _LATIN_BEFORE = re.compile(r"[A-Za-z] ?$")  # "Windows 10", "Dense 64", "el2"
 _JE_BEFORE = re.compile(r"(?<![가-힣])제 ?$")  # "제1편", "제 3권" (번호). "문제3개" 의 "제" 는 낱말 끝이라 번호가 아니다
 
 
-def check_excluded(text: str, start: int, bare: bool) -> str | None:
-    """script_check(a) 에서 빼는 숫자인지와 그 이유. 단위 없는 숫자, 라틴 글자 바로 뒤(띄어쓰기 한 칸 허용)의 숫자, "제N" 번호."""
+_DOTTED_DATE = re.compile(r"\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}")
+_MONTH_BEFORE = re.compile(r"(?<![0-9])(?:1[0-2]|0?[1-9])월 ?$")
+
+
+def check_excluded(text: str, start: int, bare: bool, unit: str | None = None, end: int | None = None) -> str | None:
+    """script_check(a) 에서 빼는 숫자인지와 그 이유.
+    단위 없는 숫자, 라틴 글자 바로 뒤(띄어쓰기 한 칸 허용)의 숫자, "제N" 번호, 목록 세는 말(가지·곳·…),
+    날짜(4자리 연도 N년, 월 N월, 월과 함께 쓴 N일, 점·하이픈 날짜, 시각 HH:MM). 기간(N개월, 혼자 쓴 N일·N년·N주)은 계속 확인한다."""
+    num = text[start:end] if end is not None else ""
+    around = text[max(0, start - 11):start + 11]
+    if any(m.start() <= start - max(0, start - 11) < m.end() for m in _DOTTED_DATE.finditer(around)):
+        return "date_dotted"
+    if text[max(0, start - 1):start] == ":" or re.match(r"\d{1,2}:\d{2}", text[start:start + 5]):
+        return "time"
     if bare:
         return "bare"
+    if unit in LIST_COUNT_WORDS:
+        return "list_count"
+    digits = re.match(r"\d+", num.replace(",", "")) if num else None
+    if unit == "년" and digits and len(digits.group(0)) == 4:
+        return "date_year"
+    if unit == "월":
+        return "date_month"
+    if unit == "일" and _MONTH_BEFORE.search(text[max(0, start - 4):start]):
+        return "date_month_day"
     before = text[max(0, start - 3):start]
     if _LATIN_BEFORE.search(before):
         return "after_latin"
@@ -103,7 +127,7 @@ def check_excluded(text: str, start: int, bare: bool) -> str | None:
 
 def extract_numbers(text: str, keep=None) -> list[dict]:  # noqa: ANN001
     """아라비아 숫자 + (있으면) 단위. [{"token", "norm", "bare"}], 같은 norm 은 한 번만.
-    keep(text, start, bare) 가 False 인 자리는 건너뛴다 (같은 숫자의 다른 자리는 그대로 본다)."""
+    keep(text, start, bare, unit, end) 가 False 인 자리는 건너뛴다 (같은 숫자의 다른 자리는 그대로 본다)."""
     out: dict[str, dict] = {}
     for m in _NUMBER.finditer(text):
         end = m.end()
@@ -115,7 +139,7 @@ def extract_numbers(text: str, keep=None) -> list[dict]:  # noqa: ANN001
             if found:
                 unit, end = found[0], found[1]
                 break
-        if keep is not None and not keep(text, m.start(), unit is None):
+        if keep is not None and not keep(text, m.start(), unit is None, unit, end):
             continue
         token = text[m.start():end]
         norm = normalize(token)
@@ -137,7 +161,7 @@ def native_spans(text: str) -> list[dict]:
         if text.startswith("째", end):  # 서수
             continue
         value = NATIVE_NUMBERS[word]
-        out.append({"token": text[m.start():end], "norm": f"{value}{unit.upper() if unit.isascii() else unit}", "value": value, "bare": False})
+        out.append({"token": text[m.start():end], "norm": f"{value}{unit.upper() if unit.isascii() else unit}", "value": value, "unit": unit, "bare": False})
     return out
 
 
@@ -147,11 +171,13 @@ def strip_markers(script: str) -> str:
 
 def script_numbers(script: str, for_check: bool = False) -> list[dict]:
     """대본(마커 뺌)의 숫자: 아라비아 숫자 + 고유어 수(알려진 단위가 붙은 것만).
-    for_check: script_check(a) 용. check_excluded 에 걸리는 자리(단위 없는 숫자, 라틴 글자 뒤, "제N")는 뺀다."""
+    for_check: script_check(a) 용. check_excluded 에 걸리는 자리는 빼고, 고유어 수도 목록 세는 말("세 가지")이면 뺀다."""
     clean = strip_markers(script)
-    nums = extract_numbers(clean, keep=(lambda t, s, b: check_excluded(t, s, b) is None) if for_check else None)
+    nums = extract_numbers(clean, keep=(lambda t, s, b, u, e: check_excluded(t, s, b, u, e) is None) if for_check else None)
     seen = {n["norm"] for n in nums}
     for n in native_spans(clean):
+        if for_check and n["unit"] in LIST_COUNT_WORDS:
+            continue
         if n["norm"] not in seen:
             seen.add(n["norm"])
             nums.append(n)
@@ -170,6 +196,8 @@ def count_phrases(script: str, hay: str) -> list[dict]:
     for m in pat.finditer(masked):
         word, nxt = m.group(1), m.group(2)
         if _unit_at(masked, m.start(2)) or re.match(r"[가-힣]{0,2}째", nxt):  # 단위가 붙으면 수량(a 에서 본다), 서수("두 번째")는 잡지 않는다
+            continue
+        if nxt.startswith(LIST_COUNT_WORDS):  # 목록 세는 말 ("두 갈래로", "세 단계")
             continue
         phrase = f"{word} {nxt}"
         stems = [nxt[:k] for k in range(len(nxt), min(2, len(nxt)) - 1, -1)]  # "계정당" -> 계정당, 계정 (근거 "한 계정" 이면 있는 표현)
@@ -226,7 +254,7 @@ def scene_entry(n: int, scene: dict, row: dict, script: str, point_text: str, ch
             on_s, in_s = tok["norm"] in screen_norms, tok["norm"] in script_norms
         only = [w for w, vals, ok in (("screen", screen_vals, on_s), ("script", script_vals, in_s)) if not ok and number_of(tok["norm"]) in vals]
         status = "ok" if on_s else ("screen_missing" if in_s else "missing")
-        return {"token": tok["token"], "norm": tok["norm"], "on_screen": on_s, "in_script": in_s, "status": status,
+        return {"token": tok["token"], "norm": tok["norm"], "bare": tok["bare"], "on_screen": on_s, "in_script": in_s, "status": status,
                 "match": "exact" if (on_s or in_s) else ("number_only" if only else "none"), **({"number_only": only} if only else {})}  # fmt: skip
 
     counted = [{**where(t), "from": "point"} for t in extract_numbers(point_text)]
@@ -241,8 +269,8 @@ def scene_entry(n: int, scene: dict, row: dict, script: str, point_text: str, ch
         if t["norm"] not in hay_norms:
             check.append({"text": t["token"], "norm": t["norm"], "kind": "number", "status": "확인 필요"})
     check += count_phrases(script, hay)
-    entry.update(numbers=counted, missing=[c["token"] for c in counted if c["status"] == "missing"],
-                 screen_missing=[c["token"] for c in counted if c["status"] == "screen_missing"],
+    entry.update(numbers=counted, missing=[c["token"] for c in counted if c["status"] == "missing" and not c["bare"]],
+                 screen_missing=[c["token"] for c in counted if c["status"] == "screen_missing" and not c["bare"]],
                  source_only=source_only, script_check=check)  # fmt: skip
     return entry
 
@@ -275,6 +303,7 @@ def build_report(outline: dict, chunk_text, scenes_input: list[dict], plan: dict
     report["summary"] = {
         "scenes": len(scenes_input),
         "numbers": sum(len(s["numbers"] or []) for s in sc_list),
+        "bare_numbers": sum(1 for s in sc_list for n in s["numbers"] or [] if n["bare"]),  # 기록만 (missing·screen_missing 에 세지 않는다)
         "missing": sum(len(s["missing"]) for s in sc_list),
         "screen_missing": sum(len(s["screen_missing"]) for s in sc_list),
         "scenes_with_missing": [s["scene"] for s in sc_list if s["missing"]],
