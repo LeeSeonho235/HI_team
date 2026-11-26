@@ -434,6 +434,14 @@ const SCENE_KIND_NAMES = {
 }
 export const sceneKindName = (id) => SCENE_KIND_NAMES[id] || '일반 화면'
 
+// 박스 하나만 열어 둔 편집(focus 있음)에서 열린 박스가 사라졌는가: 학습 목표 박스가 아니고 열린 섹션도 없으면 전체 편집(allOpen)으로 본다.
+// 안 그러면 남은 섹션은 읽기 전용 카드라 수정·삭제·추가 버튼이 하나도 없다.
+export const outlineEditAllOpen = ({ focus, sections, openKeys }) => {
+  if (focus === null || focus === undefined) return true
+  if (focus === 'objectives') return false
+  return !(sections || []).some((s) => openKeys && openKeys.has(s.key))
+}
+
 // 목차 편집 화면에 [취소]/[완료]를 누를 곳이 있는가: 전체 편집이거나 학습 목표 박스, 또는 열린 섹션 박스가 하나라도 남아 있으면 있다.
 // 박스 하나만 열어 둔 채 그 섹션을 지우면 없어져서, 편집 화면에서 못 나가고 [영상 만들기]도 못 누른다 (그때는 아래 줄 버튼을 따로 보인다)
 export const outlineEditHasDoneButtons = ({ allOpen, objectivesOpen, sections, openKeys }) => Boolean(

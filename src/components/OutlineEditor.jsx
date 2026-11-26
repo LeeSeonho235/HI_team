@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { saveOutline } from '../api'
-import { errorText, outlineEditHasDoneButtons, pointMarkLabel, sentenceEnd } from '../lib/format'
+import { errorText, outlineEditAllOpen, outlineEditHasDoneButtons, pointMarkLabel, sentenceEnd } from '../lib/format'
 import {
   LIMITS, draftFromView, draftMark, draftToBody, dropBlankNew, fieldId, move, moveTo, newObjective, newPoint, newSection, oneLine, validateDraft,
 } from '../lib/outlineEdit'
@@ -99,7 +99,8 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
     const sec = focus === 'new-section' ? draft.sections[draft.sections.length - 1] : typeof focus === 'number' ? draft.sections[focus] : null
     return new Set(sec ? [sec.key] : [])
   })
-  const allOpen = focus === null || focus === undefined
+  // 열어 둔 박스가 하나도 안 남으면 (직접 추가한 섹션만 열었다가 지운 경우) 전체 편집으로 넘어가 남은 섹션·항목의 버튼을 그대로 쓰게 한다
+  const allOpen = outlineEditAllOpen({ focus, sections: draft.sections, openKeys })
   const objectivesOpen = allOpen || focus === 'objectives'
   const sectionOpen = (key) => allOpen || openKeys.has(key)
   const [error, setError] = useState(null) // { code, field }
