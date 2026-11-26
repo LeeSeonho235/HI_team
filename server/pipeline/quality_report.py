@@ -1,0 +1,301 @@
+"""문서 흐름 품질 리포트: 장면이 다루는 핵심 내용의 숫자+단위가 화면 글·대본에 있는지, 대본에 근거 없는 수량 표현이 있는지, 근거에 비해 목표 글자 수가 큰지.
+
+대본 단계가 끝난 뒤 한 번만 계산해 <작업>/video/quality_report.json (새 파일)에 쓴다. 다시 요청하지 않고 막지도 않는다.
+safe_quality_report 가 계산·쓰기 전부를 감싸 예외를 로그로만 남기므로 장면·대본 단계의 성공 여부, 재시도, 호출 수, 비용에 영향이 없다.
+기존 결과 파일(scenes_input.json, plan.json, 2_script/scenes.json, result.json, status.json, video_result.json)은 읽기만 한다.
+
+대본(2_script/scenes.json)은 발음 교정 전이다 (아라비아 숫자 그대로, 한글 읽기는 음성 단계 media.speech.to_speech).
+숫자 추출은 근거 점검(pipeline.outline._NUMBER, 재요청에 쓰임)과 따로 둔다: 그쪽을 바꾸면 장면 단계 재요청 횟수가 바뀐다.
+
+알려진 놓침 (테스트로 고정):
+  - 근거 글의 고유어 수("세 가지")는 세지 않는다 (아라비아 숫자만).
+  - 대본의 한자어 수("십이 장면", "오 분")와 한글로 풀어 쓴 단위("메가바이트", "퍼센트")는 정규화하지 않아 in_script 가 false 가 될 수 있다.
+    그러면 missing 이 실제보다 많게 나올 수 있다 (리포트·경고에만 영향).
+"""
+
+import json
+import logging
+import os
+import re
+import time
+from pathlib import Path
+
+from core import proc
+
+log = logging.getLogger(__name__)
+
+REPORT_NAME = "quality_report.json"
+REPORT_VERSION = 1
+LENGTH_FLAG_RATIO = 1.5  # 목표 글자 수 / 근거 글자 수(공백 제외) 가 이보다 크면 표시 (덧붙임 원인 확인용, 실제 분포를 보고 다시 정한다)
+MAX_INPUT_CHARS = 200_000  # 근거 + 화면 + 대본 합계가 이보다 크면 계산하지 않는다 (시간 상한)
+
+# 숫자 뒤 단위 (가장 긴 것부터 맞춘다). 라틴 단위는 대소문자 구분 없음.
+UNITS = ("개월", "시간", "장면", "가지", "페이지", "퍼센트포인트", "MB", "GB", "KB", "TB", "명", "장", "편", "번", "개", "일", "주", "년", "월",
+         "분", "초", "회", "차", "쪽", "줄", "자", "배", "원", "층", "권", "대", "곳", "건", "살", "점", "%")  # fmt: skip
+_UNITS_SORTED = sorted(UNITS, key=len, reverse=True)
+# 단위 뒤에 와도 되는 조사·어미 (그 밖의 한글이 붙으면 단위가 아니다: "10 개발" 의 "개" 는 단위가 아님)
+TAILS = ("까지", "부터", "이상", "이하", "초과", "미만", "이내", "마다", "동안", "짜리", "정도", "만큼", "처럼", "으로", "에서", "에게", "보다",
+         "이에요", "예요", "입니다", "이며", "이고", "이나", "이라", "인", "당", "씩", "을", "를", "이", "가", "은", "는", "의", "에", "와", "과",
+         "로", "도", "만", "쯤", "뿐", "나", "랑", "고", "며", "내", "중", "전", "후")  # fmt: skip
+_TAILS_SORTED = sorted(TAILS, key=len, reverse=True)
+
+_MARKER = re.compile(r"\{\{[^{}]*\}\}")
+_NUMBER = re.compile(r"(?<![0-9A-Za-z.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?![0-9])")
+_HANGUL = re.compile(r"[가-힣]")
+
+# 고유어 수 (1~99). 대본의 "열두 장면" -> 12장면 처럼 뒤에 알려진 단위가 붙을 때만 바꾼다.
+_ONES = {"한": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7, "여덟": 8, "아홉": 9}
+_TENS = {"열": 10, "스물": 20, "서른": 30, "마흔": 40, "쉰": 50, "예순": 60, "일흔": 70, "여든": 80, "아흔": 90}
+NATIVE_NUMBERS: dict[str, int] = {"스무": 20, **_ONES, **_TENS}
+NATIVE_NUMBERS.update({t + o: tv + ov for t, tv in _TENS.items() for o, ov in _ONES.items()})
+_NATIVE = re.compile(r"(?<![가-힣])(" + "|".join(sorted(NATIVE_NUMBERS, key=len, reverse=True)) + r")( ?)")
+
+# script_check(b) 에서 잡지 않는 굳은 표현 (뜻이 수량이 아니거나 너무 흔하다)
+COUNT_PHRASE_IGNORE = ("한 가지", "한가지", "한 번", "한번", "한편", "한 마디", "한마디", "한 쪽", "한쪽", "한 번에", "한번에", "한꺼번에")
+_COUNT_PHRASE_WORDS = tuple(w for w in NATIVE_NUMBERS if w != "네")  # "네" 는 대답("네 맞아요")과 섞여 잡음이 커서 뺀다
+
+
+# ---------------------------------------------------------------- 추출
+
+
+def _unit_at(text: str, pos: int) -> tuple[str, int] | None:
+    """pos 에서 시작하는 단위와 그 끝. 단위 뒤가 글 끝·한글이 아닌 글자·조사면 단위로 본다."""
+    for u in _UNITS_SORTED:
+        if text[pos:pos + len(u)].lower() == u.lower():
+            end = pos + len(u)
+            rest = text[end:]
+            if not rest or not _HANGUL.match(rest[0]) or any(rest.startswith(t) for t in _TAILS_SORTED):
+                return u, end
+    return None
+
+
+def normalize(token: str) -> str:
+    """쉼표·공백 제거, 라틴 단위는 대문자 ("1,000원" = "1000원", "30 mb" = "30MB")."""
+    t = token.replace(",", "").replace(" ", "")
+    m = re.match(r"(\d+(?:\.\d+)?)(.*)", t)
+    if not m:
+        return t
+    unit = m.group(2)
+    return m.group(1) + (unit.upper() if unit.isascii() else unit)
+
+
+def number_of(norm: str) -> str:
+    m = re.match(r"\d+(?:\.\d+)?", norm)
+    return m.group(0) if m else norm
+
+
+def extract_numbers(text: str) -> list[dict]:
+    """아라비아 숫자 + (있으면) 단위. [{"token", "norm", "bare"}], 같은 norm 은 한 번만."""
+    out: dict[str, dict] = {}
+    for m in _NUMBER.finditer(text):
+        end = m.end()
+        unit = None
+        for skip in (0, 1):  # 숫자 바로 뒤 또는 띄어쓰기 한 칸 뒤의 단위
+            if skip and text[end:end + 1] != " ":
+                break
+            found = _unit_at(text, end + skip)
+            if found:
+                unit, end = found[0], found[1]
+                break
+        token = text[m.start():end]
+        norm = normalize(token)
+        out.setdefault(norm, {"token": token, "norm": norm, "bare": unit is None})
+    return list(out.values())
+
+
+def native_spans(text: str) -> list[dict]:
+    """고유어 수 + 알려진 단위 ("열두 장면" -> 12장면). 서수("두 번째")와 붙여 쓴 "한편"·"한번" 같은 굳은 표현은 뺀다."""
+    out = []
+    for m in _NATIVE.finditer(text):
+        word, space = m.group(1), m.group(2)
+        if word == "한" and not space:  # "한편", "한번", "한쪽" 같이 붙여 쓴 말은 수가 아니다
+            continue
+        found = _unit_at(text, m.end())
+        if not found:
+            continue
+        unit, end = found
+        if text.startswith("째", end):  # 서수
+            continue
+        value = NATIVE_NUMBERS[word]
+        out.append({"token": text[m.start():end], "norm": f"{value}{unit.upper() if unit.isascii() else unit}", "value": value, "bare": False})
+    return out
+
+
+def strip_markers(script: str) -> str:
+    return _MARKER.sub("", script or "")
+
+
+def script_numbers(script: str) -> list[dict]:
+    """대본(마커 뺌)의 숫자: 아라비아 숫자 + 고유어 수(알려진 단위가 붙은 것만)."""
+    clean = strip_markers(script)
+    nums = extract_numbers(clean)
+    seen = {n["norm"] for n in nums}
+    for n in native_spans(clean):
+        if n["norm"] not in seen:
+            seen.add(n["norm"])
+            nums.append(n)
+    return nums
+
+
+def count_phrases(script: str, hay: str) -> list[dict]:
+    """script_check(b): 고유어 수 + 단위가 아닌 낱말 ("한 영상에"). 무시 목록, 서수, 근거 글에 이미 있는 표현은 뺀다."""
+    clean = strip_markers(script)
+    masked = clean
+    for ph in sorted(COUNT_PHRASE_IGNORE, key=len, reverse=True):
+        masked = masked.replace(ph, " " * len(ph))
+    pat = re.compile(r"(?<![가-힣])(" + "|".join(sorted(_COUNT_PHRASE_WORDS, key=len, reverse=True)) + r") ([가-힣]+)")
+    out, seen = [], set()
+    squashed_hay = hay.replace(" ", "")
+    for m in pat.finditer(masked):
+        word, nxt = m.group(1), m.group(2)
+        if _unit_at(masked, m.start(2)) or re.match(r"[가-힣]{0,2}째", nxt):  # 단위가 붙으면 수량(a 에서 본다), 서수("두 번째")는 잡지 않는다
+            continue
+        phrase = f"{word} {nxt}"
+        stems = [nxt[:k] for k in range(len(nxt), min(2, len(nxt)) - 1, -1)]  # "계정당" -> 계정당, 계정 (근거 "한 계정" 이면 있는 표현)
+        if any(f"{word}{s}" in squashed_hay for s in stems):
+            continue
+        if phrase not in seen:
+            seen.add(phrase)
+            out.append({"text": phrase, "kind": "count_phrase", "status": "확인 필요"})
+    return out
+
+
+# ---------------------------------------------------------------- 장면 하나
+
+
+def screen_text(scene: dict) -> str:
+    parts: list[str] = [scene.get("title") or "", *(scene.get("bullets") or [])]
+    for k in ("hub", "badge"):
+        if isinstance(scene.get(k), str):
+            parts.append(scene[k])
+    for k in ("columns", "labels"):
+        parts += [v for v in scene.get(k) or [] if isinstance(v, str)]
+    for k in ("cells", "texts"):
+        parts += [v for row in scene.get(k) or [] if isinstance(row, list) for v in row if isinstance(v, str)]
+    return "\n".join(p for p in parts if isinstance(p, str))
+
+
+def scene_entry(n: int, scene: dict, row: dict, script: str, point_text: str, chunk_text: str, source_text: str) -> dict:
+    """n 은 1부터. point_text: 그 장면 핵심 내용 글 (세는 숫자는 여기서만), chunk_text: 인용 조각 전체 (조각에만 있는 숫자는 기록만, 대본 확인의 근거)."""
+    role = scene.get("role") or row.get("role") or "body"
+    target = scene.get("target_chars")
+    src_chars = len(re.sub(r"\s", "", source_text or point_text or ""))
+    ratio = round(target / src_chars, 2) if isinstance(target, int) and src_chars else None
+    entry: dict = {"scene": n, "role": role, "template": scene.get("template"), "points": list(row.get("points") or []),
+                   "sources": list(row.get("sources") or []),
+                   "length": {"target_chars": target, "source_chars": src_chars, "ratio": ratio,
+                              "flag": ratio is not None and ratio > LENGTH_FLAG_RATIO}}  # fmt: skip
+    if role in ("intro", "outro"):
+        entry.update(numbers=None, missing=[], screen_missing=[], source_only=[], script_check=[], skipped="intro_outro")
+        return entry
+    screen = screen_text(scene)
+    screen_nums = extract_numbers(screen) + native_spans(screen)
+    s_nums = script_numbers(script)
+    screen_norms, script_norms = {x["norm"] for x in screen_nums}, {x["norm"] for x in s_nums}
+    screen_vals, script_vals = {number_of(x) for x in screen_norms}, {number_of(x) for x in script_norms}
+
+    def where(tok: dict) -> dict:
+        if tok["bare"]:
+            on_s, in_s = number_of(tok["norm"]) in screen_vals, number_of(tok["norm"]) in script_vals
+        else:
+            on_s, in_s = tok["norm"] in screen_norms, tok["norm"] in script_norms
+        only = [w for w, vals, ok in (("screen", screen_vals, on_s), ("script", script_vals, in_s)) if not ok and number_of(tok["norm"]) in vals]
+        status = "ok" if on_s else ("screen_missing" if in_s else "missing")
+        return {"token": tok["token"], "norm": tok["norm"], "on_screen": on_s, "in_script": in_s, "status": status,
+                "match": "exact" if (on_s or in_s) else ("number_only" if only else "none"), **({"number_only": only} if only else {})}  # fmt: skip
+
+    counted = [{**where(t), "from": "point"} for t in extract_numbers(point_text)]
+    counted_norms = {c["norm"] for c in counted}
+    source_only = [{**where(t), "from": "source"} for t in extract_numbers(chunk_text) if t["norm"] not in counted_norms]
+    hay = "\n".join([point_text, chunk_text, screen])
+    hay_norms = {x["norm"] for x in extract_numbers(hay)}
+    hay_vals = {number_of(x) for x in hay_norms}
+    check = []
+    for t in s_nums:  # script_check(a): 근거에 없는 숫자 (고유어 1 은 "한 명" 같은 말이라 잡지 않는다)
+        if t.get("value") == 1:
+            continue
+        known = number_of(t["norm"]) in hay_vals if t["bare"] else t["norm"] in hay_norms
+        if not known:
+            check.append({"text": t["token"], "norm": t["norm"], "kind": "number", "status": "확인 필요"})
+    check += count_phrases(script, hay)
+    entry.update(numbers=counted, missing=[c["token"] for c in counted if c["status"] == "missing"],
+                 screen_missing=[c["token"] for c in counted if c["status"] == "screen_missing"],
+                 source_only=source_only, script_check=check)  # fmt: skip
+    return entry
+
+
+# ---------------------------------------------------------------- 리포트
+
+
+def build_report(outline: dict, chunk_text, scenes_input: list[dict], plan: dict, script_scenes: list[dict]) -> dict:  # noqa: ANN001
+    """chunk_text(cid) -> 조각 글. 장면 하나가 실패하면 그 장면만 errors 에 남긴다."""
+    points = {p["id"]: p["text"] for sec in outline.get("sections", []) for p in sec.get("points", [])}
+    rows = plan.get("scenes") or []
+    size = sum(len(json.dumps(x, ensure_ascii=False)) for x in (scenes_input, script_scenes))
+    report: dict = {"version": REPORT_VERSION, "kind": "quality_report",
+                    "outline_sha256": (outline.get("review") or {}).get("content_sha256"),
+                    "constants": {"length_flag_ratio": LENGTH_FLAG_RATIO}, "scenes": [], "errors": []}  # fmt: skip
+    if size > MAX_INPUT_CHARS:
+        report["skipped"] = "too_large"
+    else:
+        for i, sc in enumerate(scenes_input):
+            try:
+                row = rows[i] if i < len(rows) else {}
+                script = script_scenes[i].get("script", "") if i < len(script_scenes) else ""
+                pt = "\n".join(points.get(pid, "") for pid in row.get("points") or [])
+                ct = "\n".join(chunk_text(cid) for cid in row.get("sources") or [])
+                report["scenes"].append(scene_entry(i + 1, sc, row, script, pt, ct, sc.get("source_text") or ""))
+            except Exception as e:  # noqa: BLE001  (장면 하나만 건너뛴다)
+                report["errors"].append({"scene": i + 1, "error": type(e).__name__})
+    sc_list = report["scenes"]
+    report["summary"] = {
+        "scenes": len(scenes_input),
+        "numbers": sum(len(s["numbers"] or []) for s in sc_list),
+        "missing": sum(len(s["missing"]) for s in sc_list),
+        "screen_missing": sum(len(s["screen_missing"]) for s in sc_list),
+        "scenes_with_missing": [s["scene"] for s in sc_list if s["missing"]],
+        "scenes_with_screen_missing": [s["scene"] for s in sc_list if s["screen_missing"]],
+        "script_check": sum(len(s["script_check"]) for s in sc_list),
+        "length_flag": [s["scene"] for s in sc_list if s["length"]["flag"]],
+        "errors": len(report["errors"]),
+    }
+    return report
+
+
+def write_report(out_dir: Path, report: dict) -> Path:
+    path = Path(out_dir) / REPORT_NAME
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)  # 반쯤 쓴 임시 파일을 남기지 않는다
+        raise
+    return path
+
+
+def _read(path: Path) -> dict:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def safe_quality_report(out_dir: Path, ctx, scenes_dir: Path, script_dir: Path) -> dict | None:  # noqa: ANN001
+    """계산·쓰기 전부를 감싼다. 어떤 예외도 밖으로 내보내지 않고 로그만 남긴다 (KeyboardInterrupt 같은 BaseException 은 그대로)."""
+    job = (proc.bound_token() or "-")[:8]
+    t0 = time.monotonic()
+    try:
+        scenes_input = _read(Path(scenes_dir) / "scenes_input.json")["scenes"]
+        plan = _read(Path(scenes_dir) / "plan.json")
+        script_scenes = _read(Path(script_dir) / "scenes.json")["scenes"]
+        report = build_report(ctx.outline, ctx.chunk_text, scenes_input, plan, script_scenes)
+        write_report(Path(out_dir), report)
+    except Exception as e:  # noqa: BLE001
+        log.warning("job %s quality report skipped: %s", job, type(e).__name__)
+        return None
+    s = report["summary"]
+    for e in report["scenes"]:
+        if e["missing"] or e["screen_missing"] or e["script_check"]:
+            log.warning("job %s quality: scene %d missing %d, screen_missing %d, script_check %d", job, e["scene"],
+                        len(e["missing"]), len(e["screen_missing"]), len(e["script_check"]))  # fmt: skip
+    log.info("job %s quality report: scenes %d, missing %d, screen_missing %d, script_check %d, length_flag %d, %.0fms", job, s["scenes"],
+             s["missing"], s["screen_missing"], s["script_check"], len(s["length_flag"]), (time.monotonic() - t0) * 1000)  # fmt: skip
+    return report

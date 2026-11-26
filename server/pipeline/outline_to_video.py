@@ -67,6 +67,7 @@ from pipeline.outline_to_scenes import (
     add_guide,
 )
 from pipeline.scene import Renderer, remotion_render
+from pipeline.quality_report import safe_quality_report
 from pipeline.scenes_to_pptx import ScenesPptxError, build_pptx
 from pipeline.script_gen import ScriptGenError, run_script_gen
 from providers.base import LLMProvider, TTSProvider
@@ -423,6 +424,7 @@ def run_outline_to_video(
         return {**summarize_script(res), "warning_count": len(res.get("length_warning_scenes", []))}
 
     summaries["script"] = run_stage("script", do_script, read_script)
+    safe_quality_report(out_dir, ctx, dirs["scenes"], dirs["script"])  # 새 파일 quality_report.json 만 쓴다. 예외는 안에서 로그로만 (결과·재시도·비용 영향 없음)
     script_scenes = _read_json(dirs["script"] / "scenes.json")["scenes"]
     if tts_mode == "real":  # 대본이 나온 뒤 실제 글자 수로 한 번 더 (예상보다 길면 음성 전에 종료)
         chars = sum(len(sc.get("script", "")) for sc in script_scenes)
