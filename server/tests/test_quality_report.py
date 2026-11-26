@@ -147,11 +147,28 @@ def test_number_only_match_is_recorded():
     assert n["norm"] == "12개월" and n["status"] == "missing" and n["match"] == "number_only" and n["number_only"] == ["screen"]
 
 
-def test_script_number_not_in_source_is_checked_but_one_is_not():
-    script = "{{e1}}제1편을 보고 Windows 10 개발 환경을 봐요. 한 명씩 들어와요. {{e2}}20장면도 돼요. {{e3}}끝."
+def check_norms(script: str) -> set[str]:
     e = scene_entry(2, body(), {}, script, POINT, CHUNK, CHUNK)
-    got = {c["norm"] for c in e["script_check"] if c["kind"] == "number"}
-    assert got == {"1편", "10", "20장면"}  # 고유어 "한 명"(1) 은 잡지 않는다
+    return {c["norm"] for c in e["script_check"] if c["kind"] == "number"}
+
+
+def test_script_number_with_unit_not_in_source_is_checked():
+    assert check_norms("{{e1}}20장면도 돼요. {{e2}}한 명씩 들어와요. {{e3}}끝.") == {"20장면"}  # 고유어 "한 명"(1) 은 잡지 않는다
+    assert check_norms("{{e1}}문제3개를 풀어요 {{e2}}나 {{e3}}다") == {"3개"}  # "문제" 의 "제" 는 번호가 아니다
+
+
+@pytest.mark.parametrize("script", [
+    "{{e1}}오후 2시에 시작하고 1 개요를 봐요 {{e2}}나 {{e3}}다",  # 단위 없는 숫자
+    "{{e1}}Windows 10 개발 환경 {{e2}}Dense 64 층 {{e3}}el2싸이트",  # 라틴 글자 바로 뒤 (띄어쓰기 한 칸 포함)
+    "{{e1}}제1편을 보고 {{e2}}제 3권도 {{e3}}다",  # "제N" 번호
+])
+def test_script_check_exclusion_rules(script):
+    assert check_norms(script) == set()
+
+
+def test_exclusion_is_per_occurrence():
+    # 같은 숫자가 "제1편" 으로 한 번, 그냥 "1편" 으로 한 번 나오면 그냥 쓴 자리는 확인한다 (근거에 1편이 없을 때)
+    assert check_norms("{{e1}}제1편 {{e2}}그리고 1편도 {{e3}}다") == {"1편"}
 
 
 def test_no_number_scene():
@@ -166,15 +183,36 @@ def test_texts_and_cells_count_as_screen():
 
 
 def test_length_ratio_and_flag():
-    e = scene_entry(2, body(source_text="가" * 100, target_chars=180), {}, "", "", "", "가" * 100)
-    assert e["length"] == {"target_chars": 180, "source_chars": 100, "ratio": 1.8, "flag": True}
-    e = scene_entry(2, body(source_text="가" * 300, target_chars=180), {}, "", "", "", "가" * 300)
+    e = scene_entry(2, body(source_text="가" * 100, target_chars=180), {}, "", POINT, "", "가" * 100)
+    assert e["length"] == {"target_chars": 180, "source_chars": 100, "ratio": 1.8, "flag": True, "point_chars": 32, "thin_source": False}
+    e = scene_entry(2, body(source_text="가" * 300, target_chars=180), {}, "", POINT, "", "가" * 300)
     assert e["length"]["ratio"] == 0.6 and e["length"]["flag"] is False
+    e = scene_entry(2, body(source_text="가" * 120, target_chars=180), {}, "", POINT, "", "가" * 120)
+    assert e["length"]["ratio"] == 1.5 and e["length"]["flag"] is False  # 기준은 1.5 초과
 
 
-def test_intro_outro_skip_numbers_but_keep_length():
+def test_intro_keeps_ratio_but_is_not_flagged():
     e = scene_entry(1, {**body(), "role": "intro"}, {}, "12장면", POINT, CHUNK, "가" * 50)
-    assert e["skipped"] == "intro_outro" and e["numbers"] is None and e["length"]["ratio"] == 3.6
+    assert e["skipped"] == "intro_outro" and e["numbers"] is None
+    assert e["length"]["ratio"] == 3.6 and e["length"]["flag"] is False and "thin_source" not in e["length"]
+
+
+def test_outro_can_be_flagged():
+    e = scene_entry(6, {**body(), "role": "outro"}, {}, "", "", "", "가" * 50)
+    assert e["skipped"] == "intro_outro" and e["length"]["flag"] is True and "thin_source" not in e["length"]
+
+
+@pytest.mark.parametrize(("point", "thin"), [("가" * 29, True), ("가" * 30, False), ("가 " * 29, True), ("", True)])
+def test_thin_source_by_point_chars_without_spaces(point, thin):
+    e = scene_entry(2, body(), {}, "", point, CHUNK, CHUNK)
+    assert e["length"]["thin_source"] is thin
+
+
+def test_summary_lists_thin_source_scenes():
+    pts = {"sections": [{"points": [{"id": "A", "text": "짧은 글"}, {"id": "B", "text": POINT}]}]}
+    rep = qr.build_report(pts, lambda c: "", [{**body(), "role": "intro"}, body(), body()],
+                          {"scenes": [{}, {"points": ["A"]}, {"points": ["B"]}]}, [{"script": ""}] * 3)  # fmt: skip
+    assert rep["summary"]["thin_source"] == [2] and rep["constants"]["thin_source_chars"] == 30
 
 
 # ---------------------------------------------------------------- 리포트 묶음

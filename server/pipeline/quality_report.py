@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 REPORT_NAME = "quality_report.json"
 REPORT_VERSION = 1
 LENGTH_FLAG_RATIO = 1.5  # 목표 글자 수 / 근거 글자 수(공백 제외) 가 이보다 크면 표시 (덧붙임 원인 확인용, 실제 분포를 보고 다시 정한다)
+THIN_SOURCE_CHARS = 30  # 본문 장면의 핵심 내용 글(공백 제외)이 이보다 짧으면 thin_source (대본이 덧붙일 여지가 큼)
 MAX_INPUT_CHARS = 200_000  # 근거 + 화면 + 대본 합계가 이보다 크면 계산하지 않는다 (시간 상한)
 
 # 숫자 뒤 단위 (가장 긴 것부터 맞춘다). 라틴 단위는 대소문자 구분 없음.
@@ -84,8 +85,25 @@ def number_of(norm: str) -> str:
     return m.group(0) if m else norm
 
 
-def extract_numbers(text: str) -> list[dict]:
-    """아라비아 숫자 + (있으면) 단위. [{"token", "norm", "bare"}], 같은 norm 은 한 번만."""
+_LATIN_BEFORE = re.compile(r"[A-Za-z] ?$")  # "Windows 10", "Dense 64", "el2"
+_JE_BEFORE = re.compile(r"(?<![가-힣])제 ?$")  # "제1편", "제 3권" (번호). "문제3개" 의 "제" 는 낱말 끝이라 번호가 아니다
+
+
+def check_excluded(text: str, start: int, bare: bool) -> str | None:
+    """script_check(a) 에서 빼는 숫자인지와 그 이유. 단위 없는 숫자, 라틴 글자 바로 뒤(띄어쓰기 한 칸 허용)의 숫자, "제N" 번호."""
+    if bare:
+        return "bare"
+    before = text[max(0, start - 3):start]
+    if _LATIN_BEFORE.search(before):
+        return "after_latin"
+    if _JE_BEFORE.search(text[max(0, start - 3):start]):
+        return "je_number"
+    return None
+
+
+def extract_numbers(text: str, keep=None) -> list[dict]:  # noqa: ANN001
+    """아라비아 숫자 + (있으면) 단위. [{"token", "norm", "bare"}], 같은 norm 은 한 번만.
+    keep(text, start, bare) 가 False 인 자리는 건너뛴다 (같은 숫자의 다른 자리는 그대로 본다)."""
     out: dict[str, dict] = {}
     for m in _NUMBER.finditer(text):
         end = m.end()
@@ -97,6 +115,8 @@ def extract_numbers(text: str) -> list[dict]:
             if found:
                 unit, end = found[0], found[1]
                 break
+        if keep is not None and not keep(text, m.start(), unit is None):
+            continue
         token = text[m.start():end]
         norm = normalize(token)
         out.setdefault(norm, {"token": token, "norm": norm, "bare": unit is None})
@@ -125,10 +145,11 @@ def strip_markers(script: str) -> str:
     return _MARKER.sub("", script or "")
 
 
-def script_numbers(script: str) -> list[dict]:
-    """대본(마커 뺌)의 숫자: 아라비아 숫자 + 고유어 수(알려진 단위가 붙은 것만)."""
+def script_numbers(script: str, for_check: bool = False) -> list[dict]:
+    """대본(마커 뺌)의 숫자: 아라비아 숫자 + 고유어 수(알려진 단위가 붙은 것만).
+    for_check: script_check(a) 용. check_excluded 에 걸리는 자리(단위 없는 숫자, 라틴 글자 뒤, "제N")는 뺀다."""
     clean = strip_markers(script)
-    nums = extract_numbers(clean)
+    nums = extract_numbers(clean, keep=(lambda t, s, b: check_excluded(t, s, b) is None) if for_check else None)
     seen = {n["norm"] for n in nums}
     for n in native_spans(clean):
         if n["norm"] not in seen:
@@ -181,10 +202,14 @@ def scene_entry(n: int, scene: dict, row: dict, script: str, point_text: str, ch
     target = scene.get("target_chars")
     src_chars = len(re.sub(r"\s", "", source_text or point_text or ""))
     ratio = round(target / src_chars, 2) if isinstance(target, int) and src_chars else None
+    # 도입은 근거가 목차 제목뿐이라 거의 항상 기준을 넘는다: ratio 는 기록하고 flag 에서만 뺀다
+    length = {"target_chars": target, "source_chars": src_chars, "ratio": ratio,
+              "flag": role != "intro" and ratio is not None and ratio > LENGTH_FLAG_RATIO}  # fmt: skip
+    if role == "body":
+        length["point_chars"] = len(re.sub(r"\s", "", point_text or ""))
+        length["thin_source"] = length["point_chars"] < THIN_SOURCE_CHARS
     entry: dict = {"scene": n, "role": role, "template": scene.get("template"), "points": list(row.get("points") or []),
-                   "sources": list(row.get("sources") or []),
-                   "length": {"target_chars": target, "source_chars": src_chars, "ratio": ratio,
-                              "flag": ratio is not None and ratio > LENGTH_FLAG_RATIO}}  # fmt: skip
+                   "sources": list(row.get("sources") or []), "length": length}  # fmt: skip
     if role in ("intro", "outro"):
         entry.update(numbers=None, missing=[], screen_missing=[], source_only=[], script_check=[], skipped="intro_outro")
         return entry
@@ -209,13 +234,11 @@ def scene_entry(n: int, scene: dict, row: dict, script: str, point_text: str, ch
     source_only = [{**where(t), "from": "source"} for t in extract_numbers(chunk_text) if t["norm"] not in counted_norms]
     hay = "\n".join([point_text, chunk_text, screen])
     hay_norms = {x["norm"] for x in extract_numbers(hay)}
-    hay_vals = {number_of(x) for x in hay_norms}
     check = []
-    for t in s_nums:  # script_check(a): 근거에 없는 숫자 (고유어 1 은 "한 명" 같은 말이라 잡지 않는다)
+    for t in script_numbers(script, for_check=True):  # script_check(a): 근거에 없는 숫자 (고유어 1 은 "한 명" 같은 말이라 잡지 않는다)
         if t.get("value") == 1:
             continue
-        known = number_of(t["norm"]) in hay_vals if t["bare"] else t["norm"] in hay_norms
-        if not known:
+        if t["norm"] not in hay_norms:
             check.append({"text": t["token"], "norm": t["norm"], "kind": "number", "status": "확인 필요"})
     check += count_phrases(script, hay)
     entry.update(numbers=counted, missing=[c["token"] for c in counted if c["status"] == "missing"],
@@ -234,7 +257,8 @@ def build_report(outline: dict, chunk_text, scenes_input: list[dict], plan: dict
     size = sum(len(json.dumps(x, ensure_ascii=False)) for x in (scenes_input, script_scenes))
     report: dict = {"version": REPORT_VERSION, "kind": "quality_report",
                     "outline_sha256": (outline.get("review") or {}).get("content_sha256"),
-                    "constants": {"length_flag_ratio": LENGTH_FLAG_RATIO}, "scenes": [], "errors": []}  # fmt: skip
+                    "constants": {"length_flag_ratio": LENGTH_FLAG_RATIO, "length_flag_skips": ["intro"], "thin_source_chars": THIN_SOURCE_CHARS},
+                    "scenes": [], "errors": []}  # fmt: skip
     if size > MAX_INPUT_CHARS:
         report["skipped"] = "too_large"
     else:
@@ -257,6 +281,7 @@ def build_report(outline: dict, chunk_text, scenes_input: list[dict], plan: dict
         "scenes_with_screen_missing": [s["scene"] for s in sc_list if s["screen_missing"]],
         "script_check": sum(len(s["script_check"]) for s in sc_list),
         "length_flag": [s["scene"] for s in sc_list if s["length"]["flag"]],
+        "thin_source": [s["scene"] for s in sc_list if s["length"].get("thin_source")],
         "errors": len(report["errors"]),
     }
     return report
