@@ -184,11 +184,26 @@ def test_intro_marker_failure_is_simplified_and_retried(tmp_path, outline_path, 
                  say=lines.append)  # fmt: skip
     plan = json.loads((tmp_path / "out" / "1_scenes" / "plan.json").read_text())
     intro = json.loads((tmp_path / "out" / "1_scenes" / "scenes_input.json").read_text())["scenes"][0]
-    assert intro["template"] == "explain_lines" and len(intro["bullets"]) == 1
+    # 1단계 단순화: 섹션 제목 explain_lines (항목 수 = 섹션 수 2, preview)
+    assert intro["template"] == "explain_lines" and intro["bullets"] == ["계정과 비밀번호", "기기와 문서"] and intro["guide"] == "preview"
     assert plan["scenes"][0]["origin"] == "simplified" and "script_simplified" in plan["summary"]["warnings"]
     assert res["stages"]["script"]["simplified_scenes"] == [0] and res["stages"]["scenes"]["origins"]["simplified"] == 1
     assert llm.calls == 2 + 1 + 7  # 도입 2회(1차 + 재요청) 실패 → 단순화한 도입 1회 + 본문 6씬과 정리 1씬
-    assert any("항목 1개 explain_lines" in ln for ln in lines)
+    assert any("항목 2개 explain_lines" in ln for ln in lines)
+
+
+def test_intro_simplified_twice_ends_with_one_item(tmp_path, outline_path, sources_path):  # noqa: F811
+    llm = TitleScriptLLM(tmp_path / "out" / "1_scenes" / "scenes_input.json", lambda sc: sc["role"] == "intro" and len(sc["bullets"]) > 1)
+    lines: list[str] = []
+    res, _ = run(tmp_path, outline_path, sources_path, llm_mode="real", llm=llm, scenes_llm=FakeLLM(good_response()), yes=True,
+                 say=lines.append)  # fmt: skip
+    plan = json.loads((tmp_path / "out" / "1_scenes" / "plan.json").read_text())
+    intro = json.loads((tmp_path / "out" / "1_scenes" / "scenes_input.json").read_text())["scenes"][0]
+    assert intro["template"] == "explain_lines" and len(intro["bullets"]) == 1 and "guide" not in intro
+    assert res["stages"]["script"]["simplified_scenes"] == [0]
+    assert [w["code"] for w in plan["warnings"]].count("script_simplified") == 2
+    assert llm.calls == 2 + 2 + 1 + 7  # 도입 2회 → 섹션 제목 2회(1차 + 재요청) 실패 → 항목 1개 1회 + 나머지 7씬
+    assert any("항목 2개 explain_lines" in ln for ln in lines) and any("항목 1개 explain_lines" in ln for ln in lines)
 
 
 def test_body_marker_failure_still_stops(tmp_path, outline_path, sources_path):  # noqa: F811

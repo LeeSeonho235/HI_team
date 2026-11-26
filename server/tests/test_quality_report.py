@@ -354,3 +354,53 @@ def test_fake_real_call_counts_same_with_failing_report(tmp_path, outline_path, 
                           scenes_llm=scenes_llm, yes=True)  # fmt: skip
         counts.append((len(scenes_llm.calls), script_llm.calls, render.calls, res["calls"]["llm"]))
     assert counts[0] == counts[1] and counts[0][:2] == (1, 8)
+
+
+# ---------------------------------------------------------------- 도입·정리·자막 (PR 3, 기록만)
+
+
+def test_intro_recap_subtitle_keys_in_job_report(tmp_path, outline_path, sources_path):  # noqa: F811
+    run(tmp_path, outline_path, sources_path, out="out")
+    rep = json.loads((tmp_path / "out" / qr.REPORT_NAME).read_text())
+    assert rep["version"] == 1 and not rep["errors"]
+    assert rep["intro"] == {"sections": 2, "points": 7, "items": 2, "expected": 2, "match": True, "template": "explain_fanout"}
+    assert rep["recap"]["items"] == len(rep["recap"]["overlap"]) and rep["recap"]["template"] == "explain_lines"
+    subs = rep["subtitle_overlap"]
+    assert subs["basis"] == "script_cues" and subs["cues"] == sum(r["cues"] for r in subs["scenes"]) and len(subs["scenes"]) == 9
+
+
+def test_intro_entry_expected():
+    def outline(*pts_per_section):
+        return {"sections": [{"points": [{"text": "x"}] * n} for n in pts_per_section]}
+
+    intro = [{"role": "intro", "template": "explain_lines", "bullets": ["a"]}]
+    assert qr.intro_entry(outline(2, 1), intro)["expected"] == 2 and qr.intro_entry(outline(2, 1), intro)["match"] is False
+    assert qr.intro_entry(outline(3), intro)["expected"] == 3  # 섹션 1개: 핵심 내용 2~4개
+    assert qr.intro_entry(outline(1), intro)["expected"] is None and qr.intro_entry(outline(1), intro)["match"] is None
+    assert qr.intro_entry(outline(1, 1, 1, 1, 1), intro)["expected"] is None  # 섹션 5개 이상은 템플릿 한도라 기대값 없음
+    assert qr.intro_entry(outline(2), [{"role": "body", "bullets": []}]) is None
+
+
+def test_recap_entry_overlap_with_points():
+    o = {"sections": [{"points": [{"text": "기업에서는 동시 사용자를 단계적으로 늘려 시험한 뒤 여러 명이 함께 씁니다."},
+                                  {"text": "업로드는 30MB, ppt 60장까지이며 회사 서버에 맞춰 높일 수 있습니다."}]}]}  # fmt: skip
+    outro = {"role": "outro", "template": "explain_checklist",
+             "bullets": ["기업에서는 동시 사용자를 단계적으로 늘린다", "업로드 30MB·60장", "도입 전에 담당자와 상의"]}  # fmt: skip
+    r = qr.recap_entry(o, [{"role": "intro"}, outro])
+    assert r["overlap"][0] >= qr.RECAP_OVERLAP_FLAG and r["overlap"][2] < qr.RECAP_OVERLAP_FLAG
+    assert r["over"] == sum(v >= qr.RECAP_OVERLAP_FLAG for v in r["overlap"]) and r["ratio"] == round(r["over"] / 3, 2)
+    assert r["items_with_number"] == 1 and r["flag"] is True
+    assert qr.recap_entry(o, [outro, {"role": "body"}]) is None
+
+
+def test_subtitle_overlap_counts_cues_equal_to_screen():
+    sc = {"role": "body", "title": "업로드 한도", "bullets": ["파일 하나는 30MB까지 올릴 수 있다", "서버"]}
+    script = "{{e1}}파일 하나는 30MB까지 올릴 수 있다. 회사에서 쓰면 {{e2}}서버에 맞춰 바뀌어요. 짧다."
+    r = qr.subtitle_overlap([sc], [{"script": script}])
+    assert r["cues"] == 2 and r["over"] == 1 and r["scenes"] == [{"scene": 1, "role": "body", "cues": 2, "over": 1}]  # "짧다." 는 6자 미만
+
+
+def test_new_keys_failure_is_recorded_not_raised(monkeypatch):
+    monkeypatch.setattr(qr, "subtitle_overlap", lambda *a: 1 / 0)
+    rep = qr.build_report({"sections": []}, lambda cid: "", [{"role": "intro", "bullets": ["a"]}], {"scenes": [{}]}, [{"script": "가나다."}])
+    assert {"part": "subtitle_overlap", "error": "ZeroDivisionError"} in rep["errors"] and "intro" in rep and "subtitle_overlap" not in rep

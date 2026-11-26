@@ -1,4 +1,5 @@
 """문서 흐름 품질 리포트: 장면이 다루는 핵심 내용의 숫자+단위가 화면 글·대본에 있는지, 대본에 근거 없는 수량 표현이 있는지, 근거에 비해 목표 글자 수가 큰지.
+도입 항목 수(intro), 정리 항목이 핵심 내용을 그대로 옮겼는지(recap), 화면 글과 같은 자막 줄(subtitle_overlap)도 기록만 한다.
 
 대본 단계가 끝난 뒤 한 번만 계산해 <작업>/video/quality_report.json (새 파일)에 쓴다. 다시 요청하지 않고 막지도 않는다.
 safe_quality_report 가 계산·쓰기 전부를 감싸 예외를 로그로만 남기므로 장면·대본 단계의 성공 여부, 재시도, 호출 수, 비용에 영향이 없다.
@@ -275,6 +276,86 @@ def scene_entry(n: int, scene: dict, row: dict, script: str, point_text: str, ch
     return entry
 
 
+# ---------------------------------------------------------------- 도입·정리·자막 (기록만)
+
+RECAP_OVERLAP_FLAG = 0.6  # 정리 항목 3-gram 중 목차 핵심 내용 글에 있는 비율이 이 이상이면 "거의 그대로" (PR 3 계획의 측정 정의)
+SUBTITLE_OVERLAP_FLAG = 0.7  # 자막 한 줄의 3-gram 중 같은 장면 화면 글에 있는 비율이 이 이상이면 "화면 글과 같은 자막"
+SUBTITLE_MIN_CHARS = 6  # 이보다 짧은 자막 줄(공백·문장부호 제외)은 세지 않는다
+_GRAM_STRIP = re.compile(r"\{\{e\d+\}\}|[\s\W_]+")
+
+
+def _grams(text: str, n: int = 3) -> set[str]:
+    t = _GRAM_STRIP.sub("", text or "")
+    return {t[i : i + n] for i in range(len(t) - n + 1)} if len(t) >= n else ({t} if t else set())
+
+
+def contain(text: str, hay: set[str], n: int = 3) -> float:
+    """text 의 n-gram 중 hay 에 있는 비율 (공백·문장부호·마커 제외). text 가 비면 0."""
+    g = _grams(text, n)
+    return len(g & hay) / len(g) if g else 0.0
+
+
+def intro_entry(outline: dict, scenes_input: list[dict]) -> dict | None:
+    """도입 항목 수: 섹션 2~4개면 섹션 수, 섹션 1개면 핵심 내용 2~4개 주제어(그 수), 그 밖에는 기대값 없음 (match null)."""
+    if not scenes_input or scenes_input[0].get("role") != "intro":
+        return None
+    secs = outline.get("sections") or []
+    n_points = sum(len(sec.get("points") or []) for sec in secs)
+    expected = len(secs) if 2 <= len(secs) <= 4 else (n_points if len(secs) == 1 and 2 <= n_points <= 4 else None)
+    items = len(scenes_input[0].get("bullets") or [])
+    return {"sections": len(secs), "points": n_points, "items": items, "expected": expected,
+            "match": None if expected is None else items == expected, "template": scenes_input[0].get("template")}  # fmt: skip
+
+
+def recap_entry(outline: dict, scenes_input: list[dict]) -> dict | None:
+    """정리 항목이 목차 핵심 내용 글을 거의 그대로 옮겼는지 (항목마다 3-gram 포함률, 핵심 내용 전체 대비)."""
+    if not scenes_input or scenes_input[-1].get("role") != "outro":
+        return None
+    hay: set[str] = set()
+    for sec in outline.get("sections") or []:
+        for pt in sec.get("points") or []:
+            hay |= _grams(pt.get("text") or "")
+    items = [b for b in scenes_input[-1].get("bullets") or [] if isinstance(b, str)]
+    overlap = [round(contain(b, hay), 2) for b in items]
+    over = sum(v >= RECAP_OVERLAP_FLAG for v in overlap)
+    return {"items": len(items), "overlap": overlap, "over": over, "ratio": round(over / len(items), 2) if items else None,
+            "items_with_number": sum(bool(re.search(r"\d", b)) for b in items), "flag": over > 0,
+            "template": scenes_input[-1].get("template")}  # fmt: skip
+
+
+def subtitle_overlap(scenes_input: list[dict], script_scenes: list[dict]) -> dict:
+    """대본에서 자막 줄(media.subtitles.scene_subtitles 와 같은 나누기, 기본 크기)을 만들어 같은 장면 화면 글과 겹치는 줄을 센다.
+    음성 전이라 시각이 없어 초 대신 글자 비율이다 (줄 나누기는 시각과 무관)."""
+    from media.cues import parse_markers
+    from media.subtitles import scene_subtitles
+
+    rows, total, over, chars, over_chars = [], 0, 0, 0, 0
+    for i, sc in enumerate(scenes_input):
+        script = script_scenes[i].get("script", "") if i < len(script_scenes) else ""
+        if not script:
+            continue
+        parsed = parse_markers(script)
+        cues = scene_subtitles(parsed.clean_text, [m.char_index for m in parsed.markers], None, 1.0).cues
+        hay = _grams(screen_text(sc))
+        n = k = 0
+        for c in cues:
+            text = " ".join(c["lines"])
+            size = len(_GRAM_STRIP.sub("", text))
+            if size < SUBTITLE_MIN_CHARS:
+                continue
+            n += 1
+            chars += size
+            if contain(text, hay) >= SUBTITLE_OVERLAP_FLAG:
+                k += 1
+                over_chars += size
+        total += n
+        over += k
+        rows.append({"scene": i + 1, "role": sc.get("role"), "cues": n, "over": k})
+    return {"basis": "script_cues", "threshold": SUBTITLE_OVERLAP_FLAG, "cues": total, "over": over,
+            "ratio": round(over / total, 2) if total else None, "chars_ratio": round(over_chars / chars, 2) if chars else None,
+            "scenes": rows}  # fmt: skip
+
+
 # ---------------------------------------------------------------- 리포트
 
 
@@ -299,6 +380,14 @@ def build_report(outline: dict, chunk_text, scenes_input: list[dict], plan: dict
                 report["scenes"].append(scene_entry(i + 1, sc, row, script, pt, ct, sc.get("source_text") or ""))
             except Exception as e:  # noqa: BLE001  (장면 하나만 건너뛴다)
                 report["errors"].append({"scene": i + 1, "error": type(e).__name__})
+    for key, fn in (("intro", lambda: intro_entry(outline, scenes_input)), ("recap", lambda: recap_entry(outline, scenes_input)),
+                    ("subtitle_overlap", lambda: subtitle_overlap(scenes_input, script_scenes))):  # fmt: skip
+        if report.get("skipped"):
+            break
+        try:
+            report[key] = fn()
+        except Exception as e:  # noqa: BLE001  (기록만: 하나가 실패해도 나머지는 쓴다)
+            report["errors"].append({"part": key, "error": type(e).__name__})
     sc_list = report["scenes"]
     report["summary"] = {
         "scenes": len(scenes_input),
@@ -352,4 +441,7 @@ def safe_quality_report(out_dir: Path, ctx, scenes_dir: Path, script_dir: Path) 
                         len(e["missing"]), len(e["screen_missing"]), len(e["script_check"]))  # fmt: skip
     log.info("job %s quality report: scenes %d, missing %d, screen_missing %d, script_check %d, length_flag %d, %.0fms", job, s["scenes"],
              s["missing"], s["screen_missing"], s["script_check"], len(s["length_flag"]), (time.monotonic() - t0) * 1000)  # fmt: skip
+    intro, recap, subs = report.get("intro") or {}, report.get("recap") or {}, report.get("subtitle_overlap") or {}
+    log.info("job %s quality report: intro items %s/%s, recap over %s/%s, subtitle over %s/%s", job, intro.get("items"), intro.get("expected"),
+             recap.get("over"), recap.get("items"), subs.get("over"), subs.get("cues"))  # fmt: skip
     return report
