@@ -100,6 +100,7 @@ class LLMResponseError(LLMError):
     """응답은 왔지만 JSON 이 아니거나 스키마에 맞지 않음. detail: 로그용 짧은 사유 (필드 경로·오류 종류만, 응답 글은 넣지 않는다)."""
 
     detail: str = ""
+    raw: str | None = None  # 응답 원문 앞부분(키 가림). 작업 폴더 오류 기록에만 쓰고 로그·화면에는 싣지 않는다
 
 
 def estimate_cost(input_tokens: int, output_tokens: int, model: str) -> float | None:
@@ -120,6 +121,7 @@ def _urllib_post(url: str, headers: dict, body: bytes, timeout: float = DEFAULT_
         raise LLMError(f"network error: {type(e).__name__}") from None
 
 
+RAW_KEEP_CHARS = 4000  # 형식에 안 맞는 응답 원문을 오류 객체에 남기는 앞부분 글자 수
 _KEY_LIKE = re.compile(r"sk-ant-[A-Za-z0-9_\-]+")
 _SAFE_TYPE = re.compile(r"[a-z_]{1,40}")
 _SAFE_REQUEST_ID = re.compile(r"req_[A-Za-z0-9]{1,64}")
@@ -218,9 +220,10 @@ class ClaudeLLM:
         payload = json.dumps({"body": {**body, "messages": msgs}, "schema": schema_name}, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-    def _scrub(self, text: str) -> str:
-        """키와 키 형태(sk-ant-...) 문자열을 가리고 앞 200자만 남긴다."""
-        return _KEY_LIKE.sub("sk-ant-***", text.replace(self._api_key, "***"))[:200]
+    def _scrub(self, text: str, limit: int = 200) -> str:
+        """키와 키 형태(sk-ant-...) 문자열을 가리고 앞 limit(기본 200)자만 남긴다."""
+        key = getattr(self, "_api_key", "")
+        return _KEY_LIKE.sub("sk-ant-***", text.replace(key, "***") if key else text)[:limit]
 
     def _log(
         self,
@@ -251,6 +254,7 @@ class ClaudeLLM:
             return schema.model_validate(json.loads(_strip_fence(text)))
         except (ValueError, ValidationError) as e:
             err = LLMResponseError(f"응답이 {schema.__name__} 형식의 JSON이 아닙니다")
+            err.raw = self._scrub(text, RAW_KEEP_CHARS)  # 작업 폴더 오류 기록용 원문 앞부분 (키 형태는 가림). 메시지·로그에는 싣지 않는다
             if isinstance(e, ValidationError):  # 어느 필드가 어떤 종류로 틀렸는지만 (입력 값은 글이 들어갈 수 있어 뺀다)
                 errs = e.errors(include_input=False, include_url=False)
                 err.detail = "schema: " + ", ".join(f"{'.'.join(str(x) for x in d['loc'])}={d['type']}" for d in errs[:5]) + (f" 외 {len(errs) - 5}건" if len(errs) > 5 else "")
