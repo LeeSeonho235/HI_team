@@ -618,7 +618,7 @@ def glossary_reasons(rd: ResultDir, entries: dict, changed: list[int]) -> dict[s
             continue  # 어느 씬이든 바뀌면 그 낱말이 일하는 중
         part = split_entries({word: say})
         only = build_lexicon(check_glossary({"words": part["words"], "phrases": part["phrases"]}))
-        found = any(to_speech(parse_markers(s["script"]), lexicon=only).replacements for s in scenes) if cleans else False
+        found = any(not r.native for s in scenes for r in to_speech(parse_markers(s["script"]), lexicon=only).replacements) if cleans else False  # 고유어 숫자는 그 낱말이 아니다
         reasons[word] = "same_reading" if found else "not_found"
     return reasons
 

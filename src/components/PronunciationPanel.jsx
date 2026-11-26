@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { getGlossary } from '../api'
 import { editLimitText } from '../lib/format'
 import { smoothScrollTo } from '../lib/revealBelow'
-import { MAX_ROWS, PICK_NOTE, dropRow, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesWithWord, speechSegments } from '../lib/pronunciation'
+import { MAX_ROWS, PICK_NOTE, dropRow, reasonLines, rowsToEntries, sceneTagText, scenesText, scenesWithWord, speechSegments, undoEntries } from '../lib/pronunciation'
 
 // 발음 교정 (대본 수정 화면의 씬 아래, 기본 접힘): 목소리가 실제로 읽는 글을 보여 주고, 낱말의 읽는 법을 정한다.
 // 등록하는 곳은 하나: 낱말 + 읽는 법 줄을 여러 개 적고(+ 낱말 추가) [적용하기] 한 번에 모두 이 영상에 적용한다 (다시 만들기도 한 번).
@@ -152,19 +152,26 @@ export default function PronunciationPanel({ pron, sceneN, disabled, draftsPendi
   }
 
   // 모든 줄은 이 영상에, "모든 영상" 체크한 줄은 회사 용어집에도
-  async function apply(ents, accountEnts) {
+  // keepRows: 저장한 뒤에도 적어 둔 입력줄을 남긴다 (✕로 바뀐 낱말 하나만 되돌릴 때. 그 낱말 줄만 뺀다)
+  async function apply(ents, accountEnts, keepRows = false) {
     setSaving(true)
     setError('')
     const err = await onSave(ents, accountEnts)
     setSaving(false)
     if (err) return setError(err)
-    setRows([newRow()])
+    if (!keepRows) return setRows([newRow()])
+    const done = new Set(Object.keys(ents))
+    setRows((cur) => {
+      const rest = cur.filter((r) => !done.has(r.word.trim()))
+      return rest.length ? rest : [newRow()]
+    })
   }
 
-  // "바뀐 낱말"의 ✕: 이 영상에서 추가한 낱말이라 추가를 취소하는 것으로 본다. 묻지 않고, 용어 사전에도 넣었던 낱말이면 사전에서도 함께 지운다 (11/26)
+  // "바뀐 낱말"의 ✕: 이 영상에서 고친 것을 묻지 않고 취소한다. 원래 있던 낱말은 처음 읽는 법으로 돌아가고,
+  // 용어 사전은 이 영상에서 넣은 낱말일 때만 함께 지운다 (undoEntries). 적어 두고 아직 적용하지 않은 다른 줄은 그대로 둔다
   function remove(w) {
-    const inAll = account[w] !== undefined
-    apply({ [w]: null }, inAll ? { [w]: null } : null)
+    const { video, account: acc } = undoEntries(w, { glossary, account, before: (pron && pron.before) || {} })
+    apply(video, acc, true)
   }
 
   const fresh = check && check.key === key ? check.result : null

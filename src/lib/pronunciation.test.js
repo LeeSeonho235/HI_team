@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  PICK_NOTE, dropRow, editsNeeded, editsShortText, readingError, sceneTagText, scenesWithWord, reasonLines, rowsToEntries, scenesText, speechSegments, splitConfirmText, stalePlan, staleLabel, unsureByScene,
+  PICK_NOTE, dropRow, editsNeeded, editsShortText, readingError, sceneTagText, scenesWithWord, reasonLines, rowsToEntries, scenesText, speechSegments, splitConfirmText, stalePlan, staleLabel, undoEntries, unsureByScene,
 } from './pronunciation.js'
 
 test('음성 글자를 바뀐 낱말, 확인 필요 낱말, 일반 글로 나눈다', () => {
@@ -142,4 +142,21 @@ test('고른 낱말 줄을 취소하면 그 줄만 빠지고, 마지막 줄이�
 
 test('선택 취소 안내 문구', () => {
   assert.match(PICK_NOTE, /적용하기/)
+})
+
+test('바뀐 낱말 ✕: 원래 있던 낱말은 처음 읽는 법으로, 용어 사전은 이 영상에서 넣은 것만 지운다', () => {
+  // 원래 사전에 있던 낱말(API→에이피아이)을 이 영상에서만 아피로 바꿨다: 사전은 그대로, 영상은 에이피아이로
+  assert.deepEqual(undoEntries('API', { glossary: { API: '아피' }, account: { API: '에이피아이' }, before: { API: '에이피아이' } }),
+    { video: { API: '에이피아이' }, account: null })
+  // 원래 있던 낱말을 "용어 사전에 추가"(기본 체크)와 함께 바꿨다: 사전도 처음 읽는 법으로 되돌린다
+  assert.deepEqual(undoEntries('API', { glossary: { API: '에이피' }, account: { API: '에이피' }, before: { API: '에이피아이' } }),
+    { video: { API: '에이피아이' }, account: { API: '에이피아이' } })
+  // 이 영상에서 새로 넣고 "용어 사전에 추가"도 한 낱말: 둘 다 지운다
+  assert.deepEqual(undoEntries('ElevenLabs', { glossary: { ElevenLabs: '일레븐랩스' }, account: { ElevenLabs: '일레븐랩스' }, before: {} }),
+    { video: { ElevenLabs: null }, account: { ElevenLabs: null } })
+  // 이 영상에만 넣은 낱말인데 사전에는 다른 읽는 법이 있다(다른 영상에서 넣음): 사전은 그대로
+  assert.deepEqual(undoEntries('ElevenLabs', { glossary: { ElevenLabs: '일레븐' }, account: { ElevenLabs: '일레븐랩스' } }),
+    { video: { ElevenLabs: null }, account: null })
+  // 예전 서버(before 없음)·사전에 없는 낱말
+  assert.deepEqual(undoEntries('KPI', { glossary: { KPI: '케이피아이' } }), { video: { KPI: null }, account: null })
 })

@@ -49,8 +49,8 @@ def env(tmp_path):
 
 def test_view_shows_speech_preview_and_unsure_words(env):
     body = env.view()
-    assert set(body) == {"job_id", "editable", "reason", "glossary", "added", "scenes", "unsure"}
-    assert body["editable"] is True and body["glossary"] == {} and body["added"] == []
+    assert set(body) == {"job_id", "editable", "reason", "glossary", "added", "before", "scenes", "unsure"}
+    assert body["editable"] is True and body["glossary"] == {} and body["added"] == [] and body["before"] == {}
     s = body["scenes"][0]
     assert set(s) == {"n", "text", "speech_text", "replacements"} and s["n"] == 1
     assert all(set(u) == {"word", "kind", "hint", "hints", "count", "scenes"} for u in body["unsure"])
@@ -100,6 +100,41 @@ def test_added_lists_only_words_added_in_this_video(env):
     assert body["glossary"] == {"Claude": "클로드", "ElevenLabs": "일레븐랩스"} and body["added"] == ["ElevenLabs"]
     assert env.save({"ElevenLabs": None}).status_code == 200
     assert env.view()["added"] == []
+
+
+def test_changing_a_copied_word_keeps_its_first_reading_for_undo(env):
+    """용어 사전에서 복사해 온 낱말을 이 영상에서 고치면 added 에 들고 before 에 처음 읽는 법이 남는다.
+    그 값으로 되돌리면(✕) added·before 에서 빠진다 (용어 사전에서 온 낱말로 돌아간다)."""
+    (env.dir / GLOSSARY_FILE).write_text(json.dumps({"words": {"Claude": "클로드"}}, ensure_ascii=False), encoding="utf-8")
+    assert env.save({"Claude": "클라우드"}).status_code == 200
+    body = env.view()
+    assert body["glossary"] == {"Claude": "클라우드"} and body["added"] == ["Claude"] and body["before"] == {"Claude": "클로드"}
+    assert env.save({"Claude": "클로오드"}).status_code == 200  # 다시 고쳐도 처음 값은 그대로
+    assert env.view()["before"] == {"Claude": "클로드"}
+    assert env.save({"Claude": "클로드"}).status_code == 200
+    body = env.view()
+    assert body["glossary"] == {"Claude": "클로드"} and body["added"] == [] and body["before"] == {}
+
+
+def test_saving_the_same_reading_as_before_is_not_an_addition(env):
+    (env.dir / GLOSSARY_FILE).write_text(json.dumps({"words": {"Claude": "클로드"}}, ensure_ascii=False), encoding="utf-8")
+    assert env.save({"Claude": "클로드"}).status_code == 200
+    assert env.view()["added"] == []
+    assert env.save({"ElevenLabs": "일레븐랩스"}).status_code == 200  # 원래 없던 낱말은 before 에 없다
+    body = env.view()
+    assert body["added"] == ["ElevenLabs"] and body["before"] == {}
+
+
+def test_native_numbers_are_not_listed_as_replaced_words(env):
+    """고유어 숫자(12장면 -> 열두 장면)는 음성 글자에는 보이지만 replacements(파란 글)에는 없다."""
+    from test_api_scene_edit import NEW, OLD, SCENE
+
+    script = env.scenes()["scenes"][SCENE - 1]["script"]
+    assert env.post(SCENE, "edit", script.replace(OLD, "12장면 중 3개를 봐요. " + NEW)).status_code == 202
+    env.wait_edit()
+    sc = env.view()["scenes"][SCENE - 1]
+    assert "열두 장면 중 세 개를" in sc["speech_text"]
+    assert all(rp["word"] not in ("12", "3") for rp in sc["replacements"])
 
 
 def test_word_not_in_script_is_saved_without_rendering(env):

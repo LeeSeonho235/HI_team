@@ -29,7 +29,9 @@ log = logging.getLogger("api.pronunciation")
 
 MAX_BODY_BYTES = 16 * 1024
 MAX_ENTRIES = 50  # 한 번에 등록·삭제할 낱말 수
-ADDED_FILE = "pron_added.json"  # 작업 폴더: 이 영상의 읽는 법 고치기에서 사람이 추가한 낱말 {"words": [...]} (용어 사전에서 복사해 온 낱말은 없다)
+# 작업 폴더: 이 영상의 읽는 법 고치기에서 사람이 추가한 낱말 {"words": [...], "before": {낱말: 처음 고치기 전 읽는 법}} (용어 사전에서 복사해 온 낱말은 words 에 없다).
+# before 는 이 영상에 이미 있던 낱말(업로드 때 복사해 온 용어 사전 등)을 고쳤을 때만 있다: ✕(고친 것 취소)는 그 값으로 되돌린다 (2026-11-26)
+ADDED_FILE = "pron_added.json"
 MAX_WORD_CHARS, MAX_SAY_CHARS = 40, 60
 
 
@@ -101,22 +103,41 @@ def _flat(folder: Path) -> dict[str, str]:
     return {**g.words, **g.phrases}
 
 
+def _added(job_dir: Path) -> tuple[list[str], dict[str, str]]:
+    data = read_json(Path(job_dir) / ADDED_FILE)
+    data = data if isinstance(data, dict) else {}
+    words = data.get("words")
+    words = [w for w in words if isinstance(w, str)] if isinstance(words, list) else []
+    before = data.get("before")
+    before = {w: s for w, s in before.items() if w in words and isinstance(s, str)} if isinstance(before, dict) else {}
+    return words, before
+
+
 def added_words(job_dir: Path) -> list[str]:
     """이 영상에서 추가한 낱말 (추가한 순서). 기록이 없으면(예전 작업 포함) []."""
-    data = read_json(Path(job_dir) / ADDED_FILE)
-    words = data.get("words") if isinstance(data, dict) else None
-    return [w for w in words if isinstance(w, str)] if isinstance(words, list) else []
+    return _added(job_dir)[0]
 
 
-def record_added(job_dir: Path, entries: dict) -> None:
-    """저장한 entries 를 기록에 반영: 읽는 법이 있으면 더하고(이미 있으면 자리 그대로), None(지우기)이면 뺀다."""
-    words = added_words(job_dir)
+def added_before(job_dir: Path) -> dict[str, str]:
+    """추가한 낱말 중 이 영상에 원래 있던 낱말의 처음 읽는 법 {낱말: 읽는 법}. 원래 없던 낱말은 빠진다."""
+    return _added(job_dir)[1]
+
+
+def record_added(job_dir: Path, entries: dict, before: dict[str, str] | None = None) -> None:
+    """저장한 entries 를 기록에 반영: 읽는 법이 있으면 더하고(이미 있으면 자리 그대로), None(지우기)이면 뺀다.
+    before: 저장하기 전 이 영상 용어집 (낱말 -> 읽는 법). 처음 추가하는 낱말이 거기 있었으면 그 값을 남기고,
+    나중에 그 값으로 되돌리면(✕) 추가한 낱말에서 뺀다."""
+    words, kept = _added(job_dir)
+    before = before or {}
     for w, say in entries.items():
-        if say is None:
+        if say is None or (w in kept and say == kept[w]):
             words = [x for x in words if x != w]
-        elif w not in words:
+            kept.pop(w, None)
+        elif w not in words and before.get(w) != say:  # 원래 읽는 법 그대로 다시 저장한 것은 추가가 아니다
             words.append(w)
-    write_json_atomic(Path(job_dir) / ADDED_FILE, {"words": words})
+            if w in before:
+                kept[w] = before[w]
+    write_json_atomic(Path(job_dir) / ADDED_FILE, {"words": words, **({"before": kept} if kept else {})})
 
 
 def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> dict:
@@ -136,12 +157,15 @@ def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> d
         sp = to_speech(parsed, lexicon=lexicon)
         scenes.append({
             "n": n, "text": parsed.clean_text, "speech_text": sp.text,
-            "replacements": [{"word": r.word, "say": r.say, "text": list(r.clean), "speech": list(r.speech)} for r in sp.replacements],
+            # 고유어 숫자(12장면 -> 열두 장면)는 사람이 등록한 낱말이 아니라 빼고, 음성 글자에 보통 글로만 보인다
+            "replacements": [{"word": r.word, "say": r.say, "text": list(r.clean), "speech": list(r.speech)} for r in sp.replacements if not r.native],
         })  # fmt: skip
     unsure = [u.as_dict() for u in find_unsure_words([s.get("script", "") for s in cur], lexicon)]
     glossary = _flat(rd.out)
     added = [w for w in added_words(job_dir) if w in glossary]  # 화면의 "바뀐 낱말": 이 영상에서 추가한 것만 (용어 사전에서 온 낱말은 대본 속 파란 글로만)
-    return {"job_id": job_id, "editable": True, "reason": None, "glossary": glossary, "added": added, "scenes": scenes, "unsure": unsure}
+    before = {w: s for w, s in added_before(job_dir).items() if w in added}  # ✕를 누르면 되돌아갈 처음 읽는 법 (원래 없던 낱말은 빠진다)
+    return {"job_id": job_id, "editable": True, "reason": None, "glossary": glossary, "added": added, "before": before,
+            "scenes": scenes, "unsure": unsure}  # fmt: skip
 
 
 def _plan(store: JobStore, job_dir: Path, entries: dict) -> tuple[es.ResultDir, list[dict], list[int], object]:
@@ -185,13 +209,14 @@ def start(job_id: str, entries: dict, manager: JobManager, usage: real_run.Usage
     if se.editing(store.status(job_dir)) or manager.is_active(job_id):
         raise ApiError("edit_busy")
     rd, cur, changed, new_lex = _plan(store, job_dir, entries)
+    before = _flat(rd.out)  # 저장하기 전 이 영상 용어집 (처음 고치는 낱말의 원래 읽는 법을 기록에 남긴다)
     out, layout = se.target(store, job_dir)
     extra = {"layout": layout} if layout is not es.LAYOUT_DECK else {}
     voice = se.real_voice(store, job_dir)
     if not changed or not rebuild:  # 지금 대본에 그 낱말이 없다 / 저장만 하기로 했다: 저장만 (렌더 없음, 바로 끝난다)
         manager.glossary_fn(out, entries, say=lambda _m: None, **extra, **({} if rebuild else {"rebuild": False}),
                             **({"allow_real": True, "tts": _NoTTS()} if voice else {}))  # fmt: skip
-        record_added(job_dir, entries)
+        record_added(job_dir, entries, before)
         return {"job_id": job_id, "state": "done", "changed": False, "scenes": []}
     hold, tts_extra = None, {}
     if voice:
@@ -217,7 +242,7 @@ def start(job_id: str, entries: dict, manager: JobManager, usage: real_run.Usage
             store.finish_edit_failed(d, saved, code if isinstance(code, str) else "unexpected_error")
             log.warning("job %s pronunciation edit failed: %s", job_id, type(e).__name__)
         else:
-            record_added(d, entries)
+            record_added(d, entries, before)
             store.finish_edit_ok(d)  # 대본(슬라이드 노트)은 그대로라 흐름 B 의 PPT 받기 파일도 그대로다
 
     try:

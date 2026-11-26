@@ -142,6 +142,14 @@ def test_reasons_not_found_same_reading_not_registered(env):
     assert detail(env, {WORD: SAY})["reasons"] == {WORD: "same_reading"}  # 이미 같은 읽는 법으로 등록했다
 
 
+def test_native_numbers_do_not_count_as_finding_the_word(env):
+    """대본에 고유어 숫자(12장면 -> 열두 장면)가 있어도, 대본에 없는 낱말은 not_found 다 (same_reading 이 아니다)."""
+    script = env.scenes()["scenes"][SCENE - 1]["script"]
+    assert env.post(SCENE, "edit", script.replace(OLD, "12장면 중 3개를 봐요. " + NEW)).status_code == 202
+    env.wait_edit()
+    assert detail(env, {"ElevenLabs": "일레븐랩스"})["reasons"] == {"ElevenLabs": "not_found"}
+
+
 def test_a_word_only_in_the_reflected_script_is_found_after_the_edit(env):
     """반복 수정 (a): 낱말은 지금(반영된) 대본의 글자와 비교한다. 반영 전 초안이나 원래 대본이 아니다."""
     word = "쉬었다가"  # NEW 문장에만 있다
