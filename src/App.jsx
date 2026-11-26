@@ -453,7 +453,9 @@ export default function App() {
   const myJobs = myPageJobs(jobs, auth.required, admin)
   const mypage = loggedIn && view === 'mine' && !jobId
   const glossaryPage = loggedIn && glossaryOpen // 용어 사전은 로그인한 사람만
-  const onHome = !jobId && !needLogin && !mypage && !(loggedIn && forbidden) // 첫 화면(제목·[문서로]·[PPT로]·올리기 박스)
+  // 첫 화면(제목·[문서로]·[PPT로]·올리기 박스). 로그인 확인이 끝나기 전(auth.ready 전)에는 그리지 않는다:
+  // 먼저 보여 주면 로그인이 풀린 사람이 파일을 고르는 사이에 로그인 화면으로 바뀌었다 (11/26)
+  const onHome = auth.ready && !jobId && !needLogin && !mypage && !(loggedIn && forbidden)
   // 첫 화면이 가려지면(결과·마이페이지로 가거나 용어 사전을 열면) 다시 보일 때 처음처럼 제목 → 아래 박스 순서로 천천히 떠오르게 되돌린다.
   // 그리는 중에 바로 되돌려야(effect 가 아니라) 돌아온 첫 화면에서 박스가 빠른 효과로 먼저 떠오르는 깜빡임이 없다
   const showHome = onHome && !glossaryPage
@@ -490,7 +492,9 @@ export default function App() {
   }, [glossaryPage])
 
   let main
-  if (needLogin) {
+  if (!auth.ready) {
+    main = null // 로그인 확인 중: 빈 화면 (상단 바도 이때까지 감춰 둔다, TopNav ready)
+  } else if (needLogin) {
     main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} google={Boolean(config && config.auth && config.auth.supabase_url)} />
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
@@ -582,7 +586,7 @@ export default function App() {
         {/* 첫 화면은 제목·[문서로][PPT로]·박스를 한 화면 높이 이상으로 묶어, 아래 둘러보기는 늘 내려야 보이게 (styles.css .home-first).
             첫 화면이 아니면 display: contents 인 틀이라 예전 배치 그대로 */}
         <div className={onHome ? 'home-first' : 'app-screen'}>
-        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
+        {onHome && (
           <div className="hero">
             <h1 className="hero-title">
               <span className="rise">문서나 PPT를 올리면,</span>
@@ -599,7 +603,7 @@ export default function App() {
             </ol>
           </div>
         )}
-        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && (
+        {onHome && (
           <div
             className="mode-switch rise rise-3" role="tablist" aria-label="만드는 방법" data-active={MODES.findIndex((m) => m.key === mode)}
             onKeyDown={(e) => { // 좌우 화살표로 탭 옮기기 (Home·End 는 처음과 끝)
@@ -627,7 +631,7 @@ export default function App() {
         {main}
         </div>
         {/* 둘러보기는 첫 화면(올리기 화면)에서만 */}
-        {!jobId && !needLogin && !mypage && !(loggedIn && forbidden) && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} mode={auth.required ? 'browse' : undefined} emptyText={auth.required ? '아직 공개된 영상이 없어요' : undefined}
+        {onHome && <Gallery jobs={galleryJobs} selectedId={jobId} onSelect={select} mode={auth.required ? 'browse' : undefined} emptyText={auth.required ? '아직 공개된 영상이 없어요' : undefined}
           rise intro={auth.required ? '전체 공개된 영상을 볼 수 있어요' : ''} />}
         </div>
         {glossaryPage && (
