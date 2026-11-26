@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  PICK_NOTE, REMOVE_NOTE, dropRow, editsNeeded, editsShortText, readingError, sceneTagText, scenesWithWord, reasonLines, rowsToEntries, scenesText, speechSegments, splitConfirmText, stalePlan, staleLabel, unsureByScene,
+  PICK_NOTE, dropRow, editsNeeded, editsShortText, readingError, sceneTagText, scenesWithWord, reasonLines, rowsToEntries, scenesText, speechSegments, splitConfirmText, stalePlan, staleLabel, unsureByScene,
 } from './pronunciation.js'
 
 test('음성 글자를 바뀐 낱말, 확인 필요 낱말, 일반 글로 나눈다', () => {
@@ -140,8 +140,6 @@ test('고른 낱말 줄을 취소하면 그 줄만 빠지고, 마지막 줄이�
   assert.deepEqual(rowsToEntries(dropRow([a, b], 1, fresh)).entries, null)
 })
 
-test('지우기·선택 취소 안내 문구: 지금 바로 다시 만든다, 용어 사전은 다음 영상부터', () => {
-  assert.match(REMOVE_NOTE, /다시 만들어져요/)
-  assert.match(REMOVE_NOTE, /다음 영상부터/)
+test('선택 취소 안내 문구', () => {
   assert.match(PICK_NOTE, /적용하기/)
 })
