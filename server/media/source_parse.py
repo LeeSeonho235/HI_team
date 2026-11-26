@@ -404,7 +404,7 @@ def pptx_sections(slides_data: dict) -> list[Section]:
         texts = [e for e in slide["elements"] if e["type"] == "text"]
         title = next((e for e in texts if e.get("placeholder") in TITLE_PLACEHOLDERS), None)
         top = title or min(texts, key=lambda e: (e["box"] is None, e["box"][1] if e["box"] else 0), default=None)
-        heading = nfc(top["paragraphs"][0]["text"].strip()) if top else None
+        heading = nfc(" ".join(top["paragraphs"][0]["text"].split())) if top else None  # 제목 안 줄바꿈(Shift+Enter)은 빈칸으로
         paras = [Para(nfc(t)) for e in slide["elements"] if (t := _element_text(e))]
         if paras:
             out.append(Section({"slide": no}, heading or None, "body", paras))
