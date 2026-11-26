@@ -58,3 +58,6 @@
 
 <!-- violation:budget_per_section -->
 - {{WHERE}}: 핵심 내용이 {{FOUND}}개입니다. 섹션마다 {{LO}}~{{HI}}개로 맞추세요.
+
+<!-- violation:title_too_long -->
+- 강의 제목(title)이 공백 포함 {{FOUND}}자입니다. 내용을 보고 공백 포함 {{HI}}자 이내의 짧은 제목으로 처음부터 다시 지으세요. 긴 제목의 앞부분만 잘라 쓰지 마세요. 나머지는 그대로 둡니다.

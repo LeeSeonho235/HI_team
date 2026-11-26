@@ -48,13 +48,14 @@ POINT_TOLERANCE = 1  # 전체 핵심 내용 수 허용 폭 (±)
 MIN_MINUTES, MAX_MINUTES = 2, 10
 DEFAULT_MINUTES = 4
 POINT_MAX_CHARS = 60  # 핵심 내용 한 문장 상한 (다음 단계 화면 문장: 한 줄 약 30자, 최대 2줄)
+TITLE_MAX_CHARS = 20  # AI 목차의 강의 제목 상한 (공백 포함, prompts/outline.md 와 api/doc_flow.TITLE_MAX_CHARS 와 같은 숫자). 넘으면 한 번 다시 짓게 한다
 WEAK_RATIO = 0.5  # 한글 낱말이 인용 조각에 있는 비율이 이보다 낮으면 경고만
 NO_SOURCE_LABEL = "출처 없음(AI 지식)"
 NO_TOPIC_HINT = "(사용자가 정하지 않음: 참고 자료를 읽고 강의 주제와 추천 제목을 스스로 정하세요. 자료의 첫 제목이나 파일 이름을 제목으로 그대로 쓰지 마세요)"
 
 # 재요청하는 위반. 나머지(point_weak_grounding, point_too_long)는 경고만 한다.
 RETRY_KINDS = frozenset({"invalid_json", "unknown_source_id", "point_no_source", "point_ungrounded",
-                         "budget_points", "budget_sections", "budget_per_section"})  # fmt: skip
+                         "budget_points", "budget_sections", "budget_per_section", "title_too_long"})  # fmt: skip
 
 # 예상 토큰: 한국어 글자당 토큰 수는 아직 실측하지 않았다 (11-2). 범위로만 보여 준다.
 TOKENS_PER_CHAR = (0.7, 1.0)
@@ -381,6 +382,7 @@ def warning_entry(v: Violation) -> dict:
         "budget_points": lambda: f"핵심 내용 {d['found']}개 (허용 {d['lo']}~{d['hi']}개, 목표 {d['target']}개)",
         "budget_sections": lambda: f"섹션 {d['found']}개 (허용 {d['lo']}~{d['hi']}개, 목표 {d['target']}개)",
         "budget_per_section": lambda: f"핵심 내용 {d['found']}개 (섹션마다 {d['lo']}~{d['hi']}개)",
+        "title_too_long": lambda: f"강의 제목 {d['found']}자 (공백 포함 {d['hi']}자 이하)",
         "retry_invalid_json": lambda: "재요청 응답이 JSON 형식이 아니어서 1차 응답을 썼습니다",
         "heading_dropped": lambda: "분량 때문에 목차에 넣지 못한 제목: " + ", ".join(f"'{t}'" for t in d["titles"]),
         "pair_dropped": lambda: "분량 상한 때문에 짝 문단(나쁜 예/좋은 예 등)을 함께 넣지 못한 섹션: "
@@ -736,6 +738,13 @@ class GenResult:
     warnings: list[Violation]
 
 
+def title_violations(out: OutlineOut) -> list[Violation]:
+    """AI 가 지은 강의 제목이 TITLE_MAX_CHARS 를 넘으면 재요청 (자르지 않고 처음부터 짧게 다시 짓게). AI 목차(generate)에서만 본다:
+    규칙 목차(mock)의 제목은 문서에서 가져온 주제라 재요청할 곳이 없다 (웹은 doc_flow.cap_title 이 마지막 안전장치)."""
+    n = len(out.title.strip())
+    return [Violation("title_too_long", "outline", {"found": n, "hi": TITLE_MAX_CHARS})] if n > TITLE_MAX_CHARS else []
+
+
 def generate(
     llm: LLMProvider, topic: str, audience: str | None, b: Budget, sources: Sources, topic_given: bool = True
 ) -> GenResult:
@@ -751,7 +760,7 @@ def generate(
             attempts.append((None, [Violation("invalid_json")]))
             violations = [Violation("invalid_json")]
             continue
-        vs = validate_outline(out, b, sources)
+        vs = validate_outline(out, b, sources) + title_violations(out)
         attempts.append((out, vs))
         previous = out
         violations = [v for v in vs if v.kind in RETRY_KINDS]

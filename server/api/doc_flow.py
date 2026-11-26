@@ -35,6 +35,7 @@ from pipeline.outline import (
     run_outline,
     write_outline,
 )
+from pipeline import outline as outline_mod
 from pipeline.outline_md import ApplyError, apply_md
 from pipeline.outline_to_scenes import ScenesGenError, ScenesInputError, load_context, make_scenes
 from pipeline.length_fit import cap_seconds, estimate_outline_seconds, recommend_for_points
@@ -53,7 +54,7 @@ LECTURE_DIR = f"{VIDEO_DIR}/{o2v.STAGE_DIRS['lecture']}"
 EXTENSIONS = tuple(e for e in KINDS if e != ".pptx")
 MAX_DOC_FILES = MAX_FILES
 TOPIC_MAX_LEN, AUDIENCE_MAX_LEN = 100, 60
-TITLE_MAX_CHARS = 20  # 새로 만드는 목차 제목·작업 이름의 보조 상한 (공백 포함). 프롬프트(outline.md)도 같은 숫자를 안내한다
+TITLE_MAX_CHARS = outline_mod.TITLE_MAX_CHARS  # 새로 만드는 목차 제목·작업 이름의 보조 상한 (공백 포함). AI 목차는 넘으면 먼저 다시 짓게 하고(pipeline.outline.title_violations), 그래도 넘으면 여기서 자른다
 TOPIC_AUTO_MAX_LEN = 40  # 문서에서 정한 주제 (화면 제목에 쓰이므로 짧게)
 APPROVED_BY = "웹 화면"
 SCANNED_CODE = "pdf_no_text"  # pipeline.sources 의 경고 코드: 쪽당 글자가 너무 적어 스캔본으로 보고 건너뛴 PDF
