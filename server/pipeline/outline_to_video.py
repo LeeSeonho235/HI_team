@@ -53,6 +53,7 @@ from pipeline.outline_md import OutlineNotApproved
 from pipeline.outline_to_scenes import (
     MARKER_KINDS,
     ScenesGenError,
+    ScenesResponseError,
     ScenesInputError,
     estimate as scenes_estimate,
     load_context,
@@ -77,7 +78,7 @@ STATUS_VERSION = 1
 RESULT_VERSION = 1
 PPTX_NAME = "deck.pptx"
 COPYRIGHT_NOTICE = "목차와 참고 자료 내용이 외부 API(Anthropic, ElevenLabs)로 전송됩니다. 저작권 자료가 아닌지 확인하세요"
-ERROR_IDS = {ScenesGenError: "scenes_failed", ScenesInputError: "scenes_input_invalid", OutlineNotApproved: "outline_not_approved",
+ERROR_IDS = {ScenesResponseError: "scenes_response_invalid", ScenesGenError: "scenes_failed", ScenesInputError: "scenes_input_invalid", OutlineNotApproved: "outline_not_approved",
              ScenesPptxError: "pptx_failed"}  # fmt: skip
 
 ProgressFn = Callable[[str, str, dict], None]

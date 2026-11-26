@@ -27,9 +27,11 @@ from pipeline import outline_to_video as o2v
 from pipeline.outline import (
     MARKDOWN_SUFFIXES,
     OutlineGenError,
+    OutlineInputError,
     OutlineLimitError,
     Sources,
     _heading_groups_with_items,
+    budget,
     load_sources,
     loc_label,
     run_outline,
@@ -587,7 +589,11 @@ def length_hint(outline: dict, estimated: int | None = None) -> dict:
     if est <= cap:
         return {}
     rec = recommend_for_points(n)
-    return {"length_hint": {"estimated_seconds": round(est, 1), "cap_seconds": round(cap, 1), "minutes": minutes, "points": n,
+    try:  # 목차를 만들 때 허용하는 개수(목표 ±1)를 넘었는가: 처음 만든 목차는 아니고 사용자가 항목을 늘렸거나 분량을 줄였다는 뜻
+        over_budget = n > budget(minutes).points_range[1]
+    except OutlineInputError:
+        over_budget = False
+    return {"length_hint": {"over_budget": over_budget, "estimated_seconds": round(est, 1), "cap_seconds": round(cap, 1), "minutes": minutes, "points": n,
                             "estimated_points": estimated, "recommended_minutes": None if rec["over"] else rec["minutes"], "over": True}}  # fmt: skip
 
 

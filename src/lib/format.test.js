@@ -325,3 +325,18 @@ test('outlineEditAllOpen: 섹션 추가 → 삭제해도 남은 섹션·항목�
   assert.equal(outlineEditAllOpen({ focus: 'objectives', sections: orig, openKeys: new Set() }), false)
   assert.equal(outlineEditAllOpen({ focus: null, sections: orig, openKeys: new Set() }), true)
 })
+
+test('showLengthHint: 만들 때 허용 개수를 넘으면 늘, 그 이하(2분 4개)는 always 가 켜진 때만', async () => {
+  const { showLengthHint, errorText } = await import('./format.js')
+  const soft = { over: true, over_budget: false, points: 4, minutes: 2, recommended_minutes: 3 }
+  const hard = { ...soft, over_budget: true, points: 5 }
+  assert.equal(showLengthHint(soft, false), false) // 지금처럼 끈 상태: 처음 만든 2분 4개 목차에는 안 뜬다
+  assert.equal(showLengthHint(soft, true), true)
+  assert.equal(showLengthHint(hard, false), true) // 허용 개수 초과는 끈 상태에서도 뜬다
+  assert.equal(showLengthHint({ ...hard, over: false }, true), false)
+  assert.equal(showLengthHint(null, true), false)
+  assert.equal(showLengthHint(undefined, false), false)
+  // 응답 형식 실패는 "목차 글이 안 들어가요"가 아니라 AI 답을 못 읽었다는 뜻의 문구
+  assert.match(errorText('scenes_response_invalid'), /AI의 답을 읽지 못했어요/)
+  assert.notEqual(errorText('scenes_response_invalid'), errorText('scenes_failed'))
+})

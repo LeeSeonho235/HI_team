@@ -473,7 +473,8 @@ class JobManager:
         except BaseException as e:  # noqa: BLE001  (스레드가 조용히 죽지 않게. 메시지는 남기지 않는다)
             code = getattr(e, "code", None)
             code = code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,64}", code) else None
-            log.warning("job %s failed: %s", job_id, type(e).__name__)
+            reason = getattr(e, "reason", "")  # ScenesGenError 의 한 줄 사유 (개수·필드 경로만. 글 내용은 없다)
+            log.warning("job %s failed: %s%s", job_id, type(e).__name__, f" ({reason[:300]})" if isinstance(reason, str) and reason else "")
             st = self.store.status(job_dir)
             if st.get("state") != "failed":
                 self.store.mark_failed(job_dir, code or "unexpected_error")
