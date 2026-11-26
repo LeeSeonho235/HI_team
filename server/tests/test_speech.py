@@ -663,6 +663,25 @@ def test_native_numbers_leave_sino_units_ranges_decimals_and_big_numbers():
     assert ts(parse_markers("2시간 동안 3 곳, 4가지와 1번째"), {}, {}).text == "두 시간 동안 세 곳, 네 가지와 첫 번째"
 
 
+def test_native_numbers_leave_words_that_only_start_with_a_unit():
+    from media.speech import to_speech as ts
+
+    # 단위 글자로 시작하는 다른 낱말(개발·개요·명령어·편집·권한·살펴)은 숫자를 그대로 둔다
+    same = "Windows 10 개발 환경, 1 개요, 3개발, Python 3 개발, 3 명령어, 10 편집, 2 권한, Step 2 살펴보기"
+    assert ts(parse_markers(same), {}, {}).text == same
+    # 단위 뒤에 조사·붙는 말이 오면 그대로 고유어
+    said = ts(parse_markers("3개씩, 5명이, 3개예요, 3개입니다, 2가지로, 3곳. 20살이에요"), {}, {}).text
+    assert said == "세 개씩, 다섯 명이, 세 개예요, 세 개입니다, 두 가지로, 세 곳. 스무 살이에요"
+
+
+def test_native_numbers_leave_sino_ordinals():
+    from media.speech import to_speech as ts
+
+    same = "제1편을 보고 제3권에서, 제 3편까지"  # 제일 편·제삼 권 (한자어 서수)
+    assert ts(parse_markers(same), {}, {}).text == same
+    assert ts(parse_markers("문제3개"), {}, {}).text == "문제세 개"  # "제"가 낱말 끝 글자면 서수가 아니다
+
+
 def test_native_numbers_keep_markers_and_glossary_wins():
     from media.speech import build_lexicon, check_glossary
     from media.speech import to_speech as ts
