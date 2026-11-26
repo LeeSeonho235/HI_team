@@ -374,7 +374,8 @@ def run_outline_to_video(
         _write_json_atomic(dirs["scenes"] / "plan.json", plan)
 
     def do_script() -> dict:
-        """도입·정리 장면이 마커 위반으로 실패하면 그 장면만 항목 1개 explain_lines 로 바꿔 한 번 더 (장면마다 한 번).
+        """도입·정리 장면이 마커 위반으로 실패하면 그 장면만 explain_lines 로 단순하게 바꿔 한 번 더 (simplify_scene 의 단계마다 한 번:
+        도입은 섹션 제목 -> 주제 항목 1개, 정리는 항목 1개).
 
         다시 돌릴 때 앞서 통과한 씬은 LLM 캐시를 쓴다 (같은 프롬프트). 1단계 파일을 고친다 (deck_to_video 의 아이콘 고르기와 같은 방식).
         """
@@ -398,10 +399,10 @@ def run_outline_to_video(
                     raise e from e.__cause__
                 i = entry["scene_index"]
                 kinds = {v["kind"] for v in entry.get("violations", [])}
-                new = simplify_scene(ctx, scenes[i]) if entry.get("error") is None and kinds & MARKER_KINDS and i not in simplified else None
+                new = simplify_scene(ctx, scenes[i], simplified.count(i)) if entry.get("error") is None and kinds & MARKER_KINDS else None
                 if new is None:
                     raise
-                say(f"⚠ 씬 {i} ({scenes[i]['role']}) 마커 위반: 항목 1개 explain_lines 로 바꿔 한 번 더 시도합니다")
+                say(f"⚠ 씬 {i} ({scenes[i]['role']}) 마커 위반: 항목 {len(new['bullets'])}개 explain_lines 로 바꿔 한 번 더 시도합니다")
                 scenes[i] = new
                 row = plan["scenes"][i]
                 row.update(template="explain_lines", origin="simplified", icons=new["icons"], warnings=[*row["warnings"], "script_simplified"])
@@ -417,7 +418,7 @@ def run_outline_to_video(
             res = _read_json(dirs["script"] / "result.json")
         if apply_display_terms(dirs["script"], dirs["scenes"] / "scenes_input.json", display):  # 용어 사전의 표시 글자 (분량 맞춘 뒤, 비었으면 아무것도 안 한다)
             res = _read_json(dirs["script"] / "result.json")
-        return {**summarize_script(res), "warning_count": len(res.get("length_warning_scenes", [])), "simplified_scenes": simplified}
+        return {**summarize_script(res), "warning_count": len(res.get("length_warning_scenes", [])), "simplified_scenes": list(dict.fromkeys(simplified))}
 
     def read_script() -> dict:
         res = _read_json(dirs["script"] / "result.json")

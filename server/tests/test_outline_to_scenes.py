@@ -507,13 +507,24 @@ def test_intro_not_listing_sections_gets_no_preview():
 def test_simplify_scene(outline_path, sources_path):
     ctx = load_context(outline_path, sources_path)
     scenes, _ = make_scenes(ctx, None)
-    intro = ots.simplify_scene(ctx, scenes[0])
+    first = ots.simplify_scene(ctx, scenes[0])  # 1단계: 섹션 제목 explain_lines (항목 수 = 섹션 수, preview)
+    assert first["template"] == "explain_lines" and first["bullets"] == ["계정과 비밀번호", "기기와 문서"] and first["guide"] == "preview"
+    intro = ots.simplify_scene(ctx, first, 1)  # 2단계: 주제 항목 1개
     assert intro["template"] == "explain_lines" and intro["bullets"] == ["모래시계소프트 정보 보안 수칙"] and "guide" not in intro
     assert intro["source_text"] == scenes[0]["source_text"] and intro["target_chars"] == 100
+    assert ots.simplify_scene(ctx, intro, 2) is None
     outro = ots.simplify_scene(ctx, scenes[-1])
-    assert outro["bullets"] == ["모래시계소프트 보안 기본"]
+    assert outro["bullets"] == ["모래시계소프트 보안 기본"] and "guide" not in outro
+    assert ots.simplify_scene(ctx, outro, 1) is None
     assert ots.simplify_scene(ctx, scenes[1]) is None  # 본문은 바꾸지 않는다
-    script_gen.validate_slides({"scenes": [intro, outro]})
+    script_gen.validate_slides({"scenes": [first, intro, outro]})
+
+
+def test_simplify_intro_skips_same_scene(outline_path, sources_path):
+    ctx = load_context(outline_path, sources_path)
+    scenes, _ = make_scenes(ctx, None)
+    same = {**scenes[0], "template": "explain_lines", "bullets": list(ctx.section_titles)}  # 이미 섹션 제목 explain_lines 면 바로 2단계
+    assert ots.simplify_scene(ctx, same)["bullets"] == ["모래시계소프트 정보 보안 수칙"]
 
 
 # ---------------------------------------------------------------- 한 문장이 한 장면에 안 들어갈 때 (가짜 낱말. 담당자 자료와 비슷한 모양)

@@ -76,6 +76,7 @@ TABLE_NUMBER_WORDS = ("최대", "최소", "단위", "한도", "수량", "개수"
 WARN_PATTERN = re.compile(r"않는다|않습니다|말고|말아야|금지|잠긴다|잠깁니다|의심|주의|경고")
 WARN_BADGE = "주의"
 BADGE_WORDS = frozenset({"주의", "중요", "핵심", "경고", "참고"})  # 강조 라벨로 쓰는 일반 낱말 (근거 점검에서 뺀다)
+INTRO_MAX_ITEMS = 4  # 도입 항목 상한 (explain_fanout·explain_lines 최대 항목 수)
 OUTRO_TITLE = "오늘의 정리"  # 정리 장면 제목 (사실이 아닌 화면 이름표)
 _SUBJECT_SKIP = ("있는", "없는", "하는", "되는", "않는")  # "~는" 으로 끝나도 주제어가 아닌 낱말
 _SENTENCE_SPLIT = re.compile(r"(?<=[.?!。])\s+")
@@ -421,7 +422,54 @@ def fallback_body(points: list[Point]) -> list[tuple[list[Point], dict]]:
     raise ScenesGenError(f"{points[0].id}: 핵심 내용 글이 explain_lines 한도(문장당 2줄)에 들어가지 않습니다. outline.md 에서 줄여 다시 승인하세요")
 
 
+def point_subject(text: str) -> str | None:
+    """핵심 내용의 주제어 ("외부 USB는 ..." -> "외부 USB"). 앞 네 낱말 안에 "~은/~는" 주제어가 없으면 None (자르거나 지어내지 않는다)."""
+    toks = text.split()
+    for k, tok in enumerate(toks[:4]):
+        if len(tok) >= 2 and tok.endswith(("은", "는")) and not tok.endswith(_SUBJECT_SKIP):
+            if k + 1 < len(toks) and toks[k + 1].startswith("것"):
+                return None  # "줄이는 것만큼" 같은 꾸밈말
+            if any(t.endswith(("을", "를")) for t in toks[:k]):
+                return None  # 목적어가 앞에 있으면 동사구 ("회의를 짧게 줄이는")
+            subject = " ".join([*toks[:k], tok[:-1]])
+            return subject if len(subject) >= 2 else None
+    return None
+
+
+def _intro_title(ctx: Context, prefer: dict | None = None) -> str:
+    o = ctx.outline
+    for t in ((prefer or {}).get("title"), o.get("title"), o.get("topic")):
+        if isinstance(t, str) and t.strip() and tb.title_fits(t.strip()):
+            return t.strip()
+    return ctx.section_titles[0]
+
+
+def points_intro(ctx: Context, prefer: dict | None = None) -> dict | None:
+    """섹션이 1개인 강의의 도입: 그 섹션 핵심 내용 2~4개의 주제어 (승인된 목차에서 코드로 만든다, 호출 없음).
+
+    핵심 내용이 1개거나 INTRO_MAX_ITEMS 보다 많거나, 주제어가 없거나 겹치거나, 템플릿 한도(가장 작은 글자 단계)를 넘으면 None
+    (잘라내지 않고 지금 방식으로 대신한다). prefer: LLM 도입 장면이 있으면 그 제목·중심 개념(hub)을 먼저 쓴다 (근거 점검을 통과한 글)."""
+    if len(ctx.section_titles) != 1 or not 2 <= len(ctx.points) <= INTRO_MAX_ITEMS:
+        return None
+    subjects = [point_subject(p.text) for p in ctx.points]
+    if any(s is None for s in subjects) or len(set(subjects)) != len(subjects):
+        return None
+    texts = [s for s in subjects if s is not None]
+    title = _intro_title(ctx, prefer)
+    o = ctx.outline
+    for hub in ((prefer or {}).get("hub"), o.get("topic"), o.get("title")):
+        if isinstance(hub, str) and hub.strip():
+            sc = {"template": "explain_fanout", "title": title, "bullets": texts, "hub": hub.strip(),
+                  "icons": [icon_pick.rule_icon(t) for t in texts]}  # fmt: skip
+            if check_explainer("explain_fanout", sc).error is None:
+                return sc
+    sc = lines_scene(title, texts)
+    return sc if check_explainer("explain_lines", sc).error is None else None
+
+
 def mock_intro(ctx: Context) -> dict:
+    if (sc := points_intro(ctx)) is not None:
+        return sc
     o = ctx.outline
     title = o.get("title") or o.get("topic") or ctx.section_titles[0]
     if not tb.title_fits(title):
@@ -460,7 +508,7 @@ class Slot:
     points: list[Point]
     raw: dict | None = None  # LLM 응답 장면 (dict). None 이면 규칙으로 채운다
     scene: dict | None = None
-    origin: str = "rule"  # rule | rule_fill | llm | llm_retry | fallback
+    origin: str = "rule"  # rule | rule_fill | rule_intro | llm | llm_retry | fallback
     violations: list[dict] = field(default_factory=list)
     warnings: list[dict] = field(default_factory=list)
     split_from: int | None = None  # 핵심 내용이 너무 많은 장면을 나눈 칸: 원래 핵심 내용 수 (재요청에 "둘로 나눌 것" 을 넣는다)
@@ -477,6 +525,13 @@ def rule_scene(ctx: Context, slot: Slot) -> dict:
     if slot.role == "outro":
         return mock_outro(ctx)
     return mock_body(slot.points[0])
+
+
+def intro_items(ctx: Context, scene: dict) -> int:
+    """도입 목표 글자 수를 정하는 항목 수: 섹션 수 (섹션 1개 강의의 핵심 내용 주제어 도입이면 그 항목 수). 대본이 항목마다 한 문장을 쓸 만큼."""
+    if len(ctx.section_titles) == 1:
+        return len(scene["bullets"])
+    return len(ctx.section_titles)
 
 
 def target_chars(role: str, n_points: int, n_sections: int = 0) -> int:
@@ -511,7 +566,7 @@ def finalize(ctx: Context, slots: list[Slot], fit_info: dict | None = None) -> t
             chk = check_scene(sc, hay_for(ctx, slot.role, pts))
             if chk.scene is None:  # 규칙·대신 쓰는 장면도 계약에 맞아야 한다
                 raise ScenesGenError(f"{slot.role} 장면을 만들지 못했습니다: {chk.violations[0].get('detail')}")
-            if origin in ("fallback", "rule", "rule_fill") and chk.violations:  # 승인된 목차 글이라 근거 점검은 경고만
+            if origin in ("fallback", "rule", "rule_fill", "rule_intro") and chk.violations:  # 승인된 목차 글이라 근거 점검은 경고만
                 chk.warnings.append({"code": "ungrounded_kept", "words": chk.violations[0]["words"]})
             if slot.role == "body":
                 source, truncated = body_source(ctx, pts)
@@ -524,7 +579,8 @@ def finalize(ctx: Context, slots: list[Slot], fit_info: dict | None = None) -> t
             fields = {k: chk.scene[k] for k in EXPLAINER_FIELDS[chk.scene["template"]] if k in chk.scene}
             scenes.append({"section": section, "title": chk.scene["title"], "template": chk.scene["template"],
                            "bullets": chk.scene["bullets"], **fields, "theme": THEME, "role": slot.role,
-                           "target_chars": target_chars(slot.role, len(pts), len(ctx.section_titles)), "source_text": source})  # fmt: skip
+                           "target_chars": target_chars(slot.role, len(pts), intro_items(ctx, chk.scene) if slot.role == "intro" else 0),
+                           "source_text": source})  # fmt: skip
             add_guide(scenes[-1], ctx.section_titles)
             codes = [w["code"] for w in scene_warnings]
             if truncated:
@@ -578,21 +634,36 @@ def add_guide(scene: dict, section_titles: list[str]) -> bool:
 MARKER_KINDS = frozenset({"marker_set", "marker_order", "marker_duplicate", "marker_format"})
 
 
-def simplify_scene(ctx: Context, scene: dict) -> dict | None:
-    """대본 마커 위반으로 실패한 도입·정리 장면을 항목 1개 explain_lines 로 (도입 = 주제, 정리 = 강의 제목). 못 하면 None."""
+def simplify_scene(ctx: Context, scene: dict, stage: int = 0) -> dict | None:
+    """대본 마커 위반으로 실패한 도입·정리 장면을 explain_lines 로 단순하게 (단계마다 한 번 더 시도). 더 할 것이 없으면 None.
+
+    도입: 1단계 = 섹션 제목 explain_lines (섹션 2개 이상, 한도 안, guide preview. 지금 장면과 같으면 건너뜀), 2단계 = 주제 항목 1개.
+    정리: 1단계 = 강의 제목 항목 1개. stage 는 이 장면을 이미 단순화한 횟수 (0부터)."""
     o = ctx.outline
+    options: list[dict] = []
     if scene["role"] == "intro":
-        title, text = scene["title"], (o.get("topic") or o.get("title") or "").strip()
+        secs = ctx.section_titles[:INTRO_MAX_ITEMS]
+        if len(secs) >= 2:
+            options.append(lines_scene(scene["title"], secs))
+        text = (o.get("topic") or o.get("title") or "").strip()
     elif scene["role"] == "outro":
-        title, text = scene["title"], (o.get("title") or o.get("topic") or "").strip()
+        text = (o.get("title") or o.get("topic") or "").strip()
     else:
         return None
-    new = lines_scene(title, [text]) if text else None
-    if new is None or check_explainer("explain_lines", new).error is not None:
-        return None
+    if text:
+        options.append(lines_scene(scene["title"], [text]))
     keep = {k: scene[k] for k in ("theme", "role", "target_chars", "source_text") if k in scene}
-    return {"section": scene["section"], "title": new["title"], "template": "explain_lines", "bullets": new["bullets"],
-            "icons": new["icons"], "marks": new["marks"], **keep}  # fmt: skip
+    for new in options[stage:]:
+        if check_explainer("explain_lines", new).error is not None:
+            continue
+        if scene.get("template") == "explain_lines" and scene.get("bullets") == new["bullets"]:
+            continue  # 지금 장면과 같으면 다시 시도해도 같다
+        out = {"section": scene["section"], "title": new["title"], "template": "explain_lines", "bullets": new["bullets"],
+               "icons": new["icons"], "marks": new["marks"], **keep}  # fmt: skip
+        if out["role"] == "intro":  # 섹션 제목 목록이면 preview (정리는 예전처럼 지시 없이)
+            add_guide(out, ctx.section_titles)
+        return out
+    return None
 
 
 def build_mock(ctx: Context) -> list[Slot]:
@@ -757,6 +828,23 @@ def arrange(ctx: Context, out: ScenesOut) -> tuple[list[Slot], list[dict]]:
     return slots, warnings
 
 
+def fix_intro(ctx: Context, slot: Slot, warnings: list[dict]) -> None:
+    """도입 항목 수를 코드로 보장한다 (다시 부르지 않는다).
+
+    - 섹션이 1개이고 핵심 내용 주제어 도입(points_intro)을 만들 수 있으면 그것을 쓴다.
+    - 섹션이 2~4개인데 LLM 도입의 항목 수가 섹션 수와 다르면 규칙 도입(mock_intro, 섹션 제목 그대로)으로 바꾸고 intro_count_fixed 경고.
+    - 섹션이 5개 이상이면 템플릿 한도(최대 4개) 때문에 그대로 둔다. 장면이 없는(계약·근거 위반) 도입은 finalize 가 규칙 도입으로 채운다."""
+    if slot.role != "intro":
+        return
+    if (sc := points_intro(ctx, slot.scene)) is not None:
+        slot.scene, slot.origin, slot.violations, slot.warnings = sc, "rule_intro", [], []
+        return
+    n = len(ctx.section_titles)
+    if slot.scene is not None and 2 <= n <= INTRO_MAX_ITEMS and len(slot.scene["bullets"]) != n:
+        warnings.append({"code": "intro_count_fixed", "items": len(slot.scene["bullets"]), "sections": n})
+        slot.scene, slot.origin, slot.violations, slot.warnings = mock_intro(ctx), "rule_intro", [], []
+
+
 def validate_slot(ctx: Context, slot: Slot) -> None:
     chk = check_scene(slot.raw or {}, hay_for(ctx, slot.role, slot.points))
     slot.violations, slot.warnings = chk.violations, chk.warnings
@@ -862,6 +950,7 @@ def generate(llm: LLMProvider, ctx: Context) -> GenResult:
                 slot.violations = []
             elif not slot.violations:
                 slot.violations = first
+    fix_intro(ctx, slots[0], warnings)
     for s in slots:
         if s.raw is not None and s.scene is None:
             s.origin = "fallback"  # finalize 가 explain_lines [핵심 내용 글] 로 대신한다
