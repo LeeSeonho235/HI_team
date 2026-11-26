@@ -1,5 +1,6 @@
+import type { CSSProperties, ReactNode } from "react";
 import { interpolate } from "remotion";
-import { EX } from "../theme/explainer";
+import { EX, EX_BODY_TOP } from "../theme/explainer";
 import { FPS } from "../theme/tokens";
 import { fadeUp, type validCues } from "../layouts/TitleBullets";
 import { useSlideIn } from "./SlideTransition";
@@ -69,3 +70,18 @@ export const MarkedText = ({ text, mark, p, color }: { text: string; mark: strin
     </>
   );
 };
+
+// 배치 버전 2 (props.layoutVersion === 2, 문서 흐름 새 작업만): explain_lines·explain_checklist·explain_callout 의 본문 묶음을
+// 본문 영역(EX_BODY_TOP 316 ~ EX_CONTENT_BOTTOM 898) 안에서 남는 높이를 위 2 : 아래 3 으로 나눈 자리(시각적 중심)에 둔다.
+// 글자 크기 단계·간격·폭은 그대로라 글 길이 한도(textBudget.ts, 서버 text_budget.py)와 무관하다. 본문이 영역보다 크면(계약 위반 입력)
+// 위 여백이 0 이 되어 버전 1 처럼 EX_BODY_TOP 에서 시작한다. 없거나 1 이면 이 감싸개를 쓰지 않아 예전과 프레임까지 같다.
+export const EX_CONTENT_BOTTOM = 898; // 내용 아래 끝: 자막 띠 위치 한도(subtitle/Subtitle.tsx, 서버 media/subtitles.py)의 전제
+export const isLayoutV2 = (v: unknown): boolean => v === 2;
+const spacer = (grow: number): CSSProperties => ({ flexGrow: grow, flexShrink: 1, flexBasis: 0, minHeight: 0 });
+export const BodyV2 = ({ children, style }: { children: ReactNode; style?: CSSProperties }) => (
+  <div style={{ position: "absolute", top: EX_BODY_TOP, left: EX.padX, height: EX_CONTENT_BOTTOM - EX_BODY_TOP, display: "flex", flexDirection: "column" }}>
+    <div style={spacer(2)} />
+    <div style={{ flexShrink: 0, ...style }}>{children}</div>
+    <div style={spacer(3)} />
+  </div>
+);

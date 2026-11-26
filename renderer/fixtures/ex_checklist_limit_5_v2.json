@@ -1,0 +1,42 @@
+{
+  "template": "explain_checklist",
+  "title": "제출 전 마지막 점검",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 10,
+  "layoutVersion": 2,
+  "bullets": [
+    "제출 기한과 제출 방법을 담당자에게 다시 확인했는지 한 번 더 살펴보고 메모해 둔다",
+    "표와 그래프의 숫자가 본문의 숫자와 같은지 하나씩 대조해 보고 틀린 곳은 바로 고친다",
+    "맞춤법과 띄어쓰기를 끝까지 점검한다",
+    "인용한 자료의 출처를 적었는지 확인한다",
+    "파일 이름을 규칙대로 바꾼다"
+  ],
+  "cues": [
+    {
+      "t": 1.2,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.72,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 4.24,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 5.76,
+      "target": "e4",
+      "action": "highlight"
+    },
+    {
+      "t": 7.28,
+      "target": "e5",
+      "action": "highlight"
+    }
+  ]
+}

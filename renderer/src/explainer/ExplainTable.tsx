@@ -4,7 +4,7 @@ import { EX, EX_BODY_TOP } from "../theme/explainer";
 import { useTheme } from "../theme/ThemeContext";
 import { Icon } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
-import { ExTitle, appearFrame, dimmed, toneAt } from "./common";
+import { ExTitle, appearFrame, dimmed, isLayoutV2, toneAt } from "./common";
 import { NUMBER_SCALE, TEXT_W, cellAt, numberEmphasis, numberLead, tableStep, tableTextStep, textAt } from "./textBudget";
 
 import type { ExplainTableProps } from "../types";
@@ -32,7 +32,7 @@ const CELL_FRAMES = 8;
 const TEXT_TABLE_W = 1600; // 글 칸 표 전체 폭 (안전 영역 x 160 ~ 1760)
 const clampOpts = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 
-export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, audioSrc, durationInSeconds, cues }: ExplainTableProps) => {
+export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainTableProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
@@ -43,7 +43,10 @@ export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, aud
   const textStep = textMode ? tableTextStep(bullets, columns, texts) : null;
   const step = textStep ?? tableStep(bullets, columns, cells);
   const emphasis = textStep ? numberEmphasis(texts, k, textStep.cell.size) : false;
-  const colW = textMode ? Math.floor(TEXT_TABLE_W / (k + 1)) : COL_W[k] ?? Math.floor((1600 - LABEL_W) / Math.max(k, 1));
+  // 체크 표(cells) 열 폭: 버전 1 은 COL_W 표(2열이면 표 폭 1260), 버전 2 는 행 이름 칸 뒤 남는 폭 전부를 열에 나눠 표 폭 1600 (안전 영역 끝까지).
+  // 글 길이 한도는 TABLE_COL_TEXT_W(열 이름 글 폭) 기준이라 그대로다 (열 칸만 넓어지고 글이 들어갈 폭은 줄지 않는다).
+  const cellColW = isLayoutV2(layoutVersion) ? Math.floor((1600 - LABEL_W) / Math.max(k, 1)) : COL_W[k] ?? Math.floor((1600 - LABEL_W) / Math.max(k, 1));
+  const colW = textMode ? Math.floor(TEXT_TABLE_W / (k + 1)) : cellColW;
   const labelW = textMode ? colW : LABEL_W;
   const rowH = ROW_H[n] ?? 120;
   const tableW = labelW + k * colW;

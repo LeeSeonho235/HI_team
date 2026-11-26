@@ -37,6 +37,7 @@ from media.cues import CueMarkerError, parse_markers
 from media.explainer import check_explainer, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, copy_into, resolve_in
 from media.templates import (
+    LAYOUT_VERSIONS,
     CONTRAST_DEFAULT_LABELS,
     DEFAULT_ITEM_CHARS,
     DEFAULT_TEMPLATE,
@@ -263,6 +264,9 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
                 v is not None and (not isinstance(v, str) or not v.strip()) for v in context.values()
             ):
                 raise ScriptInputError(f"{where}: context 는 {', '.join(CONTEXT_KEYS)} 만 가진 객체여야 합니다 (값은 비어 있지 않은 문자열 또는 null)")
+        layout_version = raw.get("layout_version")  # 설명형 배치 버전 (문서 흐름 새 작업만 2). 렌더 입력으로만 넘기고 프롬프트에는 쓰지 않는다
+        if layout_version is not None and (type(layout_version) is not int or layout_version not in LAYOUT_VERSIONS):
+            raise ScriptInputError(f"{where}: layout_version 은 {'|'.join(map(str, LAYOUT_VERSIONS))} 중 하나여야 합니다")
         label, theme = raw.get("label"), raw.get("theme")
         if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_CHARS):
             raise ScriptInputError(f"{where}: label 은 비어 있지 않은 {MAX_LABEL_CHARS}자 이내 문자열이어야 합니다")
@@ -291,6 +295,8 @@ def validate_slides(data: object, warnings: list[dict] | None = None) -> list[di
             scene["regions"] = regions
         if empty_items is not None:  # 프롬프트에만 쓴다 (scenes.json 으로 넘기지 않는다)
             scene["empty_items"] = sorted(empty_items)
+        if layout_version is not None:  # 렌더 입력으로 그대로 전달한다 (scenes.json -> scene props.layoutVersion)
+            scene["layout_version"] = layout_version
         if is_explainer(template):  # 추가 필드 검사·정리 (slideIn·slideOut 은 형식만 보고 넘기지 않는다: lecture 가 덱 순서로 정함)
             chk = check_explainer(template, {**raw, "title": scene["title"], "bullets": scene["bullets"]})
             if chk.error:
@@ -1119,7 +1125,7 @@ def run_script_gen(
         }
         if scene.get("image"):  # 그림은 이 단계의 <out>/media/ 로 복사하고 JSON 에는 상대경로만 둔다
             out_scene["image"] = copy_into(base_dir, scene["image"], out_dir)
-        for key in ("label", "theme", "regions", *EXPLAINER_FIELDS.get(scene["template"], ())):
+        for key in ("label", "theme", "regions", *EXPLAINER_FIELDS.get(scene["template"], ()), "layout_version"):  # layout_version: 문서 흐름 새 작업만 있다
             if key in scene:
                 out_scene[key] = scene[key]
         out_scenes.append(out_scene)

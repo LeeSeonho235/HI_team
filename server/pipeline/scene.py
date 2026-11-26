@@ -26,6 +26,7 @@ from media.subtitles import SubtitleStyleError, scene_subtitle, subtitle_max_lin
 from media.templates import (
     DEFAULT_TEMPLATE,
     EXPLAINER_DEFAULT_THEME,
+    LAYOUT_VERSIONS,
     MAX_LABEL_CHARS,
     PALETTE_IDS,
     RENDERABLE,
@@ -79,6 +80,9 @@ def validate_input(data: dict) -> None:
     label = data.get("label")
     if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_CHARS):
         raise SceneInputError(f"'label' 은 비어 있지 않은 {MAX_LABEL_CHARS}자 이내 문자열이어야 합니다")
+    lv = data.get("layout_version")
+    if lv is not None and (type(lv) is not int or lv not in LAYOUT_VERSIONS):
+        raise SceneInputError(f"'layout_version' 은 {'|'.join(map(str, LAYOUT_VERSIONS))} 중 하나여야 합니다 (현재: {lv!r})")
     theme = data.get("theme")
     if theme is not None and (not isinstance(theme, str) or theme not in PALETTE_IDS):
         raise SceneInputError(f"'theme' 은 {'|'.join(PALETTE_IDS)} 중 하나여야 합니다 (색 문자열은 받지 않습니다)")
@@ -328,6 +332,8 @@ def run_scene(
         "durationInSeconds": duration,
         # 장면 전환 (설명형만): 이웃 씬은 pipeline.lecture 가 덱 순서로 정해 넣는다. 씬 하나만 렌더하면 이웃이 없어 false
         **({k: bool(data.get(k, False)) for k in ("slideIn", "slideOut")} if explainer is not None else {}),
+        # 배치 버전 (설명형만, 2 일 때만 키를 넣는다: 키가 없거나 1 이면 props 가 예전과 바이트까지 같다)
+        **({"layoutVersion": data["layout_version"]} if explainer is not None and data.get("layout_version", 1) != 1 else {}),
         "cues": cues,
         **({"subtitles": sub.cues} if burn else {}),  # 자막 [{start, end, lines}] (renderer subtitle/Subtitle.tsx)
         **({"subtitleStyle": style} if burn and (style := subtitle_render_style(sub_scale, sub_lift)) else {}),  # 자막 크기·위치 (기본이면 키 없음)

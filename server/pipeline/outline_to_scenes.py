@@ -38,7 +38,7 @@ from core.config import Settings, get_settings
 from media import icon_pick
 from media import text_budget as tb
 from media.explainer import check_explainer
-from media.templates import EXPLAINER_DEFAULT_THEME, EXPLAINER_FIELDS, TEMPLATES
+from media.templates import EXPLAINER_DEFAULT_THEME, EXPLAINER_FIELDS, LAYOUT_VERSION_DOC, TEMPLATES
 from pipeline.outline import (
     TOKENS_PER_CHAR,
     Sources,
@@ -580,7 +580,7 @@ def finalize(ctx: Context, slots: list[Slot], fit_info: dict | None = None) -> t
             scenes.append({"section": section, "title": chk.scene["title"], "template": chk.scene["template"],
                            "bullets": chk.scene["bullets"], **fields, "theme": THEME, "role": slot.role,
                            "target_chars": target_chars(slot.role, len(pts), intro_items(ctx, chk.scene) if slot.role == "intro" else 0),
-                           "source_text": source})  # fmt: skip
+                           "source_text": source, "layout_version": LAYOUT_VERSION_DOC})  # fmt: skip
             add_guide(scenes[-1], ctx.section_titles)
             codes = [w["code"] for w in scene_warnings]
             if truncated:
@@ -652,7 +652,7 @@ def simplify_scene(ctx: Context, scene: dict, stage: int = 0) -> dict | None:
         return None
     if text:
         options.append(lines_scene(scene["title"], [text]))
-    keep = {k: scene[k] for k in ("theme", "role", "target_chars", "source_text") if k in scene}
+    keep = {k: scene[k] for k in ("theme", "role", "target_chars", "source_text", "layout_version") if k in scene}
     for new in options[stage:]:
         if check_explainer("explain_lines", new).error is not None:
             continue

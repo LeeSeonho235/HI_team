@@ -90,7 +90,8 @@ export type ExplainTone = "normal" | "warn";
 // 장면 사이 전환 (explainer/SlideTransition.tsx). 둘 다 생략하면 켬. slideIn=false 면 제자리에서 시작(전환 전과 같음),
 // slideOut=false 면 기존 마지막 8프레임 페이드 아웃. 서버는 덱 안에서 앞(뒤) 씬이 설명형이 아니거나 없으면 slideIn(slideOut)을
 // false 로 넘긴다(서버 PR). 강의 경계로 정하지 않는다: 강의 조립은 다시 렌더하지 않는다(규칙 9).
-export type ExplainSlideProps = { slideIn?: boolean; slideOut?: boolean };
+export type ExplainSlideProps = { slideIn?: boolean; slideOut?: boolean; layoutVersion?: number };
+// layoutVersion: 배치 버전 (서버 scene 의 layout_version, 문서 흐름 새 작업만 2). 없거나 2 가 아니면 예전 배치 그대로 (explainer/common.tsx BodyV2).
 export type ExplainLinesProps = SceneBaseProps & ExplainSlideProps & {
   template: "explain_lines";
   bullets: string[]; // 문장 1~4개
