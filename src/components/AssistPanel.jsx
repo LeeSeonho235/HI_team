@@ -204,6 +204,16 @@ export default function AssistPanel({
   const [draft, setDraft] = useState({}) // { script?(①② 보이는 글), bullets?, columns?, texts? }
   const [scriptEditing, setScriptEditing] = useState(false)
   useEffect(() => { setDraft({}); setScriptEditing(false); setSynced('') }, [proposal && proposal.proposal_id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // 대본 입력 칸 높이를 글 높이에 맞춘다 (줄어들지 않고, 길면 늘어나 안쪽 스크롤 없음). 열릴 때·글이 바뀔 때·화면 폭이 바뀔 때 잰다
+  const scriptRef = useRef(null)
+  const scriptValue = typeof draft.script === 'string' ? draft.script : null
+  useLayoutEffect(() => {
+    if (!scriptEditing) return undefined
+    const fit = () => fitHeight(scriptRef.current)
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [scriptEditing, scriptValue])
   // 제안을 받은 뒤 그 장면을 더 고치면 (또는 고친 대본을 되돌리면) 제안은 무효: 다시 부탁해야 한다
   const stale = Boolean(proposal) && !proposalFresh(proposal, drafts, targetN)
   useEffect(() => { if (stale) { setProposal(null); setError(ASSIST_DRAFT_STALE) } }, [stale])
@@ -539,7 +549,7 @@ export default function AssistPanel({
                         <span className="assist-before" role="cell">{head(beforeHead)}<Sentences parts={diff.before} /></span>
                         <span className="assist-after" role="cell">{head('도우미 제안')}
                           {scriptEditing
-                            ? <textarea className="assist-edit-script" value={afterNow} disabled={blocked} aria-label="도우미 제안 대본 고치기" autoFocus
+                            ? <textarea ref={scriptRef} className="assist-edit-script" value={afterNow} disabled={blocked} aria-label="도우미 제안 대본 고치기" autoFocus
                               onChange={(e) => setDraft((d) => ({ ...d, script: e.target.value }))} onBlur={() => setScriptEditing(false)} />
                             : <button type="button" className="assist-edit-open" title="눌러서 대본 고치기" disabled={blocked} onClick={() => setScriptEditing(true)}><Sentences parts={diff.after} /></button>}
                         </span>

@@ -4248,7 +4248,7 @@ button.assist-edit-open:focus-visible { box-shadow: 0 0 0 4px var(--color-surfac
   border-radius: 6px;
   background: var(--color-canvas);
 }
-.assist-edit-script { min-height: 8em; padding: var(--space-2); line-height: 1.6; resize: vertical; }
+.assist-edit-script { padding: var(--space-2); line-height: 1.6; resize: none; overflow: hidden; }
 .assist-table-input { padding: 4px 6px; min-width: 3em; display: block; resize: none; overflow: hidden; line-height: 1.4; }
 /* 표시 칸 표: 행 이름 칸이 약 40%, ✓ 칸들은 남은 폭을 나눈다 */
 .assist-table.is-marks { table-layout: fixed; }
