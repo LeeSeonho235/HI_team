@@ -180,7 +180,7 @@ export default function DocPanel({ config, configError, form, onFormChange, onSu
       {onBusyRetry && <p className="actions busy-retry"><button type="button" className="primary" disabled={submitting} onClick={onBusyRetry}>다시 시도</button></p>}
 
       {/* 분량 안내 줄: 아래 [목차 만들기] 줄 바로 위. 늘 그려 두고 높이를 0 ↔ 내용 높이로 부드럽게 펼친다 (갑자기 생기며 아래가 밀리지 않게).
-          추천 정상이면 PPT 화면과 같은 말투로 "약 N분 영상으로 만들어져요" + 회색 글 한 줄 */}
+          추천 정상이면 "N분 이내 영상으로 만들어져요" + 회색 글 한 줄 */}
       <div className={`recommend-wrap${lineOpen ? ' is-open' : ''}`} aria-hidden={!lineOpen}>
         <div className="recommend-inner">
           <p className={`recommend-line is-${shown.tone}${recInstant ? ' is-instant' : ''}`} role="status">{shown.auto ? emphasizeLength(shown.line) : emphasizePart(shown.line)}</p>
@@ -267,9 +267,9 @@ const CheckMark = () => (
   </svg>
 )
 
-// "약 N분 영상으로 만들어져요"의 "약 N분"을 진하게 (PPT 화면과 같은 모양)
+// "N분 이내 영상으로 만들어져요"의 "N분 이내"를 진하게 (PPT 화면의 "약 N분"과 같은 모양)
 function emphasizeLength(line) {
-  const m = /^(약 \d+분)(.*)$/.exec(line)
+  const m = /^(\d+분 이내)(.*)$/.exec(line)
   return m ? <><strong>{m[1]}</strong>{m[2]}</> : line
 }
 

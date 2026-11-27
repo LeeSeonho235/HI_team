@@ -206,7 +206,8 @@ export default function OutlinePanel({ job, onApprove, approving, approveError, 
           <h3 className="outline-heading">{outline.title}</h3>
           <div className="outline-meta">
             <p className="muted">
-              분량 {outline.minutes}분 · 섹션 {outline.sections.length}개
+              {/* 예상 분량은 보이지 않는다 (11/27 윤서): 올림한 분량 칸이라 실제 영상 길이와 달라 보였다 */}
+              섹션 {outline.sections.length}개
               {outline.warning_count > 0 && ` · 확인할 점 ${outline.warning_count}개`}
             </p>
             <button type="button" className="chip outline-source-toggle" aria-pressed={showSources} onClick={() => setShowSources((v) => !v)}>

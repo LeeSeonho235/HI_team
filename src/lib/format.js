@@ -316,12 +316,13 @@ export function docLengthMode({ ready, rec }) {
   if (!rec || !rec.minutes) return 'manual'
   return rec.over ? 'over' : 'auto'
 }
-// 문서 화면의 분량 안내 한 줄 (모드별). auto 는 화면이 "약 N분"만 진하게 그린다
+// 문서 화면의 분량 안내 한 줄 (모드별). auto 는 화면이 "N분 이내"만 진하게 그린다.
+// "약 N분"이 아니라 "N분 이내": 분량 칸은 예상 길이가 들어가는 가장 짧은 분(올림)이고, 묶인 장면 등으로 실제 영상은 더 짧게 나온다 (11/27 윤서)
 export const DOC_AUTO_NOTE = '내용에 맞춰 분량이 정해져요. 더 길게는 자료를 추가하고, 더 짧게는 자료를 줄여 주세요.'
 export const recommendText = (mode, rec) => {
   if (mode === 'loading') return '분량을 계산하고 있어요…'
   if (mode === 'over') return '내용이 많아 일부만 담겨요'
-  if (mode === 'auto') return `약 ${rec.minutes}분 영상으로 만들어져요`
+  if (mode === 'auto') return `${rec.minutes}분 이내 영상으로 만들어져요`
   return '' // 추천이 없으면 안내 없이 분량 칸만 (틀린 "약 4분"을 보이지 않는다)
 }
 
