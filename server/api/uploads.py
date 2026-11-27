@@ -83,6 +83,7 @@ ERROR_MESSAGES = {
     "proposal_not_found": "도우미 제안을 찾을 수 없어요. 다시 요청해 주세요.",
     "proposal_stale": "그 사이 장면이 바뀌었어요. 도우미에게 다시 요청해 주세요.",
     "assist_base_invalid": "고친 대본이 규칙에 맞지 않아 도우미에게 보낼 수 없어요. 대본 검사 결과를 먼저 확인해 주세요.",
+    "assist_edit_invalid": "고친 내용이 장면 규칙에 맞지 않아요. 강조 표시(①②)는 그대로 두고, 글이 너무 길지 않은지 확인해 주세요.",
     # 문장 미리듣기 (api/scene_speak.py)
     "speak_too_long": "미리듣기 문장이 너무 깁니다",
     "speak_limit_exceeded": "이 영상에서 미리듣기로 만들 수 있는 목소리로 읽을 글자를 다 썼습니다",
@@ -128,7 +129,7 @@ STATUS_CODES = {
     "speak_too_long": 413, "speak_limit_exceeded": 400, "speak_failed": 502,
     "assist_not_configured": 503, "assist_unavailable": 502, "assist_prompt_invalid": 400, "assist_invalid": 422,
     "assist_limit_exceeded": 429, "assist_unsupported": 409, "assist_image_type": 400, "assist_image_too_large": 413,
-    "assist_image_pixels": 413, "assist_image_invalid": 400, "assist_no_photo": 409, "assist_too_long": 502, "assist_undo_none": 409, "assist_undo_changed": 409, "proposal_not_found": 404, "proposal_stale": 409, "assist_base_invalid": 422,
+    "assist_image_pixels": 413, "assist_image_invalid": 400, "assist_no_photo": 409, "assist_too_long": 502, "assist_undo_none": 409, "assist_undo_changed": 409, "proposal_not_found": 404, "proposal_stale": 409, "assist_base_invalid": 422, "assist_edit_invalid": 422,
     "glossary_invalid": 422, "glossary_too_large": 413,
     "real_disabled": 403, "admin_required": 401, "estimate_changed": 409, "estimate_exceeded": 400, "real_not_configured": 503,
     "real_source_invalid": 409, "estimate_timeout": 504, "scenes_gen_failed": 422,

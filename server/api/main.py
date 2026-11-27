@@ -651,11 +651,11 @@ def create_app(
         ip = request.client.host if request.client else "unknown"
         if not edit_limiter.allow(ip):
             raise ApiError("rate_limited")
-        proposal_id = await read_script(request, scene_assist.parse_apply)
+        proposal_id, edit = await read_script(request, scene_assist.parse_apply_request)  # edit: 미리보기에서 고친 대본·표 칸 (선택)
 
         def work() -> dict:
             with approve_lock:  # 같은 작업의 다른 수정, 목차 저장과 겹치지 않게
-                return scene_assist.start_apply(job_id, n, proposal_id, manager, usage)
+                return scene_assist.start_apply(job_id, n, proposal_id, manager, usage, edit=edit)
 
         return await run_in_threadpool(work)
 

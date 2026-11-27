@@ -4223,7 +4223,39 @@ button.ghost.pron-remove {
   line-height: 1.6;
 }
 
-.assist-changed { font-weight: 700; color: var(--color-ink); } /* 미리보기 대본에서 바뀐 문장 */
+.assist-changed { font-weight: 700; color: var(--color-ink); }
+
+/* 도우미 제안 칸에서 직접 고치기 (11/27): 대본은 누르면 입력 칸, 표 화면은 칸마다 입력 칸 */
+button.assist-edit-open {
+  all: unset;
+  display: block;
+  width: 100%;
+  cursor: text;
+  border-radius: 6px;
+  box-shadow: 0 0 0 0 transparent;
+  transition: box-shadow 0.15s;
+}
+button.assist-edit-open:hover:not(:disabled),
+button.assist-edit-open:focus-visible { box-shadow: 0 0 0 4px var(--color-surface-card), 0 0 0 5px var(--color-stone); }
+.assist-edit-script,
+.assist-table-input {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: var(--color-body);
+  border: 1px solid var(--color-stone);
+  border-radius: 6px;
+  background: var(--color-canvas);
+}
+.assist-edit-script { min-height: 8em; padding: var(--space-2); line-height: 1.6; resize: vertical; }
+.assist-table-input { padding: 4px 6px; min-width: 3em; }
+.assist-edit-script:focus,
+.assist-table-input:focus { outline: none; border-color: var(--color-field-focus); }
+.assist-table { width: 100%; border-collapse: collapse; }
+.assist-table th,
+.assist-table td { padding: 4px; text-align: left; vertical-align: top; font-weight: 400; border-bottom: 1px solid var(--color-hairline); }
+.assist-table thead th { color: var(--color-mute); font-weight: 600; }
+.assist-table tbody th { color: var(--color-mute); } /* 미리보기 대본에서 바뀐 문장 */
 
 .assist-col-head {
   display: block;
@@ -4490,7 +4522,8 @@ button.ghost.pron-remove {
   flex: none;
 }
 
-.assist-ask .assist-actions button {
+.assist-ask .assist-actions button,
+.assist-row.is-decide button {
   min-height: 36px;
   padding: 0 16px;
   font-size: var(--font-size-small);
@@ -4604,6 +4637,12 @@ button.ghost.pron-remove {
 /* 입력칸 바로 아래 줄: 왼쪽 이미지 칸, 오른쪽 글자 수 */
 .assist-row.is-count {
   margin-top: var(--space-2);
+}
+
+/* 미리보기 아래 [버리기] [적용]: 오른쪽에 나란히 (크기는 위 [부탁하기]와 같다) */
+.assist-row.is-decide {
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
 
 .assist-row.is-count .assist-count {

@@ -214,7 +214,8 @@ export function suggestAssist(jobId, n, prompt, { image = null, removeImage = fa
 }
 // 되돌리기: 도우미 [적용] 직전의 그 장면으로 (202, 진행은 getEditState). 적용 뒤에 직접 고쳤으면 force: true 가 있어야 한다
 export const undoAssist = (jobId, n, force = false) => assistRequest(jobId, n, 'assist/undo', force ? { force: true } : {})
-export const applyAssist = (jobId, n, proposalId) => assistRequest(jobId, n, 'assist/apply', { proposal_id: proposalId })
+// edit: 미리보기에서 고친 대본·표 칸 {script?, bullets?, columns?, texts?} (있을 때만 보낸다. 서버가 제안을 만들 때와 같은 규칙으로 다시 검사한다)
+export const applyAssist = (jobId, n, proposalId, edit = null) => assistRequest(jobId, n, 'assist/apply', edit ? { proposal_id: proposalId, edit } : { proposal_id: proposalId })
 
 // 다시 만드는 진행: GET /api/jobs/{id} 의 edit 필드 {state, scene, error} (없으면 null)
 export const getEditState = (jobId) => (SCENE_EDIT_FAKE
