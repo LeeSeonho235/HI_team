@@ -200,12 +200,15 @@ export async function speakGlossary(text) {
 const assistRequest = (jobId, n, action, body) => (SCENE_EDIT_FAKE
   ? Promise.reject(new ApiError('assist_not_configured', 503))
   : request(sceneUrl(jobId, n, action), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
-// 사진(File 한 장)이 있으면 multipart (prompt, image), 사진 빼기는 removeImage: true (JSON)
-export function suggestAssist(jobId, n, prompt, { image = null, removeImage = false } = {}) {
-  if (!image) return assistRequest(jobId, n, 'assist', removeImage ? { prompt, remove_image: true } : { prompt })
+// 사진(File 한 장)이 있으면 multipart (prompt, image), 사진 빼기는 removeImage: true (JSON).
+// baseScript: 그 장면의 고친 대본 (있을 때만 base_script 로 보낸다. 없으면 본문은 예전 그대로)
+export function suggestAssist(jobId, n, prompt, { image = null, removeImage = false, baseScript = null } = {}) {
+  const base = typeof baseScript === 'string' ? { base_script: baseScript } : {}
+  if (!image) return assistRequest(jobId, n, 'assist', removeImage ? { prompt, remove_image: true, ...base } : { prompt, ...base })
   if (SCENE_EDIT_FAKE) return Promise.reject(new ApiError('assist_not_configured', 503))
   const form = new FormData()
   form.append('prompt', prompt)
+  if (base.base_script !== undefined) form.append('base_script', base.base_script)
   form.append('image', image, image.name)
   return request(sceneUrl(jobId, n, 'assist'), { method: 'POST', body: form })
 }

@@ -191,6 +191,7 @@ const ERROR_TEXT = {
   assist_undo_changed: '도우미가 바꾼 뒤에 직접 고친 내용이 있어요. 되돌리면 그 내용도 사라져요',
   proposal_not_found: '도우미 제안을 찾을 수 없어요. 다시 요청해 주세요',
   proposal_stale: '그 사이 장면이 바뀌었어요. 도우미에게 다시 요청해 주세요',
+  assist_base_invalid: '고친 대본이 규칙에 맞지 않아 도우미에게 보낼 수 없어요. 대본 검사 결과를 먼저 확인해 주세요',
   glossary_invalid: '읽는 법을 확인해 주세요. 영어 낱말은 영어로 시작하고, 읽는 법은 비워 둘 수 없어요',
   glossary_too_large: '한 번에 보낸 낱말이 너무 많아요',
   real_not_configured: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',

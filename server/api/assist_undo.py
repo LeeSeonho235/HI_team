@@ -5,6 +5,7 @@
 되돌릴 때 클립과 지문을 제자리에 복사하면 run_lecture 의 지문 검사가 맞아 렌더 없이 끝난다 (지문이 맞지 않으면 평소처럼 다시 렌더).
 작업당 디스크 상한: 장면마다 1~3개 클립 x 클립 1개 약 1~2MB, 안전하게 장면 수 x 6MB 정도.
 저장본에는 적용 전의 3_script/scenes.json 장면과 2_scenes/scenes_input.json 장면, 그리고 적용 직후 두 장면의 지문(after_sha)이 들어 있다.
+고친 대본(아직 만들지 않은 수정)을 바탕으로 적용했으면 그 글(draft)도 들어 있다: 되돌린 뒤 화면이 그 장면의 고친 대본으로 다시 살린다.
 되돌리기 때 지금 장면의 지문이 after_sha 와 다르면 "도우미 적용 뒤에 직접 고친" 장면이다.
 """
 
@@ -52,7 +53,7 @@ def image_file(rd: es.ResultDir, n: int) -> Path:
     return _dir(rd) / f"scene_{n:03d}.img"
 
 
-def save(rd: es.ResultDir, n: int, before: dict, before_in: dict, after: dict, after_in: dict) -> None:
+def save(rd: es.ResultDir, n: int, before: dict, before_in: dict, after: dict, after_in: dict, draft: str | None = None) -> None:
     """적용이 끝난 뒤 저장한다 (같은 장면의 이전 저장본은 덮어쓴다). 실패해도 적용 결과에는 영향이 없다 (호출하는 쪽이 로그만 남긴다).
     before 가 사진을 쓰면 그 사진 파일도 함께 복사해 둔다 (되돌릴 때 파일이 없어졌어도 살릴 수 있게)."""
     d = _safe_dir(rd)
@@ -75,6 +76,8 @@ def save(rd: es.ResultDir, n: int, before: dict, before_in: dict, after: dict, a
         img_dest.unlink(missing_ok=True)
     data = {"version": VERSION, "scene": n, "at": datetime.now(UTC).isoformat(timespec="seconds"),
             "before": {"scene": before, "input": before_in}, "after_sha": scene_sha(after, after_in), "image": img_meta}  # fmt: skip
+    if draft is not None:  # 없으면 저장본 모양은 예전 그대로
+        data["draft"] = draft
     path = _file(d, n)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -182,6 +185,9 @@ def load(rd: es.ResultDir, n: int) -> dict | None:
     if img is not None:
         f = image_file(rd, n)
         data["image_src"] = str(f) if f.is_file() and not f.is_symlink() else None
+    draft = data.get("draft")
+    if draft is not None and not (isinstance(draft, str) and draft.strip() and len(draft.encode("utf-8")) <= es.MAX_SCRIPT_BYTES):
+        data.pop("draft")  # 모양이 어긋난 고친 대본만 버린다 (되돌리기는 그대로 된다)
     return data
 
 

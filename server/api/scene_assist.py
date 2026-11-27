@@ -208,17 +208,38 @@ def parse_prompt(raw: bytes, max_chars: int = 200) -> str:
     return text
 
 
-def parse_request(raw: bytes, max_chars: int = 200) -> tuple[str, bool]:
-    """JSON 본문: {"prompt": ...} 또는 {"prompt": ..., "remove_image": true|false}. (요청 글, 사진 빼기)"""
+def parse_request(raw: bytes, max_chars: int = 200) -> tuple[str, bool, str | None]:
+    """JSON 본문: {"prompt": ...} (+ 선택 "remove_image": true|false, "base_script": 문자열). (요청 글, 사진 빼기, 고친 대본 또는 None)
+    base_script 는 모양(문자열)만 본다. 내용 검사는 장면을 읽은 뒤 check_base 가 한다."""
     try:
         body = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise ApiError("bad_request") from None
-    if not isinstance(body, dict) or not set(body) <= {"prompt", "remove_image"} or "prompt" not in body:
+    if not isinstance(body, dict) or not set(body) <= {"prompt", "remove_image", "base_script"} or "prompt" not in body:
         raise ApiError("bad_request")
     if "remove_image" in body and not isinstance(body["remove_image"], bool):
         raise ApiError("bad_request")
-    return parse_prompt(json.dumps({"prompt": body["prompt"]}).encode(), max_chars), bool(body.get("remove_image"))
+    if "base_script" in body and not isinstance(body["base_script"], str):
+        raise ApiError("bad_request")
+    prompt = parse_prompt(json.dumps({"prompt": body["prompt"]}).encode(), max_chars)
+    return prompt, bool(body.get("remove_image")), body.get("base_script")
+
+
+def check_base(base: str | None, cur: dict, cur_in: dict) -> str | None:
+    """[부탁하기]에 함께 온 고친 대본 (아직 만들지 않은 수정): 검사해서 AI 문맥으로 쓸 글을 돌려준다. 없거나 저장된 대본과 같으면 None.
+    빈 글·위험한 글(링크, HTML, 제어문자)·규칙 하드 위반은 assist_base_invalid, 8192바이트 초과는 script_too_large (직접 고치기와 같은 상한)."""
+    if base is None:
+        return None
+    if len(base.encode("utf-8")) > es.MAX_SCRIPT_BYTES:
+        raise ApiError("script_too_large")
+    text = base.strip()
+    if not text or _UNSAFE.search(re.sub(r"\{\{e\d+\}\}", "", text)):
+        raise ApiError("assist_base_invalid")
+    if text == cur["script"]:
+        return None
+    if es.check_script(text, cur_in, cur)["hard"]:
+        raise ApiError("assist_base_invalid")
+    return text
 
 
 def parse_apply(raw: bytes) -> str:
@@ -555,6 +576,8 @@ def load_proposal(job_dir: Path, proposal_id: str, n: int) -> dict:
     data = read_json(path)
     if not isinstance(data, dict) or data.get("scene") != n or not isinstance(data.get("new_scene"), dict) or not isinstance(data.get("new_input"), dict):
         raise ApiError("proposal_not_found")
+    if "base_script" in data and not isinstance(data["base_script"], str):  # 고친 대본을 바탕으로 한 제안 (선택)
+        raise ApiError("proposal_not_found")
     img = data.get("image")
     if img is not None:  # 사진이 있는 제안: 이름 규칙과 파일이 맞아야 한다 (장면의 image 와도 같아야 한다)
         name = img.get("name") if isinstance(img, dict) else None
@@ -613,9 +636,11 @@ def _clean_text(script: str) -> str:
 
 def suggest(job_id: str, n: str, prompt: str, manager: JobManager, usage: real_run.Usage, *, user: str | None = None,
             core: Settings | None = None, llm_factory: Callable | None = None,
-            image: tuple[bytes, str | None] | None = None, remove_image: bool = False) -> dict:  # fmt: skip
+            image: tuple[bytes, str | None] | None = None, remove_image: bool = False, base_script: str | None = None) -> dict:  # fmt: skip
     """[도우미에게 부탁하기]: 제안을 만들어 저장하고 미리보기를 돌려준다. 영상은 만들지 않는다 (AI 호출은 많아야 2번).
-    image: (바이트, 파일 이름) 사진 한 장 -> image_focus 장면. remove_image: 사진이 있는 장면에서 사진을 뺀다 (둘은 함께 못 쓴다)."""
+    image: (바이트, 파일 이름) 사진 한 장 -> image_focus 장면. remove_image: 사진이 있는 장면에서 사진을 뺀다 (둘은 함께 못 쓴다).
+    base_script: 그 장면의 고친 대본 (아직 만들지 않은 수정). 있으면 AI 문맥과 미리보기 "지금"의 대본으로 쓰고 제안에 남긴다
+    (적용하면 되돌리기 저장본의 draft 가 된다). 목소리 유지·새 음성 글자 수는 실제 음성이 있는 저장된 대본과 비교한다."""
     store, settings = manager.store, manager.settings
     job_dir = store.job_dir(job_id)
     se.require_editable(store, job_dir, settings.real_auto_enabled())
@@ -632,6 +657,8 @@ def suggest(job_id: str, n: str, prompt: str, manager: JobManager, usage: real_r
             raise ApiError("assist_unsupported")
     elif cur.get("template") not in ALLOWED_TEMPLATES:
         raise ApiError("assist_unsupported")
+    base = check_base(base_script, cur, cur_in)  # 고친 대본 검사도 호출 전에 (비용 없이 거절한다)
+    shown = {**cur, "script": base} if base is not None else cur  # AI 와 미리보기 "지금"이 보는 장면
     photo = prepare_image(*image) if image is not None else None  # 사진 검사는 호출 전에 (비용 없이 거절한다)
     try:
         llm = (llm_factory or get_assist_llm)(core or get_settings())  # 키가 없으면 여기서 거절 (호출하지 않았다)
@@ -654,7 +681,7 @@ def suggest(job_id: str, n: str, prompt: str, manager: JobManager, usage: real_r
         llm_kw = {"images": [str(small)]}
     try:
         for _attempt in range(2):  # 처음 한 번 + 어긴 규칙을 알려 주고 한 번
-            system, user_msg = build_prompts(cur, cur_in, prompt, issues, photo=photo is not None, remove_photo=remove_image)
+            system, user_msg = build_prompts(shown, cur_in, prompt, issues, photo=photo is not None, remove_photo=remove_image)
             raw = llm.generate_json(system, user_msg, AssistOut, timeout=float(settings.assist_timeout_sec), **llm_kw)
             built = build(raw, cur, cur_in, display, photo.ref if photo else None)
             if built.ok and (best is None or len(built.issues) <= len(best.issues)):
@@ -678,10 +705,12 @@ def suggest(job_id: str, n: str, prompt: str, manager: JobManager, usage: real_r
     pid = uuid.uuid4().hex
     record = {"id": pid, "scene": int(n), "base_sha": base_sha, "at": datetime.now(UTC).isoformat(timespec="seconds"),
               "new_scene": scene, "new_input": scene_in}  # fmt: skip
+    if base is not None:
+        record["base_script"] = base
     if photo:
         record["image"] = {"name": photo.name}
     save_proposal(job_dir, record, photo.store if photo else None)
-    body = {"proposal_id": pid, "scene": int(n), "before": _view(cur), "after": _view(scene), "template_changed": scene["template"] != cur["template"],
+    body = {"proposal_id": pid, "scene": int(n), "before": _view(shown), "after": _view(scene), "template_changed": scene["template"] != cur["template"],
             "warnings": built.warnings, "notes": built.notes, "rerender": rerender_info(cur_scenes, int(n), scene["template"])}  # fmt: skip
     if photo or remove_image:  # 사진을 건드리는 요청만: 썸네일과 목소리 안내 (글만 바꾸는 요청의 응답 모양은 그대로다)
         kept = _clean_text(scene["script"]) == _clean_text(cur["script"])
@@ -839,7 +868,7 @@ def apply_scene_change(
         pending.unlink(missing_ok=True)
         if not undo and res.get("changed"):  # 이 [적용] 직전 상태를 저장한다 (장면마다 1단계). 저장이 안 돼도 적용은 이미 끝났다
             try:
-                assist_undo.save(rd, scene, cur, cur_in, new, new_in)
+                assist_undo.save(rd, scene, cur, cur_in, new, new_in, draft=proposal.get("base_script"))  # 고친 대본은 되돌릴 때 다시 살린다
                 if clips_kept:
                     assist_undo.commit_clips(rd, scene)
             except Exception as e:  # noqa: BLE001
@@ -926,8 +955,9 @@ def start_apply(job_id: str, n: str, proposal_id: str, manager: JobManager, usag
 
 
 def _launch(manager: JobManager, usage: real_run.Usage | None, job_id: str, job_dir: Path, n: str, scene: dict, cur_scenes: list[dict],
-            proposal: dict, after_ok: Callable[[Path], None]) -> dict:  # fmt: skip
-    """[적용]과 [되돌리기]가 함께 쓰는 시작부: 진짜 음성 글자 예약 -> 수정 기록 시작 -> 뒤에서 그 장면만 다시 만들기."""
+            proposal: dict, after_ok: Callable[[Path], None], extra: dict | None = None) -> dict:  # fmt: skip
+    """[적용]과 [되돌리기]가 함께 쓰는 시작부: 진짜 음성 글자 예약 -> 수정 기록 시작 -> 뒤에서 그 장면만 다시 만들기.
+    extra: 응답에 더할 값 (되돌리기의 draft). 없으면 응답은 {"job_id", "state"} 그대로다."""
     store = manager.store
     changed = proposal["new_scene"]["script"] != scene["script"]
     voice = se.real_voice(store, job_dir)
@@ -972,7 +1002,7 @@ def _launch(manager: JobManager, usage: real_run.Usage | None, job_id: str, job_
             usage.release(hold[0], hold[1])
         raise
     log.info("job %s scene %s assist %s started", job_id, n, "undo" if proposal.get("undo") else "apply")
-    return {"job_id": job_id, "state": "running"}
+    return {"job_id": job_id, "state": "running", **(extra or {})}
 
 
 # ---------------------------------------------------------------- 되돌리기: 도우미 [적용] 직전의 장면으로 (장면마다 1단계)
@@ -1009,5 +1039,6 @@ def start_undo(job_id: str, n: str, force: bool, manager: JobManager, usage: rea
     if not force and assist_undo.scene_sha(scene, scene_in) != snap["after_sha"]:
         raise ApiError("assist_undo_changed")
     proposal = {"new_scene": snap["before"]["scene"], "new_input": snap["before"]["input"], "undo": True, "image_src": snap.get("image_src")}
+    draft = snap.get("draft")  # 고친 대본을 바탕으로 적용했으면: 화면이 되돌린 뒤 그 장면의 고친 대본으로 다시 살린다 (응답에만 싣는다)
     return _launch(manager, usage, job_id, job_dir, n, scene, cur_scenes, proposal,
-                   lambda d: assist_undo.drop(es.ResultDir(*se.target(store, d)), int(n)))  # fmt: skip
+                   lambda d: assist_undo.drop(es.ResultDir(*se.target(store, d)), int(n)), {"draft": draft} if draft is not None else None)  # fmt: skip

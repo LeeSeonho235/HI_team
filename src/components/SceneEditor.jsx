@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence,
 } from '../api'
-import { ASSIST_UNDO_NOTICE } from '../lib/assist'
+import { ASSIST_UNDO_DRAFT_NOTICE, ASSIST_UNDO_NOTICE } from '../lib/assist'
+import { assistBase, draftsAfterAssist } from '../lib/assistDraft'
 import { eulReul } from '../lib/josa'
 import { retryOnBusy } from '../lib/editRetry'
 import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, versionedUrl } from '../lib/format'
@@ -37,7 +38,7 @@ const SCENE_END_EARLY = 0.3
 // 도우미 적용이 끝났다는 안내: 잘 보이게 영상 바로 위에 띄운다 (다른 안내는 그대로 아래)
 const ASSIST_DONE_NOTICE = '도우미가 바꾼 내용을 반영했어요. 영상을 확인해 보세요'
 // 되돌리기가 끝났다는 안내: 같은 자리(영상 바로 위)에 띄운다
-const isTopNotice = (n) => n === ASSIST_DONE_NOTICE || n === ASSIST_UNDO_NOTICE
+const isTopNotice = (n) => n === ASSIST_DONE_NOTICE || n === ASSIST_UNDO_NOTICE || n === ASSIST_UNDO_DRAFT_NOTICE
 // 스크롤: 움직임 줄이기를 켠 사용자는 부드럽게 말고 바로 옮긴다
 const scrollPage = (top) => {
   const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -425,6 +426,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   }, [])
 
   const assistTarget = useRef(null) // 도우미 적용을 시작한 장면 번호
+  const undoDraft = useRef(null) // {n, draft}: 되돌리기 응답의 고친 대본 (되돌리기가 끝나면 그 장면의 고친 대본으로 살린다)
 
   // 다시 만드는 동안은 아래 진행 문구를 보며 기다리므로, 끝나거나 막히면 결과가 화면 밖일 수 있다: 새로 뜬 것으로 스크롤한다.
   // 도우미 반영(되돌리기) 안내 → 페이지 맨 위 ("대본 수정" 제목부터 안내·영상까지), 오류 문구·빨간 검사 결과 → 그 자리로.
@@ -519,10 +521,19 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             }
             return
           }
-          if (rebuilding.kind === 'assist') { // 도우미가 바꾼 장면 하나 (고쳐 둔 대본은 없을 때만 쓸 수 있다)
+          if (rebuilding.kind === 'assist') { // 도우미가 바꾼 장면 하나 (다른 장면의 고친 대본은 그대로 둔다)
             setRebuilding(null)
-            if (edit && edit.state === 'failed') setActionError(`${rebuilding.undo ? '이전 모습으로 되돌리지 못했어요' : '도우미가 바꾼 내용을 만들지 못했어요'}. 영상은 그대로예요 (${errorText(edit.error)})`)
-            else setNotice(rebuilding.undo ? ASSIST_UNDO_NOTICE : ASSIST_DONE_NOTICE)
+            const failed = Boolean(edit && edit.state === 'failed')
+            // 적용 성공: 바탕이 된 고친 대본을 지운다 (도우미 결과가 대신한다). 되돌리기 성공: 그때 고쳤던 대본을 다시 살린다. 실패: 그대로.
+            // load 보다 먼저 바꿔야 showScene 이 그 장면을 옛 고친 대본으로 가리지 않는다
+            const next = draftsAfterAssist(draftsRef.current, rebuilding.scene, { ok: !failed, undo: rebuilding.undo, base: rebuilding.base, restore: rebuilding.restore })
+            const restored = Boolean(rebuilding.undo && next !== draftsRef.current)
+            if (next !== draftsRef.current) {
+              draftsRef.current = next
+              setDrafts(next)
+            }
+            if (failed) setActionError(`${rebuilding.undo ? '이전 모습으로 되돌리지 못했어요' : '도우미가 바꾼 내용을 만들지 못했어요'}. 영상은 그대로예요 (${errorText(edit.error)})`)
+            else setNotice(rebuilding.undo ? (restored ? ASSIST_UNDO_DRAFT_NOTICE : ASSIST_UNDO_NOTICE) : ASSIST_DONE_NOTICE)
             savedRef.current()
             load(rebuilding.scene)
             return
@@ -979,12 +990,18 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   }
   const unsureCount = pron ? unsureByScene(pron.unsure) : {}
   // 도우미 적용·되돌리기를 시작했다: 그 장면으로 이동해 다시 만드는 중을 보이고, 끝나면 그 장면을 잠깐 강조한다
+  // 다른 장면으로 옮기기 전에 지금 장면의 입력 중인 글을 고친 대본에 남긴다 (장면 목록의 go 와 같다)
   function startAssistRebuild(n, undo) {
     setActionError(''); setNotice('')
+    const now = saveDrafts() || draftsRef.current
+    const base = undo ? null : assistBase(now, n) // [적용]: 제안의 바탕 글 (AssistPanel 이 적용 직전에 지금 고친 대본과 같은지 확인했다)
+    const pending = undoDraft.current
+    undoDraft.current = null
+    const restore = undo && pending && pending.n === n ? pending.draft : null
     assistTarget.current = n
     const t = scenes.find((x) => x.n === n)
     if (t && t.n !== scene.n) showScene(t)
-    setRebuilding({ kind: 'assist', undo, scene: n, scenes: [n], startedAt: Date.now(), queue: [], done: 0, total: 1, keep: n })
+    setRebuilding({ kind: 'assist', undo, base, restore, scene: n, scenes: [n], startedAt: Date.now(), queue: [], done: 0, total: 1, keep: n })
   }
   const rebuildingScene = (n) => Boolean(rebuilding && (rebuilding.scene === n || (rebuilding.scenes || []).includes(n)))
 
@@ -1042,8 +1059,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             좁은 화면에서는 목록 바로 위 (styles.css .scene-edit-assist) */}
         <div className="scene-edit-assist">
         <AssistPanel
-          jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking || pendingDrafts}
-          why={pendingDrafts ? '고친 대본이 있을 때는 도우미를 쓸 수 없어요. 먼저 [이대로 만들기]로 반영해 주세요' : undefined}
+          jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking}
+          drafts={allDrafts} onPrepare={saveDrafts} onUndoDraft={(n, draft) => { undoDraft.current = { n, draft } }}
           undoList={data.assist_undo}
           onApplied={(n) => startAssistRebuild(n, false)}
           onPickScene={(n) => { // 도우미 창에서 장면을 고르거나 요청 글에서 다른 장면을 말하면: 영상은 그 장면 처음에서 멈춘 채로, 장면 목록도 그 장면으로. 옮기지 못했으면 false
