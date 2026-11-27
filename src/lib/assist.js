@@ -51,6 +51,12 @@ export function rerenderText(rerender) {
 const screenAndScript = (v) => JSON.stringify([v.template, v.title, v.bullets || [], v.fields || {}, v.script])
 export const sameProposal = (p) => Boolean(p && p.before && p.after) && !p.image && screenAndScript(p.before) === screenAndScript(p.after)
 export const ASSIST_SAME = '바꿀 내용을 찾지 못해서 지금 장면과 같아요. 무엇을 어떻게 바꿀지 조금 더 자세히 적어 주세요.'
+// 표로 바꿔 달라는 요청이었는데 그대로 돌아왔으면: 도우미 규칙상 비교할 대상·기준이 없는 장면이다 (#251). 요청 글로만 판단한다
+export const ASSIST_SAME_TABLE = '이 장면에는 표로 나눠 비교할 내용이 없어서 그대로 두었어요. 다른 방법으로 바꿔 보거나, 비교할 내용이 있는 장면에서 해 보세요.'
+// '표' 앞이 한글이면(목표·대표·발표) 표 요청이 아니고, 뒤가 시·정·현·준이면(표시·표정·표현·표준) 다른 낱말이다
+const TABLE_ASK = /비교|(?<![가-힣])표(?![시정현준])/
+export const asksTable = (prompt) => TABLE_ASK.test(String(prompt || ''))
+export const sameText = (prompt) => (asksTable(prompt) ? ASSIST_SAME_TABLE : ASSIST_SAME)
 
 // 전/후 비교 줄: 화면 글(제목·항목)과 대본. 바뀐 줄만 changed
 const joined = (v) => (v.bullets || []).join(' / ')

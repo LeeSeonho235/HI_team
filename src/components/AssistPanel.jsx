@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, syncAssistScript, undoAssist } from '../api'
-import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, ASSIST_SAME, ASSIST_SYNC_LABEL, sameProposal, applyEdit, syncEdit, syncErrorText, syncKey, assistErrorText, cellMark, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
+import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, ASSIST_SYNC_LABEL, sameProposal, sameText, applyEdit, syncEdit, syncErrorText, syncKey, assistErrorText, cellMark, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, sceneHasNumber, namedPhoto, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, targetLine, targetProblem } from '../lib/assistTarget'
 import { ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, assistBase, proposalFresh, undoBlockedWhy } from '../lib/assistDraft'
 import { sceneKindName } from '../lib/format'
@@ -173,7 +173,7 @@ export default function AssistPanel({
   const [loading, setLoading] = useState(false)
   const [proposal, setProposal] = useState(null)
   const [error, setError] = useState('')
-  const [same, setSame] = useState(false) // 방금 받은 제안이 지금 장면과 똑같았다 (ASSIST_SAME)
+  const [same, setSame] = useState('') // 방금 받은 제안이 지금 장면과 똑같았을 때 보일 안내 (요청이 표면 ASSIST_SAME_TABLE, 아니면 ASSIST_SAME)
   const [applying, setApplying] = useState(false)
   const [undoing, setUndoing] = useState(false)
   const [undoAsk, setUndoAsk] = useState(false) // 그 뒤에 직접 고친 장면: 되돌릴지 한 번 더 묻는 중
@@ -199,7 +199,7 @@ export default function AssistPanel({
   const undo = undoInfo(undoList, targetN)
   const undoWhy = undoBlockedWhy(drafts, targetN) // 그 장면에 고친 대본이 있으면 되돌리기를 막는다 (되돌린 장면이 고친 대본에 가려진다)
 
-  useEffect(() => { setProposal(null); setError(''); setSame(false); setUndoAsk(false); setUndoError(''); setMoved((m) => (m === targetN ? m : null)) }, [targetN])
+  useEffect(() => { setProposal(null); setError(''); setSame(''); setUndoAsk(false); setUndoError(''); setMoved((m) => (m === targetN ? m : null)) }, [targetN])
   // 미리보기에서 고친 칸 (도우미 제안의 대본·표). 새 제안을 받거나 버리면 비운다
   const [draft, setDraft] = useState({}) // { script?(①② 보이는 글), bullets?, columns?, texts? }
   const [scriptEditing, setScriptEditing] = useState(false)
@@ -275,13 +275,13 @@ export default function AssistPanel({
     const base = assistBase(latest, target.n)
     setLoading(true)
     setError('')
-    setSame(false)
+    setSame('')
     setProposal(null)
     try {
       const prompt = ps.ok ? text.trim() : '사진을 빼 주세요'
       const p = await suggestAssist(jobId, target.n, prompt, { image: removeImage ? null : file, removeImage, baseScript: base })
       if (!alive.current) return
-      if (validProposal(p) && sameProposal(p)) setSame(true) // 지금과 똑같은 제안: 미리보기·[적용] 없이 안내 한 줄만
+      if (validProposal(p) && sameProposal(p)) setSame(sameText(prompt)) // 지금과 똑같은 제안: 미리보기·[적용] 없이 안내 한 줄만
       else if (validProposal(p)) setProposal({ ...p, base }) // base: 이 제안의 바탕 글 (그 뒤에 더 고쳤는지 본다)
       else setError(assistErrorText('assist_unavailable'))
     } catch (e) {
@@ -486,7 +486,7 @@ export default function AssistPanel({
           {!problem && moved === target.n && movedNoteApplies(support, Boolean(file)) && <p className="assist-note" role="status">{movedNoteText(target.n)}</p>}
 
           {error && <p className="error-text" role="alert">{error}</p>}
-          {same && !error && <p className="assist-same" role="status">{ASSIST_SAME}</p>}
+          {same && !error && <p className="assist-same" role="status">{same}</p>}
 
           {proposal && (
             <div className="assist-preview" aria-label="도우미 제안 미리보기">
