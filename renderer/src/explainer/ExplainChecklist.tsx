@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { BodyV2, EX_CONTENT_BOTTOM, ExTitle, appearFrame, dimmed, isLayoutV2, progress } from "./common";
 import { TEXT_W, checklistStep } from "./textBudget";
 
-import { COUNT, ListCard, ListRowBack, V3Text, exRootBg, isLayoutV3, listCardGeometry } from "./v3";
+import { COUNT, ListCard, ListRowBack, V3Text, exRootBg, isLayoutV3, listCardGeometry, enterV3 } from "./v3";
 import type { ExplainChecklistProps } from "../types";
 
 export type { ExplainChecklistProps };
@@ -25,6 +25,7 @@ const OFF_COLOR = "#B8BEC9"; // 켜지기 전 동그라미 (글자가 아닌 도
 export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainChecklistProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
+  const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
@@ -37,7 +38,7 @@ export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, 
     <>
       {bullets.map((text, i) => {
         const start = appearFrame(valid, i, 20 + i * ENTER_STAGGER);
-        const enter = fadeUp(frame, start);
+        const enter = enterAt(frame, start);
         const on = progress(frame, start + CHECK_DELAY, CHECK_FRAMES);
         return (
           <div
@@ -74,7 +75,7 @@ export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, 
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} />
       {card ? (
         <ListCard pad={card.pad} gap={card.gap}>{rows}</ListCard>
       ) : isLayoutV2(layoutVersion) ? (

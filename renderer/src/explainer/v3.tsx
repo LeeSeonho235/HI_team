@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from "remotion";
 import { useSlideIn } from "./SlideTransition";
 import { BodyV2, EX_CONTENT_BOTTOM, MarkedText } from "./common";
 import { numberLead } from "./textBudget";
@@ -230,3 +230,15 @@ export const ListCard = ({ pad, gap, children }: { pad: number; gap: number; chi
     </BodyV2>
   );
 };
+
+// 등장 모션 (후보 6): fadeUp(15프레임, 24px, 직선) 대신 20프레임, 16px, 끝이 부드럽게 멈추는 곡선. 불투명도는 앞 14프레임에 다 올라온다.
+// fadeUp(layouts/TitleBullets.tsx)은 PPT 흐름 템플릿도 써서 바꾸지 않는다. 시작 프레임(말하는 시각)은 같다.
+export const ENTER = { frames: 20, opacityFrames: 14, distance: 16 };
+const enterEase = Easing.bezier(0.22, 1, 0.36, 1);
+export const enterV3 = (frame: number, start: number) => ({
+  opacity: interpolate(frame, [start, start + ENTER.opacityFrames], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }),
+  transform: `translateY(${interpolate(frame, [start, start + ENTER.frames], [ENTER.distance, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: enterEase })}px)`,
+});
+// 지금 말하는 항목 카드는 살짝 떠오른다 (h: 0~1 강조도). 위로 LIFT px 와 그림자 한 겹 (꼬리 <= 6 + 14 = 20 이지만 6px 올라가 아래 끝은 그대로 이하)
+export const LIFT = 6;
+export const liftShadow = (h: number) => (h > 0 ? `, 0 6px 14px rgba(16, 24, 40, ${(0.1 * h).toFixed(4)})` : "");

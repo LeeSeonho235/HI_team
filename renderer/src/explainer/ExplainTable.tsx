@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, appearFrame, dimmed, isLayoutV2, toneAt } from "./common";
 import { NUMBER_SCALE, TEXT_W, cellAt, numberEmphasis, numberLead, tableStep, tableTextStep, textAt } from "./textBudget";
 
-import { COUNT, CountNumber, cardStyle, exRootBg, isLayoutV3 } from "./v3";
+import { COUNT, CountNumber, cardStyle, exRootBg, isLayoutV3, enterV3 } from "./v3";
 import type { ExplainTableProps } from "../types";
 
 export type { ExplainTableProps };
@@ -39,6 +39,7 @@ const TABLE_CARD_Y = 16;
 export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainTableProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
+  const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
   const frame = useCurrentFrame();
   const n = bullets.length;
   const k = columns.length;
@@ -56,11 +57,11 @@ export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, aud
   const rowH = ROW_H[n] ?? 120;
   const tableW = labelW + k * colW;
   const rowTop = (r: number) => EX_BODY_TOP + HEAD_H + r * rowH;
-  const headEnter = fadeUp(frame, 6);
+  const headEnter = enterAt(frame, 6);
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} />
       {v3 ? (
         <div
           style={{
@@ -104,7 +105,7 @@ export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, aud
       <div style={{ position: "absolute", left: EX.padX, top: EX_BODY_TOP + HEAD_H - HEAD_RULE, width: tableW, height: HEAD_RULE, backgroundColor: theme.primary, opacity: headEnter.opacity }} />
       {bullets.map((text, r) => {
         const start = appearFrame(valid, r, 24 + r * ENTER_STAGGER);
-        const enter = fadeUp(frame, start);
+        const enter = enterAt(frame, start);
         const h = state.highlight[r];
         const warn = toneAt(tones, r) === "warn";
         const color = warn ? EX.warn : theme.primary;

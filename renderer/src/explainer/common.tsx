@@ -4,7 +4,7 @@ import { EX, EX_BODY_TOP } from "../theme/explainer";
 import { FPS } from "../theme/tokens";
 import { fadeUp, type validCues } from "../layouts/TitleBullets";
 import { useSlideIn } from "./SlideTransition";
-import { HIGHLIGHT } from "./v3";
+import { ENTER, HIGHLIGHT, enterV3 } from "./v3";
 
 // 설명형 템플릿 공용: 제목 블록, 요소가 나타나는 프레임, 밑줄이 그려지는 핵심어.
 type ValidCues = ReturnType<typeof validCues>;
@@ -27,8 +27,13 @@ export const progress = (frame: number, start: number, frames: number) => interp
 
 // 들어오기가 켜져 있으면 제목은 처음부터 보인다(캔버스와 함께 밀려 들어옴). fadeUp 은 15프레임이라 시작을 -15 로 당기면
 // 프레임 0 부터 끝난 상태(opacity 1, translateY(0px))이고, 그 뒤 프레임의 스타일은 원래와 같다.
-export const ExTitle = ({ title, frame, point }: { title: string; frame: number; point: string }) => (
-  <div style={{ ...fadeUp(frame, useSlideIn() ? -15 : 0) }}>
+// v3(배치 버전 3): 등장 곡선만 enterV3 (20프레임이라 들어오기 때는 -20 으로 당긴다).
+export const ExTitle = ({ title, frame, point, v3 }: { title: string; frame: number; point: string; v3?: boolean }) => {
+  const slideIn = useSlideIn();
+  return <ExTitleBody title={title} point={point} enter={v3 ? enterV3(frame, slideIn ? -ENTER.frames : 0) : fadeUp(frame, slideIn ? -15 : 0)} />;
+};
+const ExTitleBody = ({ title, point, enter }: { title: string; point: string; enter: CSSProperties }) => (
+  <div style={{ ...enter }}>
     <div style={{ width: EX.titleBarW, height: EX.titleBarH, borderRadius: EX.titleBarH / 2, backgroundColor: point, marginBottom: EX.titleBarGap }} />
     <h1
       style={{

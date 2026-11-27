@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { BodyV2, ExTitle, MarkedText, appearFrame, dimmed, isLayoutV2, progress } from "./common";
 import { TEXT_W, calloutBadgeStep, calloutStep, validMark } from "./textBudget";
 
-import { CARD, COUNT, V3Text, boxCardStyle, exRootBg, highlightColors, isLayoutV3 } from "./v3";
+import { CARD, COUNT, V3Text, boxCardStyle, exRootBg, highlightColors, isLayoutV3, enterV3 } from "./v3";
 import type { ExplainCalloutProps } from "../types";
 
 export type { ExplainCalloutProps };
@@ -27,6 +27,7 @@ const UNDERLINE_FRAMES = 12;
 export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainCalloutProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
+  const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
@@ -37,7 +38,7 @@ export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, d
   const badgeStep = calloutBadgeStep(label);
   const body = calloutStep(bullets, marks);
   const rowH = Math.max(ICON, badgeStep.lines * badgeStep.lineH); // 넘는 라벨(계약 위반)은 줄 수만큼 높인다
-  const boxEnter = fadeUp(frame, 6);
+  const boxEnter = enterAt(frame, 6);
   const iconScale = interpolate(frame, [6, 18], [0.6, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   // 테두리 상자 (버전 1: EX_BODY_TOP 에 붙임, 버전 2: BodyV2 가 세로 자리를 정함). 속성 순서는 예전 인라인 스타일과 같다
   const boxStyle = { boxSizing: "border-box", width: 1600, padding: PAD, border: `${EX.lineStroke}px solid ${color}`, borderRadius: 24, ...boxEnter } as const;
@@ -68,7 +69,7 @@ export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, d
       <div style={{ display: "flex", flexDirection: "column", gap: ROW_GAP, marginTop: BADGE_GAP, paddingLeft: ICON + ICON_GAP }}>
         {bullets.map((text, i) => {
           const start = appearFrame(valid, i, 24 + i * ENTER_STAGGER);
-          const enter = fadeUp(frame, start);
+          const enter = enterAt(frame, start);
           return (
             <div
               key={i}
@@ -97,7 +98,7 @@ export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, d
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} />
       {isLayoutV2(layoutVersion) ? (
         <BodyV2 style={v3 ? boxStyleV3 : boxStyle}>{inner}</BodyV2>
       ) : (

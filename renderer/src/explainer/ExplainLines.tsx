@@ -8,7 +8,7 @@ import { BodyV2, ExTitle, MarkedText, appearFrame, dimmed, isLayoutV2, progress,
 import { TEXT_W, linesStep, validMark } from "./textBudget";
 import { EX_CONTENT_BOTTOM } from "./common";
 
-import { COUNT, ListCard, ListRowBack, V3Text, exRootBg, highlightColors, isLayoutV3, listCardGeometry } from "./v3";
+import { COUNT, ListCard, ListRowBack, V3Text, exRootBg, highlightColors, isLayoutV3, listCardGeometry, enterV3 } from "./v3";
 import type { ExplainLinesProps } from "../types";
 
 export type { ExplainLinesProps };
@@ -25,6 +25,7 @@ const UNDERLINE_FRAMES = 12;
 export const ExplainLines = ({ title, bullets, icons, marks, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainLinesProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
+  const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
@@ -38,7 +39,7 @@ export const ExplainLines = ({ title, bullets, icons, marks, tones, audioSrc, du
     <>
       {bullets.map((text, i) => {
         const start = appearFrame(valid, i, 20 + i * ENTER_STAGGER);
-        const enter = fadeUp(frame, start);
+        const enter = enterAt(frame, start);
         const color = toneAt(tones, i) === "warn" ? EX.warn : theme.primary;
         return (
           <div
@@ -75,7 +76,7 @@ export const ExplainLines = ({ title, bullets, icons, marks, tones, audioSrc, du
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} />
       {card ? (
         <ListCard pad={card.pad} gap={card.gap}>{rows}</ListCard>
       ) : isLayoutV2(layoutVersion) ? (
