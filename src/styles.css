@@ -4251,6 +4251,11 @@ button.assist-edit-open:focus-visible { box-shadow: 0 0 0 4px var(--color-surfac
 .assist-table-input { padding: 4px 6px; min-width: 3em; }
 .assist-edit-script:focus,
 .assist-table-input:focus { outline: none; border-color: var(--color-field-focus); }
+/* 표 줄: 두 칸에 나란히 두면 표가 좁아 칸 글이 잘리고 넘쳐서, 지금 / 도우미 제안을 위아래로 쌓는다 (11/27) */
+.assist-line.is-table { grid-template-columns: 5.5em 1fr; }
+.assist-line.is-table .assist-key { grid-row: 1 / span 2; }
+.assist-line.is-table .assist-before,
+.assist-line.is-table .assist-after { grid-column: 2; }
 .assist-table { width: 100%; border-collapse: collapse; }
 .assist-table th,
 .assist-table td { padding: 4px; text-align: left; vertical-align: top; font-weight: 400; border-bottom: 1px solid var(--color-hairline); }
@@ -4314,9 +4319,13 @@ button.assist-edit-open:focus-visible { box-shadow: 0 0 0 4px var(--color-surfac
 
 @media (max-width: 720px) {
   .assist-head,
-  .assist-line {
+  .assist-line,
+  .assist-line.is-table {
     grid-template-columns: 1fr;
   }
+  .assist-line.is-table .assist-key { grid-row: auto; }
+  .assist-line.is-table .assist-before,
+  .assist-line.is-table .assist-after { grid-column: auto; }
 }
 
 /* ---- AI 도우미: 대상 장면, 예시 버튼, 사진 칸 (입력창 안쪽) ---- */

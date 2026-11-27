@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, undoAssist } from '../api'
-import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, applyEdit, assistErrorText, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
+import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, applyEdit, assistErrorText, cellMark, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, targetLine, targetProblem } from '../lib/assistTarget'
 import { ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, assistBase, proposalFresh, undoBlockedWhy } from '../lib/assistDraft'
 import { sceneKindName } from '../lib/format'
@@ -131,7 +131,7 @@ function TableBox({ table, draft, edit = false, disabled = false, onChange = () 
             {(texts[i] || []).map((cell, j) => (
               <td key={j}>{table.editable
                 ? field(cell, `행 ${i + 1} 열 ${j + 1}`, (v) => onChange({ texts: texts.map((row, k) => (k === i ? setAt(row, j, v) : row)) }))
-                : cell}</td>
+                : cellMark(cell)}</td>
             ))}
           </tr>
         ))}
@@ -465,6 +465,8 @@ export default function AssistPanel({
                 {rows.map((r, i) => {
                   const head = (text) => i === 0 && <span className="assist-col-head" aria-hidden="true">{text}</span>
                   if (r.key === 'bullets' && afterTable) { // 표 화면: 행 이름·열 이름·글 칸을 칸에서 바로 고친다
+                    // 표는 지금 / 도우미 제안을 위아래로 쌓아 줄 전체 너비를 쓴다. 그래서 머리글도 첫 줄이 아니어도 늘 보인다
+                    const head = (text) => <span className="assist-col-head" aria-hidden="true">{text}</span>
                     const beforeTable = tableOf(proposal.before)
                     return (
                       <div key={r.key} className="assist-line is-table" role="row">

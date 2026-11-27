@@ -102,6 +102,10 @@ export function tableOf(view) {
   }
 }
 
+// 표시 칸 표(cells)의 칸 값 -> 화면에 보일 기호 (영상 대본 만들기 server/pipeline/script_gen.py TABLE_CELL_MARKS 와 같은 기호)
+const CELL_MARKS = { check: '✓', x: '✗', none: '-' }
+export const cellMark = (v) => (Object.prototype.hasOwnProperty.call(CELL_MARKS, v) ? CELL_MARKS[v] : v)
+
 // 고친 대본의 강조 표시(①②…)가 제안과 같은 순서·개수인가 (화면의 행·항목과 이어져 있어 지우거나 옮기면 안 된다)
 const MARKS = /\{\{e[1-9][0-9]*\}\}/g
 export const marksKept = (afterScript, edited) => sameList(String(afterScript || '').match(MARKS) || [], circledToMarkers(String(edited || '')).match(MARKS) || [])
