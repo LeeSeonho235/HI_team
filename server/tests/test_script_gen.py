@@ -167,7 +167,7 @@ def test_prompt_roles():
     outro = sg.build_prompts(scene(role="outro"))[0]
     body = sg.build_prompts(scene(role="body"))[0]
     assert "공감 질문(훅)" in intro and "마무리 문장" not in intro
-    assert "마무리 문장은 정해 둔 문구가 없습니다" in outro and "공감 질문(훅)" not in outro
+    assert sg.CLOSING_LINE in outro and "공감 질문(훅)" not in outro  # 끝인사는 정해 둔 문구 (11/27)
     assert "공감 질문" not in body and "마무리 문장" not in body
 
 
