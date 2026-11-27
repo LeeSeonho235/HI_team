@@ -3,6 +3,7 @@
 
 import json
 import logging
+import re
 import tempfile
 import threading
 import time
@@ -408,7 +409,8 @@ def test_length_only_violation_passes_on_the_real_path_and_is_recorded(tmp_path)
 
 
 def test_marker_violation_still_stops_the_real_path(tmp_path):
-    bad = GOOD_SCRIPT.replace("{{e3}}", "") + " " + "가" * 55 + "."  # 마커 하나가 빠짐(marker_set) + 긴 문장. 마커 위반이라 경고로 통과하지 않는다
+    # 마커가 하나도 없음(marker_set, 보정 불가) + 긴 문장. 마커 위반이라 경고로 통과하지 않는다
+    bad = re.sub(r"\{\{e\d\}\}", "", GOOD_SCRIPT) + " " + "가" * 55 + "."
     e = build(tmp_path, script_llm=ScriptLLM(bad, bad))
     with TestClient(e.app) as c:
         job_id, _ = review_job(c)
@@ -418,6 +420,18 @@ def test_marker_violation_still_stops_the_real_path(tmp_path):
     errs = read(next(e.root.glob("*/fake-script/out/errors.json")))["errors"][0]["violations"]
     assert "marker_set" in {v["kind"] for v in errs}
     assert e.video.script_results == [] and e.manager.wait_idle()
+
+
+def test_missing_marker_is_autofixed_on_the_real_path(tmp_path):
+    bad = GOOD_SCRIPT.replace("{{e3}}", "") + " " + "가" * 55 + "."  # 마커 하나만 빠짐 + 긴 문장: 보정 + 길이 경고로 끝까지 간다
+    e = build(tmp_path, script_llm=ScriptLLM(bad, bad))
+    with TestClient(e.app) as c:
+        job_id, _ = review_job(c)
+        assert real_approve(c, job_id, estimate(c, job_id).json()["estimate_hash"]).status_code == 202
+        assert wait_done(c, job_id)["state"] == "done"
+    [res] = e.video.script_results
+    assert res["warnings"] == ["marker_autofixed: scene 1, e3"] and res["scenes"][0]["markers"] == ["e1", "e2", "e3"]
+    assert e.manager.wait_idle()
 
 
 def test_allow_length_warning_is_not_in_the_hash_or_the_request(tmp_path):

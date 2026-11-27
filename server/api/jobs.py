@@ -25,6 +25,11 @@ from core import proc
 from pipeline import deck_to_video as d2v
 from pipeline import outline_to_video as o2v
 from pipeline.edit_scene import apply_glossary_edit, apply_scene_edit
+from pipeline.script_gen import ScriptGenError, ScriptInputError, ScriptLimitError
+
+# 실패 메시지 원문을 api.log 에 남기는 오류: 메시지가 씬 번호·위반 종류·작업 폴더 경로뿐이다 (대본·원문 본문 없음).
+# 다른 오류는 메시지에 원문·응답 조각이 들어갈 수 있어 지금처럼 클래스 이름(과 reason)만 남긴다.
+LOGGED_MESSAGE_ERRORS = (ScriptGenError, ScriptInputError, ScriptLimitError)
 
 log = logging.getLogger("api.jobs")
 
@@ -474,7 +479,9 @@ class JobManager:
             code = getattr(e, "code", None)
             code = code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,64}", code) else None
             reason = getattr(e, "reason", "")  # ScenesGenError 의 한 줄 사유 (개수·필드 경로만. 글 내용은 없다)
-            log.warning("job %s failed: %s%s", job_id, type(e).__name__, f" ({reason[:300]})" if isinstance(reason, str) and reason else "")
+            if isinstance(e, LOGGED_MESSAGE_ERRORS):  # 예: "씬 3 대본 생성 실패, 중단합니다 (marker_set, length_out_of_range). …/errors.json 참고"
+                reason = str(e)
+            log.warning("job %s failed: %s%s", job_id, type(e).__name__, f" ({reason[:500]})" if isinstance(reason, str) and reason else "")
             st = self.store.status(job_dir)
             if st.get("state") != "failed":
                 self.store.mark_failed(job_dir, code or "unexpected_error")

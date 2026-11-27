@@ -11,7 +11,6 @@ import argparse
 import hashlib
 import json
 import os
-import shutil
 import sys
 import time
 from collections import Counter
@@ -23,6 +22,7 @@ from core.config import Settings, get_settings, resolve_voice
 from media.speech import GLOSSARY_FILE, PronunciationError, glossary_json, job_display, job_lexicon, load_glossary
 from media.subtitles import SUBTITLE_MODES
 from pipeline.display_terms import apply_display_terms
+from pipeline.error_archive import reset_stage_dir
 from pipeline.import_ import import_pptx
 from pipeline.lecture import (
     DEFAULT_MAX_SECONDS,
@@ -35,7 +35,7 @@ from pipeline.lecture import (
     run_lecture,
 )
 from pipeline.scene import PADDING_SEC, Renderer, RenderError, SceneInputError, remotion_render
-from pipeline.script_gen import ScriptGenError, ScriptInputError, ScriptLimitError, run_script_gen
+from pipeline.script_gen import ScriptGenError, ScriptInputError, ScriptLimitError, run_script_gen, script_warning_count
 from pipeline.slide_timeline import write_timeline
 from pipeline.slides_to_scenes import (
     STYLES,
@@ -528,7 +528,7 @@ def run_deck_to_video(
             emit(stage, "done", {**_progress_info(info), "reused": True})
             return info
         if stage != "lecture" and dirs[stage].is_dir() and not dirs[stage].is_symlink():
-            shutil.rmtree(dirs[stage])  # 이 도구가 만든 단계 폴더. lecture 는 TTS/렌더 캐시가 있어 지우지 않는다
+            reset_stage_dir(dirs[stage])  # 이 도구가 만든 단계 폴더 (실패 기록 errors_<n>.json 만 남긴다). lecture 는 TTS/렌더 캐시가 있어 지우지 않는다
         status.update(stage, state="running", started_at=_now(), finished_at=None, scene_count=None,
                       warning_count=None, error=None, inputs_key=keys[stage], reused=False)  # fmt: skip
         emit(stage, "running", {})
@@ -634,11 +634,11 @@ def run_deck_to_video(
         )  # fmt: skip
         if apply_display_terms(dirs["script"], dirs["scenes"] / "scenes_input.json", display):  # 용어 사전의 표시 글자 (비었으면 아무것도 안 한다)
             res = _read_json(dirs["script"] / "result.json")
-        return {**summarize_script(res), "warning_count": len(res.get("length_warning_scenes", []))}
+        return {**summarize_script(res), "warning_count": script_warning_count(res)}
 
     def read_script() -> dict:
         res = _read_json(dirs["script"] / "result.json")
-        return {**summarize_script(res), "warning_count": len(res.get("length_warning_scenes", []))}
+        return {**summarize_script(res), "warning_count": script_warning_count(res)}
 
     summaries["script"] = run_stage("script", do_script, read_script)
     script_scenes = _read_json(dirs["script"] / "scenes.json")["scenes"]
