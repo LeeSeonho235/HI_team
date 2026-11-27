@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ASSIST_MAX_CHARS, ASSIST_NOTICE, assistErrorText, canAssist, sameProposal, ASSIST_SAME, cellMark, syncEdit, syncKey, syncErrorText, ASSIST_SYNC_FAILED, noticeLines, previewRows, promptState, rerenderText, validProposal } from './assist.js'
+import { ASSIST_MAX_CHARS, ASSIST_NOTICE, assistErrorText, canAssist, sameProposal, ASSIST_SAME, ASSIST_SAME_TABLE, asksTable, sameText, cellMark, syncEdit, syncKey, syncErrorText, ASSIST_SYNC_FAILED, noticeLines, previewRows, promptState, rerenderText, validProposal } from './assist.js'
 import { errorText, knownErrorText, sceneKindName } from './format.js'
 
 const BANNED = /claude|anthropic|openrouter|gpt|openai|gemini|클로드|앤트로픽/i
@@ -197,4 +197,10 @@ test('도우미 제안이 지금과 똑같으면 미리보기 대신 안내 한 
   assert.equal(sameProposal({ before: v, after: { ...v, fields: { badge: '주의' } } }), false)
   assert.equal(sameProposal({ before: v, after: { ...v }, image: { action: 'add' } }), false)
   assert.ok(!ASSIST_SAME.includes('글자 크기'))
+})
+
+test('표로 바꿔 달라는 요청이 그대로 돌아오면 비교할 내용이 없다는 안내 (요청 글로 판단)', () => {
+  for (const t of ['1번 장면을 표(비교)로 바꿔 주세요', '표로 만들어 줘', '표 만들어 주세요', '두 안을 비교해 줘']) assert.equal(sameText(t), ASSIST_SAME_TABLE, t)
+  for (const t of ['숫자를 크게 강조해 주세요', '목표를 더 쉽게', '발표하듯이 써 줘', '표시를 줄여 줘', '표현을 바꿔 줘', '']) assert.equal(sameText(t), ASSIST_SAME, t)
+  assert.equal(asksTable(null), false)
 })
