@@ -249,6 +249,66 @@ def parse_apply(raw: bytes) -> str:
     return pid
 
 
+EDIT_KEYS = ("script", "bullets", "columns", "texts")  # [적용] 때 사람이 미리보기에서 고칠 수 있는 칸 (대본, 표의 행 이름·열 이름·글 칸)
+
+
+def _str_list(v: object, depth: int = 1) -> bool:
+    if not isinstance(v, list):
+        return False
+    return all(isinstance(x, str) for x in v) if depth == 1 else all(_str_list(x, depth - 1) for x in v)
+
+
+def parse_apply_request(raw: bytes) -> tuple[str, dict | None]:
+    """[적용] 본문: {"proposal_id"} (+ 선택 "edit": {"script"?, "bullets"?, "columns"?, "texts"?}). (제안 ID, 사람이 고친 칸 또는 None)
+    edit 은 모양(문자열·문자열 목록)만 본다. 내용은 start_apply 가 제안을 만들 때와 같은 검사(build)로 본다."""
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ApiError("bad_request") from None
+    if not isinstance(body, dict) or not set(body) <= {"proposal_id", "edit"} or not isinstance(body.get("proposal_id"), str):
+        raise ApiError("bad_request")
+    pid = body["proposal_id"].strip()
+    if not _HEX.fullmatch(pid):
+        raise ApiError("proposal_not_found")
+    edit = body.get("edit")
+    if edit is None:
+        return pid, None
+    if not isinstance(edit, dict) or not edit or not set(edit) <= set(EDIT_KEYS):
+        raise ApiError("bad_request")
+    if "script" in edit and not isinstance(edit["script"], str):
+        raise ApiError("bad_request")
+    if any(k in edit and not _str_list(edit[k]) for k in ("bullets", "columns")) or ("texts" in edit and not _str_list(edit["texts"], 2)):
+        raise ApiError("bad_request")
+    return pid, edit
+
+
+def edited_scene(proposal: dict, edit: dict, cur: dict, cur_in: dict) -> tuple[dict, dict]:
+    """미리보기에서 사람이 고친 칸을 제안에 덮어 다시 검사한다 (제안을 만들 때와 같은 build). 통과하면 (새 장면, 새 입력 장면).
+    고칠 수 있는 것: 대본, 표 화면(explain_table)의 행 이름·열 이름·글 칸. 개수(행·열)는 바꿀 수 없다. 사진 제안은 고칠 수 없다.
+    규칙에 맞지 않으면 assist_edit_invalid (대본 ①② 표시 개수, 글자·줄 수, 링크·HTML 같은 글)."""
+    new = proposal["new_scene"]
+    if proposal.get("image") or new.get("image"):
+        raise ApiError("assist_edit_invalid")
+    table = new.get("template") == "explain_table"
+    if not table and set(edit) - {"script"}:
+        raise ApiError("assist_edit_invalid")  # 표가 아닌 화면의 글은 다시 부탁한다
+    data = {k: new[k] for k in AssistOut.model_fields if k in new and k != "photo_note"}
+    for key in ("bullets", "columns", "texts"):
+        if key in edit:
+            before = new.get(key)
+            shape_ok = isinstance(before, list) and len(edit[key]) == len(before) and (
+                key != "texts" or all(isinstance(r, list) and len(e) == len(r) for e, r in zip(edit[key], before, strict=True)))  # fmt: skip
+            if not shape_ok:
+                raise ApiError("assist_edit_invalid")  # 행·열 개수는 그대로
+            data[key] = edit[key]
+    if "script" in edit:
+        data["script"] = edit["script"]
+    built = build(AssistOut(**data), cur, cur_in, None, None)
+    if not built.ok:
+        raise ApiError("assist_edit_invalid")
+    return built.scene, built.scene_in
+
+
 # ---------------------------------------------------------------- 사진 (검사 -> 다시 인코딩 -> 작은 사본)
 
 
@@ -936,9 +996,11 @@ def recover_input(rd: es.ResultDir, busy: bool) -> None:
     pending.unlink(missing_ok=True)
 
 
-def start_apply(job_id: str, n: str, proposal_id: str, manager: JobManager, usage: real_run.Usage | None = None) -> dict:
+def start_apply(job_id: str, n: str, proposal_id: str, manager: JobManager, usage: real_run.Usage | None = None,
+                edit: dict | None = None) -> dict:  # fmt: skip
     """[적용]: 저장된 제안을 다시 검사하고 202 를 위한 응답을 돌려준다 (호출하는 쪽이 같은 작업의 다른 수정과 겹치지 않게 잠금을 잡는다).
-    클라이언트가 보낸 내용은 쓰지 않는다 (제안 ID 만). 그 사이 scenes.json 이 바뀌었으면 proposal_stale."""
+    edit 이 없으면 클라이언트가 보낸 내용은 쓰지 않는다 (제안 ID 만). 있으면 미리보기에서 고친 대본·표 칸을 제안에 덮어
+    제안을 만들 때와 같은 검사(edited_scene)를 통과해야 한다. 그 사이 scenes.json 이 바뀌었으면 proposal_stale."""
     store, settings = manager.store, manager.settings
     job_dir = store.job_dir(job_id)
     se.require_editable(store, job_dir, settings.real_auto_enabled())
@@ -947,10 +1009,13 @@ def start_apply(job_id: str, n: str, proposal_id: str, manager: JobManager, usag
     out, layout = se.target(store, job_dir)
     recover_input(es.ResultDir(out, layout), False)
     rd, cur_scenes, cur_inputs = se._scene_files(store, job_dir)
-    scene, _ = se.pick(n, cur_scenes, cur_inputs)
+    scene, scene_in = se.pick(n, cur_scenes, cur_inputs)
     proposal = load_proposal(job_dir, proposal_id, int(n))
     if _sha(rd.scenes.read_bytes()) != proposal.get("base_sha"):
         raise ApiError("proposal_stale")
+    if edit:
+        new, new_in = edited_scene(proposal, edit, scene, scene_in)
+        proposal = {**proposal, "new_scene": new, "new_input": new_in}
     return _launch(manager, usage, job_id, job_dir, n, scene, cur_scenes, proposal, lambda d: _drop(_proposal_dir(d), proposal_id))
 
 

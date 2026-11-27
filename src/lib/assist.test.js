@@ -26,8 +26,8 @@ test('그림이 들어간 화면은 도우미를 쓸 수 없다', () => {
 
 test('이웃 장면이 다시 만들어지면 미리보기에 한 줄로 알린다', () => {
   assert.equal(rerenderText({ scenes: 3, neighbors: 2, estimate_sec: 90 }), '이웃 장면 2개도 다시 만들어져요 (장면 사이 효과가 달라져요) · 약 1분 30초')
-  assert.equal(rerenderText({ scenes: 1, neighbors: 0, estimate_sec: 30 }), '이 장면만 다시 만들어져요 · 약 30초')
-  assert.match(rerenderText(undefined), /약 30초/)
+  assert.equal(rerenderText({ scenes: 1, neighbors: 0, estimate_sec: 30 }), '') // 이 장면만이면 안내하지 않는다
+  assert.equal(rerenderText(undefined), '')
 })
 
 test('전/후 비교는 바뀐 줄만 표시한다', () => {
@@ -152,4 +152,20 @@ test('sentenceDiff: 같은 문장은 그대로, 빠지거나 새로 쓴 문장�
   const marks = sentenceDiff('① 강조한 문장이에요. 그대로예요.', '강조한 문장이에요. 그대로예요. 새 문장이에요!')
   assert.deepEqual(marks.after.map((p) => p.changed), [false, false, true]) // ①② 표시·공백은 무시하고 비교
   assert.deepEqual(sentenceDiff('', '새 글이에요.').after.map((p) => p.changed), [true])
+})
+
+test('미리보기에서 고치기: 표 칸 읽기, 바뀐 칸만 edit 으로, 강조 표시는 그대로여야', async () => {
+  const { applyEdit, marksKept, tableOf } = await import('./assist.js')
+  const after = { template: 'explain_table', title: 't', bullets: ['행1', '행2'], script: '{{e1}}첫 문장. {{e2}}둘째 문장.',
+    fields: { columns: ['기준', '내용'], texts: [['가', '나'], ['다', '라']] } }
+  assert.deepEqual(tableOf(after), { columns: ['기준', '내용'], rows: [{ name: '행1', cells: ['가', '나'] }, { name: '행2', cells: ['다', '라'] }], editable: true })
+  assert.equal(tableOf({ ...after, template: 'title_bullets' }), null)
+  assert.equal(tableOf({ ...after, fields: { columns: ['a'], cells: [['✓'], ['✗']] } }).editable, false) // 표시 칸 표는 칸을 고치지 않는다
+  assert.equal(applyEdit(after, {}), null)
+  assert.equal(applyEdit(after, { script: '①첫 문장. ②둘째 문장.' }), null) // ①② 는 마커로 바꿔 비교: 그대로면 보내지 않는다
+  assert.deepEqual(applyEdit(after, { script: '①고친 문장. ②둘째 문장.', texts: [['가', '바꿈 '], ['다', '라']], bullets: ['행1', '행2'] }),
+    { script: '{{e1}}고친 문장. {{e2}}둘째 문장.', texts: [['가', '바꿈'], ['다', '라']] })
+  assert.equal(marksKept(after.script, '①고친 문장. ②둘째.'), true)
+  assert.equal(marksKept(after.script, '고친 문장. ②둘째.'), false)
+  assert.equal(marksKept(after.script, '②고친 문장. ①둘째.'), false)
 })
