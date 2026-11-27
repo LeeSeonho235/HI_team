@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, sceneHasNumber, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, PHOTO_MAX_BYTES, sceneOptionLabel, targetLine, targetProblem } from './assistTarget.js'
+import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, sceneCanBeTable, sceneHasNumber, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, PHOTO_MAX_BYTES, sceneOptionLabel, targetLine, targetProblem } from './assistTarget.js'
 
 const P = (t, total = 8) => parseSceneNumber(t, total)
 
@@ -131,4 +131,16 @@ test('숫자가 없는 장면에서는 [숫자를 크게 강조] 예시를 뺀�
   assert.ok(!exampleSentences(2, false, false).some((e) => e.key === 'number'))
   assert.ok(exampleSentences(2, false, true).some((e) => e.key === 'number'))
   assert.ok(exampleSentences(2, false).some((e) => e.key === 'number')) // 넘기지 않으면 예전처럼
+})
+
+test('표로 바꿀 만하지 않은 장면(항목 1개 이하, 이미 표, 강의 첫·마지막 장면)에서는 표 예시를 뺀다', () => {
+  const sc = (n, items, extra = {}) => ({ n, lecture: 1, template: 'explain_lines', items, ...extra })
+  const list = [sc(1, ['가', '나']), sc(2, ['가', '나']), sc(3, ['가']), sc(4, ['가', '나'], { template: 'explain_table' }), sc(5, ['가', '나'])]
+  assert.deepEqual(list.map((s) => sceneCanBeTable(s, list)), [false, true, false, false, false])
+  const next = { n: 6, lecture: 2, template: 'explain_lines', items: ['가', '나'] }
+  assert.equal(sceneCanBeTable(next, [...list, next]), true) // 강의에 장면이 하나뿐이면 첫·마지막으로 보지 않는다
+  assert.equal(sceneCanBeTable(null, list), false)
+  assert.ok(!exampleSentences(2, false, true, false).some((e) => e.key === 'table'))
+  assert.ok(exampleSentences(2, false, true, true).some((e) => e.key === 'table'))
+  assert.ok(exampleSentences(2, false).some((e) => e.key === 'table')) // 넘기지 않으면 예전처럼
 })
