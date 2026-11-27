@@ -62,6 +62,34 @@ export function previewRows(before, after, kindName) {
   return rows.map((r) => ({ ...r, changed: r.before !== r.after, beforeText: show(r.key, r.before), afterText: show(r.key, r.after) }))
 }
 
+// 대본 미리보기에서 바뀐 문장을 진하게 (11/27): 두 대본을 문장으로 나눠 같은 문장(공백·①② 표시는 무시)을 가장 길게 맞추고(LCS),
+// 맞지 않은 문장을 changed 로 표시한다. 지금 쪽은 빠지거나 바뀐 문장, 도우미 제안 쪽은 새로 쓰거나 바뀐 문장. 고친 대본이 있든 없든 같다
+const splitSentences = (text) => String(text || '').split(/(?<=[.?!])\s+/).filter((x) => x.trim())
+const sentenceKey = (s) => s.replace(/[\u2460-\u2469]/g, '').replace(/\s+/g, ' ').trim()
+export function sentenceDiff(beforeText, afterText) {
+  const a = splitSentences(beforeText)
+  const b = splitSentences(afterText)
+  const ka = a.map(sentenceKey)
+  const kb = b.map(sentenceKey)
+  const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0))
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) dp[i][j] = ka[i] === kb[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+  }
+  const keepA = new Set()
+  const keepB = new Set()
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    if (ka[i] === kb[j]) { keepA.add(i); keepB.add(j); i++; j++ } else if (dp[i + 1][j] >= dp[i][j + 1]) i++
+    else j++
+  }
+  return {
+    before: a.map((text, i) => ({ text, changed: !keepA.has(i) })),
+    after: b.map((text, j) => ({ text, changed: !keepB.has(j) })),
+  }
+}
+
+// 미리보기 표에 보일 줄: 바뀐 줄만 (그대로인 화면 종류·제목 등은 숨긴다, 11/27). 하나도 안 바뀌었으면(사진만 바꾼 제안 등) 모든 줄을 그대로 보인다
+export const changedRows = (rows) => (rows.some((r) => r.changed) ? rows.filter((r) => r.changed) : rows)
+
 // 서버 경고(대본 길이·문장 길이)와 안내(notes)를 사용자 문구로. 모르는 것은 보여 주지 않는다
 export function noticeLines(proposal) {
   const out = []

@@ -6,8 +6,7 @@
 // - [적용] 성공: 그 장면의 고친 대본을 지운다 (도우미 결과가 대신한다). 실패: 남긴다
 // - [되돌리기]: 그 장면에 고친 대본이 있으면 막는다. 성공하면 서버가 돌려준 draft(고친 대본을 바탕으로 적용했을 때)를 다시 살린다
 
-export const ASSIST_BASE_LABEL = '지금 (고친 대본)'
-export const ASSIST_BASE_HINT = '이 장면의 고친 대본을 바탕으로 부탁해요'
+export const ASSIST_BASE_LABEL = '지금 (고친 대본 포함)'
 export const ASSIST_DRAFT_STALE = '장면을 더 고쳤어요. 도우미에게 다시 부탁해 주세요'
 export const ASSIST_UNDO_DRAFT_WHY = '이 장면에 고친 대본이 있어 되돌릴 수 없어요. 고친 문장을 되돌리거나 [이대로 만들기]로 반영해 주세요'
 
