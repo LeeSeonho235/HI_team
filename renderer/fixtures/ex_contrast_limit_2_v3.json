@@ -1,0 +1,32 @@
+{
+  "template": "explain_contrast",
+  "title": "무거운 상자 들기",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "bullets": [
+    "허리를 굽힌 채 무거운 상자를 혼자서 한 번에 들어 올리고 그대로 몸을 비틀어 옮긴 뒤 바닥에 던지듯 내려놓는다",
+    "무릎을 굽혀 앉은 뒤 상자를 몸에 바짝 붙이고 허리를 곧게 편 채로 다리 힘으로 천천히 일어서며 들어 올린다"
+  ],
+  "labels": [
+    "허리 굽혀 한 번에 번쩍 드는 방법",
+    "무릎을 굽혀 몸에 붙여서 드는 법"
+  ],
+  "icons": [
+    "x",
+    "circle-check"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 3.0,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ],
+  "layoutVersion": 3
+}

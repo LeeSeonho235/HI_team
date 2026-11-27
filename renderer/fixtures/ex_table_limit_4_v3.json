@@ -1,0 +1,74 @@
+{
+  "template": "explain_table",
+  "title": "가장 작은 단계에 딱 맞는 행 이름과 열 이름",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 7,
+  "layoutVersion": 3,
+  "columns": [
+    "인증토큰발급",
+    "요청횟수제한",
+    "응답캐시저장",
+    "접근기록보관"
+  ],
+  "bullets": [
+    "사용자계정생성과권한부여처리정",
+    "외부결제서비스승인요청처리과정",
+    "실시간위치정보조회와경로안내정",
+    "대용량파일업로드와분할전송처정"
+  ],
+  "cells": [
+    [
+      "check",
+      "x",
+      "none",
+      "check"
+    ],
+    [
+      "check",
+      "check",
+      "x",
+      "none"
+    ],
+    [
+      "none",
+      "check",
+      "check",
+      "x"
+    ],
+    [
+      "x",
+      "none",
+      "check",
+      "check"
+    ]
+  ],
+  "tones": [
+    "normal",
+    "normal",
+    "normal",
+    "warn"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.5,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, MarkedText, appearFrame, dimmed, progress, toneAt } from "./common";
 import { STEPS, TEXT_W, hubStep, itemStep } from "./textBudget";
 
+import { exRootBg } from "./v3";
 import type { ExplainFanoutProps } from "../types";
 
 export type { ExplainFanoutProps };
@@ -30,7 +31,7 @@ const ENTER_STAGGER = 15;
 const ARROW_FRAMES = 12;
 const ITEM_DELAY = 6;
 
-export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, durationInSeconds, cues }: ExplainFanoutProps) => {
+export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFanoutProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
@@ -47,7 +48,7 @@ export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, dur
   const x1 = ITEM_X - ARROW_GAP;
   const hubEnter = fadeUp(frame, 6);
   return (
-    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
+    <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
       <ExTitle title={title} frame={frame} point={theme.primary} />
       <div

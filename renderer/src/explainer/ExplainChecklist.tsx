@@ -7,6 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { BodyV2, ExTitle, appearFrame, dimmed, isLayoutV2, progress } from "./common";
 import { TEXT_W, checklistStep } from "./textBudget";
 
+import { exRootBg } from "./v3";
 import type { ExplainChecklistProps } from "../types";
 
 export type { ExplainChecklistProps };
@@ -64,7 +65,7 @@ export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, 
     </>
   );
   return (
-    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
+    <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
       <ExTitle title={title} frame={frame} point={theme.primary} />
       {isLayoutV2(layoutVersion) ? (

@@ -76,7 +76,7 @@ export const MarkedText = ({ text, mark, p, color }: { text: string; mark: strin
 // 글자 크기 단계·간격·폭은 그대로라 글 길이 한도(textBudget.ts, 서버 text_budget.py)와 무관하다. 본문이 영역보다 크면(계약 위반 입력)
 // 위 여백이 0 이 되어 버전 1 처럼 EX_BODY_TOP 에서 시작한다. 없거나 1 이면 이 감싸개를 쓰지 않아 예전과 프레임까지 같다.
 export const EX_CONTENT_BOTTOM = 898; // 내용 아래 끝: 자막 띠 위치 한도(subtitle/Subtitle.tsx, 서버 media/subtitles.py)의 전제
-export const isLayoutV2 = (v: unknown): boolean => v === 2;
+export const isLayoutV2 = (v: unknown): boolean => v === 2 || v === 3; // 버전 3 은 버전 2 배치를 그대로 쓴다 (explainer/v3.tsx)
 const spacer = (grow: number): CSSProperties => ({ flexGrow: grow, flexShrink: 1, flexBasis: 0, minHeight: 0 });
 export const BodyV2 = ({ children, style }: { children: ReactNode; style?: CSSProperties }) => (
   <div style={{ position: "absolute", top: EX_BODY_TOP, left: EX.padX, height: EX_CONTENT_BOTTOM - EX_BODY_TOP, display: "flex", flexDirection: "column" }}>

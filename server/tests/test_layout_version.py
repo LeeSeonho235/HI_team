@@ -1,4 +1,4 @@
-"""설명형 배치 버전 (scene layout_version -> props.layoutVersion). 문서 흐름 새 작업만 2, PPT 흐름·옛 결과는 키가 없어 props 가 예전과 같다. 실제 API 호출 없음."""
+"""설명형 배치 버전 (scene layout_version -> props.layoutVersion). 문서 흐름 새 작업만 LAYOUT_VERSION_DOC(3), PPT 흐름·옛 결과는 키가 없어 props 가 예전과 같다. 실제 API 호출 없음."""
 
 import json
 from pathlib import Path
@@ -19,14 +19,15 @@ def props_of(lecture_dir: Path) -> list[dict]:
     return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(lecture_dir.glob("scenes/*/props.json"))]
 
 
-def test_doc_flow_new_job_has_layout_version_2_end_to_end(tmp_path, outline_path, sources_path):  # noqa: F811
+def test_doc_flow_new_job_has_layout_version_doc_end_to_end(tmp_path, outline_path, sources_path):  # noqa: F811
     run(tmp_path, outline_path, sources_path)
     out = tmp_path / "out"
     scenes_in = json.loads((out / "1_scenes" / "scenes_input.json").read_text())["scenes"]
     script = json.loads((out / "2_script" / "scenes.json").read_text())["scenes"]
-    assert all(s["layout_version"] == LAYOUT_VERSION_DOC == 2 for s in scenes_in + script)
+    assert LAYOUT_VERSION_DOC == 3
+    assert all(s["layout_version"] == LAYOUT_VERSION_DOC for s in scenes_in + script)
     props = props_of(out / "3_lecture")
-    assert props and all(p["layoutVersion"] == 2 for p in props if p["template"] in EXPLAINER)
+    assert props and all(p["layoutVersion"] == LAYOUT_VERSION_DOC for p in props if p["template"] in EXPLAINER)
 
 
 def test_ppt_flow_has_no_layout_version(tmp_path):
@@ -46,19 +47,19 @@ def test_scene_edit_keeps_layout_version(tmp_path, outline_path, sources_path): 
     apply_scene_edit(out, 2, {"script": cur.replace("요.", "요!", 1) if "요." in cur else cur + " "}, render=render, probe=render.probe,
                      concat=render.concat, say=lambda m: None, layout=LAYOUT_DOC)  # fmt: skip
     script = json.loads((out / "2_script" / "scenes.json").read_text())["scenes"]
-    assert all(s.get("layout_version") == 2 for s in script)
-    assert json.loads((out / "3_lecture" / "scenes" / "02" / "props.json").read_text())["layoutVersion"] == 2
+    assert all(s.get("layout_version") == LAYOUT_VERSION_DOC for s in script)
+    assert json.loads((out / "3_lecture" / "scenes" / "02" / "props.json").read_text())["layoutVersion"] == LAYOUT_VERSION_DOC
 
 
 BASE = {"title": "제목", "script": "{{e1}}가나다 라마바.", "template": "explain_lines", "bullets": ["가나다"]}
 
 
-@pytest.mark.parametrize("value", [1, 2, None])
+@pytest.mark.parametrize("value", [1, 2, 3, None])
 def test_layout_version_accepted(value):
     validate_input({**BASE, **({} if value is None else {"layout_version": value})})
 
 
-@pytest.mark.parametrize("value", [0, 3, "2", True, 2.0])
+@pytest.mark.parametrize("value", [0, 4, "2", True, 2.0])
 def test_layout_version_rejected(value):
     with pytest.raises(SceneInputError, match="layout_version"):
         validate_input({**BASE, "layout_version": value})

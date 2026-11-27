@@ -7,6 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, appearFrame, dimmed, progress, toneAt } from "./common";
 import { flowStep } from "./textBudget";
 
+import { exRootBg } from "./v3";
 import type { ExplainFlowProps } from "../types";
 
 export type { ExplainFlowProps };
@@ -29,7 +30,7 @@ const ENTER_STAGGER = 15;
 const ARROW_FRAMES = 12;
 const STEP_DELAY = 6;
 
-export const ExplainFlow = ({ title, bullets, icons, tones, audioSrc, durationInSeconds, cues }: ExplainFlowProps) => {
+export const ExplainFlow = ({ title, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFlowProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
@@ -46,7 +47,7 @@ export const ExplainFlow = ({ title, bullets, icons, tones, audioSrc, durationIn
   const colorAt = (i: number) => (toneAt(tones, i) === "warn" ? EX.warn : theme.primary);
   const startAt = (i: number) => appearFrame(valid, i, 24 + i * ENTER_STAGGER);
   return (
-    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
+    <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
       <ExTitle title={title} frame={frame} point={theme.primary} />
       <svg width={1920} height={1080} style={{ position: "absolute", left: 0, top: 0 }} fill="none">

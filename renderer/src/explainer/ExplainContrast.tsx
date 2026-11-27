@@ -7,6 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, appearFrame, dimmed, progress } from "./common";
 import { contrastStep } from "./textBudget";
 
+import { exRootBg } from "./v3";
 import type { ExplainContrastProps } from "../types";
 
 export type { ExplainContrastProps };
@@ -52,7 +53,7 @@ const ARROW_FRAMES = 12;
 const STEP_DELAY = 6;
 const ENTER_STAGGER = 15;
 
-export const ExplainContrast = ({ title, bullets, labels, icons, audioSrc, durationInSeconds, cues }: ExplainContrastProps) => {
+export const ExplainContrast = ({ title, bullets, labels, icons, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainContrastProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
@@ -67,7 +68,7 @@ export const ExplainContrast = ({ title, bullets, labels, icons, audioSrc, durat
   const x0 = left(0) + BOX_W + ARROW_GAP;
   const x1 = left(1) - ARROW_GAP;
   return (
-    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
+    <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
       <ExTitle title={title} frame={frame} point={theme.primary} />
       <svg width={1920} height={1080} style={{ position: "absolute", left: 0, top: 0 }} fill="none">

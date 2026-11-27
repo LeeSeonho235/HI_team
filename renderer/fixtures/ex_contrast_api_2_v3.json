@@ -1,0 +1,24 @@
+{
+  "template": "explain_contrast",
+  "title": "비밀번호 보관",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "bullets": [
+    "모니터에 비밀번호 메모를 붙여 둔다",
+    "회사 비밀번호 관리 도구에 저장한다"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 3.0,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ],
+  "layoutVersion": 3
+}

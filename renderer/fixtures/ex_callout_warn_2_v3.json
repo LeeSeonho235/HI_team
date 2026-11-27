@@ -1,0 +1,30 @@
+{
+  "template": "explain_callout",
+  "title": "API 키는 이렇게 다뤄요",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "badge": "주의",
+  "tone": "warn",
+  "bullets": [
+    "API 키는 비밀번호처럼 코드에 직접 적지 않아요",
+    "키가 노출되면 바로 폐기하고 새로 발급해요"
+  ],
+  "marks": [
+    "코드에 직접",
+    "바로 폐기"
+  ],
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 3.0,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ],
+  "layoutVersion": 3
+}
