@@ -24,7 +24,7 @@ const NOTICE_TEXT = {
   outline_single_heading: (f) => `${names(f)}은(는) 큰 제목이 하나뿐이라 내용을 순서대로 나눠서 섹션을 만들었어요. 섹션 이름이 어색하면 고쳐 주세요.`,
   outline_no_heading: (f) => `${names(f)}은(는) 제목이 없어서 내용을 순서대로 나눠서 섹션을 만들었어요. 섹션 이름이 어색하면 고쳐 주세요.`,
   outline_ai_fallback: () => 'AI로 목차를 만들지 못해서 문서의 제목과 문장으로 목차를 만들었어요. 내용을 꼼꼼히 확인하고 필요하면 고쳐 주세요.',
-  table_pipes: (f) => `${names(f)}에 표가 있어요. 표의 칸 구분선(|)이 글에 그대로 보일 수 있으니 확인해 주세요.`,
+  table_pipes: () => '파일 속 표의 | 기호가 목차나 영상 글에 그대로 들어갈 수 있어요.', // 11/27 문구 단순화 (파일 이름·확인 부탁은 뺐다)
 }
 function noticeText(n) {
   const make = NOTICE_TEXT[n.code]
