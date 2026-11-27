@@ -4,6 +4,7 @@ import { EX, EX_BODY_TOP } from "../theme/explainer";
 import { FPS } from "../theme/tokens";
 import { fadeUp, type validCues } from "../layouts/TitleBullets";
 import { useSlideIn } from "./SlideTransition";
+import { HIGHLIGHT } from "./v3";
 
 // 설명형 템플릿 공용: 제목 블록, 요소가 나타나는 프레임, 밑줄이 그려지는 핵심어.
 type ValidCues = ReturnType<typeof validCues>;
@@ -46,9 +47,35 @@ export const ExTitle = ({ title, frame, point }: { title: string; frame: number;
 );
 
 // 핵심어(mark)에 밑줄이 왼쪽에서 오른쪽으로 그려진다 (p: 0~1). mark 는 줄이 나뉘지 않는다.
-export const MarkedText = ({ text, mark, p, color }: { text: string; mark: string | null; p: number; color: string }) => {
+// highlight(배치 버전 3)가 있으면 밑줄 대신 글자 뒤에 형광펜 띠가 왼쪽에서 오른쪽으로 칠해진다 (explainer/v3.tsx HIGHLIGHT).
+// 띠는 nowrap 핵심어 안의 absolute 층이라 줄바꿈·글 폭에 영향이 없다. 없으면 예전 밑줄 그대로.
+export const MarkedText = ({ text, mark, p, color, highlight }: { text: string; mark: string | null; p: number; color: string; highlight?: { fill: string; text: string } }) => {
   const at = mark ? text.indexOf(mark) : -1;
   if (!mark || at < 0) return <>{text}</>;
+  if (highlight) {
+    const H = HIGHLIGHT;
+    return (
+      <>
+        {text.slice(0, at)}
+        <span style={{ position: "relative", whiteSpace: "nowrap", color: highlight.text, isolation: "isolate" }}>
+          <span
+            style={{
+              position: "absolute",
+              zIndex: -1,
+              left: `${-H.padEm}em`,
+              top: `${H.topEm}em`,
+              height: `${H.heightEm}em`,
+              width: `calc(${(p * 100).toFixed(3)}% + ${(p * 2 * H.padEm).toFixed(4)}em)`,
+              borderRadius: `${H.radiusEm}em`,
+              backgroundColor: highlight.fill,
+            }}
+          />
+          {mark}
+        </span>
+        {text.slice(at + mark.length)}
+      </>
+    );
+  }
   return (
     <>
       {text.slice(0, at)}

@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, MarkedText, appearFrame, dimmed, progress, toneAt } from "./common";
 import { STEPS, TEXT_W, hubStep, itemStep } from "./textBudget";
 
-import { exRootBg } from "./v3";
+import { exRootBg, highlightColors, isLayoutV3 } from "./v3";
 import type { ExplainFanoutProps } from "../types";
 
 export type { ExplainFanoutProps };
@@ -33,6 +33,7 @@ const ITEM_DELAY = 6;
 
 export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFanoutProps) => {
   const theme = useTheme();
+  const v3 = isLayoutV3(layoutVersion);
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
@@ -131,7 +132,11 @@ export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, dur
                 overflowWrap: "anywhere",
               }}
             >
-              <MarkedText text={text} mark={text} p={h} color={interpolateColors(h, [0, 1], [EX.text, color])} />
+              {v3 ? (
+                <MarkedText text={text} mark={text} p={h} color={color} highlight={((hc) => ({ fill: hc.fill, text: interpolateColors(h, [0, 1], [EX.text, hc.text]) }))(highlightColors(color))} />
+              ) : (
+                <MarkedText text={text} mark={text} p={h} color={interpolateColors(h, [0, 1], [EX.text, color])} />
+              )}
             </div>
           </div>
         );

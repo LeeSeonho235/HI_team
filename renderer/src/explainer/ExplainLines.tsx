@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { BodyV2, ExTitle, MarkedText, appearFrame, dimmed, isLayoutV2, progress, toneAt } from "./common";
 import { TEXT_W, linesStep, validMark } from "./textBudget";
 
-import { exRootBg } from "./v3";
+import { exRootBg, highlightColors, isLayoutV3 } from "./v3";
 import type { ExplainLinesProps } from "../types";
 
 export type { ExplainLinesProps };
@@ -23,6 +23,7 @@ const UNDERLINE_FRAMES = 12;
 
 export const ExplainLines = ({ title, bullets, icons, marks, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainLinesProps) => {
   const theme = useTheme();
+  const v3 = isLayoutV3(layoutVersion);
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
@@ -53,7 +54,7 @@ export const ExplainLines = ({ title, bullets, icons, marks, tones, audioSrc, du
                 overflowWrap: "anywhere",
               }}
             >
-              <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} />
+              <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} highlight={v3 ? highlightColors(color) : undefined} />
             </div>
           </div>
         );

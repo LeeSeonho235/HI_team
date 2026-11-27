@@ -33,3 +33,31 @@ export const V3Background = () => {
   );
 };
 
+// 색 섞기와 대비비 (WCAG). 형광펜 글자색을 팔레트마다 대비 4.5 이상으로 고르는 데만 쓴다.
+const hexRgb = (hex: string): [number, number, number] | null => {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
+};
+// 색 hex 를 흰색 위에 a 만큼 얹은 불투명 색
+export const mixWhite = (hex: string, a: number) => {
+  const c = hexRgb(hex);
+  if (!c) return "#FFFFFF";
+  return "#" + c.map((v) => Math.round(255 + (v - 255) * a).toString(16).padStart(2, "0")).join("").toUpperCase();
+};
+const lum = (hex: string) => {
+  const c = hexRgb(hex) ?? [255, 255, 255];
+  const lin = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+};
+export const contrast = (a: string, b: string) => {
+  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+};
+
+// 형광펜 (후보 4): 핵심어 뒤에 칠해지는 띠. 포인트 색 16%(경고 빨강은 12%)를 흰 카드 위에 얹은 색.
+// 글자색은 그 색(포인트·경고)이 띠 위에서 대비 4.5 이상이면 그대로, 아니면 본문색 (teal·orange 는 본문색이 된다).
+export const HIGHLIGHT = { alpha: 0.16, warnAlpha: 0.12, padEm: 0.08, topEm: 0.3, heightEm: 0.78, radiusEm: 0.12 };
+export const highlightColors = (color: string) => {
+  const fill = mixWhite(color, color === EX.warn ? HIGHLIGHT.warnAlpha : HIGHLIGHT.alpha);
+  return { fill, text: contrast(color, fill) >= 4.5 ? color : EX.text };
+};

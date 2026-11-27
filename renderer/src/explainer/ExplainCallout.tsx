@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { BodyV2, ExTitle, MarkedText, appearFrame, dimmed, isLayoutV2, progress } from "./common";
 import { TEXT_W, calloutBadgeStep, calloutStep, validMark } from "./textBudget";
 
-import { exRootBg } from "./v3";
+import { exRootBg, highlightColors, isLayoutV3 } from "./v3";
 import type { ExplainCalloutProps } from "../types";
 
 export type { ExplainCalloutProps };
@@ -26,6 +26,7 @@ const UNDERLINE_FRAMES = 12;
 
 export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainCalloutProps) => {
   const theme = useTheme();
+  const v3 = isLayoutV3(layoutVersion);
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
@@ -78,7 +79,7 @@ export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, d
                 transform: enter.transform,
               }}
             >
-              <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} />
+              <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} highlight={v3 ? highlightColors(color) : undefined} />
             </div>
           );
         })}
