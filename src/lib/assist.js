@@ -1,6 +1,6 @@
 // AI 도우미 (대본 수정 화면의 ✦ 버튼): 화면에 보이는 문구와 순수 계산. 모델·회사 이름은 어떤 문구에도 쓰지 않는다 ("도우미"로만 부른다).
 import { errorText } from './format.js'
-import { checkMessage, formatDuration, markersToCircled } from './sceneScript.js'
+import { checkMessage, circledToMarkers, formatDuration, markersToCircled } from './sceneScript.js'
 
 export const ASSIST_MAX_CHARS = 200
 export const ASSIST_NOTICE = '이 도우미는 준비된 화면 템플릿 안에서 이 장면의 화면 글과 대본만 바꿔줘요. 이미지·화면 모양 변경은 안 돼요.'
@@ -42,9 +42,8 @@ export function rerenderText(rerender) {
   const r = rerender || {}
   const sec = Number.isFinite(r.estimate_sec) && r.estimate_sec > 0 ? r.estimate_sec : 30
   const time = `약 ${formatDuration(sec)}`
-  return r.neighbors > 0
-    ? `이웃 장면 ${r.neighbors}개도 다시 만들어져요 (장면 사이 효과가 달라져요) · ${time}`
-    : `이 장면만 다시 만들어져요 · ${time}`
+  // 이 장면만 다시 만들 때는 안내하지 않는다 (11/27, 빈 문자열). 이웃 장면까지 다시 만들 때만 알린다
+  return r.neighbors > 0 ? `이웃 장면 ${r.neighbors}개도 다시 만들어져요 (장면 사이 효과가 달라져요) · ${time}` : ''
 }
 
 // 전/후 비교 줄: 화면 글(제목·항목)과 대본. 바뀐 줄만 changed
@@ -85,6 +84,41 @@ export function sentenceDiff(beforeText, afterText) {
     before: a.map((text, i) => ({ text, changed: !keepA.has(i) })),
     after: b.map((text, j) => ({ text, changed: !keepB.has(j) })),
   }
+}
+
+// ---------------------------------------------------------------- 미리보기에서 직접 고치기 (11/27)
+// 도우미 제안의 대본은 누르면 고칠 수 있고, 표 화면(explain_table)이면 행 이름·열 이름·글 칸도 고칠 수 있다 (행·열 개수는 그대로).
+// [적용] 때 바뀐 칸만 edit 으로 보낸다. 서버가 제안을 만들 때와 같은 규칙으로 다시 검사한다 (assist_edit_invalid)
+
+// 미리보기(after/before 의 _view)에서 표 화면의 칸: { columns, rows: [{ name, cells }], editable: 글 칸 표(texts)인가 }. 표가 아니면 null
+export function tableOf(view) {
+  if (!view || view.template !== 'explain_table') return null
+  const f = view.fields || {}
+  const grid = Array.isArray(f.texts) ? f.texts : Array.isArray(f.cells) ? f.cells : []
+  return {
+    columns: Array.isArray(f.columns) ? f.columns : [],
+    rows: (view.bullets || []).map((name, i) => ({ name, cells: Array.isArray(grid[i]) ? grid[i] : [] })),
+    editable: Array.isArray(f.texts),
+  }
+}
+
+// 고친 대본의 강조 표시(①②…)가 제안과 같은 순서·개수인가 (화면의 행·항목과 이어져 있어 지우거나 옮기면 안 된다)
+const MARKS = /\{\{e[1-9][0-9]*\}\}/g
+export const marksKept = (afterScript, edited) => sameList(String(afterScript || '').match(MARKS) || [], circledToMarkers(String(edited || '')).match(MARKS) || [])
+export const ASSIST_MARKS_CHANGED = '강조 표시(①②…)는 지우거나 순서를 바꿀 수 없어요. 앞뒤 글만 고쳐 주세요'
+
+const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+// [적용] 때 보낼 edit: 고친 칸 중 제안과 달라진 것만. 없으면 null. draft: { script?(①② 보이는 글), bullets?, columns?, texts? }
+export function applyEdit(after, draft) {
+  if (!after || !draft) return null
+  const out = {}
+  if (typeof draft.script === 'string' && circledToMarkers(draft.script.trim()) !== after.script) out.script = circledToMarkers(draft.script.trim())
+  const f = after.fields || {}
+  if (draft.bullets && !sameList(draft.bullets, after.bullets)) out.bullets = draft.bullets.map((x) => x.trim())
+  if (draft.columns && !sameList(draft.columns, f.columns)) out.columns = draft.columns.map((x) => x.trim())
+  if (draft.texts && !sameList(draft.texts, f.texts)) out.texts = draft.texts.map((r) => r.map((x) => x.trim()))
+  return Object.keys(out).length ? out : null
 }
 
 // 미리보기 표에 보일 줄: 바뀐 줄만 (그대로인 화면 종류·제목 등은 숨긴다, 11/27). 하나도 안 바뀌었으면(사진만 바꾼 제안 등) 모든 줄을 그대로 보인다

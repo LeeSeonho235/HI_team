@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, undoAssist } from '../api'
-import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, changedRows, sentenceDiff, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
+import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, applyEdit, assistErrorText, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, targetLine, targetProblem } from '../lib/assistTarget'
 import { ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, assistBase, proposalFresh, undoBlockedWhy } from '../lib/assistDraft'
 import { sceneKindName } from '../lib/format'
@@ -106,6 +106,40 @@ function ScenePicker({ scenes, value, disabled, onPick }) {
 // onPickScene(n): 장면을 옮겨 달라는 요청 — 창 맨 위 [장면 n ▾]에서 골랐거나, 요청 글에서 다른 장면 번호를 읽었다 (영상·장면 목록을 그 장면으로 옮기는 건 호출한 쪽이 한다).
 //   옮기지 못했으면 false 를 돌려준다 (그러면 도우미 대상도 바꾸지 않는다)
 // 대본을 문장마다 이어 보이고, 바뀐 문장은 진하게 (비어 있으면 -)
+// 표 화면 미리보기: 열 이름 줄 + 행마다 (행 이름, 칸들). edit 이면 칸이 입력 칸 (행·열 개수는 그대로). 표시 칸 표(cells, ✓ 같은 표시)는 칸만 글로 보인다
+function TableBox({ table, draft, edit = false, disabled = false, onChange = () => {} }) {
+  if (!table) return '-'
+  const columns = (draft && draft.columns) || table.columns
+  const names = (draft && draft.bullets) || table.rows.map((r) => r.name)
+  const texts = (draft && draft.texts) || table.rows.map((r) => r.cells)
+  const field = (value, label, set) => (edit
+    ? <input className="assist-table-input" value={value} aria-label={label} disabled={disabled} onChange={(e) => set(e.target.value)} />
+    : value)
+  const setAt = (list, i, v) => list.map((x, k) => (k === i ? v : x))
+  return (
+    <table className={`assist-table${edit ? ' is-edit' : ''}`}>
+      <thead>
+        <tr>
+          <th aria-label="행 이름" />
+          {columns.map((c, j) => <th key={j}>{field(c, `열 ${j + 1} 이름`, (v) => onChange({ columns: setAt(columns, j, v) }))}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {names.map((name, i) => (
+          <tr key={i}>
+            <th>{field(name, `행 ${i + 1} 이름`, (v) => onChange({ bullets: setAt(names, i, v) }))}</th>
+            {(texts[i] || []).map((cell, j) => (
+              <td key={j}>{table.editable
+                ? field(cell, `행 ${i + 1} 열 ${j + 1}`, (v) => onChange({ texts: texts.map((row, k) => (k === i ? setAt(row, j, v) : row)) }))
+                : cell}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
 function Sentences({ parts }) {
   if (!parts.length) return '-'
   return parts.map((p, k) => (
@@ -151,6 +185,10 @@ export default function AssistPanel({
   const undoWhy = undoBlockedWhy(drafts, targetN) // 그 장면에 고친 대본이 있으면 되돌리기를 막는다 (되돌린 장면이 고친 대본에 가려진다)
 
   useEffect(() => { setProposal(null); setError(''); setUndoAsk(false); setUndoError(''); setMoved((m) => (m === targetN ? m : null)) }, [targetN])
+  // 미리보기에서 고친 칸 (도우미 제안의 대본·표). 새 제안을 받거나 버리면 비운다
+  const [draft, setDraft] = useState({}) // { script?(①② 보이는 글), bullets?, columns?, texts? }
+  const [scriptEditing, setScriptEditing] = useState(false)
+  useEffect(() => { setDraft({}); setScriptEditing(false) }, [proposal && proposal.proposal_id]) // eslint-disable-line react-hooks/exhaustive-deps
   // 제안을 받은 뒤 그 장면을 더 고치면 (또는 고친 대본을 되돌리면) 제안은 무효: 다시 부탁해야 한다
   const stale = Boolean(proposal) && !proposalFresh(proposal, drafts, targetN)
   useEffect(() => { if (stale) { setProposal(null); setError(ASSIST_DRAFT_STALE) } }, [stale])
@@ -241,10 +279,11 @@ export default function AssistPanel({
     const latest = onPrepare()
     if (!latest) return
     if (!proposalFresh(proposal, latest, target.n)) { setProposal(null); setError(ASSIST_DRAFT_STALE); return }
+    if (typeof draft.script === 'string' && !marksKept(proposal.after.script, draft.script)) { setError(ASSIST_MARKS_CHANGED); return }
     setApplying(true)
     setError('')
     try {
-      await applyAssist(jobId, target.n, proposal.proposal_id)
+      await applyAssist(jobId, target.n, proposal.proposal_id, applyEdit(proposal.after, draft)) // 미리보기에서 고친 칸만 함께
       if (!alive.current) return
       const n = target.n
       setProposal(null)
@@ -286,7 +325,11 @@ export default function AssistPanel({
 
   const discard = () => { setProposal(null); setError('') }
   const beforeHead = proposal && typeof proposal.base === 'string' ? ASSIST_BASE_LABEL : '지금' // 고친 대본을 바탕으로 한 제안이면 "지금 (고친 대본 포함)"
-  const rows = proposal ? changedRows(previewRows(proposal.before, proposal.after, sceneKindName)) : [] // 바뀐 줄만
+  // 바뀐 줄만. 단 고칠 수 있는 줄(대본, 표 화면이면 표)은 바뀌지 않았어도 보인다
+  const allRows = proposal ? previewRows(proposal.before, proposal.after, sceneKindName) : []
+  const afterTable = proposal ? tableOf(proposal.after) : null
+  const shownKeys = new Set([...changedRows(allRows).map((r) => r.key), 'script', ...(afterTable ? ['bullets'] : [])])
+  const rows = allRows.filter((r) => shownKeys.has(r.key))
   const notices = proposal ? noticeLines(proposal) : []
   const examples = exampleSentences(target ? target.n : 1, Boolean(file))
   const needsPhoto = support.kind === 'photo' && !file // 사진이 있는 장면은 [사진 빼기]나 새 사진으로만 바꾼다
@@ -356,7 +399,13 @@ export default function AssistPanel({
               // writingsuggestions="false": Edge 의 "재작성을 도와 달라고 Edge에게 부탁하기"(Copilot 다시 쓰기) 같은 브라우저 글쓰기 도우미를 이 칸에서는 띄우지 않는다
               ref={inputRef} id="assist-prompt" className="assist-input" rows={2} writingsuggestions="false" value={text} placeholder={assistPlaceholder()}
               disabled={blocked} onChange={(e) => changeText(e.target.value)} onPaste={onPaste}
-              onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canAsk) ask() }}
+              onKeyDown={(e) => {
+                // Enter = [부탁하기], Shift+Enter = 줄바꿈 (11/27). 한글 조합 중의 Enter 는 건드리지 않는다 (마지막 글자가 빠지거나 두 번 간다).
+                // 보낼 수 없을 때(빈 글·글자 수 초과·다시 만드는 중)도 줄바꿈은 넣지 않는다
+                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
+                e.preventDefault()
+                if (canAsk) ask()
+              }}
             />
           </div>
           {/* 입력칸 바로 아래 한 줄: 왼쪽 이미지 칸(점선, 누르거나 끌어다 놓기·붙여넣기), 오른쪽 글자 수. [부탁하기]는 맨 위 질문 줄 오른쪽 */}
@@ -414,13 +463,40 @@ export default function AssistPanel({
                 {/* 지금 / 도우미 제안은 각각 하얀 상자. 머리글은 첫 줄 상자 맨 위에 보이고, 표 머리글 줄은 화면 읽기 프로그램용으로만 둔다 (11/27) */}
                 <div className="assist-head" role="row"><span role="columnheader" /><span role="columnheader">{beforeHead}</span><span role="columnheader">도우미 제안</span></div>
                 {rows.map((r, i) => {
-                  // 대본 줄은 바뀐 문장만 진하게 (sentenceDiff). 다른 줄은 글 그대로
-                  const diff = r.key === 'script' && r.changed ? sentenceDiff(r.beforeText, r.afterText) : null
+                  const head = (text) => i === 0 && <span className="assist-col-head" aria-hidden="true">{text}</span>
+                  if (r.key === 'bullets' && afterTable) { // 표 화면: 행 이름·열 이름·글 칸을 칸에서 바로 고친다
+                    const beforeTable = tableOf(proposal.before)
+                    return (
+                      <div key={r.key} className="assist-line is-table" role="row">
+                        <span className="assist-key" role="rowheader">표</span>
+                        <span className="assist-before" role="cell">{head(beforeHead)}{beforeTable ? <TableBox table={beforeTable} /> : r.beforeText || '-'}</span>
+                        <span className="assist-after" role="cell">{head('도우미 제안')}
+                          <TableBox table={afterTable} draft={draft} edit disabled={blocked} onChange={(part) => setDraft((d) => ({ ...d, ...part }))} />
+                        </span>
+                      </div>
+                    )
+                  }
+                  if (r.key === 'script') { // 대본: 바뀐 문장만 진하게, 도우미 제안 쪽은 누르면 고칠 수 있다
+                    const afterNow = typeof draft.script === 'string' ? draft.script : r.afterText
+                    const diff = sentenceDiff(r.beforeText, afterNow)
+                    return (
+                      <div key={r.key} className={`assist-line${r.changed || draft.script !== undefined ? ' is-changed' : ''}`} role="row">
+                        <span className="assist-key" role="rowheader">{r.label}</span>
+                        <span className="assist-before" role="cell">{head(beforeHead)}<Sentences parts={diff.before} /></span>
+                        <span className="assist-after" role="cell">{head('도우미 제안')}
+                          {scriptEditing
+                            ? <textarea className="assist-edit-script" value={afterNow} disabled={blocked} aria-label="도우미 제안 대본 고치기" autoFocus
+                              onChange={(e) => setDraft((d) => ({ ...d, script: e.target.value }))} onBlur={() => setScriptEditing(false)} />
+                            : <button type="button" className="assist-edit-open" title="눌러서 대본 고치기" disabled={blocked} onClick={() => setScriptEditing(true)}><Sentences parts={diff.after} /></button>}
+                        </span>
+                      </div>
+                    )
+                  }
                   return (
                     <div key={r.key} className={`assist-line${r.changed ? ' is-changed' : ''}`} role="row">
                       <span className="assist-key" role="rowheader">{r.label}</span>
-                      <span className="assist-before" role="cell">{i === 0 && <span className="assist-col-head" aria-hidden="true">{beforeHead}</span>}{diff ? <Sentences parts={diff.before} /> : r.beforeText || '-'}</span>
-                      <span className="assist-after" role="cell">{i === 0 && <span className="assist-col-head" aria-hidden="true">도우미 제안</span>}{diff ? <Sentences parts={diff.after} /> : r.afterText || '-'}</span>
+                      <span className="assist-before" role="cell">{head(beforeHead)}{r.beforeText || '-'}</span>
+                      <span className="assist-after" role="cell">{head('도우미 제안')}{r.afterText || '-'}</span>
                     </div>
                   )
                 })}
@@ -431,8 +507,9 @@ export default function AssistPanel({
                 </ul>
               )}
               {photoNoteText(proposal) && <p className="assist-photo-note" role="note">{photoNoteText(proposal)}</p>}
-              <p className="assist-rerender" role="status">{rerenderText(proposal.rerender)}</p>
-              <div className="assist-row">
+              {rerenderText(proposal.rerender) && <p className="assist-rerender" role="status">{rerenderText(proposal.rerender)}</p>}
+              {/* [버리기] [적용]은 오른쪽에 나란히, [부탁하기]와 같은 작은 크기 (11/27) */}
+              <div className="assist-row is-decide">
                 <button type="button" className="ghost" disabled={blocked} onClick={discard}>버리기</button>
                 <button type="button" className="primary" disabled={blocked} onClick={apply}>{applying ? '적용하는 중…' : '적용'}</button>
               </div>
