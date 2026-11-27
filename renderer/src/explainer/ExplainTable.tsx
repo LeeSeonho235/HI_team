@@ -1,3 +1,4 @@
+import { Fragment, type CSSProperties } from "react";
 import { AbsoluteFill, Audio, interpolate, interpolateColors, useCurrentFrame } from "remotion";
 import { FONT_FAMILY } from "../theme/fonts";
 import { EX, EX_BODY_TOP } from "../theme/explainer";
@@ -5,7 +6,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { Icon } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
 import { ExTitle, appearFrame, dimmed, isLayoutV2, toneAt } from "./common";
-import { NUMBER_SCALE, TEXT_W, cellAt, numberEmphasis, numberLead, tableStep, tableTextStep, textAt } from "./textBudget";
+import { NUMBER_SCALE, TEXT_W, cellAt, numberEmphasis, numberLead, numberPieces, numberScaleFits, tableStep, tableTextStep, textAt } from "./textBudget";
 
 import { COUNT, CountNumber, cardStyle, exRootBg, isLayoutV3, enterV3 } from "./v3";
 import type { ExplainTableProps } from "../types";
@@ -18,6 +19,8 @@ export type { ExplainTableProps };
 // 글 칸 표(texts 가 있을 때): 행 이름 칸과 열 칸을 같은 폭 floor(1600 / (열 수 + 1))으로 나누고, 열 이름과 칸 글은 왼쪽 정렬.
 // 칸 글은 본문 색으로 표시처럼 왼쪽부터 차례로 나타난다. 크기는 tableTextStep (칸 글 40 -> 36 -> 32px, 두 줄 이내).
 // 칸 글이 숫자로 시작하면 숫자만 포인트 색·굵게·1.25배 (numberEmphasis: 숫자 칸이 모두 한 줄에 들어갈 때만, 아니면 평소처럼).
+// 배치 버전 3: 칸 안의 숫자 전부(numberPieces, "최대 12장면" -> 12, "30MB·PPT 60장" -> 30·60)를 포인트 색·굵게, 숫자마다 카운트업. 단위·영문("MB", "PPT")은 본문 그대로.
+// 1.25배는 numberScaleFits(numberEmphasis 와 같은 한 줄 판정을 숫자 위치와 상관없이)일 때만, 아니면 1배로 색·굵게·카운트업만.
 const LABEL_W = 28 + TEXT_W.tableRow + 32; // 620: 안쪽 여백 28 + 글 폭 + 32
 const LABEL_PAD = 28;
 const COL_W: Record<number, number> = { 2: 320, 3: 280, 4: 240 };
@@ -48,7 +51,8 @@ export const ExplainTable = ({ title, label, columns, bullets, cells, texts, ton
   const textMode = Array.isArray(texts);
   const textStep = textMode ? tableTextStep(bullets, columns, texts) : null;
   const step = textStep ?? tableStep(bullets, columns, cells);
-  const emphasis = textStep ? numberEmphasis(texts, k, textStep.cell.size) : false;
+  const emphasis = textStep && !v3 ? numberEmphasis(texts, k, textStep.cell.size) : false;
+  const v3Scale = textStep && v3 ? numberScaleFits(texts, k, textStep.cell.size) : false;
   // 체크 표(cells) 열 폭: 버전 1 은 COL_W 표(2열이면 표 폭 1260), 버전 2 는 행 이름 칸 뒤 남는 폭 전부를 열에 나눠 표 폭 1600 (안전 영역 끝까지).
   // 글 길이 한도는 TABLE_COL_TEXT_W(열 이름 글 폭) 기준이라 그대로다 (열 칸만 넓어지고 글이 들어갈 폭은 줄지 않는다).
   const cellColW = isLayoutV2(layoutVersion) ? Math.floor((1600 - LABEL_W) / Math.max(k, 1)) : COL_W[k] ?? Math.floor((1600 - LABEL_W) / Math.max(k, 1));
@@ -135,6 +139,7 @@ export const ExplainTable = ({ title, label, columns, bullets, cells, texts, ton
                 const t = textAt(texts, r, c);
                 const lead = emphasis ? numberLead(t.trim()) : null;
                 const s0 = start + CELL_DELAY + c * CELL_STAGGER;
+                const numStyle = { color: theme.primary, fontWeight: 700, fontSize: v3Scale ? textStep.cell.size * NUMBER_SCALE : undefined };
                 const p = interpolate(frame, [s0, s0 + CELL_FRAMES], [0, 1], clampOpts);
                 return (
                   <div
@@ -155,13 +160,11 @@ export const ExplainTable = ({ title, label, columns, bullets, cells, texts, ton
                       opacity: p,
                     }}
                   >
-                    {lead ? (
+                    {v3 ? (
+                      <V3CellText text={t} numStyle={numStyle} countP={interpolate(frame, [s0, s0 + COUNT.frames], [0, 1], clampOpts)} />
+                    ) : lead ? (
                       <span style={{ whiteSpace: "nowrap" }}>
-                        {v3 ? (
-                          <CountNumber num={lead.num} p={interpolate(frame, [s0, s0 + COUNT.frames], [0, 1], clampOpts)} style={{ color: theme.primary, fontWeight: 700, fontSize: textStep.cell.size * NUMBER_SCALE }} />
-                        ) : (
-                          <span style={{ color: theme.primary, fontWeight: 700, fontSize: textStep.cell.size * NUMBER_SCALE }}>{lead.num}</span>
-                        )}
+                        <span style={{ color: theme.primary, fontWeight: 700, fontSize: textStep.cell.size * NUMBER_SCALE }}>{lead.num}</span>
                         {lead.rest}
                       </span>
                     ) : (
@@ -192,5 +195,33 @@ export const ExplainTable = ({ title, label, columns, bullets, cells, texts, ton
         );
       })}
     </AbsoluteFill>
+  );
+};
+
+// 버전 3 글 칸: 숫자마다 CountNumber(포인트 색·굵게, v3Scale 이면 1.25배), 나머지 글은 본문 그대로. 숫자가 든 낱말(띄어쓰기 사이)은 줄을 넘기지 않아
+// 줄바꿈 자리가 띄어쓰기뿐이다 (줄 수 추정 estimateLines 와 같은 단위, 예전 숫자 칸의 nowrap 과 같은 뜻). 숫자가 없는 칸은 글 그대로.
+const V3CellText = ({ text, numStyle, countP }: { text: string; numStyle: CSSProperties; countP: number }) => {
+  if (!numberPieces(text).some((p) => p.num)) return <>{text}</>;
+  const word = (w: string) => {
+    const pieces = numberPieces(w);
+    return pieces.some((p) => p.num) ? (
+      <span style={{ whiteSpace: "nowrap" }}>{pieces.map((p, j) => (p.num ? <CountNumber key={j} num={p.text} p={countP} style={numStyle} /> : p.text))}</span>
+    ) : (
+      w
+    );
+  };
+  const words = text.split(" ");
+  // 한 낱말("5번까지", "3편")이면 예전 숫자 칸과 같은 구조(칸 > nowrap span) 그대로. 여러 낱말이면 span 하나로 감싼다:
+  // 칸이 display: flex 라 낱말 사이 띄어쓰기 글이 따로 떨어지면 flex 항목이 되어 사라진다.
+  if (words.length === 1) return word(text);
+  return (
+    <span>
+      {words.map((w, i) => (
+        <Fragment key={i}>
+          {i > 0 ? " " : null}
+          {word(w)}
+        </Fragment>
+      ))}
+    </span>
   );
 };
