@@ -359,8 +359,11 @@ def subtitle_overlap(scenes_input: list[dict], script_scenes: list[dict]) -> dic
 # ---------------------------------------------------------------- 리포트
 
 
-def build_report(outline: dict, chunk_text, scenes_input: list[dict], plan: dict, script_scenes: list[dict]) -> dict:  # noqa: ANN001
-    """chunk_text(cid) -> 조각 글. 장면 하나가 실패하면 그 장면만 errors 에 남긴다."""
+def build_report(outline: dict, chunk_text, scenes_input: list[dict], plan: dict, script_scenes: list[dict],  # noqa: ANN001
+                 script_result: dict | None = None) -> dict:
+    """chunk_text(cid) -> 조각 글. 장면 하나가 실패하면 그 장면만 errors 에 남긴다.
+
+    script_result: 2_script/result.json (있으면). 빠진 마커를 넣어 통과한 장면 경고(warnings 의 "marker_autofixed: scene N, e3")를 옮겨 싣는다."""
     points = {p["id"]: p["text"] for sec in outline.get("sections", []) for p in sec.get("points", [])}
     rows = plan.get("scenes") or []
     size = sum(len(json.dumps(x, ensure_ascii=False)) for x in (scenes_input, script_scenes))
@@ -401,6 +404,7 @@ def build_report(outline: dict, chunk_text, scenes_input: list[dict], plan: dict
         "length_flag": [s["scene"] for s in sc_list if s["length"]["flag"]],
         "thin_source": [s["scene"] for s in sc_list if s["length"].get("thin_source")],
         "errors": len(report["errors"]),
+        "marker_autofixed": [w for w in (script_result or {}).get("warnings") or [] if isinstance(w, str) and w.startswith("marker_autofixed")],
     }
     return report
 
@@ -429,12 +433,16 @@ def safe_quality_report(out_dir: Path, ctx, scenes_dir: Path, script_dir: Path) 
         scenes_input = _read(Path(scenes_dir) / "scenes_input.json")["scenes"]
         plan = _read(Path(scenes_dir) / "plan.json")
         script_scenes = _read(Path(script_dir) / "scenes.json")["scenes"]
-        report = build_report(ctx.outline, ctx.chunk_text, scenes_input, plan, script_scenes)
+        result_path = Path(script_dir) / "result.json"
+        script_result = _read(result_path) if result_path.is_file() else None
+        report = build_report(ctx.outline, ctx.chunk_text, scenes_input, plan, script_scenes, script_result)
         write_report(Path(out_dir), report)
     except Exception as e:  # noqa: BLE001
         log.warning("job %s quality report skipped: %s", job, type(e).__name__)
         return None
     s = report["summary"]
+    for w in s["marker_autofixed"]:  # 장면 번호와 마커 번호만 (본문 없음)
+        log.warning("job %s quality: %s", job, w)
     for e in report["scenes"]:
         if e["missing"] or e["screen_missing"] or e["script_check"]:
             log.warning("job %s quality: scene %d missing %d, screen_missing %d, script_check %d", job, e["scene"],

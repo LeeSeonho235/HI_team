@@ -11,7 +11,6 @@ status.json(진행)과 video_result.json(결과)에는 대본·자료 본문·�
 
 import argparse
 import json
-import shutil
 import sys
 import time
 from collections import Counter
@@ -47,6 +46,7 @@ from pipeline.deck_to_video import (
     summarize_script,
 )
 from pipeline.display_terms import apply_display_terms
+from pipeline.error_archive import reset_stage_dir
 from pipeline.lecture import ffmpeg_concat, probe_media, run_lecture
 from pipeline.length_fit import fit_to_minutes
 from pipeline.outline_md import OutlineNotApproved
@@ -69,7 +69,7 @@ from pipeline.outline_to_scenes import (
 from pipeline.scene import Renderer, remotion_render
 from pipeline.quality_report import safe_quality_report
 from pipeline.scenes_to_pptx import ScenesPptxError, build_pptx
-from pipeline.script_gen import ScriptGenError, run_script_gen
+from pipeline.script_gen import ScriptGenError, run_script_gen, script_warning_count
 from providers.base import LLMProvider, TTSProvider
 from providers.factory import get_llm, get_tts
 from providers.llm.claude import LLMError
@@ -335,7 +335,7 @@ def run_outline_to_video(
             emit(stage, "done", {"scene_count": info.get("scene_count"), "reused": True})
             return info
         if stage != "lecture" and dirs[stage].is_dir() and not dirs[stage].is_symlink():
-            shutil.rmtree(dirs[stage])  # 이 도구가 만든 단계 폴더. lecture 는 TTS/렌더 캐시가 있어 지우지 않는다
+            reset_stage_dir(dirs[stage])  # 이 도구가 만든 단계 폴더 (실패 기록 errors_<n>.json 만 남긴다). lecture 는 TTS/렌더 캐시가 있어 지우지 않는다
         status.update(stage, state="running", started_at=_now(), finished_at=None, scene_count=None,
                       warning_count=None, error=None, inputs_key=keys[stage], reused=False)  # fmt: skip
         emit(stage, "running", {})
@@ -418,11 +418,11 @@ def run_outline_to_video(
             res = _read_json(dirs["script"] / "result.json")
         if apply_display_terms(dirs["script"], dirs["scenes"] / "scenes_input.json", display):  # 용어 사전의 표시 글자 (분량 맞춘 뒤, 비었으면 아무것도 안 한다)
             res = _read_json(dirs["script"] / "result.json")
-        return {**summarize_script(res), "warning_count": len(res.get("length_warning_scenes", [])), "simplified_scenes": list(dict.fromkeys(simplified))}
+        return {**summarize_script(res), "warning_count": script_warning_count(res), "simplified_scenes": list(dict.fromkeys(simplified))}
 
     def read_script() -> dict:
         res = _read_json(dirs["script"] / "result.json")
-        return {**summarize_script(res), "warning_count": len(res.get("length_warning_scenes", []))}
+        return {**summarize_script(res), "warning_count": script_warning_count(res)}
 
     summaries["script"] = run_stage("script", do_script, read_script)
     safe_quality_report(out_dir, ctx, dirs["scenes"], dirs["script"])  # 새 파일 quality_report.json 만 쓴다. 예외는 안에서 로그로만 (결과·재시도·비용 영향 없음)

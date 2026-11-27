@@ -903,7 +903,7 @@ def test_flag_both_length_and_sentence_pass(tmp_path):
     "bad",
     [
         GOOD.replace("{{e1}}", "{{ e1 }}") + " " + "가" * 55 + ".",  # marker_format
-        GOOD.replace("{{e3}}", "") + " " + "가" * 55 + ".",  # marker_set
+        GOOD.replace("{{e1}}", "{{e2}}", 1).replace("{{e3}}", "") + " " + "가" * 55 + ".",  # marker_set + 중복 (보정 불가)
         SWAPPED + " " + "가" * 55 + ".",  # marker_order
         GOOD + "{{e1}} " + "가" * 55 + ".",  # marker_duplicate
         "가" * 100 + ".",  # 마커 0개 + 분량
@@ -918,6 +918,16 @@ def test_flag_marker_and_empty_violations_still_abort(tmp_path, bad):
     assert not (tmp_path / "out" / "scenes.json").exists()
     err = json.loads((tmp_path / "out" / "errors.json").read_text())["errors"][0]
     assert err["attempts"] == 2
+
+
+def test_flag_missing_marker_is_autofixed_with_length_warning(tmp_path):
+    # 예전에는 marker_set 이면 중단했다. 이제 빠진 마커만 넣고(경고) 분량 위반은 길이 경고로 통과한다
+    bad = GOOD.replace("{{e3}}", "") + " " + "가" * 55 + "."
+    llm = FakeLLM(bad, bad)
+    result = run_flag(tmp_path, [scene(template="steps")], llm, allow_length_warning=True)
+    assert len(llm.calls) == 2 and not (tmp_path / "out" / "errors.json").exists()
+    assert result["warnings"] == ["marker_autofixed: scene 1, e3"]
+    assert result["scenes"][0]["markers"] == ["e1", "e2", "e3"]
 
 
 def test_flag_invalid_json_on_second_attempt_aborts_even_if_first_was_length_only(tmp_path):

@@ -50,6 +50,7 @@ from media.templates import (
     expected_markers,
     max_item_chars,
 )
+from pipeline.error_archive import archive_errors
 from providers.base import LLMProvider
 from providers.factory import get_llm
 from providers.llm.claude import ClaudeLLM, LLMError, LLMResponseError
@@ -549,8 +550,19 @@ def _marker_eun(i: int) -> str:
     return "는" if i % 10 in (2, 4, 5, 9) else "은"
 
 
-def _describe(v: Violation, n_markers: int = DEFAULT_ITEMS, names: list[str] | None = None) -> str:
-    """재요청 안내 한 줄. names: 마커마다 화면 키워드(cue_targets, 그림은 "그림"). marker_order 안내에만 쓴다."""
+def missing_markers(script: str, n_markers: int) -> list[int]:
+    """대본에 없는 마커 번호 (1부터). 마커 형식이 틀렸으면 빈 목록."""
+    if not script or not _markers_ok(script):
+        return []
+    ids = {m.id for m in parse_markers(script).markers}
+    return [k for k in range(1, n_markers + 1) if f"e{k}" not in ids]
+
+
+def _describe(
+    v: Violation, n_markers: int = DEFAULT_ITEMS, names: list[str] | None = None, template: str | None = None, previous: str = ""
+) -> str:
+    """재요청 안내 한 줄. names: 마커마다 화면 키워드(cue_targets, 그림은 "그림"). marker_order·marker_set 안내에 쓴다.
+    previous: 직전 대본. marker_set 이면 여기서 빠진 마커를 찾아 짚는다."""
     d = v.detail
     if v.kind == "marker_format":
         return "마커 형식이 틀렸습니다. {{e1}} 처럼 띄어쓰기 없이, 짝이 맞게 쓰세요."
@@ -559,6 +571,16 @@ def _describe(v: Violation, n_markers: int = DEFAULT_ITEMS, names: list[str] | N
     if v.kind == "marker_set":
         if n_markers == 0:
             return f"마커가 {d['found']}개입니다. 이 씬에는 강조할 항목이 없으므로 마커를 쓰지 마세요."
+        missing = missing_markers(previous, n_markers)
+        if missing and d["found"] > 0:  # 마커가 하나도 없으면 아래 예전 안내. 어느 마커(어느 항목)가 빠졌는지 짚고, 항목을 한 문장에 합치지 말라고 한다 (작업 cd4b1d79: 표 두 행을 한 문장에 합쳐 e3 누락)
+            which = ", ".join(
+                f"{{{{e{k}}}}}" + (f"({names[k - 1]})" if names and len(names) == n_markers and names[k - 1] else "") for k in missing
+            )
+            unit, merge = ("표의 각 행은", "행을") if template == "explain_table" else ("각 항목은", "항목을")
+            return (
+                f"{which}이 빠졌습니다. {unit} 문장 하나로 따로 말하고, {merge} 합치지 마세요. "
+                f"{_marker_names(n_markers)}를 각각 정확히 한 번씩 넣으세요."
+            )
         return f"마커가 {d['found']}개입니다. {_marker_names(n_markers)}를 각각 정확히 한 번씩 넣으세요."
     if v.kind == "marker_order":
         if names and len(names) == n_markers >= 2:  # 원문 순서를 따라 같은 선택을 되풀이하지 않게 마커마다 키워드를 짚어 준다
@@ -707,7 +729,7 @@ def build_prompts(scene: dict, violations: list[Violation] | None = None, previo
                     # 마커 순서 안내는 분량 안내보다 앞에 (분량만 고치고 순서는 그대로 둔 재요청이 있었다)
                     for line in [_describe(v, n, names) for v in violations if v.kind == "marker_order"]
                     + [length_guidance(scene, violations, previous)]
-                    + [_describe(v, n, names) for v in violations if v.kind not in LENGTH_KINDS and v.kind != "marker_order"]
+                    + [_describe(v, n, names, scene.get("template"), previous) for v in violations if v.kind not in LENGTH_KINDS and v.kind != "marker_order"]
                     if line
                 ),
                 "PREVIOUS": previous,
@@ -1010,6 +1032,122 @@ def _markers_ok(script: str) -> bool:
     return True
 
 
+# ---------------------------------------------------------------- 빠진 마커 자동 보정
+# 재요청까지 실패한 씬에서 마커 몇 개만 빠졌으면 (모델이 항목 둘을 한 문장에 합쳐 하나를 빼먹는 경우, 작업 cd4b1d79) 작업을 멈추지 않고
+# 빠진 마커를 넣고 경고로 남긴다. 사용자에게 문서를 규칙에 맞춰 쓰게 하지 않고 시스템이 형식을 보정한다.
+# 넣는 자리 (앞뒤 마커 사이에서만 찾는다. 그래서 마커 순서 e1, e2, … 가 유지된다):
+#   1) 항목 이름(화면 키워드·표 행 이름·bullet 글)이 나오는 문장의 시작. 그 문장 시작이 앞 마커보다 앞이면(합쳐진 문장) 그 이름 바로 앞
+#   2) 이름을 못 찾으면 앞 마커 문장과 뒤 마커 문장 사이의 문장 경계 (첫 번째)
+#   3) 그것도 없으면 앞 마커 바로 뒤 문장 경계 (뒤 마커가 있는 문장의 시작일 수 있다)
+# 마커가 하나도 없거나, 순서가 꼬였거나, 중복·형식 오류·없는 번호가 있으면 보정하지 않는다 (지금처럼 실패).
+MARKER_AUTOFIX_WARNING = "marker_autofixed"
+
+
+def autofix_message(scene_no: int, markers: list[str]) -> str:
+    """경고 한 줄 (예: "marker_autofixed: scene 4, e3"). scene_no 는 1부터 (품질 리포트의 scene 과 같다)."""
+    return f"{MARKER_AUTOFIX_WARNING}: scene {scene_no}, {', '.join(markers)}"
+
+
+_MARKER_TOKEN = re.compile(r"\{\{(e\d+)\}\}")
+_SENTENCE_END = re.compile(r"[.?!。！？]+\s*")
+
+
+def _sentence_starts(script: str) -> list[int]:
+    return [0, *(m.end() for m in _SENTENCE_END.finditer(script) if m.end() < len(script))]
+
+
+def _item_names(scene: dict, k: int) -> list[str]:
+    """마커 k(0부터)의 항목 이름 후보: 화면 키워드(cue_targets), bullet 글 (그림 e1 은 없음). 빈 것·중복은 뺀다."""
+    names = [cue_targets(scene)[k]]
+    off = k - (1 if scene.get("image") else 0)
+    if 0 <= off < len(scene["bullets"]):
+        names.append(scene["bullets"][off])
+    return list(dict.fromkeys(n.strip() for n in names if isinstance(n, str) and n.strip()))
+
+
+def _insert_pos(script: str, scene: dict, expected: list[str], mid: str) -> int | None:
+    pos = {m.group(1): (m.start(), m.end()) for m in _MARKER_TOKEN.finditer(script)}
+    k = expected.index(mid)
+    prev = [pos[e] for e in expected[:k] if e in pos]
+    nxt = [pos[e] for e in expected[k + 1 :] if e in pos]
+    lo = prev[-1][1] if prev else 0  # 앞 마커 끝 (없으면 대본 처음)
+    hi = nxt[0][0] if nxt else len(script)  # 뒤 마커 시작 (없으면 대본 끝)
+    starts = _sentence_starts(script)
+    taken = {s for s, _ in pos.values()}  # 마커가 이미 있는 자리 (마커 두 개가 붙지 않게)
+    for name in _item_names(scene, k):  # 1) 항목 이름
+        idx = script.find(name, lo, hi)
+        if idx == -1:
+            continue
+        sent = max(s for s in starts if s <= idx)
+        return sent if sent >= lo and sent not in taken else idx  # 문장 시작이 앞 마커보다 앞이면(합쳐진 문장) 이름 바로 앞
+    hi_sent = max(s for s in starts if s <= hi) if nxt else len(script) + 1  # 뒤 마커가 있는 문장의 시작
+    between = [s for s in starts if lo <= s < hi_sent and s not in taken]
+    if between:  # 2) 앞뒤 마커 사이의 문장 경계
+        return between[0]
+    after = [s for s in starts if lo <= s <= hi]
+    if after:  # 3) 앞 마커 바로 뒤 문장 경계
+        return after[0]
+    return None
+
+
+def autofix_markers(script: str, scene: dict) -> tuple[str, list[str]] | None:
+    """빠진 마커를 넣은 (대본, 넣은 마커 id 목록). 보정할 것이 없거나 보정할 수 없으면 None. 음성 글자(마커를 뺀 글)는 그대로다."""
+    expected = scene_markers(scene)
+    if not expected or not script or not _markers_ok(script):
+        return None
+    parsed = parse_markers(script)
+    ids = [m.id for m in parsed.markers]
+    if parsed.warnings or not ids or any(i not in expected for i in ids):
+        return None  # 중복, 마커 0개, 없는 번호
+    if ids != sorted(ids, key=expected.index):
+        return None  # 순서가 꼬임
+    missing = [e for e in expected if e not in ids]
+    if not missing:
+        return None
+    for mid in missing:  # 앞 번호부터 넣는다 (먼저 넣은 마커가 다음 마커의 "앞 마커"가 된다)
+        p = _insert_pos(script, scene, expected, mid)
+        if p is None:
+            return None
+        script = script[:p] + "{{" + mid + "}}" + script[p:]
+    if not _markers_ok(script) or [m.id for m in parse_markers(script).markers] != expected:
+        return None  # 순서 검사: 보정 뒤 정확히 e1, e2, … 이어야 한다
+    return script, missing
+
+
+def script_warning_count(result: dict) -> int:
+    """대본 단계 경고 수 (status.json warning_count): 길이 경고로 통과한 씬 + 빠진 마커를 넣어 통과한 씬."""
+    return len(result.get("length_warning_scenes", [])) + len(result.get("marker_autofixed", []))
+
+
+def _would_fail(violations: list[Violation], allow_length_warning: bool) -> bool:
+    """run_script_gen 이 이 위반으로 씬을 실패시키는지 (마커 낱말 경고는 통과, 분량 위반만이면 길이 경고 허용일 때 통과)."""
+    others = [v for v in violations if v.kind not in RETRY_WARN_KINDS]
+    return bool(others) and not (allow_length_warning and is_length_warnable(others))
+
+
+def _autofix_from_history(
+    scene: dict, history: list[tuple[str, list[Violation]]], allow_length_warning: bool
+) -> tuple[str, list[str], list[Violation]] | None:
+    """재요청까지 실패한 씬: 시도 대본(마지막 시도부터)에서 빠진 마커를 넣어 통과하는 것을 찾는다. (대본, 넣은 마커, 남은 위반) 또는 None.
+
+    보정 뒤 남은 hard 위반이 없거나, 길이 경고 허용이 켜져 있고 분량·문장 길이 위반만 남아야 통과로 본다 (보정 전과 같은 기준)."""
+    for script, vs in reversed(history):
+        if not any(v.kind == "marker_set" for v in vs):
+            continue
+        fix = autofix_markers(script, scene)
+        if fix is None:
+            continue
+        fixed, added = fix
+        n = len(scene_markers(scene))
+        hard = validate_script(fixed, scene["target_chars"], n, scene.get("template") in ANY_ORDER_TEMPLATES)
+        if hard and not (allow_length_warning and is_length_warnable(hard)):
+            continue
+        words = marker_word_violations(fixed, bool(scene.get("image")))
+        soft = soft_violations(fixed, scene["role"], scene["target_chars"], n, bool(scene.get("image")))
+        return fixed, added, ([*soft, *hard, *words] if hard else words)
+    return None
+
+
 def run_script_gen(
     input_path: Path,
     out_dir: Path,
@@ -1071,13 +1209,14 @@ def run_script_gen(
             )
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "errors.json").unlink(missing_ok=True)
+    archive_errors(out_dir)  # 이전 실행의 실패 기록은 지우지 않고 errors_<n>.json 으로 남긴다 (원인 추적)
     (out_dir / "debug_raw.txt").unlink(missing_ok=True)  # 이전 실행의 흔적이 남아 헷갈리지 않게
     out_scenes: list[dict] = []
     stats: list[dict] = []
     warned_scenes: list[int] = []
     moved_total = 0
     marker_scenes: list[int] = []
+    autofix_warnings: list[dict] = []  # 빠진 마커를 넣어 통과한 씬 (result.json marker_autofixed, warnings)
     for i, scene in enumerate(scenes):
         cause: LLMError | None = None
         history: list[tuple[str, list[Violation]]] = []
@@ -1096,6 +1235,11 @@ def run_script_gen(
             except LLMError as e:
                 script, attempts, violations, error = "", 0, [], type(e).__name__
                 cause = e
+        autofixed: list[str] = []
+        if llm is not None and error is None and _would_fail(violations, allow_length_warning):
+            fix = _autofix_from_history(scene, history, allow_length_warning)  # 재요청까지 실패: 빠진 마커만이면 넣고 경고로 통과
+            if fix is not None:
+                script, autofixed, violations = fix
         if llm is not None and scene["role"] == "outro" and script and not error:  # mock(템플릿) 대본은 그대로
             script = with_closing(script)
         marker_warn = [v for v in violations if v.kind in RETRY_WARN_KINDS]
@@ -1158,6 +1302,9 @@ def run_script_gen(
         if marker_warn:  # 마커 번호와 모양만 (본문 없음)
             marker_scenes.append(i)
             say(f"⚠ 마커 경고: 씬 {i} — " + ", ".join(describe_numbers(v) for v in marker_warn))
+        if autofixed:  # 장면 번호는 품질 리포트와 같은 1부터
+            autofix_warnings.append({"scene": i + 1, "scene_index": i, "markers": autofixed})
+            say(f"⚠ {autofix_message(i + 1, autofixed)}")
         stats.append(
             {
                 "scene_index": i,
@@ -1173,6 +1320,7 @@ def run_script_gen(
                 **({"length_warnings": length_warnings} if warned else {}),
                 **({"marker_warnings": [{"marker": v.detail["marker"], "reason": v.detail["reason"]} for v in marker_warn]} if marker_warn else {}),
                 **({"cue_moves": [m.as_dict() for m in cue_moves]} if cue_moves else {}),
+                **({"marker_autofixed": autofixed} if autofixed else {}),
                 # 참고 항목 (합격/불합격에 영향 없음)
                 "soft": [
                     v.as_dict()
@@ -1200,6 +1348,8 @@ def run_script_gen(
         "scenes": stats,
         **({"allow_length_warning": True, "length_warning_scenes": warned_scenes} if allow_length_warning else {}),
         **({"explainer_warnings": explainer_warnings} if explainer_warnings else {}),
+        **({"marker_autofixed": autofix_warnings, "warnings": [autofix_message(w["scene"], w["markers"]) for w in autofix_warnings]}
+           if autofix_warnings else {}),
     }
     if moved_total:
         say(f"강조 위치 맞춤: 마커 {moved_total}개를 그 항목을 말하는 곳으로 옮김 (result.json 의 cue_moves)")

@@ -66,7 +66,7 @@ def test_other_violations_follow_the_length_line():
     sc = scene()
     bad = LONG.replace("{{e3}}", "")
     items = retry_items(sc, bad)
-    assert items[0].startswith("- 분량을 다시 맞추세요.") and any("마커가 2개입니다" in x for x in items[1:])
+    assert items[0].startswith("- 분량을 다시 맞추세요.") and any("{{e3}}(셋)이 빠졌습니다" in x for x in items[1:])
 
 
 def test_no_length_line_without_length_violations():
