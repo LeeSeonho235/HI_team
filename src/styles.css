@@ -4257,6 +4257,8 @@ button.assist-edit-open:focus-visible { box-shadow: 0 0 0 4px var(--color-surfac
 .assist-line.is-table .assist-before,
 .assist-line.is-table .assist-after { grid-column: 2; }
 .assist-table { width: 100%; border-collapse: collapse; }
+/* [대본도 표에 맞추기]: 고친 표 바로 아래, 오른쪽 */
+.assist-sync { display: flex; align-items: center; justify-content: center; margin: var(--space-3) 0 0 auto; }
 .assist-table th,
 .assist-table td { padding: 4px; text-align: left; vertical-align: top; font-weight: 400; border-bottom: 1px solid var(--color-hairline); }
 .assist-table thead th { color: var(--color-mute); font-weight: 600; }

@@ -215,6 +215,8 @@ export function suggestAssist(jobId, n, prompt, { image = null, removeImage = fa
 // 되돌리기: 도우미 [적용] 직전의 그 장면으로 (202, 진행은 getEditState). 적용 뒤에 직접 고쳤으면 force: true 가 있어야 한다
 export const undoAssist = (jobId, n, force = false) => assistRequest(jobId, n, 'assist/undo', force ? { force: true } : {})
 // edit: 미리보기에서 고친 대본·표 칸 {script?, bullets?, columns?, texts?} (있을 때만 보낸다. 서버가 제안을 만들 때와 같은 규칙으로 다시 검사한다)
+// [대본도 맞추기]: 미리보기에서 고친 표(edit)에 맞게 다시 쓴 대본 {script} (마커 {{eN}} 그대로). 제안·영상은 바뀌지 않는다
+export const syncAssistScript = (jobId, n, proposalId, edit) => assistRequest(jobId, n, 'assist/sync-script', { proposal_id: proposalId, edit })
 export const applyAssist = (jobId, n, proposalId, edit = null) => assistRequest(jobId, n, 'assist/apply', edit ? { proposal_id: proposalId, edit } : { proposal_id: proposalId })
 
 // 다시 만드는 진행: GET /api/jobs/{id} 의 edit 필드 {state, scene, error} (없으면 null)

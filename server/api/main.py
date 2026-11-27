@@ -659,6 +659,22 @@ def create_app(
 
         return await run_in_threadpool(work)
 
+    @app.post("/api/jobs/{job_id}/scenes/{n}/assist/sync-script")
+    async def assist_sync_script(request: Request, job_id: str, n: str):
+        """[대본도 맞추기]: 미리보기에서 고친 표에 맞게 대본만 다시 써서 돌려준다. 제안·영상은 바꾸지 않는다."""
+        ip = request.client.host if request.client else "unknown"
+        if not edit_limiter.allow(ip):
+            raise ApiError("rate_limited")
+        proposal_id, edit = await read_script(request, scene_assist.parse_apply_request)
+        if edit is None:
+            raise ApiError("bad_request")
+        principal = who(request)
+        core = getattr(app.state, "assist_settings_fn", None)
+        return await run_in_threadpool(
+            scene_assist.sync_script, job_id, n, proposal_id, edit, manager, usage, user=principal.sub if principal else None,
+            core=core() if core else None, llm_factory=getattr(app.state, "assist_llm_fn", None),
+        )  # fmt: skip
+
     @app.post("/api/jobs/{job_id}/scenes/{n}/assist/undo", status_code=202)
     async def assist_undo(request: Request, job_id: str, n: str):
         """[이전 모습으로 되돌리기]: 도우미 [적용] 직전의 그 장면으로 되돌리고 그 장면만 다시 만든다. 직접 고친 뒤라면 {"force": true} 가 있어야 한다."""

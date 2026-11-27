@@ -125,6 +125,18 @@ export function applyEdit(after, draft) {
   return Object.keys(out).length ? out : null
 }
 
+// [대본도 맞추기] (11/27): 표 칸을 고쳤으면 고친 표(와 고친 대본)를 보내 대본만 다시 받는다. 표 칸을 안 고쳤으면 null (버튼을 띄우지 않는다)
+const TABLE_EDIT_KEYS = ['bullets', 'columns', 'texts']
+export function syncEdit(after, draft) {
+  const edit = applyEdit(after, draft)
+  return edit && TABLE_EDIT_KEYS.some((k) => k in edit) ? edit : null
+}
+// 마지막으로 맞춘 표와 같은지 보는 열쇠 (대본은 빼고 표 칸만. 맞춘 뒤 대본을 고쳐도 버튼이 다시 뜨지 않는다)
+export const syncKey = (edit) => (edit ? JSON.stringify(TABLE_EDIT_KEYS.map((k) => edit[k] || null)) : '')
+export const ASSIST_SYNC_LABEL = '대본도 표에 맞추기'
+export const ASSIST_SYNC_FAILED = '대본을 표에 맞추지 못했어요. 대본을 눌러 직접 고쳐 주세요'
+export const syncErrorText = (code) => (code === 'assist_invalid' ? ASSIST_SYNC_FAILED : assistErrorText(code))
+
 // 미리보기 표에 보일 줄: 바뀐 줄만 (그대로인 화면 종류·제목 등은 숨긴다, 11/27). 하나도 안 바뀌었으면(사진만 바꾼 제안 등) 모든 줄을 그대로 보인다
 export const changedRows = (rows) => (rows.some((r) => r.changed) ? rows.filter((r) => r.changed) : rows)
 

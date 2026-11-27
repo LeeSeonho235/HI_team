@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { applyAssist, suggestAssist, undoAssist } from '../api'
-import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, applyEdit, assistErrorText, cellMark, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
+import { applyAssist, suggestAssist, syncAssistScript, undoAssist } from '../api'
+import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, ASSIST_SYNC_LABEL, applyEdit, syncEdit, syncErrorText, syncKey, assistErrorText, cellMark, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, targetLine, targetProblem } from '../lib/assistTarget'
 import { ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, assistBase, proposalFresh, undoBlockedWhy } from '../lib/assistDraft'
 import { sceneKindName } from '../lib/format'
+import { markersToCircled } from '../lib/sceneScript'
 
 // AI 도우미 (대본 수정 화면의 장면 목록 위): "[장면 n ▾] 어떻게 바꿀까요?" + 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기]. 예시·안내는 상자 맨 아래.
 // 특정 장면에 붙어 있지 않다: 대상 장면은 질문 속 장면 번호 메뉴(ScenePicker)이고, 요청 속의 "3번 장면" 같은 말로도 바뀐다. 한 번에 한 장면씩만 다룬다.
@@ -180,7 +181,9 @@ export default function AssistPanel({
   const ps = promptState(text)
   const parsed = useMemo(() => parseSceneNumber(text, total), [text, total])
   const problem = targetProblem(parsed, total) // 여러 장면·전체·범위 밖: 서버에 보내지 않는다
-  const blocked = disabled || loading || applying || undoing
+  const [syncing, setSyncing] = useState(false) // [대본도 맞추기] 기다리는 중
+  const [synced, setSynced] = useState('') // 마지막으로 대본을 맞춘 표 (syncKey)
+  const blocked = disabled || loading || applying || undoing || syncing
   const undo = undoInfo(undoList, targetN)
   const undoWhy = undoBlockedWhy(drafts, targetN) // 그 장면에 고친 대본이 있으면 되돌리기를 막는다 (되돌린 장면이 고친 대본에 가려진다)
 
@@ -188,7 +191,7 @@ export default function AssistPanel({
   // 미리보기에서 고친 칸 (도우미 제안의 대본·표). 새 제안을 받거나 버리면 비운다
   const [draft, setDraft] = useState({}) // { script?(①② 보이는 글), bullets?, columns?, texts? }
   const [scriptEditing, setScriptEditing] = useState(false)
-  useEffect(() => { setDraft({}); setScriptEditing(false) }, [proposal && proposal.proposal_id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setDraft({}); setScriptEditing(false); setSynced('') }, [proposal && proposal.proposal_id]) // eslint-disable-line react-hooks/exhaustive-deps
   // 제안을 받은 뒤 그 장면을 더 고치면 (또는 고친 대본을 되돌리면) 제안은 무효: 다시 부탁해야 한다
   const stale = Boolean(proposal) && !proposalFresh(proposal, drafts, targetN)
   useEffect(() => { if (stale) { setProposal(null); setError(ASSIST_DRAFT_STALE) } }, [stale])
@@ -320,6 +323,29 @@ export default function AssistPanel({
       else { setUndoAsk(false); setUndoError(assistErrorText(e.code)) }
     } finally {
       if (alive.current) setUndoing(false)
+    }
+  }
+
+  // [대본도 맞추기]: 고친 표를 보내 대본만 다시 받아 도우미 제안 대본 칸에 넣는다 (적용 전이라 영상은 그대로. 마음에 안 들면 대본을 눌러 고친다)
+  async function syncScript() {
+    const edit = syncEdit(proposal && proposal.after, draft)
+    if (!edit || blocked || !target) return
+    if (typeof draft.script === 'string' && !marksKept(proposal.after.script, draft.script)) { setError(ASSIST_MARKS_CHANGED); return }
+    const pid = proposal.proposal_id
+    setSyncing(true)
+    setError('')
+    try {
+      const res = await syncAssistScript(jobId, target.n, pid, edit)
+      if (!alive.current) return
+      if (res && typeof res.script === 'string') {
+        setDraft((d) => ({ ...d, script: markersToCircled(res.script) }))
+        setSynced(syncKey(edit))
+        setScriptEditing(false)
+      } else setError(syncErrorText('assist_unavailable'))
+    } catch (e) {
+      if (alive.current) setError(syncErrorText(e.code))
+    } finally {
+      if (alive.current) setSyncing(false)
     }
   }
 
@@ -474,6 +500,12 @@ export default function AssistPanel({
                         <span className="assist-before" role="cell">{head(beforeHead)}{beforeTable ? <TableBox table={beforeTable} /> : r.beforeText || '-'}</span>
                         <span className="assist-after" role="cell">{head('도우미 제안')}
                           <TableBox table={afterTable} draft={draft} edit disabled={blocked} onChange={(part) => setDraft((d) => ({ ...d, ...part }))} />
+                          {(() => { // 표 칸을 고쳤고 아직 그 표에 대본을 맞추지 않았을 때만
+                            const edit = syncEdit(proposal.after, draft)
+                            return edit && syncKey(edit) !== synced && (
+                              <button type="button" className="chip assist-sync" disabled={blocked} onClick={syncScript}>{syncing ? '대본 맞추는 중…' : ASSIST_SYNC_LABEL}</button>
+                            )
+                          })()}
                         </span>
                       </div>
                     )

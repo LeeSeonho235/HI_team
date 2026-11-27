@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ASSIST_MAX_CHARS, ASSIST_NOTICE, assistErrorText, canAssist, cellMark, noticeLines, previewRows, promptState, rerenderText, validProposal } from './assist.js'
+import { ASSIST_MAX_CHARS, ASSIST_NOTICE, assistErrorText, canAssist, cellMark, syncEdit, syncKey, syncErrorText, ASSIST_SYNC_FAILED, noticeLines, previewRows, promptState, rerenderText, validProposal } from './assist.js'
 import { errorText, knownErrorText, sceneKindName } from './format.js'
 
 const BANNED = /claude|anthropic|openrouter|gpt|openai|gemini|클로드|앤트로픽/i
@@ -176,4 +176,16 @@ test('표시 칸 표의 칸 값은 영상과 같은 기호로 보인다 (check -
   assert.equal(cellMark('none'), '-')
   assert.equal(cellMark('가능'), '가능')
   assert.equal(cellMark('toString'), 'toString')
+})
+
+test('[대본도 맞추기]는 표 칸을 고쳤을 때만, 맞춘 표와 같으면 다시 뜨지 않는다', () => {
+  const after = { script: '{{e1}}가 {{e2}}나', bullets: ['가', '나'], fields: { columns: ['열1', '열2'], texts: [['a', 'b'], ['c', 'd']] } }
+  assert.equal(syncEdit(after, {}), null)
+  assert.equal(syncEdit(after, { script: '①가 ②나 더' }), null) // 대본만 고쳤다
+  const edit = syncEdit(after, { columns: ['열1', '바꾼 열'], script: '①가 ②나 더' })
+  assert.deepEqual(edit.columns, ['열1', '바꾼 열'])
+  assert.equal(edit.script, '{{e1}}가 {{e2}}나 더') // 고친 대본도 함께 간다
+  assert.equal(syncKey(edit), syncKey({ columns: ['열1', '바꾼 열'] })) // 대본은 열쇠에 안 들어간다
+  assert.notEqual(syncKey(edit), syncKey({ columns: ['열1', '다른 열'] }))
+  assert.equal(syncErrorText('assist_invalid'), ASSIST_SYNC_FAILED)
 })

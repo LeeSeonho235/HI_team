@@ -15,8 +15,26 @@ from providers.llm.claude import LLMResponseError
 
 _SCENE = re.compile(r"<scene>(.*?)</scene>", re.DOTALL)
 _REQUEST = re.compile(r"<request>(.*?)</request>", re.DOTALL)
+_SYNC = {k: re.compile(rf"<{k}>(.*?)</{k}>", re.DOTALL) for k in ("before", "after", "script")}
+
+
+def _synced_script(prompt: str) -> str | None:
+    """[대본도 맞추기] 요청이면 바뀐 행·열 이름을 대본에서 그대로 바꿔 넣은 대본 (조사는 맞추지 않는다). 아니면 None."""
+    found = {k: r.search(prompt) for k, r in _SYNC.items()}
+    if not all(found.values()):
+        return None
+    old, new = (json.loads(found[k].group(1)) for k in ("before", "after"))
+    script = json.loads(found["script"].group(1))
+    for key in ("bullets", "columns"):
+        for a, b in zip(old.get(key) or [], new.get(key) or [], strict=False):
+            if a and a != b:
+                script = script.replace(a, b)
+    for i, (a, b) in enumerate(zip(old.get("bullets") or [], new.get("bullets") or [], strict=False), start=1):
+        if a != b and b not in script:  # 대본에 행 이름이 안 나오면: 그 행 표시 바로 뒤 문장을 새 이름으로 (화면에서 바뀐 게 보이게)
+            script = re.sub(rf"(\{{\{{e{i}\}}\}})[^.!?]*[.!?]", lambda m, b=b: f"{m.group(1)}{b}부터 차근차근 볼게요.", script, count=1)
+    return script
 # 낱말 -> 바꿀 템플릿 (앞에 있는 것이 우선)
-KEYWORDS = (("단계", "explain_flow"), ("체크", "explain_checklist"), ("강조", "explain_callout"), ("주의", "explain_callout"), ("문장", "explain_lines"))
+KEYWORDS = (("단계", "explain_flow"), ("체크", "explain_checklist"), ("강조", "explain_callout"), ("주의", "explain_callout"), ("문장", "explain_lines"), ("표", "explain_table"))
 
 
 def _markers_reinserted(script: str, n: int) -> str:
@@ -40,6 +58,9 @@ class AssistMockLLM:
 
     def generate_json(self, system: str, prompt: str, schema: type[T], images: list[str] | None = None, timeout: float | None = None) -> T:
         self.calls.append((system, prompt))
+        synced = _synced_script(prompt)
+        if synced is not None:
+            return schema.model_validate({"script": synced})
         m = _SCENE.search(prompt)
         if not m:
             raise LLMResponseError("장면 정보를 찾지 못했습니다")
@@ -64,4 +85,7 @@ class AssistMockLLM:
             out["badge"] = "주의"
         if template == "explain_fanout":
             out["hub"] = cur["title"]
+        if template == "explain_table":  # 열 2개, 칸마다 짧은 글
+            out["columns"] = ["핵심", "확인"]
+            out["texts"] = [[b[:8].strip() or "내용", "꼭 확인"] for b in fill]
         return schema.model_validate(out)
