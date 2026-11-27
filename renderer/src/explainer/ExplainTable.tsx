@@ -38,6 +38,10 @@ const clampOpts = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as con
 // 버전 3 표 카드: 표 바깥으로 좌우 24·위아래 16 (표 폭 1600 이면 x 136 ~ 1784, 4행이면 아래 끝 892). 표 안 배치·글 폭은 그대로
 const TABLE_CARD_X = 24;
 const TABLE_CARD_Y = 16;
+// 버전 3 표 숫자를 칸 글 크기의 0.075배(40px 칸이면 3px) 내려 그린다. Pretendard 한글은 기준선 아래로 약 0.075em 내려와 있고 숫자는 기준선에 딱 붙어서,
+// 같은 기준선이면 숫자 아래 끝이 한글보다 그만큼 위에 있다(1.25배 숫자는 시각적 중심도 3~3.5px 위). position: relative 라 줄 상자·칸 배치는 그대로이고,
+// 세는 동안(CountNumber 의 inline-grid)도 같은 스타일이라 같은 위치다. 영문 대문자("MB", "PPT")와는 중심이 맞고 아래 끝은 숫자가 3px 아래.
+const NUMBER_DROP_EM = 0.075;
 
 export const ExplainTable = ({ title, label, columns, bullets, cells, texts, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainTableProps) => {
   const theme = useTheme();
@@ -139,7 +143,13 @@ export const ExplainTable = ({ title, label, columns, bullets, cells, texts, ton
                 const t = textAt(texts, r, c);
                 const lead = emphasis ? numberLead(t.trim()) : null;
                 const s0 = start + CELL_DELAY + c * CELL_STAGGER;
-                const numStyle = { color: theme.primary, fontWeight: 700, fontSize: v3Scale ? textStep.cell.size * NUMBER_SCALE : undefined };
+                const numStyle: CSSProperties = {
+                  color: theme.primary,
+                  fontWeight: 700,
+                  fontSize: v3Scale ? textStep.cell.size * NUMBER_SCALE : undefined,
+                  position: "relative",
+                  top: `${(textStep.cell.size * NUMBER_DROP_EM).toFixed(2)}px`,
+                };
                 const p = interpolate(frame, [s0, s0 + CELL_FRAMES], [0, 1], clampOpts);
                 return (
                   <div
