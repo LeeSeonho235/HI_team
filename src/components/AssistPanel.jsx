@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, syncAssistScript, undoAssist } from '../api'
 import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, ASSIST_SYNC_LABEL, sameProposal, sameText, applyEdit, syncEdit, syncErrorText, syncKey, assistErrorText, cellMark, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
-import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, sceneHasNumber, namedPhoto, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, targetLine, targetProblem } from '../lib/assistTarget'
+import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, sceneCanBeTable, sceneHasNumber, namedPhoto, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, targetLine, targetProblem } from '../lib/assistTarget'
 import { ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, assistBase, proposalFresh, undoBlockedWhy } from '../lib/assistDraft'
 import { sceneKindName } from '../lib/format'
 import { markersToCircled } from '../lib/sceneScript'
@@ -374,7 +374,7 @@ export default function AssistPanel({
   if (madeTable) shownKeys.delete('template')
   const rows = allRows.filter((r) => shownKeys.has(r.key))
   const notices = proposal ? noticeLines(proposal) : []
-  const examples = exampleSentences(target ? target.n : 1, Boolean(file), sceneHasNumber(target))
+  const examples = exampleSentences(target ? target.n : 1, Boolean(file), sceneHasNumber(target), sceneCanBeTable(target, scenes))
   const needsPhoto = support.kind === 'photo' && !file // 사진이 있는 장면은 [사진 빼기]나 새 사진으로만 바꾼다
   const canAsk = !blocked && !problem && support.kind !== 'none' && !needsPhoto && ps.ok
 

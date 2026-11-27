@@ -142,9 +142,22 @@ export function sceneHasNumber(scene) {
   return texts.some((t) => /[0-9０-９]/.test(String(t == null ? '' : t).replace(/\{\{e[0-9]+\}\}/g, ''))) // 강조 표시 {{e1}} 의 번호는 숫자가 아니다
 }
 
-// hasNumber: 대상 장면에 숫자가 있는가 (false 면 숫자 강조 예시를 뺀다. 넘기지 않으면 예전처럼 늘 보인다)
-export function exampleSentences(n, hasFile, hasNumber = true) {
-  const out = EXAMPLE_ACTIONS.filter((a) => hasNumber || a.key !== 'number').map((a) => ({ key: a.key, text: a.key === 'number' ? `${n}번 장면에서 숫자를 크게 강조해 주세요` : `${n}번 장면을 ${a.text}`, enabled: true }))
+// 표(비교)로 바꿀 만한 장면인가 (11/27): 도우미는 비교할 대상·기준이 없으면 그대로 돌려준다 (#251). 화면은 내용을 알 수 없어
+// 확실히 안 되는 세 경우만 거른다. 항목이 1개 이하, 이미 표 화면, 강의의 첫 장면(도입)·마지막 장면(정리: 주제·배운 내용 나열)
+// scenes: 장면 목록 (같은 lecture 안에서 첫·마지막을 본다)
+export function sceneCanBeTable(scene, scenes = []) {
+  if (!scene) return false
+  if (!Array.isArray(scene.items) || scene.items.length < 2) return false
+  if (scene.template === 'explain_table') return false
+  const same = scenes.filter((s) => s && s.lecture === scene.lecture).map((s) => s.n)
+  if (same.length > 1 && (scene.n === Math.min(...same) || scene.n === Math.max(...same))) return false
+  return true
+}
+
+// hasNumber: 대상 장면에 숫자가 있는가 (false 면 숫자 강조 예시를 뺀다). canTable: 표로 바꿀 만한가 (false 면 표 예시를 뺀다).
+// 넘기지 않으면 예전처럼 늘 보인다
+export function exampleSentences(n, hasFile, hasNumber = true, canTable = true) {
+  const out = EXAMPLE_ACTIONS.filter((a) => (hasNumber || a.key !== 'number') && (canTable || a.key !== 'table')).map((a) => ({ key: a.key, text: a.key === 'number' ? `${n}번 장면에서 숫자를 크게 강조해 주세요` : `${n}번 장면을 ${a.text}`, enabled: true }))
   out.push({ key: 'photo', text: `${n}번 장면에 이 사진을 넣어 주세요`, enabled: Boolean(hasFile) })
   return out
 }
