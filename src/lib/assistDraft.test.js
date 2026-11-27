@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  ASSIST_BASE_HINT, ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, ASSIST_UNDO_DRAFT_WHY, assistBase, draftsAfterAssist, proposalFresh, undoBlockedWhy,
+  ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, ASSIST_UNDO_DRAFT_WHY, assistBase, draftsAfterAssist, proposalFresh, undoBlockedWhy,
 } from './assistDraft.js'
 import { ASSIST_UNDO_DRAFT_NOTICE } from './assist.js'
 import { errorText, knownErrorText } from './format.js'
@@ -61,7 +61,7 @@ test('draftsAfterAssist: 되돌리기 성공이면 고쳤던 대본을 다시 �
 })
 
 test('문구: 한국어이고 모델·회사 이름이 없다. 새 서버 코드는 맞는 문구가 있다', () => {
-  for (const t of [ASSIST_BASE_HINT, ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, ASSIST_UNDO_DRAFT_WHY, ASSIST_UNDO_DRAFT_NOTICE]) {
+  for (const t of [ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, ASSIST_UNDO_DRAFT_WHY, ASSIST_UNDO_DRAFT_NOTICE]) {
     assert.ok(!BANNED.test(t) && /[가-힣]/.test(t), t)
   }
   const t = knownErrorText('assist_base_invalid')

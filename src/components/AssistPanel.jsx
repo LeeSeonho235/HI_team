@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, undoAssist } from '../api'
-import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
+import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, changedRows, sentenceDiff, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, targetLine, targetProblem } from '../lib/assistTarget'
-import { ASSIST_BASE_HINT, ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, assistBase, proposalFresh, undoBlockedWhy } from '../lib/assistDraft'
+import { ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, assistBase, proposalFresh, undoBlockedWhy } from '../lib/assistDraft'
 import { sceneKindName } from '../lib/format'
 
 // AI 도우미 (대본 수정 화면의 장면 목록 위): "[장면 n ▾] 어떻게 바꿀까요?" + 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기]. 예시·안내는 상자 맨 아래.
@@ -105,6 +105,14 @@ function ScenePicker({ scenes, value, disabled, onPick }) {
 // onUndoDraft(n, draft): 되돌리기 응답의 draft (고친 대본을 바탕으로 적용했던 장면이면 그 글, 아니면 null). onUndone 바로 앞에 부른다
 // onPickScene(n): 장면을 옮겨 달라는 요청 — 창 맨 위 [장면 n ▾]에서 골랐거나, 요청 글에서 다른 장면 번호를 읽었다 (영상·장면 목록을 그 장면으로 옮기는 건 호출한 쪽이 한다).
 //   옮기지 못했으면 false 를 돌려준다 (그러면 도우미 대상도 바꾸지 않는다)
+// 대본을 문장마다 이어 보이고, 바뀐 문장은 진하게 (비어 있으면 -)
+function Sentences({ parts }) {
+  if (!parts.length) return '-'
+  return parts.map((p, k) => (
+    <span key={k}>{k > 0 && ' '}{p.changed ? <strong className="assist-changed">{p.text}</strong> : p.text}</span>
+  ))
+}
+
 export default function AssistPanel({
   jobId, scenes, currentN, disabled, why, onApplied, undoList = [], onUndone = () => {}, onPickScene = () => {},
   drafts = {}, onPrepare = () => drafts, onUndoDraft = () => {},
@@ -141,7 +149,6 @@ export default function AssistPanel({
   const blocked = disabled || loading || applying || undoing
   const undo = undoInfo(undoList, targetN)
   const undoWhy = undoBlockedWhy(drafts, targetN) // 그 장면에 고친 대본이 있으면 되돌리기를 막는다 (되돌린 장면이 고친 대본에 가려진다)
-  const hasBase = assistBase(drafts, targetN) !== null
 
   useEffect(() => { setProposal(null); setError(''); setUndoAsk(false); setUndoError(''); setMoved((m) => (m === targetN ? m : null)) }, [targetN])
   // 제안을 받은 뒤 그 장면을 더 고치면 (또는 고친 대본을 되돌리면) 제안은 무효: 다시 부탁해야 한다
@@ -278,7 +285,8 @@ export default function AssistPanel({
   }
 
   const discard = () => { setProposal(null); setError('') }
-  const rows = proposal ? previewRows(proposal.before, proposal.after, sceneKindName) : []
+  const beforeHead = proposal && typeof proposal.base === 'string' ? ASSIST_BASE_LABEL : '지금' // 고친 대본을 바탕으로 한 제안이면 "지금 (고친 대본 포함)"
+  const rows = proposal ? changedRows(previewRows(proposal.before, proposal.after, sceneKindName)) : [] // 바뀐 줄만
   const notices = proposal ? noticeLines(proposal) : []
   const examples = exampleSentences(target ? target.n : 1, Boolean(file))
   const needsPhoto = support.kind === 'photo' && !file // 사진이 있는 장면은 [사진 빼기]나 새 사진으로만 바꾼다
@@ -379,7 +387,6 @@ export default function AssistPanel({
             </div>
             <span className={`assist-count${ps.over ? ' is-over' : ''}`}>{ps.len}/{ASSIST_MAX_CHARS}자</span>
           </div>
-          {hasBase && support.kind !== 'none' && <p className="assist-note" role="status">{ASSIST_BASE_HINT}</p>}
           {fileError && <p className="error-text" role="alert">{fileError}</p>}
           {support.kind === 'none' && <p className="assist-note" role="status">이 장면은 도우미로 바꿀 수 없어요 (원본 슬라이드 그림이 들어간 장면)</p>}
           {needsPhoto && <p className="assist-note" role="status">{photoHint(Boolean(undo))}</p>}
@@ -404,14 +411,19 @@ export default function AssistPanel({
                 </div>
               )}
               <div className="assist-cols" role="table">
-                <div className="assist-head" role="row"><span role="columnheader" /><span role="columnheader">{typeof proposal.base === 'string' ? ASSIST_BASE_LABEL : '지금'}</span><span role="columnheader">도우미 제안</span></div>
-                {rows.map((r) => (
-                  <div key={r.key} className={`assist-line${r.changed ? ' is-changed' : ''}`} role="row">
-                    <span className="assist-key" role="rowheader">{r.label}</span>
-                    <span className="assist-before" role="cell">{r.beforeText || '-'}</span>
-                    <span className="assist-after" role="cell">{r.afterText || '-'}</span>
-                  </div>
-                ))}
+                {/* 지금 / 도우미 제안은 각각 하얀 상자. 머리글은 첫 줄 상자 맨 위에 보이고, 표 머리글 줄은 화면 읽기 프로그램용으로만 둔다 (11/27) */}
+                <div className="assist-head" role="row"><span role="columnheader" /><span role="columnheader">{beforeHead}</span><span role="columnheader">도우미 제안</span></div>
+                {rows.map((r, i) => {
+                  // 대본 줄은 바뀐 문장만 진하게 (sentenceDiff). 다른 줄은 글 그대로
+                  const diff = r.key === 'script' && r.changed ? sentenceDiff(r.beforeText, r.afterText) : null
+                  return (
+                    <div key={r.key} className={`assist-line${r.changed ? ' is-changed' : ''}`} role="row">
+                      <span className="assist-key" role="rowheader">{r.label}</span>
+                      <span className="assist-before" role="cell">{i === 0 && <span className="assist-col-head" aria-hidden="true">{beforeHead}</span>}{diff ? <Sentences parts={diff.before} /> : r.beforeText || '-'}</span>
+                      <span className="assist-after" role="cell">{i === 0 && <span className="assist-col-head" aria-hidden="true">도우미 제안</span>}{diff ? <Sentences parts={diff.after} /> : r.afterText || '-'}</span>
+                    </div>
+                  )
+                })}
               </div>
               {notices.length > 0 && (
                 <ul className="assist-notices">

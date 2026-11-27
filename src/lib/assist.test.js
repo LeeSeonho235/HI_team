@@ -131,3 +131,25 @@ test('대본이 아닌 줄은 표시값이 원문과 같다', () => {
   const rows = previewRows({ template: 'explain_lines', title: '{{e1}}', bullets: ['x'], script: '' }, { template: 'explain_lines', title: '{{e1}}', bullets: ['x'], script: '' }, sceneKindName)
   assert.equal(rows[1].afterText, '{{e1}}')
 })
+
+test('changedRows: 미리보기는 바뀐 줄만, 하나도 안 바뀌면 모든 줄', async () => {
+  const { changedRows, previewRows } = await import('./assist.js')
+  const kind = (t) => t
+  const before = { template: 'title_bullets', title: '비밀번호 규칙', bullets: ['12자 이상'], script: '긴 대본' }
+  const rows = previewRows(before, { ...before, script: '짧은 대본' }, kind)
+  assert.deepEqual(changedRows(rows).map((r) => r.key), ['script']) // 화면 종류·제목·화면 글은 숨긴다
+  const table = previewRows(before, { ...before, template: 'explain_table', bullets: ['a', 'b'] }, kind)
+  assert.deepEqual(changedRows(table).map((r) => r.key), ['template', 'bullets'])
+  const same = previewRows(before, before, kind)
+  assert.equal(changedRows(same).length, same.length)
+})
+
+test('sentenceDiff: 같은 문장은 그대로, 빠지거나 새로 쓴 문장만 바뀐 것으로', async () => {
+  const { sentenceDiff } = await import('./assist.js')
+  const d = sentenceDiff('첫 문장이에요. 둘째 문장은 길어요. 셋째 문장이에요.', '첫 문장이에요. 둘째는 짧아요. 셋째 문장이에요.')
+  assert.deepEqual(d.before.map((p) => p.changed), [false, true, false])
+  assert.deepEqual(d.after.map((p) => p.changed), [false, true, false])
+  const marks = sentenceDiff('① 강조한 문장이에요. 그대로예요.', '강조한 문장이에요. 그대로예요. 새 문장이에요!')
+  assert.deepEqual(marks.after.map((p) => p.changed), [false, false, true]) // ①② 표시·공백은 무시하고 비교
+  assert.deepEqual(sentenceDiff('', '새 글이에요.').after.map((p) => p.changed), [true])
+})

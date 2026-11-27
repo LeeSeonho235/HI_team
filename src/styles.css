@@ -4203,18 +4203,37 @@ button.ghost.pron-remove {
 
 .assist-key {
   color: var(--color-mute);
+  padding-top: var(--space-3); /* 하얀 상자 안 첫 줄과 높이를 맞춘다 */
 }
 
+/* 지금 / 도우미 제안: 각각 하얀 상자 (첫 줄 상자 맨 위에 머리글). 바뀐 줄의 연분홍 바탕은 뺐다 (11/27) */
 .assist-before,
 .assist-after {
   min-width: 0;
   overflow-wrap: anywhere;
+  background: var(--color-canvas);
+  border-radius: var(--radius);
+  padding: var(--space-3) var(--space-4);
+  line-height: 1.6;
 }
 
-.assist-line.is-changed .assist-after {
-  background: var(--color-primary-pale);
-  border-radius: var(--radius);
-  padding: 0 var(--space-2);
+.assist-changed { font-weight: 700; color: var(--color-ink); } /* 미리보기 대본에서 바뀐 문장 */
+
+.assist-col-head {
+  display: block;
+  margin-bottom: var(--space-2);
+  font-weight: 700;
+  color: var(--color-mute);
+}
+
+/* 표 머리글 줄은 화면에는 안 보이고 화면 읽기 프로그램만 읽는다 (보이는 머리글은 상자 안 .assist-col-head) */
+.assist-cols .assist-head {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .assist-notices {
