@@ -46,6 +46,12 @@ export function rerenderText(rerender) {
   return r.neighbors > 0 ? `이웃 장면 ${r.neighbors}개도 다시 만들어져요 (장면 사이 효과가 달라져요) · ${time}` : ''
 }
 
+// 도우미가 돌려준 제안이 지금 장면과 똑같다 (11/27): 바꿀 것을 못 찾았거나(숫자 없는 장면에 숫자 강조 등) 못 하는 요청을 받아 그대로 돌려준 경우.
+// 사진을 넣거나 빼는 제안은 글이 같아도 바뀐 것이라 여기에 들지 않는다. 이때는 미리보기·[적용] 대신 ASSIST_SAME 한 줄만 보인다
+const screenAndScript = (v) => JSON.stringify([v.template, v.title, v.bullets || [], v.fields || {}, v.script])
+export const sameProposal = (p) => Boolean(p && p.before && p.after) && !p.image && screenAndScript(p.before) === screenAndScript(p.after)
+export const ASSIST_SAME = '바꿀 내용을 찾지 못해서 지금 장면과 같아요. 무엇을 어떻게 바꿀지 조금 더 자세히 적어 주세요.'
+
 // 전/후 비교 줄: 화면 글(제목·항목)과 대본. 바뀐 줄만 changed
 const joined = (v) => (v.bullets || []).join(' / ')
 export function previewRows(before, after, kindName) {

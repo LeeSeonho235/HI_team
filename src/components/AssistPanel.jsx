@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, syncAssistScript, undoAssist } from '../api'
-import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, ASSIST_SYNC_LABEL, applyEdit, syncEdit, syncErrorText, syncKey, assistErrorText, cellMark, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
-import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, targetLine, targetProblem } from '../lib/assistTarget'
+import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, ASSIST_SAME, ASSIST_SYNC_LABEL, sameProposal, applyEdit, syncEdit, syncErrorText, syncKey, assistErrorText, cellMark, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
+import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, sceneHasNumber, namedPhoto, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, targetLine, targetProblem } from '../lib/assistTarget'
 import { ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, assistBase, proposalFresh, undoBlockedWhy } from '../lib/assistDraft'
 import { sceneKindName } from '../lib/format'
 import { markersToCircled } from '../lib/sceneScript'
@@ -107,18 +107,29 @@ function ScenePicker({ scenes, value, disabled, onPick }) {
 // onPickScene(n): 장면을 옮겨 달라는 요청 — 창 맨 위 [장면 n ▾]에서 골랐거나, 요청 글에서 다른 장면 번호를 읽었다 (영상·장면 목록을 그 장면으로 옮기는 건 호출한 쪽이 한다).
 //   옮기지 못했으면 false 를 돌려준다 (그러면 도우미 대상도 바꾸지 않는다)
 // 대본을 문장마다 이어 보이고, 바뀐 문장은 진하게 (비어 있으면 -)
+// 입력 칸 높이를 글에 맞춘다 (처음 그릴 때와 글을 고칠 때 잰다)
+const fitHeight = (el) => {
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight + 2}px` // 위아래 테두리 1px 씩
+}
+
 // 표 화면 미리보기: 열 이름 줄 + 행마다 (행 이름, 칸들). edit 이면 칸이 입력 칸 (행·열 개수는 그대로). 표시 칸 표(cells, ✓ 같은 표시)는 칸만 글로 보인다
 function TableBox({ table, draft, edit = false, disabled = false, onChange = () => {} }) {
   if (!table) return '-'
   const columns = (draft && draft.columns) || table.columns
   const names = (draft && draft.bullets) || table.rows.map((r) => r.name)
   const texts = (draft && draft.texts) || table.rows.map((r) => r.cells)
+  // 입력 칸은 글이 길면 잘리지 않고 줄을 바꿔 높이가 늘어난다 (CSS field-sizing). 칸 글은 한 줄이라 Enter·줄바꿈은 넣지 않는다
   const field = (value, label, set) => (edit
-    ? <input className="assist-table-input" value={value} aria-label={label} disabled={disabled} onChange={(e) => set(e.target.value)} />
+    ? <textarea className="assist-table-input" rows={1} value={value} aria-label={label} disabled={disabled} ref={fitHeight}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault() }}
+        onChange={(e) => { fitHeight(e.target); set(e.target.value.replace(/[\r\n]+/g, ' ')) }} />
     : value)
   const setAt = (list, i, v) => list.map((x, k) => (k === i ? v : x))
+  // 표시 칸 표(✓ / ✗ / -)는 칸이 한 글자라 행 이름 칸을 넓게 잡는다 (11/27)
   return (
-    <table className={`assist-table${edit ? ' is-edit' : ''}`}>
+    <table className={`assist-table${edit ? ' is-edit' : ''}${table.editable ? '' : ' is-marks'}`}>
       <thead>
         <tr>
           <th aria-label="행 이름" />
@@ -162,6 +173,7 @@ export default function AssistPanel({
   const [loading, setLoading] = useState(false)
   const [proposal, setProposal] = useState(null)
   const [error, setError] = useState('')
+  const [same, setSame] = useState(false) // 방금 받은 제안이 지금 장면과 똑같았다 (ASSIST_SAME)
   const [applying, setApplying] = useState(false)
   const [undoing, setUndoing] = useState(false)
   const [undoAsk, setUndoAsk] = useState(false) // 그 뒤에 직접 고친 장면: 되돌릴지 한 번 더 묻는 중
@@ -187,7 +199,7 @@ export default function AssistPanel({
   const undo = undoInfo(undoList, targetN)
   const undoWhy = undoBlockedWhy(drafts, targetN) // 그 장면에 고친 대본이 있으면 되돌리기를 막는다 (되돌린 장면이 고친 대본에 가려진다)
 
-  useEffect(() => { setProposal(null); setError(''); setUndoAsk(false); setUndoError(''); setMoved((m) => (m === targetN ? m : null)) }, [targetN])
+  useEffect(() => { setProposal(null); setError(''); setSame(false); setUndoAsk(false); setUndoError(''); setMoved((m) => (m === targetN ? m : null)) }, [targetN])
   // 미리보기에서 고친 칸 (도우미 제안의 대본·표). 새 제안을 받거나 버리면 비운다
   const [draft, setDraft] = useState({}) // { script?(①② 보이는 글), bullets?, columns?, texts? }
   const [scriptEditing, setScriptEditing] = useState(false)
@@ -263,12 +275,14 @@ export default function AssistPanel({
     const base = assistBase(latest, target.n)
     setLoading(true)
     setError('')
+    setSame(false)
     setProposal(null)
     try {
       const prompt = ps.ok ? text.trim() : '사진을 빼 주세요'
       const p = await suggestAssist(jobId, target.n, prompt, { image: removeImage ? null : file, removeImage, baseScript: base })
       if (!alive.current) return
-      if (validProposal(p)) setProposal({ ...p, base }) // base: 이 제안의 바탕 글 (그 뒤에 더 고쳤는지 본다)
+      if (validProposal(p) && sameProposal(p)) setSame(true) // 지금과 똑같은 제안: 미리보기·[적용] 없이 안내 한 줄만
+      else if (validProposal(p)) setProposal({ ...p, base }) // base: 이 제안의 바탕 글 (그 뒤에 더 고쳤는지 본다)
       else setError(assistErrorText('assist_unavailable'))
     } catch (e) {
       if (alive.current) setError(assistErrorText(e.code))
@@ -360,7 +374,7 @@ export default function AssistPanel({
   if (madeTable) shownKeys.delete('template')
   const rows = allRows.filter((r) => shownKeys.has(r.key))
   const notices = proposal ? noticeLines(proposal) : []
-  const examples = exampleSentences(target ? target.n : 1, Boolean(file))
+  const examples = exampleSentences(target ? target.n : 1, Boolean(file), sceneHasNumber(target))
   const needsPhoto = support.kind === 'photo' && !file // 사진이 있는 장면은 [사진 빼기]나 새 사진으로만 바꾼다
   const canAsk = !blocked && !problem && support.kind !== 'none' && !needsPhoto && ps.ok
 
@@ -472,6 +486,7 @@ export default function AssistPanel({
           {!problem && moved === target.n && movedNoteApplies(support, Boolean(file)) && <p className="assist-note" role="status">{movedNoteText(target.n)}</p>}
 
           {error && <p className="error-text" role="alert">{error}</p>}
+          {same && !error && <p className="assist-same" role="status">{ASSIST_SAME}</p>}
 
           {proposal && (
             <div className="assist-preview" aria-label="도우미 제안 미리보기">

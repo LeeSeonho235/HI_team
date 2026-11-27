@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, PHOTO_MAX_BYTES, sceneOptionLabel, targetLine, targetProblem } from './assistTarget.js'
+import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, sceneHasNumber, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, PHOTO_MAX_BYTES, sceneOptionLabel, targetLine, targetProblem } from './assistTarget.js'
 
 const P = (t, total = 8) => parseSceneNumber(t, total)
 
@@ -121,4 +121,14 @@ test('movedNoteApplies: 도우미가 바꿀 수 없는 장면이나 사진이 �
   assert.equal(movedNoteApplies({ kind: 'photo', hasPhoto: true }, true), true) // 사진을 첨부해 둔 채로 옮겼다
   assert.equal(movedNoteApplies(null, false), false)
   assert.equal(movedNoteText(3), '3번 장면으로 옮겼어요. [부탁하기]를 한 번 더 눌러 주세요')
+})
+
+test('숫자가 없는 장면에서는 [숫자를 크게 강조] 예시를 뺀다', () => {
+  assert.equal(sceneHasNumber({ title: '목적', items: ['모든 직원'], script: '{{e1}}모든 직원이 지켜요.' }), false) // {{e1}} 의 1은 숫자가 아니다
+  assert.equal(sceneHasNumber({ title: '비밀번호', items: ['90일마다 바꾼다'], script: '{{e1}}주기적으로 바꿔요.' }), true)
+  assert.equal(sceneHasNumber({ title: '잠금', items: ['잠금'], script: '5번 틀리면 잠겨요.' }), true)
+  assert.equal(sceneHasNumber(null), false)
+  assert.ok(!exampleSentences(2, false, false).some((e) => e.key === 'number'))
+  assert.ok(exampleSentences(2, false, true).some((e) => e.key === 'number'))
+  assert.ok(exampleSentences(2, false).some((e) => e.key === 'number')) // 넘기지 않으면 예전처럼
 })
