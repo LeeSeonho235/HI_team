@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, undoAssist } from '../api'
 import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, assistErrorText, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, namedPhoto, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, targetLine, targetProblem } from '../lib/assistTarget'
+import { ASSIST_BASE_HINT, ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, assistBase, proposalFresh, undoBlockedWhy } from '../lib/assistDraft'
 import { sceneKindName } from '../lib/format'
 
 // AI 도우미 (대본 수정 화면의 장면 목록 위): "[장면 n ▾] 어떻게 바꿀까요?" + 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기]. 예시·안내는 상자 맨 아래.
@@ -98,10 +99,16 @@ function ScenePicker({ scenes, value, disabled, onPick }) {
 
 // scenes: 서버 scenes 응답의 장면들. currentN: 지금 보고 있는 장면 번호 (대상 장면의 기본값).
 // undoList: 서버가 알려 준 되돌릴 수 있는 장면 [{n, changed}] (도우미로 바뀐 장면). onUndone(n): 되돌리기를 시작했다 (이동·강조는 호출한 쪽이 한다)
-// disabled: 다시 만드는 중이거나 아직 만들지 않은 수정이 있을 때 (why 가 이유). onApplied(n): 적용을 시작했다 (그 장면으로 이동·강조는 호출한 쪽이 한다)
+// disabled: 다시 만드는 중일 때 (why 가 이유). onApplied(n): 적용을 시작했다 (그 장면으로 이동·강조는 호출한 쪽이 한다)
+// drafts: {장면 번호: 고친 대본} (아직 만들지 않은 수정, 지금 입력 중인 글 포함). 대상 장면에 있으면 [부탁하기]가 그 글을 바탕으로 보내고, [되돌리기]는 막는다.
+// onPrepare(): 입력 중인 줄을 마치고 고친 대본 묶음을 돌려준다 (줄을 마칠 수 없으면 null: 보내지 않는다). lib/assistDraft.js
+// onUndoDraft(n, draft): 되돌리기 응답의 draft (고친 대본을 바탕으로 적용했던 장면이면 그 글, 아니면 null). onUndone 바로 앞에 부른다
 // onPickScene(n): 장면을 옮겨 달라는 요청 — 창 맨 위 [장면 n ▾]에서 골랐거나, 요청 글에서 다른 장면 번호를 읽었다 (영상·장면 목록을 그 장면으로 옮기는 건 호출한 쪽이 한다).
 //   옮기지 못했으면 false 를 돌려준다 (그러면 도우미 대상도 바꾸지 않는다)
-export default function AssistPanel({ jobId, scenes, currentN, disabled, why, onApplied, undoList = [], onUndone = () => {}, onPickScene = () => {} }) {
+export default function AssistPanel({
+  jobId, scenes, currentN, disabled, why, onApplied, undoList = [], onUndone = () => {}, onPickScene = () => {},
+  drafts = {}, onPrepare = () => drafts, onUndoDraft = () => {},
+}) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [override, setOverride] = useState(null) // 사용자가 고르거나 요청 글의 번호로 바뀐 대상 (null 이면 지금 보는 장면을 따라간다)
@@ -133,8 +140,13 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
   const problem = targetProblem(parsed, total) // 여러 장면·전체·범위 밖: 서버에 보내지 않는다
   const blocked = disabled || loading || applying || undoing
   const undo = undoInfo(undoList, targetN)
+  const undoWhy = undoBlockedWhy(drafts, targetN) // 그 장면에 고친 대본이 있으면 되돌리기를 막는다 (되돌린 장면이 고친 대본에 가려진다)
+  const hasBase = assistBase(drafts, targetN) !== null
 
   useEffect(() => { setProposal(null); setError(''); setUndoAsk(false); setUndoError(''); setMoved((m) => (m === targetN ? m : null)) }, [targetN])
+  // 제안을 받은 뒤 그 장면을 더 고치면 (또는 고친 대본을 되돌리면) 제안은 무효: 다시 부탁해야 한다
+  const stale = Boolean(proposal) && !proposalFresh(proposal, drafts, targetN)
+  useEffect(() => { if (stale) { setProposal(null); setError(ASSIST_DRAFT_STALE) } }, [stale])
   // 입력란 높이를 글에 맞춘다: 한 번 줄였다가 내용 높이(scrollHeight)로. 너무 길면 CSS max-height 에서 멈추고 칸 안에서 스크롤
   useLayoutEffect(() => {
     const el = inputRef.current
@@ -198,14 +210,17 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
     if (!removeImage && !ps.ok) return
     const moveN = sceneMoveTarget(parsed, currentN, Boolean(proposal))
     if (moveN !== null) { moveTo(moveN); return } // 다른 장면을 말했다: 서버로 보내지 않고 옮기기만 한다
+    const latest = onPrepare() // 입력 중인 줄을 마친 고친 대본 (마칠 수 없으면 보내지 않는다: 그 줄에 오류가 보인다)
+    if (!latest) return
+    const base = assistBase(latest, target.n)
     setLoading(true)
     setError('')
     setProposal(null)
     try {
       const prompt = ps.ok ? text.trim() : '사진을 빼 주세요'
-      const p = await suggestAssist(jobId, target.n, prompt, { image: removeImage ? null : file, removeImage })
+      const p = await suggestAssist(jobId, target.n, prompt, { image: removeImage ? null : file, removeImage, baseScript: base })
       if (!alive.current) return
-      if (validProposal(p)) setProposal(p)
+      if (validProposal(p)) setProposal({ ...p, base }) // base: 이 제안의 바탕 글 (그 뒤에 더 고쳤는지 본다)
       else setError(assistErrorText('assist_unavailable'))
     } catch (e) {
       if (alive.current) setError(assistErrorText(e.code))
@@ -216,6 +231,9 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
 
   async function apply() {
     if (!proposal || blocked || !target) return
+    const latest = onPrepare()
+    if (!latest) return
+    if (!proposalFresh(proposal, latest, target.n)) { setProposal(null); setError(ASSIST_DRAFT_STALE); return }
     setApplying(true)
     setError('')
     try {
@@ -237,17 +255,18 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
 
   // [이전 모습으로 되돌리기]: 적용 뒤에 직접 고친 장면(changed)은 먼저 한 번 묻고, 확인하면 force 로 보낸다
   async function runUndo(force) {
-    if (blocked || !target || !undo) return
+    if (blocked || !target || !undo || undoWhy) return
     if (undo.changed && !force) { setUndoAsk(true); return }
     setUndoing(true)
     setUndoError('')
     try {
-      await undoAssist(jobId, target.n, force)
+      const res = await undoAssist(jobId, target.n, force)
       if (!alive.current) return
       const n = target.n
       setUndoAsk(false)
       setProposal(null)
       setError('')
+      onUndoDraft(n, res && typeof res.draft === 'string' ? res.draft : null) // 고친 대본을 바탕으로 적용했던 장면: 되돌린 뒤 그 글을 다시 살린다
       onUndone(n)
     } catch (e) {
       if (!alive.current) return
@@ -282,14 +301,15 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
               <p className="assist-undo-ask" role="alert">{ASSIST_UNDO_CONFIRM}</p>
               <span className="assist-actions">
                 <button type="button" className="ghost" disabled={blocked} onClick={() => setUndoAsk(false)}>취소</button>
-                <button type="button" className="primary" disabled={blocked} onClick={() => runUndo(true)}>{undoing ? '되돌리는 중…' : '되돌리기'}</button>
+                <button type="button" className="primary" disabled={blocked || Boolean(undoWhy)} onClick={() => runUndo(true)}>{undoing ? '되돌리는 중…' : '되돌리기'}</button>
               </span>
             </>
           ) : (
-            <button type="button" className="ghost assist-undo-btn" disabled={blocked} title={disabled && why ? why : undefined} onClick={() => runUndo(false)}>
+            <button type="button" className="ghost assist-undo-btn" disabled={blocked || Boolean(undoWhy)} title={undoWhy || (disabled && why ? why : undefined)} onClick={() => runUndo(false)}>
               {undoing ? '되돌리는 중…' : ASSIST_UNDO_LABEL}
             </button>
           )}
+          {undoWhy && !undoing && <p className="assist-note" role="status">{undoWhy}</p>}
           {undoError && <p className="error-text" role="alert">{undoError}</p>}
         </div>
       )}
@@ -359,6 +379,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
             </div>
             <span className={`assist-count${ps.over ? ' is-over' : ''}`}>{ps.len}/{ASSIST_MAX_CHARS}자</span>
           </div>
+          {hasBase && support.kind !== 'none' && <p className="assist-note" role="status">{ASSIST_BASE_HINT}</p>}
           {fileError && <p className="error-text" role="alert">{fileError}</p>}
           {support.kind === 'none' && <p className="assist-note" role="status">이 장면은 도우미로 바꿀 수 없어요 (원본 슬라이드 그림이 들어간 장면)</p>}
           {needsPhoto && <p className="assist-note" role="status">{photoHint(Boolean(undo))}</p>}
@@ -383,7 +404,7 @@ export default function AssistPanel({ jobId, scenes, currentN, disabled, why, on
                 </div>
               )}
               <div className="assist-cols" role="table">
-                <div className="assist-head" role="row"><span role="columnheader" /><span role="columnheader">지금</span><span role="columnheader">도우미 제안</span></div>
+                <div className="assist-head" role="row"><span role="columnheader" /><span role="columnheader">{typeof proposal.base === 'string' ? ASSIST_BASE_LABEL : '지금'}</span><span role="columnheader">도우미 제안</span></div>
                 {rows.map((r) => (
                   <div key={r.key} className={`assist-line${r.changed ? ' is-changed' : ''}`} role="row">
                     <span className="assist-key" role="rowheader">{r.label}</span>

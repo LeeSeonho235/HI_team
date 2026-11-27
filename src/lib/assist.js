@@ -25,6 +25,7 @@ export const assistErrorText = (code) => errorText(code)
 export const ASSIST_UNDO_LABEL = '이전 모습으로 되돌리기'
 export const ASSIST_UNDO_CONFIRM = '그 뒤에 고친 내용도 사라져요. 되돌릴까요?'
 export const ASSIST_UNDO_NOTICE = '이전 모습으로 되돌렸어요. 영상을 확인해 보세요'
+export const ASSIST_UNDO_DRAFT_NOTICE = '이전 모습으로 되돌리고, 고쳤던 대본도 다시 살렸어요. [이대로 만들기]로 만들 수 있어요' // 고친 대본을 바탕으로 적용했던 장면
 export const undoInfo = (list, n) => (Array.isArray(list) ? list.find((u) => u && u.n === n) || null : null)
 // 사진이 있는 장면의 [사진 빼기]는 되돌릴 저장본이 없을 때만 (되돌리기가 있으면 그것이 먼저, 사진 빼기는 대체 수단)
 export const showRemovePhoto = (support, info) => Boolean(support && support.kind === 'photo' && !info)
