@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, appearFrame, dimmed, isLayoutV2, toneAt } from "./common";
 import { NUMBER_SCALE, TEXT_W, cellAt, numberEmphasis, numberLead, tableStep, tableTextStep, textAt } from "./textBudget";
 
-import { exRootBg } from "./v3";
+import { COUNT, CountNumber, exRootBg, isLayoutV3 } from "./v3";
 import type { ExplainTableProps } from "../types";
 
 export type { ExplainTableProps };
@@ -35,6 +35,7 @@ const clampOpts = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as con
 
 export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainTableProps) => {
   const theme = useTheme();
+  const v3 = isLayoutV3(layoutVersion);
   const frame = useCurrentFrame();
   const n = bullets.length;
   const k = columns.length;
@@ -139,7 +140,11 @@ export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, aud
                   >
                     {lead ? (
                       <span style={{ whiteSpace: "nowrap" }}>
-                        <span style={{ color: theme.primary, fontWeight: 700, fontSize: textStep.cell.size * NUMBER_SCALE }}>{lead.num}</span>
+                        {v3 ? (
+                          <CountNumber num={lead.num} p={interpolate(frame, [s0, s0 + COUNT.frames], [0, 1], clampOpts)} style={{ color: theme.primary, fontWeight: 700, fontSize: textStep.cell.size * NUMBER_SCALE }} />
+                        ) : (
+                          <span style={{ color: theme.primary, fontWeight: 700, fontSize: textStep.cell.size * NUMBER_SCALE }}>{lead.num}</span>
+                        )}
                         {lead.rest}
                       </span>
                     ) : (

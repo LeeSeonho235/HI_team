@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { BodyV2, ExTitle, appearFrame, dimmed, isLayoutV2, progress } from "./common";
 import { TEXT_W, checklistStep } from "./textBudget";
 
-import { exRootBg } from "./v3";
+import { COUNT, V3Text, exRootBg, isLayoutV3 } from "./v3";
 import type { ExplainChecklistProps } from "../types";
 
 export type { ExplainChecklistProps };
@@ -24,6 +24,7 @@ const OFF_COLOR = "#B8BEC9"; // 켜지기 전 동그라미 (글자가 아닌 도
 
 export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainChecklistProps) => {
   const theme = useTheme();
+  const v3 = isLayoutV3(layoutVersion);
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
@@ -57,7 +58,7 @@ export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, 
                 overflowWrap: "anywhere",
               }}
             >
-              {text}
+              {v3 ? <V3Text text={text} mark={null} markP={0} color={theme.primary} numberColor={theme.primary} countP={progress(frame, start, COUNT.frames)} /> : text}
             </div>
           </div>
         );

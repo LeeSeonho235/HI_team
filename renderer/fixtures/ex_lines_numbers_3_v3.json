@@ -1,0 +1,45 @@
+{
+  "template": "explain_lines",
+  "title": "영상 제작 한도",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 7,
+  "layoutVersion": 3,
+  "bullets": [
+    "12장면까지 한 번에 만들 수 있어요",
+    "1,000자 넘는 대본은 나눠서 올려요",
+    "2024년 이후 자료만 원문으로 써요"
+  ],
+  "icons": [
+    "clapperboard",
+    "file-text",
+    null
+  ],
+  "marks": [
+    "12장면까지",
+    "나눠서",
+    null
+  ],
+  "tones": [
+    "normal",
+    "normal",
+    "warn"
+  ],
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 3.0,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 5.0,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

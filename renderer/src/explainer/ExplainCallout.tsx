@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { BodyV2, ExTitle, MarkedText, appearFrame, dimmed, isLayoutV2, progress } from "./common";
 import { TEXT_W, calloutBadgeStep, calloutStep, validMark } from "./textBudget";
 
-import { exRootBg, highlightColors, isLayoutV3 } from "./v3";
+import { COUNT, V3Text, exRootBg, highlightColors, isLayoutV3 } from "./v3";
 import type { ExplainCalloutProps } from "../types";
 
 export type { ExplainCalloutProps };
@@ -79,7 +79,11 @@ export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, d
                 transform: enter.transform,
               }}
             >
-              <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} highlight={v3 ? highlightColors(color) : undefined} />
+              {v3 ? (
+                <V3Text text={text} mark={validMark(text, marks?.[i])} markP={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} highlight={highlightColors(color)} numberColor={color} countP={progress(frame, start, COUNT.frames)} />
+              ) : (
+                <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} />
+              )}
             </div>
           );
         })}
