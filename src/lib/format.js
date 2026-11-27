@@ -324,8 +324,7 @@ export const recommendText = (mode, rec) => {
   return '' // 추천이 없으면 안내 없이 분량 칸만 (틀린 "약 4분"을 보이지 않는다)
 }
 
-// PPT 화면: 분량을 고를 수 없다는 안내와, 파일을 넣으면 예상 길이 한 줄. est: 'loading' | { slides, minutes | null } | null
-export const DECK_LENGTH_NOTICE = 'PPT로 만드는 영상은 분량을 고를 수 없어요'
+// PPT 화면: 파일을 넣으면 예상 길이 한 줄. est: 'loading' | { slides, minutes | null } | null
 export const deckEstimateText = (est) => {
   if (est === 'loading') return '예상 길이를 계산하고 있어요…'
   if (!est || !est.minutes) return '' // 길이를 어림하지 못한 PPT 는 안내 없이 (만들기에서 이유를 알려 준다)

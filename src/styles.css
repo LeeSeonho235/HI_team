@@ -783,7 +783,7 @@ a:focus-visible {
   transition: none;
 }
 
-/* PPT 화면: 파일을 넣기 전 "분량을 고를 수 없어요" 안내. 넣은 파일 줄과 같은 흰 상자, 길이가 나오면 연분홍으로 바뀐다 */
+/* PPT 화면: 예전 "분량을 고를 수 없어요" 안내(11/27 뺌). 넣은 파일 줄과 같은 흰 상자, 길이가 나오면 연분홍으로 바뀐다 */
 .recommend-line.is-info {
   background: var(--color-canvas);
   color: var(--color-mute);
