@@ -31,12 +31,14 @@ export const slideShift = (frame: number, durationInFrames: number, slideIn: boo
   return 0;
 };
 
-export const SlideTransition = ({ slideIn, slideOut, children }: { slideIn: boolean; slideOut: boolean; children: ReactNode }) => {
+// background(선택, 배치 버전 3): 움직이지 않는 배경 층. 없으면 예전처럼 흰색 바탕만.
+export const SlideTransition = ({ slideIn, slideOut, background, children }: { slideIn: boolean; slideOut: boolean; background?: ReactNode; children: ReactNode }) => {
   const frame = useCurrentFrame();
   const { durationInFrames } = useVideoConfig();
   const shift = slideShift(frame, durationInFrames, slideIn, slideOut);
   return (
     <AbsoluteFill style={{ backgroundColor: EX.bg }}>
+      {background}
       <AbsoluteFill style={shift !== 0 ? { transform: `translateX(${shift.toFixed(3)}px)` } : undefined}>
         <SlideInContext.Provider value={slideIn}>{children}</SlideInContext.Provider>
       </AbsoluteFill>

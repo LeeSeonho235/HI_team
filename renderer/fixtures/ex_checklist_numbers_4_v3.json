@@ -1,0 +1,36 @@
+{
+  "template": "explain_checklist",
+  "title": "올리기 전 점검",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 7,
+  "layoutVersion": 3,
+  "bullets": [
+    "30MB 이하 파일인지 확인한다",
+    "2.5배 빠른 모드를 켰는지 확인한다",
+    "1.2.3 버전 형식을 지켰는지 확인한다",
+    "02번 장면 제목을 확인한다"
+  ],
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.4,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.6,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

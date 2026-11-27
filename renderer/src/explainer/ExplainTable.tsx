@@ -7,6 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, appearFrame, dimmed, isLayoutV2, toneAt } from "./common";
 import { NUMBER_SCALE, TEXT_W, cellAt, numberEmphasis, numberLead, tableStep, tableTextStep, textAt } from "./textBudget";
 
+import { COUNT, CountNumber, cardStyle, exRootBg, isLayoutV3, enterV3 } from "./v3";
 import type { ExplainTableProps } from "../types";
 
 export type { ExplainTableProps };
@@ -31,9 +32,14 @@ const CELL_STAGGER = 4;
 const CELL_FRAMES = 8;
 const TEXT_TABLE_W = 1600; // 글 칸 표 전체 폭 (안전 영역 x 160 ~ 1760)
 const clampOpts = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+// 버전 3 표 카드: 표 바깥으로 좌우 24·위아래 16 (표 폭 1600 이면 x 136 ~ 1784, 4행이면 아래 끝 892). 표 안 배치·글 폭은 그대로
+const TABLE_CARD_X = 24;
+const TABLE_CARD_Y = 16;
 
-export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainTableProps) => {
+export const ExplainTable = ({ title, label, columns, bullets, cells, texts, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainTableProps) => {
   const theme = useTheme();
+  const v3 = isLayoutV3(layoutVersion);
+  const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
   const frame = useCurrentFrame();
   const n = bullets.length;
   const k = columns.length;
@@ -51,11 +57,24 @@ export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, aud
   const rowH = ROW_H[n] ?? 120;
   const tableW = labelW + k * colW;
   const rowTop = (r: number) => EX_BODY_TOP + HEAD_H + r * rowH;
-  const headEnter = fadeUp(frame, 6);
+  const headEnter = enterAt(frame, 6);
   return (
-    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
+    <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} />
+      {v3 ? (
+        <div
+          style={{
+            ...cardStyle(),
+            position: "absolute",
+            left: EX.padX - TABLE_CARD_X,
+            top: EX_BODY_TOP - TABLE_CARD_Y,
+            width: tableW + 2 * TABLE_CARD_X,
+            height: HEAD_H + n * rowH + 2 * TABLE_CARD_Y,
+            opacity: headEnter.opacity,
+          }}
+        />
+      ) : null}
       <div style={{ position: "absolute", left: EX.padX, top: EX_BODY_TOP, width: tableW, height: HEAD_H, display: "flex", ...headEnter }}>
         <div style={{ width: labelW, flexShrink: 0 }} />
         {columns.map((name, c) => (
@@ -86,7 +105,7 @@ export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, aud
       <div style={{ position: "absolute", left: EX.padX, top: EX_BODY_TOP + HEAD_H - HEAD_RULE, width: tableW, height: HEAD_RULE, backgroundColor: theme.primary, opacity: headEnter.opacity }} />
       {bullets.map((text, r) => {
         const start = appearFrame(valid, r, 24 + r * ENTER_STAGGER);
-        const enter = fadeUp(frame, start);
+        const enter = enterAt(frame, start);
         const h = state.highlight[r];
         const warn = toneAt(tones, r) === "warn";
         const color = warn ? EX.warn : theme.primary;
@@ -138,7 +157,11 @@ export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, aud
                   >
                     {lead ? (
                       <span style={{ whiteSpace: "nowrap" }}>
-                        <span style={{ color: theme.primary, fontWeight: 700, fontSize: textStep.cell.size * NUMBER_SCALE }}>{lead.num}</span>
+                        {v3 ? (
+                          <CountNumber num={lead.num} p={interpolate(frame, [s0, s0 + COUNT.frames], [0, 1], clampOpts)} style={{ color: theme.primary, fontWeight: 700, fontSize: textStep.cell.size * NUMBER_SCALE }} />
+                        ) : (
+                          <span style={{ color: theme.primary, fontWeight: 700, fontSize: textStep.cell.size * NUMBER_SCALE }}>{lead.num}</span>
+                        )}
                         {lead.rest}
                       </span>
                     ) : (

@@ -4,9 +4,10 @@ import { EX, EX_BODY_TOP } from "../theme/explainer";
 import { useTheme } from "../theme/ThemeContext";
 import { Icon } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
-import { BodyV2, ExTitle, appearFrame, dimmed, isLayoutV2, progress } from "./common";
+import { BodyV2, EX_CONTENT_BOTTOM, ExTitle, appearFrame, dimmed, isLayoutV2, progress } from "./common";
 import { TEXT_W, checklistStep } from "./textBudget";
 
+import { COUNT, ListCard, ListRowBack, V3Text, exRootBg, isLayoutV3, listCardGeometry, enterV3 } from "./v3";
 import type { ExplainChecklistProps } from "../types";
 
 export type { ExplainChecklistProps };
@@ -21,22 +22,30 @@ const CHECK_DELAY = 8;
 const CHECK_FRAMES = 10;
 const OFF_COLOR = "#B8BEC9"; // 켜지기 전 동그라미 (글자가 아닌 도형이라 대비 기준 없음)
 
-export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainChecklistProps) => {
+export const ExplainChecklist = ({ title, label, bullets, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainChecklistProps) => {
   const theme = useTheme();
+  const v3 = isLayoutV3(layoutVersion);
+  const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
   const state = cueState(frame, n, valid);
-  const { size: fontSize, lineH } = checklistStep(bullets);
+  const { size: fontSize, lineH, lines: lineCounts } = checklistStep(bullets);
+  // 버전 3 목록 카드: 위아래 안쪽 여백·항목 간격 (지금 간격 ROW_GAP 이 최소)
+  const card = v3 ? listCardGeometry(lineCounts, lineH, ROW_GAP, EX_CONTENT_BOTTOM - EX_BODY_TOP) : null;
   const ring = EX.iconBox / 2;
   const rows = (
     <>
       {bullets.map((text, i) => {
         const start = appearFrame(valid, i, 20 + i * ENTER_STAGGER);
-        const enter = fadeUp(frame, start);
+        const enter = enterAt(frame, start);
         const on = progress(frame, start + CHECK_DELAY, CHECK_FRAMES);
         return (
-          <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: EX.iconGap, opacity: enter.opacity * dimmed(state.dim[i]), transform: enter.transform }}>
+          <div
+            key={i}
+            style={{ display: "flex", alignItems: "flex-start", gap: EX.iconGap, opacity: enter.opacity * dimmed(state.dim[i]), transform: enter.transform, ...(card ? { position: "relative", isolation: "isolate" } : {}) }}
+          >
+            {card ? <ListRowBack i={i} n={n} pad={card.pad} gap={card.gap} h={state.highlight[i]} color={theme.primary} /> : null}
             <div style={{ position: "relative", width: EX.iconBox, height: lineH, flexShrink: 0 }}>
               <svg width={EX.iconBox} height={EX.iconBox} style={{ position: "absolute", left: 0, top: (lineH - EX.iconBox) / 2 }} fill="none">
                 <circle cx={ring} cy={ring} r={(ring * 10) / 12} stroke={OFF_COLOR} strokeWidth={EX.iconStrokePx} />
@@ -56,7 +65,7 @@ export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, 
                 overflowWrap: "anywhere",
               }}
             >
-              {text}
+              {v3 ? <V3Text text={text} mark={null} markP={0} color={theme.primary} numberColor={theme.primary} countP={progress(frame, start, COUNT.frames)} /> : text}
             </div>
           </div>
         );
@@ -64,10 +73,12 @@ export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, 
     </>
   );
   return (
-    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
+    <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} />
-      {isLayoutV2(layoutVersion) ? (
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} />
+      {card ? (
+        <ListCard pad={card.pad} gap={card.gap}>{rows}</ListCard>
+      ) : isLayoutV2(layoutVersion) ? (
         <BodyV2 style={{ display: "flex", flexDirection: "column", gap: ROW_GAP }}>{rows}</BodyV2>
       ) : (
         <div style={{ position: "absolute", top: EX_BODY_TOP, left: EX.padX, display: "flex", flexDirection: "column", gap: ROW_GAP }}>{rows}</div>

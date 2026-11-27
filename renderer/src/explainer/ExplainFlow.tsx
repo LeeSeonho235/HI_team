@@ -7,6 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, appearFrame, dimmed, progress, toneAt } from "./common";
 import { flowStep } from "./textBudget";
 
+import { CARD, LIFT, liftShadow, boxCardStyle, exRootBg, isLayoutV3, enterV3 } from "./v3";
 import type { ExplainFlowProps } from "../types";
 
 export type { ExplainFlowProps };
@@ -29,8 +30,10 @@ const ENTER_STAGGER = 15;
 const ARROW_FRAMES = 12;
 const STEP_DELAY = 6;
 
-export const ExplainFlow = ({ title, bullets, icons, tones, audioSrc, durationInSeconds, cues }: ExplainFlowProps) => {
+export const ExplainFlow = ({ title, label, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFlowProps) => {
   const theme = useTheme();
+  const v3 = isLayoutV3(layoutVersion);
+  const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
@@ -46,9 +49,9 @@ export const ExplainFlow = ({ title, bullets, icons, tones, audioSrc, durationIn
   const colorAt = (i: number) => (toneAt(tones, i) === "warn" ? EX.warn : theme.primary);
   const startAt = (i: number) => appearFrame(valid, i, 24 + i * ENTER_STAGGER);
   return (
-    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
+    <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} />
       <svg width={1920} height={1080} style={{ position: "absolute", left: 0, top: 0 }} fill="none">
         {bullets.map((_, i) => {
           if (i === 0) return null;
@@ -68,11 +71,14 @@ export const ExplainFlow = ({ title, bullets, icons, tones, audioSrc, durationIn
         })}
       </svg>
       {bullets.map((text, i) => {
-        const enter = fadeUp(frame, startAt(i) + (i === 0 ? 0 : STEP_DELAY));
+        const enter = enterAt(frame, startAt(i) + (i === 0 ? 0 : STEP_DELAY));
         const h = state.highlight[i];
         const color = colorAt(i);
         return (
-          <div key={i} style={{ position: "absolute", left: left(i), top, width: boxW, opacity: enter.opacity * dimmed(state.dim[i]), transform: enter.transform }}>
+          <div
+            key={i}
+            style={{ position: "absolute", left: left(i), top, width: boxW, opacity: enter.opacity * dimmed(state.dim[i]), transform: v3 ? `${enter.transform} translateY(${(-LIFT * h).toFixed(3)}px)` : enter.transform }}
+          >
             <div
               style={{
                 boxSizing: "border-box",
@@ -81,6 +87,8 @@ export const ExplainFlow = ({ title, bullets, icons, tones, audioSrc, durationIn
                 padding: `${PAD_Y}px ${PAD_X}px`,
                 border: `${EX.lineStroke}px solid ${color}`,
                 borderRadius: 24,
+                // 버전 3: 같은 크기의 카드 (테두리 4 -> 2px, 줄어든 만큼 안쪽 여백에 더함)
+                ...(v3 ? { ...boxCardStyle(color), boxShadow: boxCardStyle(color).boxShadow + liftShadow(h), padding: `${PAD_Y + EX.lineStroke - CARD.boxBorderW}px ${PAD_X + EX.lineStroke - CARD.boxBorderW}px` } : {}),
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",

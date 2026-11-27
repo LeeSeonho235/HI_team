@@ -332,7 +332,7 @@ def run_scene(
         "durationInSeconds": duration,
         # 장면 전환 (설명형만): 이웃 씬은 pipeline.lecture 가 덱 순서로 정해 넣는다. 씬 하나만 렌더하면 이웃이 없어 false
         **({k: bool(data.get(k, False)) for k in ("slideIn", "slideOut")} if explainer is not None else {}),
-        # 배치 버전 (설명형만, 2 일 때만 키를 넣는다: 키가 없거나 1 이면 props 가 예전과 바이트까지 같다)
+        # 배치 버전 (설명형만, 1 이 아닐 때만 키를 넣는다: 키가 없거나 1 이면 props 가 예전과 바이트까지 같다)
         **({"layoutVersion": data["layout_version"]} if explainer is not None and data.get("layout_version", 1) != 1 else {}),
         "cues": cues,
         **({"subtitles": sub.cues} if burn else {}),  # 자막 [{start, end, lines}] (renderer subtitle/Subtitle.tsx)

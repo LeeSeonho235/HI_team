@@ -1,0 +1,48 @@
+{
+  "template": "explain_flow",
+  "title": "가장 작은 단계에 딱 맞는 네 단계",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 7,
+  "bullets": [
+    "요청메시지작성 서버로전송",
+    "인증토큰검증과 권한확인",
+    "데이터베이스 조회와집계",
+    "요청횟수초과 접근차단"
+  ],
+  "icons": [
+    "send",
+    "shield-check",
+    "database",
+    null
+  ],
+  "tones": [
+    "normal",
+    "normal",
+    "normal",
+    "warn"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.5,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ],
+  "layoutVersion": 3
+}
