@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { estimateDeck } from '../api'
-import { DECK_LENGTH_NOTICE, deckEstimateText, formatBytes, validateFile } from '../lib/format'
+import { deckEstimateText, formatBytes, validateFile } from '../lib/format'
 import { REVEAL_DELAY_MS, REVEAL_WAIT_MS, backToTop, revealBelow } from '../lib/revealBelow'
 
 const ESTIMATE_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다 (보통 0.2초 안, 그 전에는 안내 그대로)
@@ -49,10 +49,10 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
   useEffect(() => {
     if (reveal.current.pending && est) revealSoon(REVEAL_DELAY_MS) // 예상 길이 상자가 생긴 뒤 내린다
   }, [est]) // eslint-disable-line react-hooks/exhaustive-deps
-  // 파일 칸 위 한 줄: 파일을 넣기 전(또는 길이를 어림하지 못하면)에는 분량을 고를 수 없다는 안내(흰 상자),
-  // 길이가 나오면 같은 자리에서 "약 N분"(연분홍, "약 N분"만 진하게)으로 색과 글만 바뀐다. 오래 걸리면 그 사이 "계산하고 있어요"
+  // 파일 칸 아래 한 줄: 파일을 넣기 전(또는 길이를 어림하지 못하면)에는 빈 줄 ("분량을 고를 수 없어요" 안내는 뺐다, 11/27. 줄 높이는 남겨 [영상 만들기] 자리가 그대로),
+  // 길이가 나오면 같은 자리에서 "약 N분"(연분홍, "약 N분"만 진하게). 오래 걸리면 그 사이 "계산하고 있어요"
   const estText = deckEstimateText(est)
-  const lengthLine = estText || (slow ? deckEstimateText('loading') : DECK_LENGTH_NOTICE)
+  const lengthLine = estText || (slow ? deckEstimateText('loading') : '\u00a0')
   const lengthTone = estText ? 'ok' : slow ? 'loading' : 'info'
 
   function pick(files) {
@@ -91,7 +91,7 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
         )}
       </div>
 
-      {/* 예상 영상 길이: 파일 칸 바로 아래. 파일을 넣기 전에는 상자 없는 회색 글 한 줄("분량을 고를 수 없어요"),
+      {/* 예상 영상 길이: 파일 칸 바로 아래. 파일을 넣기 전에는 빈 줄(높이만),
           길이가 나오면 같은 자리에서 연분홍 상자 "약 N분"으로 바뀐다 */}
       <p className={`recommend-line deck-length is-${lengthTone}`} role="status">{estText ? <><strong>약 {est.minutes}분</strong> 영상으로 만들어져요</> : lengthLine}</p>
 
