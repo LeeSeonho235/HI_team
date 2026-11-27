@@ -3,6 +3,7 @@ import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from "remotion";
 import { useSlideIn } from "./SlideTransition";
 import { BodyV2, EX_CONTENT_BOTTOM, MarkedText } from "./common";
 import { numberLead } from "./textBudget";
+import { countOf, countText } from "./countUp";
 import { EX } from "../theme/explainer";
 import { useTheme } from "../theme/ThemeContext";
 
@@ -69,45 +70,20 @@ export const highlightColors = (color: string) => {
 
 // 숫자 카운트업 (후보 3): 문장(칸 글)이 숫자로 시작하면("12장면", "30MB", "1,000원") 숫자를 굵게·포인트 색으로, 나타날 때 0 -> 목표값으로 올린다.
 // 판별은 textBudget.ts 의 numberLead 를 그대로 쓴다. 크기 배율은 없다 (글 칸 표의 기존 NUMBER_SCALE 만 예외): 줄 수 추정은 숫자를 1em 으로 세고
-// 실제 굵은 숫자 폭은 그보다 좁아 줄 수가 늘지 않는다. 세는 동안에는 최종 숫자가 투명하게 자리를 잡고 그 위에 세는 숫자를 겹쳐 그려
-// 줄바꿈이 흔들리지 않고, 다 센 프레임부터는 고정 표시와 같다.
-// 세지 않고 굵게·색만: 버전 번호("1.2.3"), 연도(1900~2099 네 자리), 0 으로 시작("02", "0.5"), 1 이하.
-export const COUNT = { frames: 18 };
-const PLAIN = /^\d+(?:\.\d+)?$/;
-const GROUPED = /^\d{1,3}(?:,\d{3})+$/;
-export type Count = { target: number; decimals: number; grouped: boolean } | null;
-export const countOf = (num: string): Count => {
-  if (!PLAIN.test(num) && !GROUPED.test(num)) return null;
-  if (num.startsWith("0")) return null;
-  const target = Number(num.replace(/,/g, ""));
-  if (!Number.isFinite(target) || target <= 1) return null;
-  if (/^\d{4}$/.test(num) && target >= 1900 && target <= 2099) return null;
-  const dot = num.indexOf(".");
-  return { target, decimals: dot < 0 ? 0 : num.length - dot - 1, grouped: GROUPED.test(num) };
-};
-export const formatCount = (c: NonNullable<Count>, v: number) => {
-  const s = v.toFixed(c.decimals);
-  if (!c.grouped) return s;
-  const [i, d] = s.split(".");
-  return i.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (d ? "." + d : "");
-};
-const easeOutCubic = (t: number) => 1 - (1 - t) ** 3;
-// p: 0~1 진행도 (나타난 프레임부터 COUNT.frames). 1 이면 원문 그대로.
-export const countText = (num: string, p: number) => {
-  const c = countOf(num);
-  if (!c || p >= 1) return num;
-  return formatCount(c, c.target * easeOutCubic(Math.max(0, p)));
-};
+// 실제 굵은 숫자 폭은 그보다 좁아 줄 수가 늘지 않는다. 값 계산(정수만, 목표값 이하, 단조 증가)은 countUp.ts.
+export { COUNT, countOf, countText, countValue, formatCount } from "./countUp";
 
-// 강조 숫자 하나: 세는 동안에는 원문 숫자(투명)가 폭을 잡고 세는 숫자를 그 위에 오른쪽 정렬로 겹친다.
+// 강조 숫자 하나. 세는 동안에는 원문 숫자(투명)가 폭을 잡고 세는 숫자를 같은 칸(inline-grid 한 칸)에 오른쪽 정렬로 겹친다.
+// 두 글이 같은 줄 상자 안에 있어 기준선이 원문 숫자와 같다 (예전에는 position: absolute 로 겹쳐, 줄 높이가 글자보다 작은 표 칸(40px 글 x 1.25배, 줄 48px)에서
+// 세는 숫자가 6px 위에 그려졌다가 다 센 프레임에 제자리로 내려앉았다). 세는 숫자 칸은 contain: inline-size 라 칸 폭은 원문 숫자로만 정해지고,
+// 세는 숫자가 더 넓어도 왼쪽으로만 넘친다 (줄바꿈·단위 글자 위치가 흔들리지 않음). 숫자 글꼴은 원문과 같은 비례 숫자(tabular-nums 아님).
+// 다 센 프레임(p >= 1)부터는 예전과 같은 <span> 하나라 최종 모습은 바뀌지 않는다.
 export const CountNumber = ({ num, p, style }: { num: string; p: number; style: CSSProperties }) => {
-  const shown = countText(num, p);
-  if (shown === num) return <span style={style}>{num}</span>;
+  if (p >= 1 || !countOf(num)) return <span style={style}>{num}</span>;
   return (
-    <span style={{ ...style, position: "relative" }}>
-      <span style={{ visibility: "hidden" }}>{num}</span>
-      {/* 오른쪽 정렬: 세는 숫자가 최종 숫자보다 짧아도 단위 글자("장면")에 붙어 있게 ("8장면" 앞에 빈칸) */}
-      <span style={{ position: "absolute", left: 0, top: 0, right: 0, overflow: "hidden", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", textAlign: "right" }}>{shown}</span>
+    <span style={{ ...style, display: "inline-grid" }}>
+      <span style={{ gridArea: "1 / 1", visibility: "hidden" }}>{num}</span>
+      <span style={{ gridArea: "1 / 1", display: "flex", justifyContent: "flex-end", contain: "inline-size", whiteSpace: "nowrap" }}>{countText(num, p)}</span>
     </span>
   );
 };

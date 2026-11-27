@@ -202,6 +202,31 @@ export const numberEmphasis = (texts: unknown, columns: number, cellSize: number
   return leads.length > 0 && leads.every(({ num, rest }) => widthEm(num) * NUMBER_SCALE + widthEm(rest) <= cap(w, cellSize));
 };
 
+// 배치 버전 3 글 칸 표: 칸 안의 숫자 전부("최대 12장면" -> 12, "30MB·PPT 60장" -> 30·60)를 강조한다 (버전 1·2 는 위 numberLead·numberEmphasis 그대로).
+// 숫자 = 바로 앞이 영문자·숫자·마침표·쉼표가 아닌 곳에서 시작하는 숫자 덩어리. "MP4", "H2", "v1.2" 의 숫자는 낱말의 일부라 뺀다.
+const NUMBER_RUN = /(?<![A-Za-z0-9.,])\d+(?:[.,]\d+)*/g;
+export type TextPiece = { text: string; num: boolean };
+export const numberPieces = (text: string): TextPiece[] => {
+  const out: TextPiece[] = [];
+  let at = 0;
+  for (const m of text.matchAll(NUMBER_RUN)) {
+    const i = m.index ?? 0;
+    if (i > at) out.push({ text: text.slice(at, i), num: false });
+    out.push({ text: m[0], num: true });
+    at = i + m[0].length;
+  }
+  if (at < text.length) out.push({ text: text.slice(at), num: false });
+  return out;
+};
+// 버전 3 의 NUMBER_SCALE 배 판정: numberEmphasis 와 같은 규칙을 숫자 위치와 상관없이 쓴다. 숫자가 있는 칸이 모두 숫자 폭을 NUMBER_SCALE 배로 셌을 때
+// 한 줄에 들어가야 켠다 (하나라도 넘으면 장면 전체가 1배: 색·굵게·카운트업은 그대로). 숫자로 시작하는 칸만 있으면 numberEmphasis 와 결과가 같다.
+export const numberScaleFits = (texts: unknown, columns: number, cellSize: number): boolean => {
+  if (!Array.isArray(texts)) return false;
+  const w = TABLE_TEXT_W[columns] ?? TABLE_TEXT_W[LIMITS.table.maxCols];
+  const cells = texts.flat().filter((v): v is string => typeof v === "string").map((t) => numberPieces(t.trim())).filter((ps) => ps.some((p) => p.num));
+  return cells.length > 0 && cells.every((ps) => ps.reduce((sum, p) => sum + widthEm(p.text) * (p.num ? NUMBER_SCALE : 1), 0) <= cap(w, cellSize));
+};
+
 // explain_flow: 모든 단계가 2줄 안에 들어가고 단어 중간에서 끊기지 않는 가장 큰 단계 하나를 장면 전체에 쓴다 (48 -> 44 -> 40, 글 폭은 단계 수에 따라 FLOW_TEXT_W).
 // 계약 = 가장 작은 단계(40)에서 그렇게 되는 것, 단계 2~4개. lines 는 가장 줄이 많은 단계의 줄 수 (상자 높이를 맞춘다).
 export const flowStep = (steps: string[]) => {
