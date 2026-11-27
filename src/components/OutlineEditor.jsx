@@ -264,7 +264,7 @@ export default function OutlineEditor({ jobId, view, focus, onCancel, onSaved, o
         <h3 className="outline-heading">{draft.title}</h3>
       )}
       <p className="muted">
-        분량 {view.minutes}분 · 섹션 {draft.sections.length}개
+        섹션 {draft.sections.length}개
       </p>
 
       {!objectivesOpen ? (

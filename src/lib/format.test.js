@@ -194,7 +194,7 @@ test('docLengthMode: 계산 전·추천 정상·10분 초과·추천 실패', as
 
 test('recommendText: 모드별 한 줄, 추천이 없으면 빈 문자열 (틀린 "약 4분"을 보이지 않는다)', () => {
   assert.equal(recommendText('loading'), '분량을 계산하고 있어요…')
-  assert.equal(recommendText('auto', { minutes: 3, points: 5, over: false }), '약 3분 영상으로 만들어져요')
+  assert.equal(recommendText('auto', { minutes: 3, points: 5, over: false }), '3분 이내 영상으로 만들어져요')
   assert.equal(recommendText('over', { minutes: 10, points: 22, over: true }), '내용이 많아 일부만 담겨요')
   assert.equal(recommendText('manual', { minutes: null, reason: 'pdf_scanned' }), '')
   assert.equal(recommendText('manual', null), '')
