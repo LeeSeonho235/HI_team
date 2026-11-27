@@ -1,0 +1,36 @@
+{
+  "template": "explain_fanout",
+  "title": "API는 어디에 쓰일까요?",
+  "theme": "navy",
+  "hub": "API",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "bullets": [
+    "날씨 앱",
+    "지도",
+    "결제"
+  ],
+  "icons": [
+    "cloud-sun",
+    "map-pin",
+    "credit-card"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ],
+  "layoutVersion": 3
+}

@@ -38,7 +38,7 @@ from core.config import Settings, get_settings
 from media import icon_pick
 from media import text_budget as tb
 from media.explainer import check_explainer
-from media.templates import EXPLAINER_DEFAULT_THEME, EXPLAINER_FIELDS, LAYOUT_VERSION_DOC, TEMPLATES
+from media.templates import EXPLAINER_DEFAULT_THEME, EXPLAINER_FIELDS, LAYOUT_VERSION_DOC, MAX_LABEL_CHARS, TEMPLATES
 from pipeline.outline import (
     TOKENS_PER_CHAR,
     Sources,
@@ -581,6 +581,8 @@ def finalize(ctx: Context, slots: list[Slot], fit_info: dict | None = None) -> t
                            "bullets": chk.scene["bullets"], **fields, "theme": THEME, "role": slot.role,
                            "target_chars": target_chars(slot.role, len(pts), intro_items(ctx, chk.scene) if slot.role == "intro" else 0),
                            "source_text": source, "layout_version": LAYOUT_VERSION_DOC})  # fmt: skip
+            if slot.role == "body" and (label := section_label(pts[0].section, section)) is not None:
+                scenes[-1]["label"] = label
             add_guide(scenes[-1], ctx.section_titles)
             codes = [w["code"] for w in scene_warnings]
             if truncated:
@@ -610,6 +612,18 @@ def finalize(ctx: Context, slots: list[Slot], fit_info: dict | None = None) -> t
                 run += 1
             warnings.append({"scene": i + 1, "code": "template_repeat", "template": templates[i], "count": run})
     return scenes, rows, warnings
+
+
+def section_label(index: int, title: str, version: int | None = None) -> str | None:
+    """본문 장면 제목 위 섹션 라벨 "02 · 사용 제한" (배치 버전 3 부터, renderer explainer/v3.tsx SectionLabel). index 는 0부터.
+
+    기존 scene 필드 label 을 쓴다 (새 필드 아님, 대본 프롬프트에 쓰지 않음). MAX_LABEL_CHARS 를 넘으면 넣지 않는다.
+    배치 버전이 3 보다 작으면(되돌리기: LAYOUT_VERSION_DOC = 2) 넣지 않아 장면 입력이 예전과 같다. 도입·정리 장면은 부르지 않는다.
+    """
+    if (LAYOUT_VERSION_DOC if version is None else version) < 3:
+        return None
+    label = f"{index + 1:02d} · {title.strip()}"
+    return label if title.strip() and len(label) <= MAX_LABEL_CHARS else None
 
 
 def add_guide(scene: dict, section_titles: list[str]) -> bool:
@@ -652,7 +666,7 @@ def simplify_scene(ctx: Context, scene: dict, stage: int = 0) -> dict | None:
         return None
     if text:
         options.append(lines_scene(scene["title"], [text]))
-    keep = {k: scene[k] for k in ("theme", "role", "target_chars", "source_text", "layout_version") if k in scene}
+    keep = {k: scene[k] for k in ("theme", "role", "target_chars", "source_text", "layout_version", "label") if k in scene}
     for new in options[stage:]:
         if check_explainer("explain_lines", new).error is not None:
             continue

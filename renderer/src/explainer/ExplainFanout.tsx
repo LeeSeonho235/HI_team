@@ -7,6 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, MarkedText, appearFrame, dimmed, progress, toneAt } from "./common";
 import { STEPS, TEXT_W, hubStep, itemStep } from "./textBudget";
 
+import { CARD, COUNT, LIFT, liftShadow, V3Text, boxCardStyle, cardStyle, exRootBg, highlightColors, isLayoutV3, enterV3 } from "./v3";
 import type { ExplainFanoutProps } from "../types";
 
 export type { ExplainFanoutProps };
@@ -29,9 +30,14 @@ const ROW_SPACING: Record<number, number> = { 2: 220, 3: 180, 4: 150 };
 const ENTER_STAGGER = 15;
 const ARROW_FRAMES = 12;
 const ITEM_DELAY = 6;
+// 버전 3 항목 카드: 항목 줄(아이콘 + 글) 바깥으로 왼쪽 20·위아래 10, 오른쪽은 항목 칸 끝(x 1760, 글 끝 뒤 여백 40 안). 4개면 아래 끝 898
+const ITEM_CARD_X = 20;
+const ITEM_CARD_Y = 10;
 
-export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, durationInSeconds, cues }: ExplainFanoutProps) => {
+export const ExplainFanout = ({ title, label, hub, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFanoutProps) => {
   const theme = useTheme();
+  const v3 = isLayoutV3(layoutVersion);
+  const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
@@ -44,12 +50,12 @@ export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, dur
   const iconAt = (i: number) => (toneAt(tones, i) === "warn" ? "triangle-alert" : icons?.[i]);
   const iconColumn = bullets.some((_, i) => isIconName(iconAt(i)));
   const x0 = EX.padX + HUB_W + ARROW_GAP;
-  const x1 = ITEM_X - ARROW_GAP;
-  const hubEnter = fadeUp(frame, 6);
+  const x1 = ITEM_X - ARROW_GAP - (v3 ? ITEM_CARD_X : 0); // 버전 3 은 항목 카드 왼쪽 끝 앞에서 멈춘다
+  const hubEnter = enterAt(frame, 6);
   return (
-    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
+    <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} />
       <div
         style={{
           position: "absolute",
@@ -61,6 +67,7 @@ export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, dur
           padding: `0 ${HUB_PAD_X}px`,
           border: `${EX.lineStroke}px solid ${theme.primary}`,
           borderRadius: 24,
+          ...(v3 ? { ...boxCardStyle(theme.primary), padding: `0 ${HUB_PAD_X + EX.lineStroke - CARD.boxBorderW}px` } : {}),
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -97,7 +104,7 @@ export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, dur
       </svg>
       {bullets.map((text, i) => {
         const start = appearFrame(valid, i, 24 + i * ENTER_STAGGER);
-        const enter = fadeUp(frame, start + ITEM_DELAY);
+        const enter = enterAt(frame, start + ITEM_DELAY);
         const h = state.highlight[i];
         const color = toneAt(tones, i) === "warn" ? EX.warn : theme.primary;
         return (
@@ -114,8 +121,10 @@ export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, dur
               gap: EX.iconGap,
               opacity: enter.opacity * dimmed(state.dim[i]),
               transform: enter.transform,
+              ...(v3 ? { isolation: "isolate", transform: `${enter.transform} translateY(${(-LIFT * h).toFixed(3)}px)` } : {}),
             }}
           >
+            {v3 ? <div style={{ ...cardStyle(), boxShadow: cardStyle().boxShadow + liftShadow(h), position: "absolute", zIndex: -1, left: -ITEM_CARD_X, top: -ITEM_CARD_Y, width: ITEM_W + ITEM_CARD_X, height: ROW_H + 2 * ITEM_CARD_Y }} /> : null}
             {iconColumn ? (
               <div style={{ width: EX.iconBox, flexShrink: 0 }}>
                 <Icon name={iconAt(i)} size={EX.iconBox} color={color} strokePx={EX.iconStrokePx} />
@@ -130,7 +139,19 @@ export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, dur
                 overflowWrap: "anywhere",
               }}
             >
-              <MarkedText text={text} mark={text} p={h} color={interpolateColors(h, [0, 1], [EX.text, color])} />
+              {v3 ? (
+                <V3Text
+                  text={text}
+                  mark={text}
+                  markP={h}
+                  color={color}
+                  highlight={((hc) => ({ fill: hc.fill, text: interpolateColors(h, [0, 1], [EX.text, hc.text]) }))(highlightColors(color))}
+                  numberColor={color}
+                  countP={progress(frame, start + ITEM_DELAY, COUNT.frames)}
+                />
+              ) : (
+                <MarkedText text={text} mark={text} p={h} color={interpolateColors(h, [0, 1], [EX.text, color])} />
+              )}
             </div>
           </div>
         );

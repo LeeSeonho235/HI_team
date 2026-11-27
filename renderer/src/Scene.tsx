@@ -30,7 +30,7 @@ import type {
 // 템플릿 이름 -> 레이아웃과 배경색(페이드 아웃이 이 색으로 덮는다). 새 템플릿은 여기에 한 줄을 더한다.
 // 서버(pipeline/scene.py)가 렌더 전에 렌더러에 없는 템플릿을 거르지만, 여기까지 오면 조용히 빈 화면을 내지 않고 렌더를 실패시킨다.
 // fadeOut(선택): false 를 돌려주면 씬 끝 페이드 아웃을 그리지 않는다(설명형이 옆으로 밀려 나갈 때). 없으면 항상 페이드.
-type Layout = { render: (props: SceneProps) => ReactElement; bg: (theme: Theme) => string; fadeOut?: (props: SceneProps) => boolean };
+type Layout = { render: (props: SceneProps) => ReactElement; bg: (theme: Theme, props: SceneProps) => string; fadeOut?: (props: SceneProps) => boolean };
 
 const LAYOUTS: Partial<Record<TemplateName, Layout>> = {
   title_bullets: { render: (p) => <TitleBulletsV2 {...(p as TitleBulletsProps)} />, bg: (t) => t.bg },
@@ -69,7 +69,7 @@ export const Scene = (props: SceneProps) => {
       <AbsoluteFill>
         {layout.render(props)}
         {props.subtitles?.length ? <Subtitle cues={props.subtitles} style={props.subtitleStyle} /> : null /* 자막: 레이아웃 위, 페이드 아웃 아래(설명형 전환 밖이라 움직이지 않는다) */}
-        {layout.fadeOut?.(props) === false ? null : <FadeOut bg={layout.bg(theme)} />}
+        {layout.fadeOut?.(props) === false ? null : <FadeOut bg={layout.bg(theme, props)} />}
       </AbsoluteFill>
     </ThemeProvider>
   );

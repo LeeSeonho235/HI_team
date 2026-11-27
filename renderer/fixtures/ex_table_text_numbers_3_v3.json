@@ -1,0 +1,48 @@
+{
+  "template": "explain_table",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "title": "영상 제작 한도",
+  "columns": [
+    "지금",
+    "도입 후"
+  ],
+  "bullets": [
+    "영상 한 편",
+    "수정",
+    "하루 제작"
+  ],
+  "texts": [
+    [
+      "12장면",
+      "조정 가능"
+    ],
+    [
+      "5번",
+      "조정 가능"
+    ],
+    [
+      "3편",
+      "조정 가능"
+    ]
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ],
+  "layoutVersion": 3
+}

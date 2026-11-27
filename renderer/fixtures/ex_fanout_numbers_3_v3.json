@@ -1,0 +1,36 @@
+{
+  "template": "explain_fanout",
+  "title": "한 번에 받는 결과",
+  "theme": "navy",
+  "hub": "강의 1편",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "layoutVersion": 3,
+  "bullets": [
+    "12장면 영상",
+    "3개 자막 파일",
+    "1개 대본"
+  ],
+  "icons": [
+    "video",
+    "captions",
+    "file-text"
+  ],
+  "cues": [
+    {
+      "t": 1.5,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.5,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.5,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

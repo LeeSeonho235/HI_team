@@ -1,0 +1,21 @@
+{
+  "template": "explain_lines",
+  "title": "한 문장으로 정리하면",
+  "theme": "navy",
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 4,
+  "layoutVersion": 3,
+  "bullets": [
+    "API 덕분에 앱은 모든 기능을 직접 만들 필요가 없어요"
+  ],
+  "marks": [
+    "직접 만들"
+  ],
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    }
+  ]
+}
