@@ -13,7 +13,8 @@ export const isLayoutV3 = (v: unknown): boolean => v === 3;
 
 export const V3 = {
   bg: "#F5F7FA", // 회백색 배경. 본문 #1A1A1A 대비 16.2, 보조 글 #5B6270 5.7, 경고 #C81E1E 5.35
-  glowAlpha: 0.06, // 왼쪽 위 포인트 색 방사형 빛 (0 이면 단색)
+  // 왼쪽 위 포인트 색 방사형 빛 (0 이면 단색). 6% 는 최종 mp4(x264)에서 계단 무늬·블록이 보여 0(단색)으로 둔다 (2026-11-27 확인)
+  glowAlpha: 0,
 };
 
 // #RRGGBB -> rgba(r,g,b,a). 형식이 다르면 투명.
