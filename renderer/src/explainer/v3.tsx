@@ -99,14 +99,15 @@ export const countText = (num: string, p: number) => {
   return formatCount(c, c.target * easeOutCubic(Math.max(0, p)));
 };
 
-// 강조 숫자 하나: 세는 동안에는 원문 숫자(투명)가 폭을 잡고 세는 숫자를 그 위에 겹친다.
+// 강조 숫자 하나: 세는 동안에는 원문 숫자(투명)가 폭을 잡고 세는 숫자를 그 위에 오른쪽 정렬로 겹친다.
 export const CountNumber = ({ num, p, style }: { num: string; p: number; style: CSSProperties }) => {
   const shown = countText(num, p);
   if (shown === num) return <span style={style}>{num}</span>;
   return (
     <span style={{ ...style, position: "relative" }}>
       <span style={{ visibility: "hidden" }}>{num}</span>
-      <span style={{ position: "absolute", left: 0, top: 0, right: 0, overflow: "hidden", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{shown}</span>
+      {/* 오른쪽 정렬: 세는 숫자가 최종 숫자보다 짧아도 단위 글자("장면")에 붙어 있게 ("8장면" 앞에 빈칸) */}
+      <span style={{ position: "absolute", left: 0, top: 0, right: 0, overflow: "hidden", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", textAlign: "right" }}>{shown}</span>
     </span>
   );
 };
