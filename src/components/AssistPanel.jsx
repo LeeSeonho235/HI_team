@@ -354,7 +354,10 @@ export default function AssistPanel({
   // 바뀐 줄만. 단 고칠 수 있는 줄(대본, 표 화면이면 표)은 바뀌지 않았어도 보인다
   const allRows = proposal ? previewRows(proposal.before, proposal.after, sceneKindName) : []
   const afterTable = proposal ? tableOf(proposal.after) : null
+  // 표 화면으로 새로 바꾸는 제안 (11/27): 화면 종류 줄과 표 줄의 '지금'(예전 화면 글)은 빼고 도우미 제안 표만 보인다
+  const madeTable = Boolean(afterTable) && !(proposal && tableOf(proposal.before))
   const shownKeys = new Set([...changedRows(allRows).map((r) => r.key), 'script', ...(afterTable ? ['bullets'] : [])])
+  if (madeTable) shownKeys.delete('template')
   const rows = allRows.filter((r) => shownKeys.has(r.key))
   const notices = proposal ? noticeLines(proposal) : []
   const examples = exampleSentences(target ? target.n : 1, Boolean(file))
@@ -489,7 +492,9 @@ export default function AssistPanel({
                 {/* 지금 / 도우미 제안은 각각 하얀 상자. 머리글은 첫 줄 상자 맨 위에 보이고, 표 머리글 줄은 화면 읽기 프로그램용으로만 둔다 (11/27) */}
                 <div className="assist-head" role="row"><span role="columnheader" /><span role="columnheader">{beforeHead}</span><span role="columnheader">도우미 제안</span></div>
                 {rows.map((r, i) => {
-                  const head = (text) => i === 0 && <span className="assist-col-head" aria-hidden="true">{text}</span>
+                  // 머리글(지금 / 도우미 제안)은 첫 줄에, 그리고 위아래로 쌓인 표 줄 바로 다음 줄에도 (나란한 두 칸이 다시 시작된다)
+                  const afterStacked = i > 0 && rows[i - 1].key === 'bullets' && Boolean(afterTable)
+                  const head = (text) => (i === 0 || afterStacked) && <span className="assist-col-head" aria-hidden="true">{text}</span>
                   if (r.key === 'bullets' && afterTable) { // 표 화면: 행 이름·열 이름·글 칸을 칸에서 바로 고친다
                     // 표는 지금 / 도우미 제안을 위아래로 쌓아 줄 전체 너비를 쓴다. 그래서 머리글도 첫 줄이 아니어도 늘 보인다
                     const head = (text) => <span className="assist-col-head" aria-hidden="true">{text}</span>
@@ -497,7 +502,7 @@ export default function AssistPanel({
                     return (
                       <div key={r.key} className="assist-line is-table" role="row">
                         <span className="assist-key" role="rowheader">표</span>
-                        <span className="assist-before" role="cell">{head(beforeHead)}{beforeTable ? <TableBox table={beforeTable} /> : r.beforeText || '-'}</span>
+                        {!madeTable && <span className="assist-before" role="cell">{head(beforeHead)}{beforeTable ? <TableBox table={beforeTable} /> : r.beforeText || '-'}</span>}
                         <span className="assist-after" role="cell">{head('도우미 제안')}
                           <TableBox table={afterTable} draft={draft} edit disabled={blocked} onChange={(part) => setDraft((d) => ({ ...d, ...part }))} />
                           {(() => { // 표 칸을 고쳤고 아직 그 표에 대본을 맞추지 않았을 때만

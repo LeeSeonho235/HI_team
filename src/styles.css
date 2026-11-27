@@ -4218,6 +4218,7 @@ button.ghost.pron-remove {
   min-width: 0;
   overflow-wrap: anywhere;
   background: var(--color-canvas);
+  border: 1px solid var(--color-hairline); /* 도우미 창도 하얀 바탕이라 테두리로 상자를 나눈다 (11/27) */
   border-radius: var(--radius);
   padding: var(--space-3) var(--space-4);
   line-height: 1.6;
@@ -4257,6 +4258,9 @@ button.assist-edit-open:focus-visible { box-shadow: 0 0 0 4px var(--color-surfac
 .assist-line.is-table .assist-before,
 .assist-line.is-table .assist-after { grid-column: 2; }
 .assist-table { width: 100%; border-collapse: collapse; }
+/* 고칠 수 있는 표 칸 (도우미 제안): 대본처럼 커서를 올린 칸 하나에만 바깥 테두리가 나온다 (11/27). 값은 button.assist-edit-open 과 같다 */
+.assist-table-input { transition: box-shadow 0.15s; }
+.assist-table-input:hover:not(:disabled):not(:focus) { box-shadow: 0 0 0 4px var(--color-surface-card), 0 0 0 5px var(--color-stone); }
 /* [대본도 표에 맞추기]: 고친 표 바로 아래, 오른쪽 */
 .assist-sync { display: flex; align-items: center; justify-content: center; margin: var(--space-3) 0 0 auto; }
 .assist-table th,
