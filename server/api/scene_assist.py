@@ -134,6 +134,8 @@ SYSTEM = (
     "\n쓸 수 있는 템플릿 (이 안에서만 고릅니다):\n" + _template_lines() + "\n\n"
     "규칙:\n"
     "1. 요청이 모양 바꾸기(예: 단계로, 표로)면 맞는 템플릿을 고르고, 아니면 지금 템플릿을 유지합니다.\n"
+    "   explain_table 의 행(bullets)은 비교할 대상, 열(columns)은 비교 기준입니다. 행 이름과 열 이름에 같은 내용을 쓰지 않습니다. "
+    "장면 안에 비교할 대상과 기준이 따로 없으면 표로 바꾸지 말고 지금 템플릿과 내용을 그대로 돌려줍니다.\n"
     "2. 장면의 주제와 사실은 지금 장면 안에서만 씁니다. 없는 사실을 지어내지 않습니다.\n"
     "3. 대본의 마커 {{e1}}..{{eN}} (N = bullets 개수)을 각각 정확히 한 번씩, 그 항목을 처음 말하는 구절 바로 앞에 넣습니다. "
     "순서는 e1부터 차례대로입니다 (title_bullets, cards 만 순서가 자유). 마커 외의 중괄호는 쓰지 않습니다.\n"
@@ -311,7 +313,7 @@ def edited_scene(proposal: dict, edit: dict, cur: dict, cur_in: dict) -> tuple[d
     """미리보기에서 사람이 고친 칸을 제안에 덮어 다시 검사한다 (제안을 만들 때와 같은 build). 통과하면 (새 장면, 새 입력 장면).
     고칠 수 있는 것: 대본, 표 화면(explain_table)의 행 이름·열 이름·글 칸. 개수(행·열)는 바꿀 수 없다. 사진 제안은 고칠 수 없다.
     규칙에 맞지 않으면 assist_edit_invalid (대본 ①② 표시 개수, 글자·줄 수, 링크·HTML 같은 글)."""
-    built = build(AssistOut(**_edited_data(proposal, edit)), cur, cur_in, None, None)
+    built = build(AssistOut(**_edited_data(proposal, edit)), cur, cur_in, None, None, ai=False)
     if not built.ok:
         raise ApiError("assist_edit_invalid")
     return built.scene, built.scene_in
@@ -374,7 +376,7 @@ def sync_script(job_id: str, n: str, proposal_id: str, edit: dict, manager: JobM
     if proposal["new_scene"].get("template") != "explain_table":
         raise ApiError("assist_edit_invalid")
     data = _edited_data(proposal, edit)
-    if not build(AssistOut(**data), cur, cur_in, None, None).ok:
+    if not build(AssistOut(**data), cur, cur_in, None, None, ai=False).ok:
         raise ApiError("assist_edit_invalid")  # 고친 표(와 고친 대본)부터 규칙에 맞아야 한다 (비용 없이 거절)
     old, new = _table(proposal["new_scene"]), _table(data)
     if old == new:
@@ -392,7 +394,7 @@ def sync_script(job_id: str, n: str, proposal_id: str, edit: dict, manager: JobM
         for _attempt in range(2):
             system, user_msg = sync_prompts(old, new, data["script"], cur_in["target_chars"], issues)
             raw = llm.generate_json(system, user_msg, SyncOut, timeout=float(settings.assist_timeout_sec))
-            built = build(AssistOut(**{**data, "script": raw.script}), cur, cur_in, None, None)
+            built = build(AssistOut(**{**data, "script": raw.script}), cur, cur_in, None, None, ai=False)
             same_marks = MARK_RE.findall(raw.script) == marks
             if built.ok and same_marks:
                 best = built.scene["script"]
@@ -582,7 +584,23 @@ def _strings(obj: object) -> list[str]:
     return []
 
 
-def build(raw: AssistOut, cur: dict, cur_in: dict, display: dict[str, str] | None = None, image: dict | None = None) -> Built:
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", "", str(text))
+
+
+def table_axes_overlap(bullets: list[str], columns: list[str]) -> bool:
+    """표의 행 이름과 열 이름이 같은 것을 가로·세로로 놓았는가 (예: 행 '사용 제한과 기업 도입', 열 '사용 제한' '기업 도입').
+    한쪽이 다른 쪽 안에 들어 있는 열(두 글자 이상)이 2개 이상이고 열의 절반 이상이면 그렇다고 본다 (열 하나만 겹치는 표는 그대로 둔다)."""
+    rows = [_squash(b) for b in bullets]
+    hits = 0
+    for c in (_squash(c) for c in columns):
+        if len(c) >= 2 and any(len(r) >= 2 and (c in r or r in c) for r in rows):
+            hits += 1
+    return hits >= 2 and hits * 2 >= len(columns)
+
+
+def build(raw: AssistOut, cur: dict, cur_in: dict, display: dict[str, str] | None = None, image: dict | None = None,
+          *, ai: bool = True) -> Built:  # fmt: skip
     """AI 의 답 하나를 검증해 새 장면 두 개(scenes.json, scenes_input.json 용)로 만든다. 규칙에 어긋나면 hard 에 코드를 모은다.
     image: {"path": "media/..."} 이면 사진 장면 (템플릿은 image_focus 하나뿐, 화면 글 0~3개). 없으면 그림 없는 템플릿 안에서만 고른다."""
     b = Built()
@@ -621,6 +639,9 @@ def build(raw: AssistOut, cur: dict, cur_in: dict, display: dict[str, str] | Non
         fields.pop("cells")
     if template == "explain_table" and "cells" in fields and "columns" in fields:
         fields["cells"] = [[str(v).strip() for v in row] if isinstance(row, list) else row for row in fields["cells"]]
+    if ai and template == "explain_table" and isinstance(fields.get("columns"), list) and table_axes_overlap(bullets, fields["columns"]):
+        # AI 의 답만 본다 (사람이 미리보기에서 고친 표는 그대로 받는다: edited_scene·sync_script 는 ai=False)
+        return fail("table_axes", "표의 행 이름과 열 이름이 같은 내용입니다. 행은 비교할 대상, 열은 비교 기준으로 따로 쓰거나, 비교할 것이 없으면 지금 템플릿을 유지하세요")
 
     if spec.explainer:
         chk = check_explainer(template, {"title": title, "bullets": bullets, **fields}, snap_marks=True)
