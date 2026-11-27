@@ -4274,6 +4274,11 @@ button.assist-edit-open:focus-visible { box-shadow: 0 0 0 4px var(--color-surfac
 }
 /* [대본도 표에 맞추기]: 고친 표 바로 아래, 오른쪽 */
 .assist-sync { display: flex; align-items: center; justify-content: center; margin: var(--space-3) 0 0 auto; }
+/* 커서를 올리면 한 단계 어둡게: 목차의 [+](button.chip.outline-pick-add)와 같은 색·조건 */
+@media (hover: hover) {
+  button.chip.assist-sync:hover:not(:disabled) { background: var(--color-surface-pressed); }
+}
+button.chip.assist-sync:focus-visible { background: var(--color-surface-pressed); }
 .assist-table th,
 .assist-table td { padding: 4px; text-align: left; vertical-align: top; font-weight: 400; border-bottom: 1px solid var(--color-hairline); }
 .assist-table thead th { color: var(--color-mute); font-weight: 600; }
