@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ASSIST_MAX_CHARS, ASSIST_NOTICE, assistErrorText, canAssist, noticeLines, previewRows, promptState, rerenderText, validProposal } from './assist.js'
+import { ASSIST_MAX_CHARS, ASSIST_NOTICE, assistErrorText, canAssist, cellMark, noticeLines, previewRows, promptState, rerenderText, validProposal } from './assist.js'
 import { errorText, knownErrorText, sceneKindName } from './format.js'
 
 const BANNED = /claude|anthropic|openrouter|gpt|openai|gemini|클로드|앤트로픽/i
@@ -168,4 +168,12 @@ test('미리보기에서 고치기: 표 칸 읽기, 바뀐 칸만 edit 으로, �
   assert.equal(marksKept(after.script, '①고친 문장. ②둘째.'), true)
   assert.equal(marksKept(after.script, '고친 문장. ②둘째.'), false)
   assert.equal(marksKept(after.script, '②고친 문장. ①둘째.'), false)
+})
+
+test('표시 칸 표의 칸 값은 영상과 같은 기호로 보인다 (check -> ✓, x -> ✗, none -> -), 다른 글은 그대로', () => {
+  assert.equal(cellMark('check'), '✓')
+  assert.equal(cellMark('x'), '✗')
+  assert.equal(cellMark('none'), '-')
+  assert.equal(cellMark('가능'), '가능')
+  assert.equal(cellMark('toString'), 'toString')
 })
