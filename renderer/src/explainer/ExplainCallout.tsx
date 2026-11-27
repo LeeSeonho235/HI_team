@@ -24,7 +24,7 @@ const ENTER_STAGGER = 15;
 const UNDERLINE_DELAY = 8;
 const UNDERLINE_FRAMES = 12;
 
-export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainCalloutProps) => {
+export const ExplainCallout = ({ title, label: sectionLabel, badge, bullets, marks, tone, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainCalloutProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
   const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
@@ -98,7 +98,7 @@ export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, d
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={sectionLabel} />
       {isLayoutV2(layoutVersion) ? (
         <BodyV2 style={v3 ? boxStyleV3 : boxStyle}>{inner}</BodyV2>
       ) : (

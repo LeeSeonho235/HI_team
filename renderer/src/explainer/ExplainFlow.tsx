@@ -30,7 +30,7 @@ const ENTER_STAGGER = 15;
 const ARROW_FRAMES = 12;
 const STEP_DELAY = 6;
 
-export const ExplainFlow = ({ title, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFlowProps) => {
+export const ExplainFlow = ({ title, label, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFlowProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
   const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
@@ -51,7 +51,7 @@ export const ExplainFlow = ({ title, bullets, icons, tones, audioSrc, durationIn
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} />
       <svg width={1920} height={1080} style={{ position: "absolute", left: 0, top: 0 }} fill="none">
         {bullets.map((_, i) => {
           if (i === 0) return null;

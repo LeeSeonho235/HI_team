@@ -34,7 +34,7 @@ const ITEM_DELAY = 6;
 const ITEM_CARD_X = 20;
 const ITEM_CARD_Y = 10;
 
-export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFanoutProps) => {
+export const ExplainFanout = ({ title, label, hub, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFanoutProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
   const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
@@ -55,7 +55,7 @@ export const ExplainFanout = ({ title, hub, bullets, icons, tones, audioSrc, dur
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} />
       <div
         style={{
           position: "absolute",

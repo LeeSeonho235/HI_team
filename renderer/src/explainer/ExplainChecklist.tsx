@@ -22,7 +22,7 @@ const CHECK_DELAY = 8;
 const CHECK_FRAMES = 10;
 const OFF_COLOR = "#B8BEC9"; // 켜지기 전 동그라미 (글자가 아닌 도형이라 대비 기준 없음)
 
-export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainChecklistProps) => {
+export const ExplainChecklist = ({ title, label, bullets, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainChecklistProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
   const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
@@ -75,7 +75,7 @@ export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, 
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} />
       {card ? (
         <ListCard pad={card.pad} gap={card.gap}>{rows}</ListCard>
       ) : isLayoutV2(layoutVersion) ? (

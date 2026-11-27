@@ -22,7 +22,7 @@ const ENTER_STAGGER = 15; // 큐가 없을 때 예비 등장 간격
 const UNDERLINE_DELAY = 8;
 const UNDERLINE_FRAMES = 12;
 
-export const ExplainLines = ({ title, bullets, icons, marks, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainLinesProps) => {
+export const ExplainLines = ({ title, label, bullets, icons, marks, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainLinesProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
   const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
@@ -76,7 +76,7 @@ export const ExplainLines = ({ title, bullets, icons, marks, tones, audioSrc, du
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} />
       {card ? (
         <ListCard pad={card.pad} gap={card.gap}>{rows}</ListCard>
       ) : isLayoutV2(layoutVersion) ? (

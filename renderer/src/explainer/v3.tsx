@@ -242,3 +242,22 @@ export const enterV3 = (frame: number, start: number) => ({
 // 지금 말하는 항목 카드는 살짝 떠오른다 (h: 0~1 강조도). 위로 LIFT px 와 그림자 한 겹 (꼬리 <= 6 + 14 = 20 이지만 6px 올라가 아래 끝은 그대로 이하)
 export const LIFT = 6;
 export const liftShadow = (h: number) => (h > 0 ? `, 0 6px 14px rgba(16, 24, 40, ${(0.1 * h).toFixed(4)})` : "");
+
+// 섹션 라벨 (후보 5): "02 · 사용 제한" -> 번호는 포인트 색, 나머지는 보조 글 색 (#5B6270, 배경 위 대비 5.4). 26px 굵게, 한 줄(넘치면 잘림).
+// 제목 막대 자리 32px = 줄 높이 26 + 간격 6. 서버는 문서 흐름 본문 장면에만 label 을 넣는다 (pipeline/outline_to_scenes.py section_label).
+export const LABEL = { size: 26, lineH: 26, gap: 6, numGap: 10 };
+export const SectionLabel = ({ label, point }: { label: string; point: string }) => {
+  const m = /^(\d+)\s*·\s*(.+)$/.exec(label);
+  return (
+    <div style={{ display: "flex", gap: LABEL.numGap, width: 1600, height: LABEL.lineH, marginBottom: LABEL.gap, fontSize: LABEL.size, lineHeight: `${LABEL.lineH}px`, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden" }}>
+      {m ? (
+        <>
+          <span style={{ color: point }}>{m[1]}</span>
+          <span style={{ color: EX.subText }}>{`· ${m[2]}`}</span>
+        </>
+      ) : (
+        <span style={{ color: point }}>{label}</span>
+      )}
+    </div>
+  );
+};
