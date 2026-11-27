@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ASSIST_MAX_CHARS, ASSIST_NOTICE, assistErrorText, canAssist, cellMark, syncEdit, syncKey, syncErrorText, ASSIST_SYNC_FAILED, noticeLines, previewRows, promptState, rerenderText, validProposal } from './assist.js'
+import { ASSIST_MAX_CHARS, ASSIST_NOTICE, assistErrorText, canAssist, sameProposal, ASSIST_SAME, cellMark, syncEdit, syncKey, syncErrorText, ASSIST_SYNC_FAILED, noticeLines, previewRows, promptState, rerenderText, validProposal } from './assist.js'
 import { errorText, knownErrorText, sceneKindName } from './format.js'
 
 const BANNED = /claude|anthropic|openrouter|gpt|openai|gemini|클로드|앤트로픽/i
@@ -188,4 +188,13 @@ test('[대본도 맞추기]는 표 칸을 고쳤을 때만, 맞춘 표와 같으
   assert.equal(syncKey(edit), syncKey({ columns: ['열1', '바꾼 열'] })) // 대본은 열쇠에 안 들어간다
   assert.notEqual(syncKey(edit), syncKey({ columns: ['열1', '다른 열'] }))
   assert.equal(syncErrorText('assist_invalid'), ASSIST_SYNC_FAILED)
+})
+
+test('도우미 제안이 지금과 똑같으면 미리보기 대신 안내 한 줄 (사진 제안은 제외)', () => {
+  const v = { template: 'explain_lines', title: '제목', bullets: ['가'], fields: {}, script: '{{e1}}가예요.' }
+  assert.equal(sameProposal({ before: v, after: { ...v } }), true)
+  assert.equal(sameProposal({ before: v, after: { ...v, script: '{{e1}}가입니다.' } }), false)
+  assert.equal(sameProposal({ before: v, after: { ...v, fields: { badge: '주의' } } }), false)
+  assert.equal(sameProposal({ before: v, after: { ...v }, image: { action: 'add' } }), false)
+  assert.ok(!ASSIST_SAME.includes('글자 크기'))
 })

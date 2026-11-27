@@ -134,8 +134,17 @@ export const EXAMPLE_ACTIONS = [
   { key: 'number', text: '숫자를 크게 강조해 주세요', josa: '의' },
 ]
 
-export function exampleSentences(n, hasFile) {
-  const out = EXAMPLE_ACTIONS.map((a) => ({ key: a.key, text: a.key === 'number' ? `${n}번 장면에서 숫자를 크게 강조해 주세요` : `${n}번 장면을 ${a.text}`, enabled: true }))
+// 장면 글(제목·화면 글·대본)에 숫자가 있는가: 없으면 [숫자를 크게 강조] 예시를 빼다 (강조할 숫자가 없어 도우미가 그대로 돌려준다, 11/27)
+export function sceneHasNumber(scene) {
+  if (!scene) return false
+  const list = (v) => (Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))) : [])
+  const texts = [scene.title, ...list(scene.items), ...list(scene.bullets), scene.script] // 장면 목록 응답은 화면 글을 items 로 준다
+  return texts.some((t) => /[0-9０-９]/.test(String(t == null ? '' : t).replace(/\{\{e[0-9]+\}\}/g, ''))) // 강조 표시 {{e1}} 의 번호는 숫자가 아니다
+}
+
+// hasNumber: 대상 장면에 숫자가 있는가 (false 면 숫자 강조 예시를 뺀다. 넘기지 않으면 예전처럼 늘 보인다)
+export function exampleSentences(n, hasFile, hasNumber = true) {
+  const out = EXAMPLE_ACTIONS.filter((a) => hasNumber || a.key !== 'number').map((a) => ({ key: a.key, text: a.key === 'number' ? `${n}번 장면에서 숫자를 크게 강조해 주세요` : `${n}번 장면을 ${a.text}`, enabled: true }))
   out.push({ key: 'photo', text: `${n}번 장면에 이 사진을 넣어 주세요`, enabled: Boolean(hasFile) })
   return out
 }

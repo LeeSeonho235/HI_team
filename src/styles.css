@@ -4209,7 +4209,7 @@ button.ghost.pron-remove {
 
 .assist-key {
   color: var(--color-mute);
-  padding-top: var(--space-3); /* 하얀 상자 안 첫 줄과 높이를 맞춘다 */
+  padding-top: var(--space-2); /* 하얀 상자 안 첫 줄과 높이를 맞춘다 (상자 안쪽 여백과 같은 값) */
 }
 
 /* 지금 / 도우미 제안: 각각 하얀 상자 (첫 줄 상자 맨 위에 머리글). 바뀐 줄의 연분홍 바탕은 뺐다 (11/27) */
@@ -4220,7 +4220,7 @@ button.ghost.pron-remove {
   background: var(--color-canvas);
   border: 1px solid var(--color-hairline); /* 도우미 창도 하얀 바탕이라 테두리로 상자를 나눈다 (11/27) */
   border-radius: var(--radius);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2) var(--space-3); /* 글과 상자 사이를 좁혀 표·대본 자리를 넓힌다 (11/27) */
   line-height: 1.6;
 }
 
@@ -4249,7 +4249,10 @@ button.assist-edit-open:focus-visible { box-shadow: 0 0 0 4px var(--color-surfac
   background: var(--color-canvas);
 }
 .assist-edit-script { min-height: 8em; padding: var(--space-2); line-height: 1.6; resize: vertical; }
-.assist-table-input { padding: 4px 6px; min-width: 3em; }
+.assist-table-input { padding: 4px 6px; min-width: 3em; display: block; resize: none; overflow: hidden; line-height: 1.4; }
+/* 표시 칸 표: 행 이름 칸이 약 40%, ✓ 칸들은 남은 폭을 나눈다 */
+.assist-table.is-marks { table-layout: fixed; }
+.assist-table.is-marks tr > :first-child { width: 40%; }
 .assist-edit-script:focus,
 .assist-table-input:focus { outline: none; border-color: var(--color-field-focus); }
 /* 표 줄: 두 칸에 나란히 두면 표가 좁아 칸 글이 잘리고 넘쳐서, 지금 / 도우미 제안을 위아래로 쌓는다 (11/27) */
@@ -4261,6 +4264,14 @@ button.assist-edit-open:focus-visible { box-shadow: 0 0 0 4px var(--color-surfac
 /* 고칠 수 있는 표 칸 (도우미 제안): 대본처럼 커서를 올린 칸 하나에만 바깥 테두리가 나온다 (11/27). 값은 button.assist-edit-open 과 같다 */
 .assist-table-input { transition: box-shadow 0.15s; }
 .assist-table-input:hover:not(:disabled):not(:focus) { box-shadow: 0 0 0 4px var(--color-surface-card), 0 0 0 5px var(--color-stone); }
+/* 도우미 제안이 지금 장면과 같을 때 안내 한 줄 (미리보기 자리, 11/27) */
+.assist-same {
+  margin: var(--space-4) 0 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-hairline);
+  color: var(--color-body);
+  font-size: var(--font-size-small);
+}
 /* [대본도 표에 맞추기]: 고친 표 바로 아래, 오른쪽 */
 .assist-sync { display: flex; align-items: center; justify-content: center; margin: var(--space-3) 0 0 auto; }
 .assist-table th,
