@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, appearFrame, dimmed, progress, toneAt } from "./common";
 import { flowStep } from "./textBudget";
 
-import { exRootBg } from "./v3";
+import { CARD, boxCardStyle, exRootBg, isLayoutV3 } from "./v3";
 import type { ExplainFlowProps } from "../types";
 
 export type { ExplainFlowProps };
@@ -32,6 +32,7 @@ const STEP_DELAY = 6;
 
 export const ExplainFlow = ({ title, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFlowProps) => {
   const theme = useTheme();
+  const v3 = isLayoutV3(layoutVersion);
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
@@ -82,6 +83,8 @@ export const ExplainFlow = ({ title, bullets, icons, tones, audioSrc, durationIn
                 padding: `${PAD_Y}px ${PAD_X}px`,
                 border: `${EX.lineStroke}px solid ${color}`,
                 borderRadius: 24,
+                // 버전 3: 같은 크기의 카드 (테두리 4 -> 2px, 줄어든 만큼 안쪽 여백에 더함)
+                ...(v3 ? { ...boxCardStyle(color), padding: `${PAD_Y + EX.lineStroke - CARD.boxBorderW}px ${PAD_X + EX.lineStroke - CARD.boxBorderW}px` } : {}),
                 display: "flex",
                 flexDirection: "column",
                 alignItems: "center",

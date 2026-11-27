@@ -1,6 +1,7 @@
-import type { CSSProperties } from "react";
-import { AbsoluteFill } from "remotion";
-import { MarkedText } from "./common";
+import type { CSSProperties, ReactNode } from "react";
+import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
+import { useSlideIn } from "./SlideTransition";
+import { BodyV2, EX_CONTENT_BOTTOM, MarkedText } from "./common";
 import { numberLead } from "./textBudget";
 import { EX } from "../theme/explainer";
 import { useTheme } from "../theme/ThemeContext";
@@ -154,5 +155,78 @@ export const V3Text = ({ text, mark, markP, color, highlight, numberColor, count
       </span>
       {m.end < text.length ? piece(m.end, text.length, "post") : null}
     </>
+  );
+};
+
+// 카드 (후보 2). 안쪽 여백은 글 상자 바깥에 잡아 글 폭(TEXT_W)은 줄지 않는다. 카드 아래 끝 <= 898(EX_CONTENT_BOTTOM),
+// 그림자 꼬리 <= 16px 이라 자막 띠 최대 위치(윗변 914)와 겹치지 않는다.
+// mode "A": 경계선 1px + 부드러운 그림자, "B": 그림자 없이 경계선 1.5px (렌더 시간·압축 후 그림자 안 보임이면 B 로).
+export const CARD = {
+  mode: "A" as "A" | "B",
+  bg: "#FFFFFF",
+  radius: 20,
+  divider: "#E4E8EF", // 목록 카드 안 문장 사이 구분선 (1px)
+  A: { border: "#E3E7EE", borderW: 1, shadow: "0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 12px rgba(16, 24, 40, 0.06)" },
+  B: { border: "#D5DBE4", borderW: 1.5, shadow: "none" },
+  boxBorderW: 2, // 이미 테두리가 있는 상자(callout·flow·contrast·hub): 4 -> 2, 줄어든 2px 는 안쪽 여백에 더해 글 영역이 같다
+  rowTint: 0.06, // 목록 카드에서 지금 말하는 문장 행 바탕: 포인트 색 6%
+  rowBarW: 6, // 그 행의 왼쪽 띠
+};
+export const cardSpec = () => (CARD.mode === "A" ? CARD.A : CARD.B);
+export const cardStyle = (): CSSProperties => {
+  const s = cardSpec();
+  return { boxSizing: "border-box", backgroundColor: CARD.bg, border: `${s.borderW}px solid ${s.border}`, borderRadius: CARD.radius, boxShadow: s.shadow };
+};
+// 이미 있는 상자의 테두리 색을 살리고 굵기만 2px 로, 그림자는 카드와 같게
+export const boxCardStyle = (borderColor: string, bg: string = CARD.bg): CSSProperties => ({
+  backgroundColor: bg,
+  border: `${CARD.boxBorderW}px solid ${borderColor}`,
+  boxShadow: cardSpec().shadow,
+});
+
+// 목록 카드 (explain_lines·explain_checklist): 목록 전체를 카드 하나에 넣고, 좌우 안쪽 여백 LIST.padX, 오른쪽 끝 x 1760 (폭 1600).
+// 위아래 안쪽 여백과 문장 간격은 남는 높이로 정한다: 최소(간격 = 지금 값, 여백 = 들어가는 만큼 최대 16)에서 시작해
+// 남는 높이의 절반을 여백(상한 40)·간격(상한 56)의 남은 폭에 비례해 나눈다. 최악 입력(lines 6줄·4문장)은 최소값으로 898 안.
+// 줄 수는 textBudget 추정(실제 이상)이라 실제 카드는 계산보다 크지 않다.
+export const LIST = { padX: 40, padMax: 40, gapMax: 56, padCap: 16, share: 0.5, width: 1600 };
+export const listCardGeometry = (lineCounts: number[], lineH: number, gapMin: number, area: number) => {
+  const n = lineCounts.length;
+  const bw = cardSpec().borderW;
+  const inner = area - 2 * bw;
+  const hMin = lineCounts.reduce((a, b) => a + b, 0) * lineH + Math.max(0, n - 1) * gapMin;
+  const padMin = Math.max(0, Math.min(LIST.padCap, Math.floor((inner - hMin) / 2)));
+  const left = inner - hMin - 2 * padMin;
+  const room = 2 * (LIST.padMax - padMin) + Math.max(0, n - 1) * (LIST.gapMax - gapMin);
+  const f = room > 0 && left > 0 ? Math.min(1, (left * LIST.share) / room) : 0;
+  return { pad: Math.floor(padMin + f * (LIST.padMax - padMin)), gap: Math.floor(gapMin + f * (LIST.gapMax - gapMin)) };
+};
+
+// 목록 카드 안 한 행의 뒤 층: 지금 말하는 행 바탕(포인트 색 6%)과 왼쪽 띠(불투명도 h), 앞 행과의 구분선. 행 레이아웃 크기는 그대로(absolute).
+// 행 상자 기준: 위아래로 간격의 절반(첫·마지막 행은 카드 안쪽 여백)까지, 좌우로 카드 안쪽 여백까지 덮는다 (카드 overflow hidden 이 모서리를 자름).
+export const ListRowBack = ({ i, n, pad, gap, h, color }: { i: number; n: number; pad: number; gap: number; h: number; color: string }) => {
+  const top = i === 0 ? pad : gap / 2;
+  const bottom = i === n - 1 ? pad : gap / 2;
+  const fullW = LIST.width - 2 * cardSpec().borderW;
+  return (
+    <>
+      {h > 0 ? (
+        <div style={{ position: "absolute", zIndex: -1, left: -LIST.padX, top: -top, width: fullW, bottom: -bottom, backgroundColor: mixWhite(color, CARD.rowTint), opacity: h }}>
+          <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: CARD.rowBarW, backgroundColor: color }} />
+        </div>
+      ) : null}
+      {i > 0 ? <div style={{ position: "absolute", left: 0, top: -gap / 2 - 0.5, width: fullW - 2 * LIST.padX, height: 1, backgroundColor: CARD.divider }} /> : null}
+    </>
+  );
+};
+
+// 목록 카드 본문 (BodyV2 의 세로 배치 안). 카드는 처음 6프레임부터 불투명도만 올라온다 (안쪽 행은 각자 나타남).
+// 들어오기(slideIn)가 켜져 있으면 제목처럼 처음부터 보인다.
+export const ListCard = ({ pad, gap, children }: { pad: number; gap: number; children: ReactNode }) => {
+  const frame = useCurrentFrame();
+  const opacity = useSlideIn() ? 1 : interpolate(frame, [0, 15], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  return (
+    <BodyV2 style={{ ...cardStyle(), width: LIST.width, padding: `${pad}px ${LIST.padX}px`, overflow: "hidden", opacity }}>
+      <div style={{ display: "flex", flexDirection: "column", gap }}>{children}</div>
+    </BodyV2>
   );
 };

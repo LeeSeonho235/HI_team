@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, appearFrame, dimmed, isLayoutV2, toneAt } from "./common";
 import { NUMBER_SCALE, TEXT_W, cellAt, numberEmphasis, numberLead, tableStep, tableTextStep, textAt } from "./textBudget";
 
-import { COUNT, CountNumber, exRootBg, isLayoutV3 } from "./v3";
+import { COUNT, CountNumber, cardStyle, exRootBg, isLayoutV3 } from "./v3";
 import type { ExplainTableProps } from "../types";
 
 export type { ExplainTableProps };
@@ -32,6 +32,9 @@ const CELL_STAGGER = 4;
 const CELL_FRAMES = 8;
 const TEXT_TABLE_W = 1600; // 글 칸 표 전체 폭 (안전 영역 x 160 ~ 1760)
 const clampOpts = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+// 버전 3 표 카드: 표 바깥으로 좌우 24·위아래 16 (표 폭 1600 이면 x 136 ~ 1784, 4행이면 아래 끝 892). 표 안 배치·글 폭은 그대로
+const TABLE_CARD_X = 24;
+const TABLE_CARD_Y = 16;
 
 export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainTableProps) => {
   const theme = useTheme();
@@ -58,6 +61,19 @@ export const ExplainTable = ({ title, columns, bullets, cells, texts, tones, aud
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
       <ExTitle title={title} frame={frame} point={theme.primary} />
+      {v3 ? (
+        <div
+          style={{
+            ...cardStyle(),
+            position: "absolute",
+            left: EX.padX - TABLE_CARD_X,
+            top: EX_BODY_TOP - TABLE_CARD_Y,
+            width: tableW + 2 * TABLE_CARD_X,
+            height: HEAD_H + n * rowH + 2 * TABLE_CARD_Y,
+            opacity: headEnter.opacity,
+          }}
+        />
+      ) : null}
       <div style={{ position: "absolute", left: EX.padX, top: EX_BODY_TOP, width: tableW, height: HEAD_H, display: "flex", ...headEnter }}>
         <div style={{ width: labelW, flexShrink: 0 }} />
         {columns.map((name, c) => (

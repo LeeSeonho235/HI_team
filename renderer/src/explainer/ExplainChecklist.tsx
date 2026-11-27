@@ -4,10 +4,10 @@ import { EX, EX_BODY_TOP } from "../theme/explainer";
 import { useTheme } from "../theme/ThemeContext";
 import { Icon } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
-import { BodyV2, ExTitle, appearFrame, dimmed, isLayoutV2, progress } from "./common";
+import { BodyV2, EX_CONTENT_BOTTOM, ExTitle, appearFrame, dimmed, isLayoutV2, progress } from "./common";
 import { TEXT_W, checklistStep } from "./textBudget";
 
-import { COUNT, V3Text, exRootBg, isLayoutV3 } from "./v3";
+import { COUNT, ListCard, ListRowBack, V3Text, exRootBg, isLayoutV3, listCardGeometry } from "./v3";
 import type { ExplainChecklistProps } from "../types";
 
 export type { ExplainChecklistProps };
@@ -29,7 +29,9 @@ export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, 
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
   const state = cueState(frame, n, valid);
-  const { size: fontSize, lineH } = checklistStep(bullets);
+  const { size: fontSize, lineH, lines: lineCounts } = checklistStep(bullets);
+  // 버전 3 목록 카드: 위아래 안쪽 여백·항목 간격 (지금 간격 ROW_GAP 이 최소)
+  const card = v3 ? listCardGeometry(lineCounts, lineH, ROW_GAP, EX_CONTENT_BOTTOM - EX_BODY_TOP) : null;
   const ring = EX.iconBox / 2;
   const rows = (
     <>
@@ -38,7 +40,11 @@ export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, 
         const enter = fadeUp(frame, start);
         const on = progress(frame, start + CHECK_DELAY, CHECK_FRAMES);
         return (
-          <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: EX.iconGap, opacity: enter.opacity * dimmed(state.dim[i]), transform: enter.transform }}>
+          <div
+            key={i}
+            style={{ display: "flex", alignItems: "flex-start", gap: EX.iconGap, opacity: enter.opacity * dimmed(state.dim[i]), transform: enter.transform, ...(card ? { position: "relative", isolation: "isolate" } : {}) }}
+          >
+            {card ? <ListRowBack i={i} n={n} pad={card.pad} gap={card.gap} h={state.highlight[i]} color={theme.primary} /> : null}
             <div style={{ position: "relative", width: EX.iconBox, height: lineH, flexShrink: 0 }}>
               <svg width={EX.iconBox} height={EX.iconBox} style={{ position: "absolute", left: 0, top: (lineH - EX.iconBox) / 2 }} fill="none">
                 <circle cx={ring} cy={ring} r={(ring * 10) / 12} stroke={OFF_COLOR} strokeWidth={EX.iconStrokePx} />
@@ -69,7 +75,9 @@ export const ExplainChecklist = ({ title, bullets, audioSrc, durationInSeconds, 
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
       <ExTitle title={title} frame={frame} point={theme.primary} />
-      {isLayoutV2(layoutVersion) ? (
+      {card ? (
+        <ListCard pad={card.pad} gap={card.gap}>{rows}</ListCard>
+      ) : isLayoutV2(layoutVersion) ? (
         <BodyV2 style={{ display: "flex", flexDirection: "column", gap: ROW_GAP }}>{rows}</BodyV2>
       ) : (
         <div style={{ position: "absolute", top: EX_BODY_TOP, left: EX.padX, display: "flex", flexDirection: "column", gap: ROW_GAP }}>{rows}</div>

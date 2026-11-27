@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { ExTitle, appearFrame, dimmed, progress } from "./common";
 import { contrastStep } from "./textBudget";
 
-import { exRootBg } from "./v3";
+import { CARD, boxCardStyle, exRootBg, isLayoutV3 } from "./v3";
 import type { ExplainContrastProps } from "../types";
 
 export type { ExplainContrastProps };
@@ -55,6 +55,7 @@ const ENTER_STAGGER = 15;
 
 export const ExplainContrast = ({ title, bullets, labels, icons, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainContrastProps) => {
   const theme = useTheme();
+  const v3 = isLayoutV3(layoutVersion);
   const frame = useCurrentFrame();
   const n = bullets.length;
   const valid = validCues(cues, n, durationInSeconds);
@@ -98,6 +99,8 @@ export const ExplainContrast = ({ title, bullets, labels, icons, audioSrc, durat
                 borderRadius: 24,
                 backgroundColor: i === 0 ? LEFT_BG : tint(theme.primary, RIGHT_TINT),
                 overflow: "hidden",
+                // 버전 3: 같은 크기·바탕의 카드 (테두리 4 -> 2px, 줄어든 만큼 안쪽 여백에 더함) + 그림자
+                ...(v3 ? { ...boxCardStyle(color, i === 0 ? LEFT_BG : tint(theme.primary, RIGHT_TINT)), padding: PAD + EX.lineStroke - CARD.boxBorderW } : {}),
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: LABEL_GAP, height: HEAD_H, marginBottom: HEAD_GAP }}>

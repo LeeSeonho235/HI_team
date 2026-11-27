@@ -7,7 +7,7 @@ import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBulle
 import { BodyV2, ExTitle, MarkedText, appearFrame, dimmed, isLayoutV2, progress } from "./common";
 import { TEXT_W, calloutBadgeStep, calloutStep, validMark } from "./textBudget";
 
-import { COUNT, V3Text, exRootBg, highlightColors, isLayoutV3 } from "./v3";
+import { CARD, COUNT, V3Text, boxCardStyle, exRootBg, highlightColors, isLayoutV3 } from "./v3";
 import type { ExplainCalloutProps } from "../types";
 
 export type { ExplainCalloutProps };
@@ -41,8 +41,12 @@ export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, d
   const iconScale = interpolate(frame, [6, 18], [0.6, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   // 테두리 상자 (버전 1: EX_BODY_TOP 에 붙임, 버전 2: BodyV2 가 세로 자리를 정함). 속성 순서는 예전 인라인 스타일과 같다
   const boxStyle = { boxSizing: "border-box", width: 1600, padding: PAD, border: `${EX.lineStroke}px solid ${color}`, borderRadius: 24, ...boxEnter } as const;
+  // 버전 3: 같은 크기의 카드 (테두리 4 -> 2px, 줄어든 만큼 안쪽 여백에 더해 글 자리가 같다) + 왼쪽 색 띠 8px (absolute)
+  const boxStyleV3 = { ...boxStyle, ...boxCardStyle(color), padding: PAD + EX.lineStroke - CARD.boxBorderW, position: "relative", overflow: "hidden" } as const;
+  const accent = v3 ? <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: 8, backgroundColor: color }} /> : null;
   const inner = (
     <>
+      {accent}
       <div style={{ display: "flex", alignItems: "center", gap: ICON_GAP, height: rowH }}>
         <div style={{ width: ICON, height: ICON, flexShrink: 0, transform: `scale(${iconScale.toFixed(4)})` }}>
           <Icon name={warn ? "triangle-alert" : "info"} size={ICON} color={color} strokePx={EX.iconStrokePx} />
@@ -95,7 +99,7 @@ export const ExplainCallout = ({ title, badge, bullets, marks, tone, audioSrc, d
       <Audio src={resolveAudio(audioSrc)} />
       <ExTitle title={title} frame={frame} point={theme.primary} />
       {isLayoutV2(layoutVersion) ? (
-        <BodyV2 style={boxStyle}>{inner}</BodyV2>
+        <BodyV2 style={v3 ? boxStyleV3 : boxStyle}>{inner}</BodyV2>
       ) : (
         <div style={{ position: "absolute", left: EX.padX, top: EX_BODY_TOP, ...boxStyle }}>{inner}</div>
       )}
