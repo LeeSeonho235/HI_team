@@ -109,6 +109,24 @@ LENGTH_KINDS = frozenset({"sentence_count", "length_out_of_range", "sentence_too
 # 항목 3개면 intro 4 / body 3 / outro 5 (기존 값과 같다). 항목 0개면 intro 1 / body 1 / outro 2.
 BASE_SENTENCES = {"intro": 1, "body": 0, "outro": 2}
 
+# 영상 끝 인사 (11/27): 마무리(outro) 씬 대본은 이 문구로 끝난다 (합니다체, 마무리 씬 말투와 같다).
+# AI 가 이 문구를 마지막 두 문장으로 그대로 쓴다 (prompts/script.md role:outro, 분량에 포함). 빠졌거나 다른 끝인사를 썼으면
+# 코드가 끝의 인사 문장을 빼고 이 문구를 붙인다 (with_closing)
+CLOSING_LINE = "이것으로 이번 영상을 마치겠습니다. 끝까지 들어 주셔서 감사합니다."
+_GREETING = re.compile(r"(마치겠습니다|마칠게요|마치도록 하겠습니다|감사합니다|고맙습니다|수고하셨습니다)[.!]?$")
+
+
+def with_closing(script: str) -> str:
+    """마무리 씬 대본이 CLOSING_LINE 으로 끝나게 한다. 이미 그러면 그대로. 아니면 끝의 인사 문장(마커 없는 것)을 빼고 붙인다."""
+    text = script.rstrip()
+    if text.endswith(CLOSING_LINE):
+        return text
+    sentences = split_sentences(text)
+    while sentences and "{{" not in sentences[-1] and _GREETING.search(sentences[-1].strip()):
+        sentences.pop()
+    body = " ".join(s.strip() for s in sentences).strip()
+    return f"{body} {CLOSING_LINE}" if body else CLOSING_LINE
+
 LIMITATION_NOTES = [
     f"코드가 검증하는 것: 마커 형식·개수·순서(e1->...->eN 각 한 번, N=항목 수), 문장 50자 이내, 분량 target_chars ±{LENGTH_TOLERANCE:.0%}.",
     "참고(soft)로만 기록: 문장 수가 sentence_plan 과 다른 것, 15자 미만 문장. 합격/불합격에 영향 없음.",
@@ -902,7 +920,7 @@ def template_script(scene: dict) -> str:
             summary = f"정리하면 {', '.join(bullets)} 순서예요." if n > 1 else f"정리하면 {bullets[0]}{_ieyo(bullets[0])}."
             if len(summary) > MAX_SENTENCE_CHARS:  # 키워드가 길면 나열하지 않는다 (문장 50자 제한)
                 summary = f"정리하면 {n}가지를 짚었어요."
-        tail = [summary, "지금까지 핵심을 짚어 봤어요."]
+        tail = [summary, "지금까지 핵심을 짚어 봤어요."]  # mock 은 예전 그대로 (끝인사 CLOSING_LINE 은 AI 로 만들 때만)
 
     def join(parts: list[str]) -> str:
         return " ".join(parts)
@@ -1078,6 +1096,8 @@ def run_script_gen(
             except LLMError as e:
                 script, attempts, violations, error = "", 0, [], type(e).__name__
                 cause = e
+        if llm is not None and scene["role"] == "outro" and script and not error:  # mock(템플릿) 대본은 그대로
+            script = with_closing(script)
         marker_warn = [v for v in violations if v.kind in RETRY_WARN_KINDS]
         others = [v for v in violations if v.kind not in RETRY_WARN_KINDS]
         warned = bool(others) and allow_length_warning and error is None and is_length_warnable(others)
