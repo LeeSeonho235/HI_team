@@ -4250,6 +4250,8 @@ button.assist-edit-open:focus-visible { box-shadow: 0 0 0 4px var(--color-surfac
 }
 .assist-edit-script { padding: var(--space-2); line-height: 1.6; resize: none; overflow: hidden; }
 .assist-table-input { padding: 4px 6px; min-width: 3em; display: block; resize: none; overflow: hidden; line-height: 1.4; }
+/* 표가 아닌 화면의 화면 글 고치기 (도우미 제안, 11/29): 항목마다 한 줄 입력 칸을 위아래로 */
+.assist-edit-items { display: grid; gap: var(--space-1); }
 /* 표시 칸 표: 행 이름 칸이 약 40%, ✓ 칸들은 남은 폭을 나눈다 */
 .assist-table.is-marks { table-layout: fixed; }
 .assist-table.is-marks tr > :first-child { width: 40%; }

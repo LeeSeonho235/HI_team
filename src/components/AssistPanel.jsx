@@ -201,9 +201,10 @@ export default function AssistPanel({
 
   useEffect(() => { setProposal(null); setError(''); setSame(''); setUndoAsk(false); setUndoError(''); setMoved((m) => (m === targetN ? m : null)) }, [targetN])
   // 미리보기에서 고친 칸 (도우미 제안의 대본·표). 새 제안을 받거나 버리면 비운다
-  const [draft, setDraft] = useState({}) // { script?(①② 보이는 글), bullets?, columns?, texts? }
+  const [draft, setDraft] = useState({}) // { script?(①② 보이는 글), title?, bullets?, columns?, texts? }
   const [scriptEditing, setScriptEditing] = useState(false)
-  useEffect(() => { setDraft({}); setScriptEditing(false); setSynced('') }, [proposal && proposal.proposal_id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [lineEditing, setLineEditing] = useState(null) // 표가 아닌 화면에서 지금 고치는 줄: 'title' | 'bullets' | null (대본처럼 눌러서 연다, 11/29)
+  useEffect(() => { setDraft({}); setScriptEditing(false); setLineEditing(null); setSynced('') }, [proposal && proposal.proposal_id]) // eslint-disable-line react-hooks/exhaustive-deps
   // 대본 입력 칸 높이를 글 높이에 맞춘다 (줄어들지 않고, 길면 늘어나 안쪽 스크롤 없음). 열릴 때·글이 바뀔 때·화면 폭이 바뀔 때 잰다
   const scriptRef = useRef(null)
   const scriptValue = typeof draft.script === 'string' ? draft.script : null
@@ -552,6 +553,33 @@ export default function AssistPanel({
                             ? <textarea ref={scriptRef} className="assist-edit-script" value={afterNow} disabled={blocked} aria-label="도우미 제안 대본 고치기" autoFocus
                               onChange={(e) => setDraft((d) => ({ ...d, script: e.target.value }))} onBlur={() => setScriptEditing(false)} />
                             : <button type="button" className="assist-edit-open" title="눌러서 대본 고치기" disabled={blocked} onClick={() => setScriptEditing(true)}><Sentences parts={diff.after} /></button>}
+                        </span>
+                      </div>
+                    )
+                  }
+                  if (r.key === 'title' || r.key === 'bullets') { // 제목·화면 글: 대본처럼 도우미 제안 쪽을 누르면 고칠 수 있다 (화면 글은 개수 그대로, 11/29)
+                    const items = r.key === 'bullets' ? (draft.bullets || proposal.after.bullets || []) : null
+                    const afterNow = r.key === 'title' ? (typeof draft.title === 'string' ? draft.title : r.afterText) : items.join(' / ')
+                    const edited = draft[r.key] !== undefined
+                    const oneLine = (v) => v.replace(/[\r\n]+/g, ' ')
+                    const noEnter = (e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.preventDefault() }
+                    const close = (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setLineEditing(null) }
+                    return (
+                      <div key={r.key} className={`assist-line${r.changed || edited ? ' is-changed' : ''}`} role="row">
+                        <span className="assist-key" role="rowheader">{r.label}</span>
+                        <span className="assist-before" role="cell">{head(beforeHead)}{r.beforeText || '-'}</span>
+                        <span className="assist-after" role="cell">{head('도우미 제안')}
+                          {lineEditing !== r.key
+                            ? <button type="button" className="assist-edit-open" title={`눌러서 ${r.label} 고치기`} disabled={blocked} onClick={() => setLineEditing(r.key)}>{afterNow || '-'}</button>
+                            : r.key === 'title'
+                              ? <textarea className="assist-edit-script" rows={1} value={afterNow} disabled={blocked} aria-label="도우미 제안 제목 고치기" autoFocus ref={fitHeight}
+                                onKeyDown={noEnter} onChange={(e) => { fitHeight(e.target); setDraft((d) => ({ ...d, title: oneLine(e.target.value) })) }} onBlur={close} />
+                              : <span className="assist-edit-items" onBlur={close}>
+                                {items.map((x, i) => (
+                                  <textarea key={i} className="assist-table-input" rows={1} value={x} disabled={blocked} aria-label={`도우미 제안 화면 글 ${i + 1} 고치기`} autoFocus={i === 0} ref={fitHeight}
+                                    onKeyDown={noEnter} onChange={(e) => { fitHeight(e.target); const v = oneLine(e.target.value); setDraft((d) => ({ ...d, bullets: items.map((y, k) => (k === i ? v : y)) })) }} />
+                                ))}
+                              </span>}
                         </span>
                       </div>
                     )

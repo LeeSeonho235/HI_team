@@ -254,7 +254,7 @@ def parse_apply(raw: bytes) -> str:
     return pid
 
 
-EDIT_KEYS = ("script", "bullets", "columns", "texts")  # [적용] 때 사람이 미리보기에서 고칠 수 있는 칸 (대본, 표의 행 이름·열 이름·글 칸)
+EDIT_KEYS = ("script", "title", "bullets", "columns", "texts")  # [적용] 때 사람이 미리보기에서 고칠 수 있는 칸 (대본, 제목, 화면 글·표의 행 이름, 표의 열 이름·글 칸)
 
 
 def _str_list(v: object, depth: int = 1) -> bool:
@@ -264,7 +264,7 @@ def _str_list(v: object, depth: int = 1) -> bool:
 
 
 def parse_apply_request(raw: bytes) -> tuple[str, dict | None]:
-    """[적용] 본문: {"proposal_id"} (+ 선택 "edit": {"script"?, "bullets"?, "columns"?, "texts"?}). (제안 ID, 사람이 고친 칸 또는 None)
+    """[적용] 본문: {"proposal_id"} (+ 선택 "edit": {"script"?, "title"?, "bullets"?, "columns"?, "texts"?}). (제안 ID, 사람이 고친 칸 또는 None)
     edit 은 모양(문자열·문자열 목록)만 본다. 내용은 start_apply 가 제안을 만들 때와 같은 검사(build)로 본다."""
     try:
         body = json.loads(raw.decode("utf-8"))
@@ -280,7 +280,7 @@ def parse_apply_request(raw: bytes) -> tuple[str, dict | None]:
         return pid, None
     if not isinstance(edit, dict) or not edit or not set(edit) <= set(EDIT_KEYS):
         raise ApiError("bad_request")
-    if "script" in edit and not isinstance(edit["script"], str):
+    if any(k in edit and not isinstance(edit[k], str) for k in ("script", "title")):
         raise ApiError("bad_request")
     if any(k in edit and not _str_list(edit[k]) for k in ("bullets", "columns")) or ("texts" in edit and not _str_list(edit["texts"], 2)):
         raise ApiError("bad_request")
@@ -293,8 +293,8 @@ def _edited_data(proposal: dict, edit: dict) -> dict:
     if proposal.get("image") or new.get("image"):
         raise ApiError("assist_edit_invalid")
     table = new.get("template") == "explain_table"
-    if not table and set(edit) - {"script"}:
-        raise ApiError("assist_edit_invalid")  # 표가 아닌 화면의 글은 다시 부탁한다
+    if not table and set(edit) - {"script", "title", "bullets"}:
+        raise ApiError("assist_edit_invalid")  # 표가 아닌 화면은 대본·제목·화면 글(개수 그대로)만 고친다
     data = {k: new[k] for k in AssistOut.model_fields if k in new and k != "photo_note"}
     for key in ("bullets", "columns", "texts"):
         if key in edit:
@@ -304,14 +304,15 @@ def _edited_data(proposal: dict, edit: dict) -> dict:
             if not shape_ok:
                 raise ApiError("assist_edit_invalid")  # 행·열 개수는 그대로
             data[key] = edit[key]
-    if "script" in edit:
-        data["script"] = edit["script"]
+    for key in ("script", "title"):
+        if key in edit:
+            data[key] = edit[key]
     return data
 
 
 def edited_scene(proposal: dict, edit: dict, cur: dict, cur_in: dict) -> tuple[dict, dict]:
     """미리보기에서 사람이 고친 칸을 제안에 덮어 다시 검사한다 (제안을 만들 때와 같은 build). 통과하면 (새 장면, 새 입력 장면).
-    고칠 수 있는 것: 대본, 표 화면(explain_table)의 행 이름·열 이름·글 칸. 개수(행·열)는 바꿀 수 없다. 사진 제안은 고칠 수 없다.
+    고칠 수 있는 것: 대본, 제목, 화면 글(표 화면은 행 이름), 표 화면(explain_table)의 열 이름·글 칸. 개수(화면 글·행·열)는 바꿀 수 없다. 사진 제안은 고칠 수 없다.
     규칙에 맞지 않으면 assist_edit_invalid (대본 ①② 표시 개수, 글자·줄 수, 링크·HTML 같은 글)."""
     built = build(AssistOut(**_edited_data(proposal, edit)), cur, cur_in, None, None, ai=False)
     if not built.ok:
