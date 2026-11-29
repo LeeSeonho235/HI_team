@@ -165,6 +165,8 @@ test('미리보기에서 고치기: 표 칸 읽기, 바뀐 칸만 edit 으로, �
   assert.equal(applyEdit(after, { script: '①첫 문장. ②둘째 문장.' }), null) // ①② 는 마커로 바꿔 비교: 그대로면 보내지 않는다
   assert.deepEqual(applyEdit(after, { script: '①고친 문장. ②둘째 문장.', texts: [['가', '바꿈 '], ['다', '라']], bullets: ['행1', '행2'] }),
     { script: '{{e1}}고친 문장. {{e2}}둘째 문장.', texts: [['가', '바꿈'], ['다', '라']] })
+  assert.equal(applyEdit(after, { title: 't ' }), null) // 제목도 그대로면 보내지 않는다 (앞뒤 공백은 뗀다)
+  assert.deepEqual(applyEdit({ ...after, template: 'explain_lines' }, { title: ' 고친 제목', bullets: ['고친 글', '행2'] }), { title: '고친 제목', bullets: ['고친 글', '행2'] })
   assert.equal(marksKept(after.script, '①고친 문장. ②둘째.'), true)
   assert.equal(marksKept(after.script, '고친 문장. ②둘째.'), false)
   assert.equal(marksKept(after.script, '②고친 문장. ①둘째.'), false)

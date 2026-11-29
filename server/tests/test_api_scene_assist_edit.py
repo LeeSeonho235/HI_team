@@ -1,4 +1,4 @@
-"""AI 도우미 [적용] 때 미리보기에서 사람이 고친 대본·표 칸(edit)을 함께 보낸다: 제안을 만들 때와 같은 검사(build)를 통과해야 쓴다.
+"""AI 도우미 [적용] 때 미리보기에서 사람이 고친 대본·제목·화면 글·표 칸(edit)을 함께 보낸다: 제안을 만들 때와 같은 검사(build)를 통과해야 쓴다.
 
 가짜 LLM·가짜 렌더러만 쓴다. 실제 호출 없음. 기존 도우미 테스트의 fixture 를 그대로 가져다 쓴다.
 """
@@ -85,16 +85,35 @@ def test_table_shape_and_limits_are_kept(ctx, edit):
     assert ctx.env.render.scenes == []
 
 
-def test_only_script_can_be_edited_outside_tables(ctx):
+def test_title_and_screen_text_can_be_edited_outside_tables(ctx):
     ctx.use(AssistMockLLM())
     body = ctx.ask(prompt="문장으로 바꿔 주세요").json()
-    r = apply(ctx, body["proposal_id"], {"bullets": ["바꾼 글"] * len(body["after"]["bullets"])})
+    n = len(body["after"]["bullets"])
+    edit = {"title": "고친 제목", "bullets": [f"고친 글 {i + 1}" for i in range(n)]}
+    r = apply(ctx, body["proposal_id"], edit)
+    assert r.status_code == 202, r.text
+    finish(ctx)
+    scene = saved(ctx)
+    assert scene["title"] == edit["title"] and scene["items"] == edit["bullets"]  # 화면 글은 scenes 보기에서 items
+
+
+@pytest.mark.parametrize("make", [
+    lambda b: {"bullets": ["바꾼 글"] * (len(b) + 1)},  # 화면 글 개수는 그대로
+    lambda b: {"title": "아주 긴 제목 " * 20},  # 제목 글자 한도
+    lambda b: {"columns": ["기준", "내용"]},  # 표가 아닌 화면에는 열이 없다
+])
+def test_outside_tables_count_and_limits_are_kept(ctx, make):
+    ctx.use(AssistMockLLM())
+    body = ctx.ask(prompt="문장으로 바꿔 주세요").json()
+    r = apply(ctx, body["proposal_id"], make(body["after"]["bullets"]))
     assert r.status_code == 422 and r.json()["error"] == "assist_edit_invalid"
+    assert ctx.env.render.scenes == []
 
 
 @pytest.mark.parametrize("body", [
     {"proposal_id": "0" * 32, "edit": {}},
-    {"proposal_id": "0" * 32, "edit": {"title": "제목"}},  # 고칠 수 없는 칸
+    {"proposal_id": "0" * 32, "edit": {"hub": "가운데"}},  # 고칠 수 없는 칸
+    {"proposal_id": "0" * 32, "edit": {"title": 3}},
     {"proposal_id": "0" * 32, "edit": {"script": 3}},
     {"proposal_id": "0" * 32, "edit": {"texts": ["가"]}},
     {"proposal_id": "0" * 32, "edit": "대본"},

@@ -130,6 +130,7 @@ export function applyEdit(after, draft) {
   if (!after || !draft) return null
   const out = {}
   if (typeof draft.script === 'string' && circledToMarkers(draft.script.trim()) !== after.script) out.script = circledToMarkers(draft.script.trim())
+  if (typeof draft.title === 'string' && draft.title.trim() !== after.title) out.title = draft.title.trim()
   const f = after.fields || {}
   if (draft.bullets && !sameList(draft.bullets, after.bullets)) out.bullets = draft.bullets.map((x) => x.trim())
   if (draft.columns && !sameList(draft.columns, f.columns)) out.columns = draft.columns.map((x) => x.trim())
