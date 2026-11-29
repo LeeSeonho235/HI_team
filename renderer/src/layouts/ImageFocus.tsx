@@ -3,6 +3,8 @@ import { useTheme } from "../theme/ThemeContext";
 import { FONT_FAMILY } from "../theme/fonts";
 import { cueTargetCount } from "../cueTargets";
 import { HIGHLIGHT_SCALE, cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
+import { ExTitle } from "../explainer/common";
+import { EX } from "../theme/explainer";
 
 import type { ImageFocusProps } from "../types";
 
@@ -13,7 +15,10 @@ export type { ImageFocusProps };
 //   side : 그림 왼쪽, 캡션 오른쪽 열 (일반·세로 그림)
 //   stack: 그림이 본문 폭까지 커지고 캡션은 그 아래 가로 한 줄 (가로로 매우 긴 그림)
 // 그림은 흐리게 하지 않는다 (내용이 담긴 요소). 강조는 테두리·그림자·살짝 확대로, 흐려지는 쪽은 다른 캡션이다.
-const CONTENT_H = 640;
+// 제목은 설명 화면과 같은 자리·모양(ExTitle). 그림이 작아지지 않게 본문은 제목 바로 아래(간격 40)부터 높이 660:
+// 위 284 ~ 아래 944 (예전 배치는 약 355 ~ 995). 1줄 자막 띠 윗변(968)보다 위에서 끝난다.
+const CONTENT_TOP = EX.safeTop + EX.titleBarH + EX.titleBarGap + EX.titleLineH + 40; // 284
+const CONTENT_H = 660;
 const CONTENT_W = 1920 - 160 * 2;
 const GAP = 80;
 const BORDER = 6;
@@ -106,19 +111,18 @@ export const ImageFocus = (props: ImageFocusProps) => {
   });
 
   return (
-    <AbsoluteFill style={{ backgroundColor: theme.bg, fontFamily: FONT_FAMILY, padding: "140px 160px" }}>
+    <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <div style={{ width: 120, height: 10, backgroundColor: theme.primary, marginBottom: 40 }} />
-      <h1 style={{ fontSize: 96, fontWeight: 700, color: theme.primary, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
+      <ExTitle title={title} frame={frame} point={theme.primary} />
       {stacked ? (
-        <div style={{ marginTop: 40, height: CONTENT_H, display: "flex", flexDirection: "column", alignItems: "center" }}>
+        <div style={{ position: "absolute", top: CONTENT_TOP, left: EX.padX, width: CONTENT_W, height: CONTENT_H, display: "flex", flexDirection: "column", alignItems: "center" }}>
           <div style={{ height: CONTENT_H - STACK_CAPTION_H - STACK_GAP, display: "flex", alignItems: "center" }}>{picture}</div>
           <ul style={{ listStyle: "none", padding: 0, margin: `${STACK_GAP}px 0 0`, width: CONTENT_W, height: STACK_CAPTION_H, display: "flex", gap: 40 }}>
             {captions}
           </ul>
         </div>
       ) : (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: GAP, marginTop: 40, height: CONTENT_H }}>
+        <div style={{ position: "absolute", top: CONTENT_TOP, left: EX.padX, width: CONTENT_W, display: "flex", alignItems: "center", justifyContent: "center", gap: GAP, height: CONTENT_H }}>
           {picture}
           {bullets.length > 0 ? (
             <ul style={{ listStyle: "none", padding: 0, margin: 0, width: layout.captionW }}>{captions}</ul>
