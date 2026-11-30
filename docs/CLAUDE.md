@@ -68,6 +68,18 @@ uv run python -m pipeline.cli run samples/bad_deck.pptx --real   # 실제 API (�
 14. **커밋**: 기능 ID 포함 (`feat(Q1): cue mapping from char timestamps`).
 15. **세션 종료 전** `docs/Handoff.md` 갱신.
 
+## 브랜치·커밋 규칙
+
+- **main 은 직접 고치지 않는다.** 커밋·push·병합 모두. 병합은 사람이 리뷰한 뒤 직접 한다.
+- 브랜치 이름: `종류/이름-설명` (영어 소문자, 단어 사이 `-`). 종류는 `feat` / `fix` / `docs` / `chore`. 예: `fix/seonho-video-lag`
+- 브랜치는 최신 main 에서 새로 만든다 (`git fetch` 뒤 `origin/main` 기준). 브랜치 하나에 고칠 거리 하나만.
+- 앞 PR 위에 쌓아야 할 때만 그 브랜치에서 만들고, PR 도 `--base <앞 브랜치>` 로 연다. 본문에 "#N 다음에 병합"을 적고, 앞 PR 이 병합되면 base 를 main 으로 바꾼다.
+- 커밋 메시지: 위 14번처럼 기능 ID 를 넣는다 (`fix(P1): ...`). 기능 ID 가 없으면 `종류: 설명` (`chore: PR 템플릿 추가`). 커밋 하나에 의미 하나.
+- `git add` 는 바꾼 파일 이름을 직접 적는다 (`git add .`, `git add -A` 금지). 커밋 전에 `git status` 와 `git diff --staged` 로 확인하고, `tmp/`, `storage/`, `.env`, 영상 파일이 들어가 있으면 멈춘다.
+- 새 프론트 테스트 파일을 만들면 `package.json` 의 `"test"` 목록에도 넣는다 (없으면 실행되지 않는다). 되도록 기존 테스트 파일에 이어서 쓴다.
+- 작업 폴더: `~/Team-project` 는 main 고정(공개 서비스가 이 폴더의 코드·`dist/`로 돈다), 작업은 `~/Team-project-dev` 에서 `git switch -c <브랜치> origin/main`. `npm run build` 금지(빌드 확인은 `npx vite build --outDir <임시 폴더>`), 공개 `dist/` 빌드와 API 재시작은 사람이 병합 뒤에 한다.
+- PR 본문은 `.github/pull_request_template.md` 항목(무엇을 / 왜 / 어떻게 확인했나 / 화면 변화 / 확인 못 한 것 / 앞 PR)대로 쓴다.
+
 ## 대본 기준
 
 - 말투: 도입·마무리는 합니다체("~합니다"), 본론은 해요체("~예요", "~해요"). 한 장면 안에서는 섞지 않는다. "~거든요", "~죠?", "~네요" 같은 맞장구 말투는 쓰지 않는다
