@@ -9,7 +9,7 @@ import { retryOnBusy } from '../lib/editRetry'
 import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, videoKeyOf } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, draftStats, editedCount, formatClock, formatDuration, lengthDeltaSec, liveScript,
-  reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
+  reasonText, markersToCircled, nextNoCue, removeCueTitle, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from '../lib/sceneScript'
 import { editsShortText, splitConfirmText, stalePlan, unsureByScene } from '../lib/pronunciation'
 import ConfirmDialog, { useConfirm } from './ConfirmDialog'
@@ -397,6 +397,9 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   draftsRef.current = drafts
   const finishRef = useRef(() => true) // 따라 읽기에서 고치던 줄 완료
   const lineScript = useRef(null) // 줄 완료로 바뀐 대본 (setParts 가 반영되기 전에 바로 쓰려고)
+  // 일부러 뺀 강조 (장면 번호 → ["e3"]). 저장 전 고친 것만 (없으면 서버가 준 scene.no_cue). 마커를 다시 넣으면 저장할 때 빠진다 (nextNoCue)
+  const noCueDrafts = useRef({})
+  const removing = useRef(false) // "③ 강조를 뺄까요?" 확인창이 떠 있다 (그동안 저장·장면 옮기기를 멈춘다)
 
   // 고친 문장 미리듣기 (선택 기능): 플레이어 하나(lib/voicePlayer)로 재생한다. 그 문장 음성만 서버(/speak)에서 받고 (가짜 모드는 브라우저 음성)
   // 글 키(voiceKey) 기준으로 남겨 같은 글이면 다시 받지 않는다. 재생 중에 누르면 일시정지, 다시 누르면 멈춘 곳부터.
@@ -451,7 +454,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const showScene = useCallback((s) => {
     stopVoice()
     setSel(s.n)
-    setParts(splitScript(draftsRef.current[s.n] ?? s.script, s.items.length))
+    setParts(splitScript(draftsRef.current[s.n] ?? s.script, s.items.length, noCueDrafts.current[s.n] ?? s.no_cue ?? []))
     setCheck(null)
     setWholeError('')
     setPicked(null)
@@ -571,7 +574,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             return
           }
           // 앞 장면이 막 끝난 틈에 서버가 아직 작업 중으로 보면 edit_busy: 잠깐 기다려 다시 시도한다 (처음 누른 장면은 재시도 없이 바로 보여 준다)
-          retryOnBusy(() => editScene(jobId, next.n, next.script, next.subtitle), { shouldStop: () => !alive.current })
+          retryOnBusy(() => editScene(jobId, next.n, next.script, next.subtitle, next.no_cue), { shouldStop: () => !alive.current })
             .then(() => alive.current && setRebuilding({ ...rebuilding, scene: next.n, startedAt: Date.now(), queue: rest, done: rebuilding.done + 1 }))
             .catch((e) => {
               if (!alive.current) return
@@ -681,12 +684,46 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const sceneRange = sizeRange(scene)
   const sceneSize = draftSize(scene, sizeDrafts)
 
-  // 줄에서 바로 고치기: 그 문장만 바꿔 칸에도 반영한다. 강조 표시가 깨지면 오류 문구
+  // 일부러 뺀 강조: 지금 장면 (저장 전 고친 것 또는 서버가 준 것)과 강조 빼기 규칙 (free | warn | blocked, 서버 cue_remove)
+  const noCueOf = (s) => noCueDrafts.current[s.n] ?? s.no_cue ?? []
+  const markOpts = () => ({ noCue: noCueOf(scene), removable: scene.cue_remove || 'blocked' })
+  // 고친 대본을 칸에 넣는다. removed: 이번에 뺀 강조 (확인창에서 [강조 빼기]를 고른 것)
+  function applyScript(script, removed = []) {
+    const noCue = nextNoCue(noCueOf(scene), removed, script)
+    noCueDrafts.current = { ...noCueDrafts.current, [scene.n]: noCue }
+    setParts(splitScript(script, items.length, noCue))
+  }
+  // 강조 표시가 줄었을 때: "③ 강조를 뺄까요?" [강조 빼기]면 true, [되돌리기]면 false (고친 글을 버린다)
+  async function confirmRemove(removed) {
+    removing.current = true
+    try {
+      return await askConfirm({
+        title: removeCueTitle(removed),
+        text: scene.cue_remove === 'warn'
+          ? '그 항목은 말할 때 강조되지 않아요. 이 화면은 강조가 빠지면 그 항목에 단계·확인 표시가 붙지 않을 수 있어요.'
+          : '그 항목은 말할 때 강조되지 않아요. 저장하면 다시 만들어도 강조 없이 나와요.',
+        confirmLabel: '강조 빼기', cancelLabel: '되돌리기',
+      })
+    } finally {
+      removing.current = false
+    }
+  }
+  // 줄에서 바로 고치기: 그 문장만 바꿔 칸에도 반영한다. 강조 표시가 깨지면 오류 문구, 강조가 줄면 확인창 뒤에 반영
   function editLine(line, value) {
-    const res = replaceSentence(text, line, value)
+    const res = replaceSentence(text, line, value, markOpts())
     if (res.error) return res.error
+    if (res.removed) {
+      const n = scene.n
+      confirmRemove(res.removed).then((ok) => {
+        if (!ok || !alive.current || sel !== n) return
+        applyScript(res.script, res.removed)
+        setNotice('')
+        setActionError('')
+      })
+      return null
+    }
     lineScript.current = res.script
-    setParts(splitScript(res.script, items.length))
+    applyScript(res.script)
     setNotice('')
     setActionError('')
     return null
@@ -782,12 +819,20 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
   // 전체 대본 칸: 강조 표시가 깨지는 입력은 받지 않고 오류 문구만 보여 준다
   function editWhole(value) {
-    const res = replaceWholeScript(text, value)
+    const res = replaceWholeScript(text, value, markOpts())
     if (res.error) {
       setWholeError(res.error)
       return
     }
-    setParts(splitScript(res.script, items.length))
+    if (res.removed) { // 강조 표시가 줄었다: 확인창에서 [강조 빼기]를 고를 때만 반영 ([되돌리기]면 칸은 그대로)
+      confirmRemove(res.removed).then((ok) => {
+        if (!ok || !alive.current) return
+        applyScript(res.script, res.removed)
+        setWholeError('')
+      })
+      return
+    }
+    applyScript(res.script)
     setWholeError('')
     setNotice('')
     setActionError('')
@@ -797,6 +842,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   function saveDrafts() {
     lineScript.current = null
     if (!finishRef.current()) return null
+    if (removing.current) return null // 강조 빼기 확인창에서 고른 뒤에 저장한다
     const now = lineScript.current ?? text
     const next = withDraft(drafts, scene.n, now !== scene.script ? now : null)
     draftsRef.current = next
@@ -823,7 +869,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     stopVoice()
     const all = saveDrafts()
     if (!all) return
-    const pending = Object.entries(all).map(([n, script]) => ({ n: Number(n), script })).sort((a, b) => a.n - b.n)
+    // no_cue: 그 장면에서 일부러 뺀 강조 (저장된 것 + 이번에 뺀 것 중 대본에 다시 나오지 않는 것)
+    const pending = Object.entries(all).map(([n, script]) => {
+      const s = scenes.find((x) => x.n === Number(n))
+      return { n: Number(n), script, no_cue: nextNoCue(noCueDrafts.current[n] ?? (s && s.no_cue) ?? [], [], script) }
+    }).sort((a, b) => a.n - b.n)
     if (!pending.length && !Object.keys(sizeChanges).length) {
       if (plan.scenes.length) rebuildStaleNow(true) // 저장만 해 둔 읽는 법이 남아 있으면 반영한 뒤 끝낸다 (고친 대본이 없을 때)
       else onFinish()
@@ -851,7 +901,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         setResetToken((t) => t + 1)
         getPronunciation(jobId).then((p) => alive.current && setPron(p)).catch(() => {})
       }
-      const results = await Promise.all(pending.map((p) => checkScene(jobId, p.n, p.script)))
+      const results = await Promise.all(pending.map((p) => checkScene(jobId, p.n, p.script, p.no_cue)))
       if (!alive.current) return
       const failed = pending.filter((p, k) => results[k].changed && !results[k].ok)
       if (failed.length) {
@@ -891,7 +941,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       if (ask && !(await askConfirm({ title: '여러 번에 나눠 만들어요', text: ask.replace(/ 시작할까요\?$/, ''), confirmLabel: '시작하기' }))) return
       if (!alive.current) return
       const [head, ...rest] = queue
-      await editScene(jobId, head.n, head.script, head.subtitle)
+      await editScene(jobId, head.n, head.script, head.subtitle, head.no_cue)
       if (!alive.current) return
       setCheck(null)
       setRebuilding({ scene: head.n, startedAt: Date.now(), queue: rest, done: 0, total: queue.length + (withStale ? fresh.batches.length : 0), finish: true, staleBatches: withStale ? fresh.batches : [] })
@@ -913,7 +963,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     const k = lines[i] && lines[i].raw === raw ? i : lines.findIndex((l) => l.raw === raw)
     const res = k >= 0 ? apply(now, lines, k) : null
     if (!res || res.error) return
-    setParts(splitScript(res.script, items.length))
+    applyScript(res.script, res.removed || []) // 되돌리기로 뺐던 강조가 돌아오면 no_cue 에서 빠진다
     setCheck(null)
     setNotice('')
     setActionError('')
@@ -921,7 +971,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   // 되돌리기: 저장된 대사로 / 지우기: 새로 생긴 문장을 뺀다
   const resetLine = (i, raw) => lineAction(i, raw, (now, lines, k) => {
     const base = baseLines(lines, baseTimeline)[k]
-    return base === null ? null : replaceSentence(now, lines[k], base)
+    return base === null ? null : replaceSentence(now, lines[k], base, markOpts())
   })
   const removeLine = (i, raw) => lineAction(i, raw, (now, lines, k) => removeSentence(now, lines[k]))
 
@@ -1063,6 +1113,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         <AssistPanel
           jobId={jobId} scenes={scenes} currentN={scene.n} disabled={busy || checking}
           drafts={allDrafts} onPrepare={saveDrafts} onUndoDraft={(n, draft) => { undoDraft.current = { n, draft } }}
+          noCueFor={(n, script) => { const s = scenes.find((x) => x.n === n); return nextNoCue(noCueDrafts.current[n] ?? (s && s.no_cue) ?? [], [], script) }}
           undoList={data.assist_undo}
           onApplied={(n) => startAssistRebuild(n, false)}
           onPickScene={(n) => { // 도우미 창에서 장면을 고르거나 요청 글에서 다른 장면을 말하면: 영상은 그 장면 처음에서 멈춘 채로, 장면 목록도 그 장면으로. 옮기지 못했으면 false

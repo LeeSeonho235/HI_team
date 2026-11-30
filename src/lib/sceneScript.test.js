@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   checkMessage, countChars, cueTime, draftStats, fakeCheck, formatClock, formatDuration, joinScript, lengthDeltaSec, lengthRange, reasonText,
-  baseLines, circledToMarkers, editedCount, liveScript, removeSentence, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
+  baseLines, circledToMarkers, editedCount, liveScript, nextNoCue, removeCueTitle, removeSentence, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
 } from './sceneScript.js'
 
 const sample = JSON.parse(readFileSync(new URL('../../docs/scene_edit/sample_scenes.json', import.meta.url), 'utf8'))
@@ -151,11 +151,11 @@ test('replaceWholeScript: 글은 고치고 강조 표시는 지킨다 (순서는
   const script = '도입. {{e1}}가. {{e2}}나.'
   assert.equal(replaceWholeScript(script, '새 도입. ①가 고침. ②나.').script, '새 도입. {{e1}}가 고침. {{e2}}나.')
   assert.equal(replaceWholeScript(script, '①②').script, '{{e1}}{{e2}}') // 말 없는 강조는 경고만 (검사가 본다)
-  assert.match(replaceWholeScript(script, '도입. 가. ②나.').error, /강조 표시/)
+  assert.match(replaceWholeScript(script, '도입. 가. ②나.').error, /강조를 뺄 수 없어요/) // 빼기 규칙을 안 주면(예전 화면) 빼기를 막는다
   // 순서 바꾸기: 개수·번호가 같으면 통과 (마커 id 는 그대로, 자리만 바뀐다. 화면 종류별 경고·거절은 서버 검사가 한다)
   assert.equal(replaceWholeScript(script, '②나 먼저. ①가.').script, '{{e2}}나 먼저. {{e1}}가.')
   assert.equal(replaceWholeScript(script, '도입. ①②가. 나.').script, '도입. {{e1}}{{e2}}가. 나.') // 다른 문장으로 옮겨도 된다
-  assert.match(replaceWholeScript(script, '①가. ①나.').error, /지우거나 새로 넣을 수 없어요/) // 번호가 바뀌면 (②를 지우고 ①을 더함) 안 된다
+  assert.match(replaceWholeScript(script, '①가. ①나.').error, /새로 넣거나 번호를 바꿀 수 없어요/) // 번호가 바뀌면 (②를 지우고 ①을 더함) 안 된다
   assert.match(replaceWholeScript(script, '①가. ②나. ③다.').error, /강조 표시/)
   assert.equal(replaceWholeScript('강조 없음.', '고친 글.').script, '고친 글.')
 })
@@ -170,7 +170,7 @@ test('markersToCircled / circledToMarkers / replaceSentence', () => {
   const merged = replaceSentence('첫 문장이에요. 둘째 문장이에요.', sentenceTimeline('첫 문장이에요. 둘째 문장이에요.', 10, [])[0], '첫 문장 고침').script
   assert.equal(merged, '첫 문장 고침. 둘째 문장이에요.')
   assert.deepEqual(sentenceTimeline(merged, 10, []).map((l) => l.text), ['첫 문장 고침.', '둘째 문장이에요.'])
-  assert.match(replaceSentence(script, line, '다음은 부분 교체예요.').error, /강조 표시/)
+  assert.match(replaceSentence(script, line, '다음은 부분 교체예요.').error, /강조를 뺄 수 없어요/)
   assert.match(replaceSentence(script, line, '①②').error, /강조 표시/)
   const two = '도입. {{e1}}가와 {{e2}}나를 봐요.' // 한 문장 안에서 순서 바꾸기는 된다
   const [, both] = sentenceTimeline(two, 10, [])
@@ -222,4 +222,41 @@ test('liveScript: 입력 중인 글을 미리 반영 (강조 표시가 깨지면
   assert.equal(liveScript(s, lines[1], '① 둘이라요.'), '하나예요. {{e1}} 둘이라요.')
   assert.equal(liveScript(s, lines[1], '둘이라요.'), s) // ① 을 지우면 미리 보기도 그대로
   assert.equal(liveScript(s, undefined, 'x'), s)
+})
+
+test('강조 빼기: 뺄 수 있는 화면이면 removed 로 알려 확인창을 띄우고, 막힌 화면은 안내', () => {
+  const script = '도입. {{e1}}가. {{e2}}나. {{e3}}다.'
+  const free = { noCue: [], removable: 'free' }
+  assert.deepEqual(replaceWholeScript(script, '도입. ①가. 나. ③다.', free), { script: '도입. {{e1}}가. 나. {{e3}}다.', removed: ['e2'] })
+  assert.deepEqual(replaceWholeScript(script, '도입. ①가. 나. ③다.', { noCue: [], removable: 'blocked' }), { error: '이 화면은 강조를 뺄 수 없어요' })
+  // 뺐던 강조(no_cue)를 다시 넣는 것은 된다 (확인창 없음), 새 번호는 안 된다
+  assert.deepEqual(replaceWholeScript('도입. {{e1}}가. 나.', '도입. ①가. ②나.', { noCue: ['e2'], removable: 'free' }), { script: '도입. {{e1}}가. {{e2}}나.' })
+  assert.match(replaceWholeScript('도입. {{e1}}가. 나.', '도입. ①가. ③나.', { noCue: ['e2'], removable: 'free' }).error, /새로 넣거나/)
+  // 한 문장 고치기에서도 같다 + 빼기와 순서 바꾸기를 같이
+  const line = sentenceTimeline(script, 10, [])[2]
+  assert.deepEqual(replaceSentence(script, line, '나는 그냥 말해요.', free), { script: '도입. {{e1}}가. 나는 그냥 말해요. {{e3}}다.', removed: ['e2'] })
+  assert.deepEqual(replaceWholeScript(script, '도입. ③다 먼저. ①가. 나.', free).removed, ['e2'])
+  assert.equal(removeCueTitle(['e3']), '③ 강조를 뺄까요?')
+  assert.equal(removeCueTitle(['e2', 'e3']), '②③ 강조를 뺄까요?')
+})
+
+test('nextNoCue: 뺀 것을 더하고 대본에 다시 나온 것은 뺀다 (원래 대본으로 되돌리면 비워진다)', () => {
+  assert.deepEqual(nextNoCue([], ['e3'], '{{e1}}가 {{e2}}나 다'), ['e3'])
+  assert.deepEqual(nextNoCue(['e3'], ['e1'], '가 {{e2}}나 다'), ['e1', 'e3'])
+  assert.deepEqual(nextNoCue(['e3'], [], '{{e1}}가 {{e2}}나 {{e3}}다'), []) // 원래 대본(마커가 다 있음)
+  assert.deepEqual(nextNoCue(['e10', 'e2'], [], ''), ['e2', 'e10']) // 번호 차례대로
+})
+
+test('splitScript: 일부러 뺀 강조는 빈 칸으로 다시 붙이지 않는다 (지운 마커가 끝에 되살아나지 않게)', () => {
+  const removed = '도입. {{e1}}가. 나. {{e3}}다.'
+  assert.equal(joinScript(splitScript(removed, 3, ['e2'])), removed)
+  assert.deepEqual(splitScript(removed, 3, ['e2']).ids, ['e1', 'e3'])
+  assert.equal(joinScript(splitScript(removed, 3)), '도입. {{e1}}가. 나. {{e3}}다.{{e2}}') // skip 이 없으면 예전처럼 빈 칸을 붙인다
+  assert.equal(joinScript(splitScript('가 나 다', 3, ['e1', 'e2', 'e3'])), '가 나 다') // 전부 뺌
+})
+
+test('checkMessage: 강조 빼기 문구', () => {
+  assert.match(checkMessage({ kind: 'cue_removed', count: 1 }, 'warn'), /강조를 뺀 항목이 1개/)
+  assert.match(checkMessage({ kind: 'cue_remove_not_allowed' }), /강조를 뺄 수 없어요/)
+  assert.match(checkMessage({ kind: 'no_cue_invalid' }), /강조를 뺀 항목 정보/)
 })

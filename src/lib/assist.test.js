@@ -216,3 +216,24 @@ test('noticeLines: 강조 순서 경고 (steps·checklist·definition·설명형
   assert.equal(lines[0].level, 'warn')
   assert.match(lines[0].text, /순서가 화면 순서와 달라요. 저장은 되지만/)
 })
+
+test('도우미 미리보기 강조 빼기: draftMarks 와 applyEdit 의 no_cue', async () => {
+  const { draftMarks, applyEdit } = await import('./assist.js')
+  const after = { script: '{{e1}}가. {{e2}}나.', title: 't', bullets: ['가', '나'], fields: {}, cue_remove: 'free' }
+  assert.deepEqual(draftMarks(after, '①가. 나.'), { removed: ['e2'] })
+  assert.deepEqual(draftMarks({ ...after, cue_remove: 'blocked' }, '①가. 나.'), { error: '이 화면은 강조를 뺄 수 없어요' })
+  assert.deepEqual(draftMarks(after, '②나. ①가.'), {}) // 순서만
+  assert.deepEqual(applyEdit(after, { script: '①가. 나.' }, ['e2']), { script: '{{e1}}가. 나.', no_cue: ['e2'] })
+  // 제안이 이미 뺀 강조를 미리보기에서 다시 넣으면 no_cue 가 비워진다
+  const removed = { ...after, script: '{{e1}}가. 나.', no_cue: ['e2'] }
+  assert.deepEqual(draftMarks(removed, '①가. ②나.'), {})
+  assert.deepEqual(applyEdit(removed, { script: '①가. ②나.' }), { script: '{{e1}}가. {{e2}}나.', no_cue: [] })
+  assert.equal(applyEdit(removed, { script: '①가. 나.' }), null) // 그대로면 보내지 않는다
+})
+
+test('noticeLines: 강조 빼기 경고와 막힌 화면 안내', async () => {
+  const { noticeLines } = await import('./assist.js')
+  const lines = noticeLines({ warnings: [{ kind: 'cue_removed', count: 1 }], notes: ['cue_remove_blocked'] })
+  assert.deepEqual(lines.map((l) => l.level), ['warn', 'info'])
+  assert.match(lines[1].text, /강조를 뺄 수 없어서/)
+})

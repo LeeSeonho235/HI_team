@@ -137,24 +137,25 @@ export const changeOutlineMinutes = (jobId, body) => request(`/api/jobs/${encode
 const SCENE_EDIT_FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'
 const fake = () => import('./lib/sceneEditFake.js')
 const sceneUrl = (jobId, n, action) => `/api/jobs/${encodeURIComponent(jobId)}/scenes/${encodeURIComponent(n)}/${action}`
-const postScript = (url, script) => request(url, {
-  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ script }),
+// noCue(선택): 일부러 강조를 뺀 마커 번호 ["e3"]. undefined 면 보내지 않는다 (서버가 저장된 것 그대로 쓴다)
+const postScript = (url, script, noCue) => request(url, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ script, ...(noCue !== undefined ? { no_cue: noCue } : {}) }),
 })
 export const getScenes = (jobId) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.getScenes(jobId))
   : request(`/api/jobs/${encodeURIComponent(jobId)}/scenes`))
 // [검사]: 저장하지 않는다. {ok, changed, chars, target_chars, errors, warnings} (숫자만, 문구는 화면이 만든다)
-export const checkScene = (jobId, n, script) => (SCENE_EDIT_FAKE
+export const checkScene = (jobId, n, script, noCue) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.checkScene(jobId, n, script)).catch(rethrow)
-  : postScript(sceneUrl(jobId, n, 'check'), script))
+  : postScript(sceneUrl(jobId, n, 'check'), script, noCue))
 // [저장하고 이 씬 다시 만들기]: 202 {job_id, state: running}. 진행은 getEditState 로 본다
 // subtitle(선택): 자막 크기 {scale}. 없으면 본문이 지금과 같은 {script}, 있으면 {script?, subtitle} (script 가 없으면 크기만 바꾼다)
-export const editScene = (jobId, n, script, subtitle) => (SCENE_EDIT_FAKE
+export const editScene = (jobId, n, script, subtitle, noCue) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.editScene(jobId, n, script)).catch(rethrow)
-  : subtitle === undefined ? postScript(sceneUrl(jobId, n, 'edit'), script) : postEdit(sceneUrl(jobId, n, 'edit'), script, subtitle))
-const postEdit = (url, script, subtitle) => request(url, {
+  : subtitle === undefined ? postScript(sceneUrl(jobId, n, 'edit'), script, noCue) : postEdit(sceneUrl(jobId, n, 'edit'), script, subtitle, noCue))
+const postEdit = (url, script, subtitle, noCue) => request(url, {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ ...(script !== undefined ? { script } : {}), subtitle }),
+  body: JSON.stringify({ ...(script !== undefined ? { script } : {}), subtitle, ...(noCue !== undefined ? { no_cue: noCue } : {}) }),
 })
 // 음성처럼 JSON 이 아닌 응답: 성공하면 Response, 실패하면 request() 와 같은 ApiError
 async function requestRaw(path, options = {}) {
@@ -202,8 +203,9 @@ const assistRequest = (jobId, n, action, body) => (SCENE_EDIT_FAKE
   : request(sceneUrl(jobId, n, action), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
 // 사진(File 한 장)이 있으면 multipart (prompt, image), 사진 빼기는 removeImage: true (JSON).
 // baseScript: 그 장면의 고친 대본 (있을 때만 base_script 로 보낸다. 없으면 본문은 예전 그대로)
-export function suggestAssist(jobId, n, prompt, { image = null, removeImage = false, baseScript = null } = {}) {
-  const base = typeof baseScript === 'string' ? { base_script: baseScript } : {}
+// baseNoCue: 그 고친 대본에서 일부러 뺀 강조 ["e3"] (고친 대본을 보낼 때만, 사진을 함께 보내면 쓰지 않는다)
+export function suggestAssist(jobId, n, prompt, { image = null, removeImage = false, baseScript = null, baseNoCue = undefined } = {}) {
+  const base = typeof baseScript === 'string' ? { base_script: baseScript, ...(Array.isArray(baseNoCue) ? { base_no_cue: baseNoCue } : {}) } : {}
   if (!image) return assistRequest(jobId, n, 'assist', removeImage ? { prompt, remove_image: true, ...base } : { prompt, ...base })
   if (SCENE_EDIT_FAKE) return Promise.reject(new ApiError('assist_not_configured', 503))
   const form = new FormData()
