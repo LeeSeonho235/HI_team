@@ -106,7 +106,7 @@ def test_suggest_returns_preview_and_changes_nothing(ctx):
     body = r.json()
     assert set(body) == {"proposal_id", "scene", "before", "after", "template_changed", "warnings", "notes", "rerender"}
     assert body["after"]["template"] == "explain_flow" and body["template_changed"] is True
-    assert set(body["before"]) == {"template", "title", "bullets", "fields", "script", "chars"}
+    assert set(body["before"]) == {"template", "title", "bullets", "fields", "script", "chars", "cue_remove"}  # no_cue 는 강조를 뺀 장면만
     assert body["rerender"] == {"scenes": 1, "neighbors": 0, "estimate_sec": 30}  # 설명형끼리 바꾸면 이웃은 그대로
     assert ctx.env.render.scenes == []  # 영상은 만들지 않는다
     after = tree(ctx.env.dir)
@@ -409,3 +409,62 @@ def test_system_prompt_lists_only_allowed_templates_and_no_names():
 def test_assist_does_not_touch_protected_prompts():
     root = Path(__file__).resolve().parents[1]
     assert not any("assist" in p.name for p in (root / "prompts").iterdir())
+
+
+# ---------------------------------------------------------------- 강조 빼기 (no_cue)
+
+
+def test_carried_no_cue_follows_items_when_they_are_removed_or_reordered():
+    """지금 장면의 no_cue 는 항목 글로 새 번호를 찾아 따라간다 (항목을 지우거나 순서를 바꿔도). 대본에 그 마커가 다시 있으면 뺀다."""
+    cur = {"template": "title_bullets", "bullets": ["가", "나", "다"], "script": "", "no_cue": ["e3"]}
+    new = {"template": "title_bullets", "bullets": ["다", "가"], "script": "도입. 다는 뒤에. {{e2}}가를 봐요."}  # 나를 지우고 다를 앞으로
+    assert scene_assist.carried_no_cue(cur, new, None) == ["e1"]  # "다" 는 이제 e1
+    assert scene_assist.carried_no_cue(cur, {**new, "script": "{{e1}}다를 다시 강조. {{e2}}가."}, None) == []  # 마커를 다시 넣었다
+    assert scene_assist.carried_no_cue(cur, {**new, "bullets": ["가", "라"]}, None) == []  # 그 항목이 없어졌다
+    assert scene_assist.carried_no_cue(cur, new, ["e2", "e9"]) == ["e1", "e2"]  # AI 가 뺀 것을 더한다 (없는 번호는 버린다)
+
+
+def test_build_saves_requested_no_cue_and_drops_it_on_blocked_templates():
+    """도우미가 강조를 뺀 답: 뺄 수 있는 화면이면 no_cue 로 저장되고 대본에서 그 마커가 빠진다.
+    설명형이면 no_cue 를 버리고(안내 cue_remove_blocked) 빠진 마커는 저장 전 보정이 다시 넣는다."""
+    cur, cur_in = scene_pair()
+    script = "{{e1}}첫 문장이에요. 둘째 문장이에요."
+    b = scene_assist.build(out(template="title_bullets", script=script, no_cue=["e2"]), cur, cur_in)
+    assert b.ok and b.scene["no_cue"] == ["e2"] and b.scene["script"] == script
+    b = scene_assist.build(out(template="explain_flow", script=script, no_cue=["e2"]), cur, cur_in)
+    assert b.ok and "no_cue" not in b.scene and "cue_remove_blocked" in b.notes and "{{e2}}" in b.scene["script"]
+
+
+def test_prompt_tells_the_ai_which_cues_were_removed():
+    cur, cur_in = scene_pair()
+    cur = {**cur, "template": "title_bullets", "no_cue": ["e2"], "script": "{{e1}}첫 문장이에요. 둘째 문장이에요."}
+    system, user = scene_assist.build_prompts(cur, cur_in, "다듬어 주세요")
+    assert '"no_cue": ["e2"]' in user and "no_cue" in system and "강조를 빼 달라고" in system
+
+
+def test_assist_removal_is_saved_kept_and_restorable(ctx):
+    """도우미가 ② 강조를 뺀 제안을 적용하면 no_cue 로 저장되고, 다음 제안에서 항목 순서를 바꾸면 no_cue 가 새 번호로 따라가고,
+    대본 수정에서 no_cue 를 비우면(마커를 다시 넣으면) 강조가 돌아온다."""
+    env = ctx.env
+    answer = title_bullets_answer(env)
+    removed = answer["script"].replace("{{e2}}", "")
+    ctx.use(FakeLLM({**answer, "script": removed, "no_cue": ["e2"]}))
+    body = ctx.ask(prompt="② 강조 빼 줘").json()
+    assert body["after"]["no_cue"] == ["e2"] and body["after"]["cue_remove"] == "free" and "{{e2}}" not in body["after"]["script"]
+    assert ctx.apply(body["proposal_id"]).status_code == 202
+    env.wait_edit(("done",))
+    assert env.manager.wait_idle()
+    view = env.scenes()["scenes"][SCENE - 1]
+    assert view["no_cue"] == ["e2"] and view["cue_remove"] == "free" and "{{e2}}" not in view["script"]
+    # 순서를 바꾼 제안: 둘째 항목(뺀 강조)이 e1 이 된다
+    swapped = {**answer, "bullets": [answer["bullets"][1], answer["bullets"][0]], "script": view["script"].replace("{{e1}}", "{{e2}}")}
+    ctx.use(FakeLLM(swapped))
+    body = ctx.ask(prompt="순서를 바꿔 주세요").json()
+    assert body["after"]["no_cue"] == ["e1"] and "{{e1}}" not in body["after"]["script"]
+    # 대본 수정으로 되살리기: no_cue 를 비우면 빠진 마커를 저장 전 보정이 넣는다
+    r = env.c.post(env.url(SCENE, "edit"), json={"script": view["script"], "no_cue": []})
+    assert r.status_code == 202, r.text
+    env.wait_edit(("done",))
+    assert env.manager.wait_idle()
+    back = env.scenes()["scenes"][SCENE - 1]
+    assert "no_cue" not in back and back["script"].count("{{e2}}") == 1

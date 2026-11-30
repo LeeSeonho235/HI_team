@@ -120,7 +120,7 @@ def test_scenes_view_has_the_documented_shape(env):
     scenes = body["scenes"]
     assert [s["n"] for s in scenes] == list(range(1, len(scenes) + 1)) and len(scenes) >= 5
     keys = {"n", "lecture", "title", "template", "items", "script", "original_script", "edited", "chars", "target_chars",
-            "start_sec", "duration_sec", "cues"}  # fmt: skip
+            "start_sec", "duration_sec", "cues", "cue_remove"}  # fmt: skip  (no_cue 는 강조를 뺀 장면만)
     assert all(set(s) == keys for s in scenes)
     assert scenes[0]["start_sec"] == 0 and scenes[1]["start_sec"] == pytest.approx(scenes[0]["duration_sec"])  # 강의 안에서 이어 붙인다
     assert all(s["script"] == s["original_script"] and s["edited"] is False for s in scenes)
@@ -191,7 +191,7 @@ def test_check_does_not_save_or_render(env):
 
 @pytest.mark.parametrize("make,kind", [
     (lambda s: "", "empty_script"),
-    (lambda s: s.replace("{{e2}}", ""), "marker_"),
+    (lambda s: s.replace("{{e2}}", "{{e2"), "marker_"),  # 닫히지 않음 (빠진 마커는 저장 전에 보정된다: 아래 테스트)
     (lambda s: s + "{{e9}}", "marker_"),
     (lambda s: "{{e1}}" + "가" * 900, "too_long"),
 ])  # fmt: skip
@@ -342,11 +342,40 @@ def test_edit_changes_script_only_not_screen_text(env):
     assert strip(after) == strip(before)  # 제목, 화면 글(bullets), 템플릿은 그대로
 
 
+def test_missing_marker_without_no_cue_is_put_back_on_save(env):
+    """no_cue 없이 마커가 빠진 대본(실수): 검사는 보정된 대본으로 통과하고, 저장하면 그 마커가 다시 들어가 있다."""
+    script = env.scenes()["scenes"][SCENE - 1]["script"]
+    dropped = script.replace("{{e2}}", "").replace(OLD, NEW)
+    assert env.post(SCENE, "check", dropped).json()["ok"] is True
+    assert env.post(SCENE, "edit", dropped).status_code == 202
+    env.wait_edit(("done",))
+    assert env.manager.wait_idle()
+    saved = env.scenes()["scenes"][SCENE - 1]
+    assert saved["script"].count("{{e2}}") == 1 and "no_cue" not in saved
+
+
+def test_cue_removal_over_the_api_is_blocked_on_explainer_and_image_scenes(env):
+    """GET scenes 의 cue_remove 로 화면이 확인창·안내를 고른다. 설명형·그림 화면에 no_cue 를 보내면 검사·저장 모두 거절."""
+    scenes = env.scenes()["scenes"]
+    assert {s["template"]: s["cue_remove"] for s in scenes}["explain_lines"] == "blocked"
+    assert all(s["cue_remove"] == "blocked" for s in scenes if s["template"].startswith("explain_") or s["template"] == "image_focus")
+    n = next(i for i, s in enumerate(scenes, 1) if s["template"] == "explain_lines")
+    script = scenes[n - 1]["script"].replace("{{e2}}", "")
+    check = env.c.post(env.url(n, "check"), json={"script": script, "no_cue": ["e2"]}).json()
+    assert check["ok"] is False and "cue_remove_not_allowed" in [e["kind"] for e in check["errors"]]
+    r = env.c.post(env.url(n, "edit"), json={"script": script, "no_cue": ["e2"]})
+    assert r.status_code == 422 and r.json()["error"] == "script_invalid"
+    for bad in ({"script": script, "no_cue": "e2"}, {"script": script, "no_cue": ["e2", "e2"]}, {"script": script, "no_cue": ["x"]},
+                {"script": script, "no_cue": ["e2"], "llm": "x"}):  # fmt: skip
+        assert env.c.post(env.url(n, "edit"), json=bad).status_code == 400
+    assert env.render.scenes == [] and not (env.dir / "edits").exists()
+
+
 def test_edit_refuses_what_check_refuses(env):
     r = env.post(SCENE, "edit", "{{e1}}" + "가" * 900)
     assert r.status_code == 422 and r.json()["error"] == "script_invalid"
     assert env.post(SCENE, "edit", "").status_code == 422
-    assert env.post(SCENE, "edit", env.scenes()["scenes"][SCENE - 1]["script"].replace("{{e2}}", "")).json()["error"] == "script_invalid"
+    assert env.post(SCENE, "edit", env.scenes()["scenes"][SCENE - 1]["script"].replace("{{e2}}", "{{e9}}")).json()["error"] == "script_invalid"
     assert env.render.scenes == [] and not (env.dir / "edits").exists()
 
 

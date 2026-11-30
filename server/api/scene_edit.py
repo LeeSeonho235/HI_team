@@ -44,6 +44,34 @@ def target(store: JobStore, job_dir: Path) -> tuple[Path, es.Layout]:
     return job_dir, es.LAYOUT_DECK
 
 
+NO_CUE_FIELD = "no_cue"
+_NO_CUE_ID = re.compile(r"e[1-9][0-9]{0,2}")
+
+
+def split_no_cue(raw: bytes) -> tuple[bytes, list[str] | None]:
+    """본문에서 "no_cue"(일부러 강조를 뺀 마커 번호 목록)를 떼어 낸다 -> (나머지 본문, no_cue 또는 None=보내지 않음).
+    모양만 본다 (문자열 목록, 겹침 없음, 20개 이하). 그 장면의 번호인지는 저장 검사(check_script)가 본다."""
+    if len(raw) > MAX_BODY_BYTES:
+        raise ApiError("script_too_large")
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return raw, None  # 모양 오류는 뒤의 parse 가 낸다
+    if not isinstance(body, dict) or NO_CUE_FIELD not in body:
+        return raw, None
+    no_cue = body.pop(NO_CUE_FIELD)
+    if (not isinstance(no_cue, list) or len(no_cue) > 20 or len(set(map(str, no_cue))) != len(no_cue)
+            or not all(isinstance(x, str) and _NO_CUE_ID.fullmatch(x) for x in no_cue)):  # fmt: skip
+        raise ApiError("bad_request")
+    return json.dumps(body, ensure_ascii=False).encode("utf-8"), no_cue
+
+
+def parse_check_body(raw: bytes) -> tuple[str, list[str] | None]:
+    """[검사] 본문 {"script": 문자열, "no_cue"?: [...]} -> (대본, no_cue 또는 None)."""
+    rest, no_cue = split_no_cue(raw)
+    return parse_script(rest), no_cue
+
+
 def parse_script(raw: bytes) -> str:
     """요청 본문 {"script": 문자열}. 크기 초과는 script_too_large, 그 밖의 모양 오류는 bad_request."""
     if len(raw) > MAX_BODY_BYTES:
@@ -189,6 +217,8 @@ def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> d
             "script": script, "original_script": first, "edited": script != first, "chars": es._clean_chars(script),
             "target_chars": scene_in.get("target_chars"), "start_sec": start, "duration_sec": entry.get("duration_sec"),
             "cues": _cues(rd, entry),
+            "cue_remove": es.cue_remove_rule(scene.get("template", "")),  # 강조 빼기: free | warn | blocked (화면이 확인창·안내를 고른다)
+            **({"no_cue": no_cue} if (no_cue := es.scene_no_cue(scene)) else {}),  # 일부러 뺀 강조 (없으면 키 없음)
         })  # fmt: skip
     history = [{**{k: e.get(k) for k in ("n", "scene", "before_chars", "after_chars", "rendered_scenes", "state", "finished_at")},
                 **({"kind": "glossary", "scenes": e.get("scenes")} if e.get("kind") == "glossary" else {})}  # 읽는 법 수정 (씬 대신 scenes)
@@ -208,7 +238,7 @@ def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> d
 
 
 def check(job_id: str, n: str, script: str, store: JobStore, settings: ApiSettings | None = None,
-          usage: real_run.Usage | None = None) -> dict:  # fmt: skip
+          usage: real_run.Usage | None = None, no_cue: list[str] | None = None) -> dict:  # fmt: skip
     """[검사]: 저장하지 않는다. 숫자와 kind 만 돌려준다 (대본 문장은 없다). 진짜 음성 결과는 tts(새로 부를 글자 수)와 넘은 상한 코드가 더해진다."""
     job_dir = store.job_dir(job_id)
     require_editable(store, job_dir, bool(settings and settings.real_auto_enabled()))
@@ -217,9 +247,13 @@ def check(job_id: str, n: str, script: str, store: JobStore, settings: ApiSettin
     if not script:
         return {"ok": False, "changed": script != scene["script"], "chars": 0, "target_chars": scene_in["target_chars"],
                 "errors": [{"kind": "empty_script"}], "warnings": []}  # fmt: skip
-    checked = es.check_script(script, scene_in, scene)
+    edited = es.with_no_cue(scene, no_cue)  # no_cue 를 보내지 않으면 저장된 것 그대로
+    no_cue_changed = edited.get("no_cue") != scene.get("no_cue")
+    if script != scene["script"] or no_cue_changed:
+        script = es.normalize_for_save(script, edited)  # 저장할 때와 같은 보정 뒤의 대본으로 검사한다
+    checked = es.check_script(script, scene_in, edited)
     body = {
-        "ok": not checked["hard"], "changed": script != scene["script"], "chars": es._clean_chars(script) or 0,
+        "ok": not checked["hard"], "changed": script != scene["script"] or no_cue_changed, "chars": es._clean_chars(script) or 0,
         "target_chars": scene_in["target_chars"], "errors": [v.as_dict() for v in checked["hard"]],
         "warnings": [v.as_dict() for v in checked["warnings"]],
     }  # fmt: skip
@@ -240,7 +274,7 @@ def pick(n: str, cur: list[dict], cur_in: list[dict]) -> tuple[dict, dict]:
 
 
 def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usage: real_run.Usage | None = None,
-               subtitle: dict | None = None) -> dict:  # fmt: skip
+               subtitle: dict | None = None, no_cue: list[str] | None = None) -> dict:  # fmt: skip
     """검사에 통과하면 202 를 위한 응답. 호출하는 쪽이 같은 작업의 목차 저장·다른 수정과 겹치지 않게 잠금을 잡는다.
     usage: 하루 카운터. 진짜 음성 결과는 자동 모드가 켜진 서버에서만 고치고(그때 usage 가 필요하다), 새 음성 글자를 여기서 예약한다.
     subtitle: 자막 크기 {"scale": N} (api/subtitle_size.py). script 가 None 이면 크기만 바꾼다: 대본 검사·음성 예약 없이 그 씬만 다시 렌더."""
@@ -257,13 +291,17 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
     size = subtitle_size_change(store, job_dir, scene, subtitle)  # ((크기, 위치) 고치기 전, 고친 뒤). 보내지 않았으면 None (지금과 같은 수정)
     if script is None:
         script = scene["script"]  # 자막 크기만: 대본은 그대로
+    edited = es.with_no_cue(scene, no_cue)  # 강조 빼기 (보내지 않으면 저장된 것 그대로). 이름 target 은 아래 work() 의 함수와 겹친다
+    no_cue_changed = edited.get("no_cue") != scene.get("no_cue")
+    if script and (script != scene["script"] or no_cue_changed):
+        script = es.normalize_for_save(script, edited)  # 중복은 첫 것만, no_cue 마커는 빼고, 그 밖에 빠진 마커는 넣는다
     script_changed = script != scene["script"]
-    checked = es.check_script(script, scene_in, scene) if script else {"hard": [True]}
+    checked = es.check_script(script, scene_in, edited) if script else {"hard": [True]}
     if size is not None and not script_changed:
         checked = {"hard": []}  # 자막 크기만: 대본이 그대로라 막지 않는다 (예전 대본의 경고 때문에 크기를 못 바꾸지 않게)
     if checked["hard"]:
         raise ApiError("script_invalid")
-    if not script_changed and (size is None or size[0] == size[1]):  # 바뀐 게 없으면 다시 만들지 않는다
+    if not script_changed and not no_cue_changed and (size is None or size[0] == size[1]):  # 바뀐 게 없으면 다시 만들지 않는다
         return {"job_id": job_id, "state": "done", "changed": False}
     voice = real_voice(store, job_dir)
     hold = None  # 진짜 음성: (예약 키, 날짜, 예산 껍데기). 새 글자가 0이면 예약하지 않는다
@@ -275,7 +313,8 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
     elif voice:  # 진짜 음성 결과의 자막 크기만: 예약 없음(하루 카운터 그대로). 음성은 모두 캐시여야 하고, 아니면 보내지 않고 실패한다
         tts_extra = size_only_tts(manager)
     size_changed = size is not None and size[0] != size[1]  # 크기가 그대로면 보내지 않는다 (대본만 고친 것과 같은 기록)
-    changes = {**({"script": script} if script_changed or not size_changed else {}), **({"subtitle": {"scale": size[1][0], "lift": size[1][1]}} if size_changed else {})}
+    changes = {**({"script": script} if script_changed or not size_changed else {}), **({"subtitle": {"scale": size[1][0], "lift": size[1][1]}} if size_changed else {}),
+               **({"no_cue": edited.get("no_cue", [])} if no_cue_changed else {})}  # fmt: skip
     saved = None
     try:
         saved = store.start_edit_record(job_dir, int(n))

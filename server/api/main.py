@@ -570,17 +570,21 @@ def create_app(
     @app.post("/api/jobs/{job_id}/scenes/{n}/check")
     async def check_scene(request: Request, job_id: str, n: str):
         """[검사]: 저장하지 않는다. 숫자와 코드만 돌려준다."""
-        script = await read_script(request)
-        return await run_in_threadpool(scene_edit.check, job_id, n, script, store, settings, usage)
+        script, no_cue = await read_script(request, scene_edit.parse_check_body)  # no_cue: 일부러 뺀 강조 (선택)
+        return await run_in_threadpool(scene_edit.check, job_id, n, script, store, settings, usage, no_cue)
 
     @app.post("/api/jobs/{job_id}/scenes/{n}/edit", status_code=202)
     async def edit_scene(request: Request, job_id: str, n: str):
         """[저장하고 이 씬 다시 만들기]: 검사를 통과하면 202 를 돌려주고 뒤에서 그 씬만 다시 만든다. 진행은 GET /api/jobs/{id} 의 edit."""
-        script, subtitle = await read_script(request, subtitle_size.parse_edit_body)  # subtitle: 선택 자막 크기 (없으면 지금과 같다)
+        def parse_edit(raw: bytes):  # noqa: ANN202
+            rest, no_cue = scene_edit.split_no_cue(raw)  # no_cue: 일부러 뺀 강조 (선택, 없으면 저장된 것 그대로)
+            return (*subtitle_size.parse_edit_body(rest), no_cue)
+
+        script, subtitle, no_cue = await read_script(request, parse_edit)  # subtitle: 선택 자막 크기 (없으면 지금과 같다)
 
         def work() -> dict:
             with approve_lock:  # 같은 작업의 다른 수정, 목차 저장과 겹치지 않게
-                return scene_edit.start_edit(job_id, n, script, manager, usage, subtitle=subtitle)
+                return scene_edit.start_edit(job_id, n, script, manager, usage, subtitle=subtitle, no_cue=no_cue)
 
         res = await run_in_threadpool(work)
         if res["state"] == "done":  # 바뀐 게 없어 다시 만들지 않았다 (202 대신 200)
@@ -642,15 +646,16 @@ def create_app(
             raise ApiError("rate_limited")
         if request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
             prompt, image, remove_image, base_script = await read_assist_form(request)  # 사진 한 장을 함께 보내는 요청
+            base_no_cue = None  # 사진 화면(image_focus)은 강조를 뺄 수 없다
         else:
             image = None
-            prompt, remove_image, base_script = await read_script(request, lambda raw: scene_assist.parse_request(raw, settings.assist_prompt_max_chars))
+            prompt, remove_image, base_script, base_no_cue = await read_script(request, lambda raw: scene_assist.parse_request(raw, settings.assist_prompt_max_chars))
         principal = who(request)
         core = getattr(app.state, "assist_settings_fn", None)  # 테스트용 주입 (없으면 .env 설정)
         return await run_in_threadpool(
             scene_assist.suggest, job_id, n, prompt, manager, usage, user=principal.sub if principal else None,
             core=core() if core else None, llm_factory=getattr(app.state, "assist_llm_fn", None), image=image, remove_image=remove_image,
-            base_script=base_script,
+            base_script=base_script, base_no_cue=base_no_cue,
         )  # fmt: skip
 
     @app.post("/api/jobs/{job_id}/scenes/{n}/assist/apply", status_code=202)
