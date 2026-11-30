@@ -13,7 +13,7 @@ from media.cues import compute_cues, parse_markers
 from media.speech import to_speech
 from media.templates import EXPLAINER_TEMPLATES
 from pipeline import script_gen as sg
-from pipeline.edit_scene import check_script, marker_order_rule
+from pipeline.edit_scene import check_script, cue_remove_rule, marker_order_rule
 from providers.tts.mock import MockTTS
 
 ORDER_INPUT = Path(__file__).resolve().parents[1] / "quality" / "inputs" / "order_mismatch.json"
@@ -287,3 +287,45 @@ def test_order_mismatch_prompts_fit_input_limit():
         s = {**s, "context": s.get("context") or sg.neighbor_context(scenes, i)}
         system, user = sg.build_prompts(s, [sg.Violation("marker_order")], "가" * 260)
         assert len(system) + len(user) <= sg.DEFAULT_INPUT_LIMIT
+
+
+# ---- 강조 빼기 (no_cue) ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("template", ["explain_lines", "explain_checklist", "explain_table", "explain_flow"])
+def test_cue_removal_is_blocked_on_explainer_templates(template):
+    """설명형은 강조를 뺄 수 없다 (cue_remove_not_allowed). 검사가 장면 모양(validate_input)보다 먼저 거절해 추가 칸 없이 본다."""
+    script = "{{e1}}첫 문장이에요. 둘째 문장이에요."
+    sc = {"title": "제목", "bullets": ["첫 문장", "둘째 문장"], "template": template, "script": "", "no_cue": ["e2"]}
+    res = check_script(script, {"target_chars": len(sg.parse_markers(script).clean_text), "role": "body"}, sc)
+    assert "cue_remove_not_allowed" in [v.kind for v in res["hard"]]
+    assert cue_remove_rule(template) == "blocked"
+
+
+def test_cue_remove_rules_and_expected_set_minus_no_cue():
+    """빼기 규칙과 "기대 집합 − no_cue" 검사: 뺀 번호만 없으면 통과, 다른 번호가 빠지면 marker_set."""
+    assert [cue_remove_rule(t) for t in ("title_bullets", "cards", "definition", "steps", "checklist", "image_focus", "big_statement")] == [
+        "free", "free", "warn", "warn", "warn", "blocked", "blocked"]
+    sc = {"title": "제목", "bullets": ["하나", "둘", "셋"], "template": "title_bullets", "script": "", "no_cue": ["e2"]}
+    ok = "{{e1}}하나를 봐요. 둘도 있어요. {{e3}}셋도 봐요."
+    res = check_script(ok, {"target_chars": len(sg.parse_markers(ok).clean_text), "role": "body"}, sc)
+    assert res["hard"] == [] and res["warnings"] == []
+    bad = "{{e1}}하나를 봐요. 둘도 있어요. 셋도 봐요."  # e3 도 빠짐 (no_cue 에 없음)
+    assert "marker_set" in [v.kind for v in check_script(bad, {"target_chars": len(sg.parse_markers(bad).clean_text), "role": "body"}, sc)["hard"]]
+    definition = {"title": "제목", "bullets": ["용어", "정의 문장"], "template": "definition", "script": "", "no_cue": ["e1"]}
+    one = "용어부터 봐요. {{e2}}정의 문장이에요."
+    res = check_script(one, {"target_chars": len(sg.parse_markers(one).clean_text), "role": "body"}, definition)
+    assert res["hard"] == [] and [v.kind for v in res["warnings"]] == ["cue_removed"]  # definition 은 경고만
+    assert "no_cue_invalid" in [v.kind for v in check_script(ok, {"target_chars": 99, "role": "body"}, {**sc, "no_cue": ["e7"]})["hard"]]
+
+
+def test_normalize_markers_rules():
+    """저장·렌더 직전 보정: 중복은 첫 것만, no_cue 는 빼고, 그 밖에 빠진 것은 넣고, 모양이 틀리면 그대로 오류."""
+    sc = {"title": "제목", "bullets": ["하나", "둘", "셋"], "template": "title_bullets", "no_cue": ["e2"]}
+    out, info = sg.normalize_markers("{{e1}}하나를 봐요. {{e2}}둘도 있어요. 셋도 봐요. {{e1}}다시 하나.", sc)
+    assert out == "{{e1}}하나를 봐요. 둘도 있어요. {{e3}}셋도 봐요. 다시 하나."
+    assert info == {"deduped": 1, "stripped": ["e2"], "autofixed": ["e3"]}
+    with pytest.raises(sg.CueMarkerError):
+        sg.normalize_markers("{{e1 하나", sc)
+    same = "{{e1}}하나를 봐요. 둘도 있어요. {{e3}}셋도 봐요."
+    assert sg.normalize_markers(same, sc) == (same, {"deduped": 0, "stripped": [], "autofixed": []})

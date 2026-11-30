@@ -40,8 +40,10 @@ from pipeline.script_gen import (
     WARNABLE_KINDS,
     Violation,
     describe_numbers,
+    normalize_markers,
     pace_violations,
     scene_markers,
+    scene_no_cue,
     soft_violations,
     validate_script,
 )
@@ -51,12 +53,18 @@ HISTORY_VERSION = 1
 APPLIED_FILE = "glossary_applied.json"  # 읽는 법을 저장만 했을 때(rebuild 안 함) 아직 안 만든 씬들이 만들어진 때의 용어집 (없으면 모든 씬이 지금 용어집)
 MAX_SCRIPT_BYTES = 8192  # --script-file 크기 상한
 MAX_LENGTH_RATIO = 2.0  # 마커를 뺀 글자 수가 목표의 이 배수를 넘으면 거절 (그 아래 분량 위반은 경고만)
-CHANGE_KINDS = ("script", "subtitle")
+CHANGE_KINDS = ("script", "subtitle", "no_cue")
 # 사용자가 고친 대본의 강조 마커 순서 규칙 (마커 id 는 항목 번호 그대로, 위치만 바뀐다. 큐는 id 로 항목에 붙는다).
 #   free: 순서 자유 (ANY_ORDER_TEMPLATES: title_bullets, cards. 항목이 처음부터 다 보이고 말하는 항목만 강조된다)
 #   warn: 경고만 하고 저장 (steps·checklist·definition·설명형 explain_*: 말하는 순서대로 나타나거나 진행 표시가 붙어 화면 흐름이 어색할 수 있다)
 #   strict: 바꾸면 거절 (그 밖: 그림 e1 이 있는 image_focus·slide_image 등, 예전과 같다)
-ORDER_WARN_TEMPLATES = ("steps", "checklist", "definition")  # 지금 고칠 수 있는 것 (subtitle: 자막 크기). 화면 글·템플릿은 기업 답변 뒤에 kind 를 늘린다
+ORDER_WARN_TEMPLATES = ("steps", "checklist", "definition")
+# 강조 지우기 (사용자가 일부러 뺀 마커는 장면의 "no_cue" 에 남긴다. 번호는 다시 매기지 않는다):
+#   free: title_bullets, cards (항목이 처음부터 다 보이고 그 항목만 강조되지 않는다)
+#   warn: definition, steps, checklist (지울 수 있지만 경고: 정의의 한쪽, 단계·확인 표시가 붙지 않는 항목이 생긴다)
+#   blocked: 설명형 explain_* (그 항목이 말하기 전부터 보이는 문제. 렌더러에서 해결되면 다시 연다)와 그 밖(그림 화면 등)
+CUE_REMOVE_FREE = ("title_bullets", "cards")
+CUE_REMOVE_WARN = ("definition", "steps", "checklist")  # 지금 고칠 수 있는 것 (subtitle: 자막 크기). 화면 글·템플릿은 기업 답변 뒤에 kind 를 늘린다
 
 ERROR_IDS: dict[type, str] = {
     SceneInputError: "scene_input_invalid",
@@ -218,6 +226,46 @@ def marker_order_rule(template: str) -> str:
     return "strict"
 
 
+def cue_remove_rule(template: str) -> str:
+    """free | warn | blocked (위 CUE_REMOVE_* 설명)."""
+    if template in CUE_REMOVE_FREE:
+        return "free"
+    if template in CUE_REMOVE_WARN:
+        return "warn"
+    return "blocked"
+
+
+def no_cue_violation(no_cue: object, scene_out: dict) -> Violation | None:
+    """장면에 넣으려는 no_cue 가 맞는 모양인지: 이 장면의 마커 번호만, 겹치지 않게. 아니면 no_cue_invalid, 막힌 화면이면 cue_remove_not_allowed."""
+    if no_cue is None or no_cue == []:
+        return None
+    expected = scene_markers(scene_out)
+    if not isinstance(no_cue, list) or len(set(map(str, no_cue))) != len(no_cue) or any(e not in expected for e in no_cue):
+        return Violation("no_cue_invalid")
+    if cue_remove_rule(scene_out.get("template", "")) == "blocked":
+        return Violation("cue_remove_not_allowed")
+    return None
+
+
+def with_no_cue(scene_out: dict, no_cue: object) -> dict:
+    """no_cue 를 바꾼 장면 (_KEEP 이면 그대로, [] 이면 키를 지운다). 차례는 마커 번호 차례로."""
+    if no_cue is _KEEP:
+        return scene_out
+    out = {k: v for k, v in scene_out.items() if k != "no_cue"}
+    if isinstance(no_cue, list) and no_cue:
+        expected = scene_markers(scene_out)
+        return {**out, "no_cue": [e for e in expected if e in no_cue] if all(e in expected for e in no_cue) else list(no_cue)}
+    return out
+
+
+def normalize_for_save(script: str, scene_out: dict) -> str:
+    """저장 전에 마커 보정 (script_gen.normalize_markers). 모양이 틀린 대본은 그대로 돌려 검사가 거절하게 한다."""
+    try:
+        return normalize_markers(script, scene_out)[0]
+    except (CueMarkerError, KeyError, TypeError):
+        return script
+
+
 def check_script(script: str, scene_in: dict, scene_out: dict) -> dict:
     """{"hard": [...], "warnings": [...], "soft": [...]} (Violation). hard 가 있으면 거절.
 
@@ -226,10 +274,16 @@ def check_script(script: str, scene_in: dict, scene_out: dict) -> dict:
     target = scene_in["target_chars"]
     n_markers = len(scene_markers(scene_out))
     rule = marker_order_rule(scene_out.get("template", ""))
-    violations = validate_script(script, target, n_markers, any_order=rule == "free")
+    bad_no_cue = no_cue_violation(scene_out.get("no_cue"), scene_out)
+    no_cue = scene_no_cue(scene_out) if bad_no_cue is None else []
+    violations = validate_script(script, target, n_markers, any_order=rule == "free", skip=frozenset(no_cue))
     warnable = WARNABLE_KINDS | ({"marker_order"} if rule == "warn" else set())  # 순서만 바뀐 것은 경고 (개수·번호가 틀리면 그대로 거절)
     hard = [v for v in violations if not v.soft and v.kind not in warnable]
     warnings = [v for v in violations if v.kind in warnable]
+    if bad_no_cue is not None:
+        hard.append(bad_no_cue)
+    elif no_cue and cue_remove_rule(scene_out.get("template", "")) == "warn":
+        warnings.append(Violation("cue_removed", {"count": len(no_cue)}))  # 정의·단계·확인 화면: 강조를 뺀 항목이 있다
     chars = _clean_chars(script)
     if chars is not None and chars > target * MAX_LENGTH_RATIO:
         hard.append(Violation("too_long", {"chars": chars, "max": int(target * MAX_LENGTH_RATIO), "target": target}))
@@ -261,9 +315,10 @@ def subtitle_change(rd: ResultDir, changes: dict, cur: dict) -> tuple[tuple[int,
     return before, after
 
 
-def _new_scene(scene: dict, script: str, subtitle: tuple[int, int] | None) -> dict:
-    """고친 장면. subtitle 이 _KEEP(None)이면 대본만 바꾼다 (지금과 같은 바이트). (크기, 위치)가 (100, 0)이면 "subtitle" 키를 지운다."""
-    out = {**scene, "script": script}
+def _new_scene(scene: dict, script: str, subtitle: tuple[int, int] | None, no_cue: object = None) -> dict:
+    """고친 장면. subtitle 이 _KEEP(None)이면 대본만 바꾼다 (지금과 같은 바이트). (크기, 위치)가 (100, 0)이면 "subtitle" 키를 지운다.
+    no_cue: _KEEP(None)이면 그대로, 목록이면 바꾼다 ([] 이면 키를 지운다)."""
+    out = {**with_no_cue(scene, no_cue), "script": script}
     if subtitle is _KEEP:
         return out
     out.pop("subtitle", None)
@@ -357,14 +412,16 @@ def apply_scene_edit(
 ) -> dict:
     """씬 하나를 고치고 그 강의들을 다시 만든다. scene 은 1부터 (scenes/NN, deck_result 와 같은 번호).
 
-    changes: {"script": 새 대본, "subtitle": {"scale": 퍼센트, "lift": px}} 중 하나 이상 (자막만이면 대본은 그대로). 반환: history.json 항목과 같은 dict (+ changed). 거절·실패는 EditError.
+    changes: {"script": 새 대본, "subtitle": {"scale": 퍼센트, "lift": px}, "no_cue": ["e3", …]} 중 하나 이상 (자막만이면 대본은 그대로).
+      no_cue: 사용자가 일부러 강조를 뺀 마커 (보내지 않으면 장면에 저장된 것 그대로, [] 이면 지운다). 대본은 저장 전에 normalize_markers 로 보정한다.
+    반환: history.json 항목과 같은 dict (+ changed). 거절·실패는 EditError.
     dry_run: 검사만 하고 아무 파일도 쓰지 않는다. layout: 단계 폴더·결과 파일 이름 (흐름 B 는 LAYOUT_DOC, out 은 <작업>/video).
     allow_real: 진짜 음성 결과도 고친다 (tts 필수: 호출하는 쪽이 만든 provider. 여기서는 키를 읽거나 provider 를 만들지 않는다).
     """
     _check_on_fail(on_fail)
     unknown = sorted(set(changes) - set(CHANGE_KINDS))
     if unknown or not changes:
-        raise EditError("unsupported_change", f"지금은 대본(script)과 자막 크기(subtitle)만 고칠 수 있습니다 (받은 것: {', '.join(unknown) or '없음'})")
+        raise EditError("unsupported_change", f"지금은 대본(script)·자막 크기(subtitle)·강조 빼기(no_cue)만 고칠 수 있습니다 (받은 것: {', '.join(unknown) or '없음'})")
     script = changes.get("script")  # 자막 크기만 바꾸면 None (아래에서 지금 대본으로)
     if "script" in changes and (not isinstance(script, str) or not script.strip()):
         raise EditError("script_empty", "대본이 비어 있습니다")
@@ -391,13 +448,19 @@ def apply_scene_edit(
     style = subtitle_change(rd, changes, cur)  # 자막 ((크기, 위치) 고치기 전, 고친 뒤). 보내지 않았으면 None (지금과 같은 대본 수정)
     if script is None:
         script = cur["script"]  # 자막 크기만: 대본은 그대로 (음성 글자가 같아 음성은 캐시에서 나온다)
+    no_cue = changes.get("no_cue", _KEEP)
+    target = with_no_cue(cur, no_cue)  # 검사·보정에 쓰는 장면 (바꾼 no_cue)
+    no_cue_changed = target.get("no_cue") != cur.get("no_cue")
+    if script != cur["script"] or no_cue_changed:
+        script = normalize_for_save(script, target)  # 중복은 첫 것만, no_cue 마커는 빼고, 그 밖에 빠진 마커는 넣는다
 
     history = _load_history(rd)
     if history is not None and _sha256(scenes_bytes) != _expected_sha(history):
         raise EditError("edits_out_of_sync", "3_script/scenes.json 이 마지막 수정 뒤에 바뀌었습니다 (대본 단계가 다시 돌았나요?). "
                         "새 결과 폴더에서 고치세요")  # fmt: skip
 
-    checked = check_script(script, cur_in, cur) if style is None or script != cur["script"] else {"hard": [], "warnings": [], "soft": []}
+    checked = (check_script(script, cur_in, target) if style is None or script != cur["script"] or no_cue_changed
+               else {"hard": [], "warnings": [], "soft": []})
     for v in checked["hard"]:
         say(f"  거절: 씬 {scene} {describe(v)}")
     for v in checked["warnings"]:
@@ -416,7 +479,9 @@ def apply_scene_edit(
     }
     if style is not None:  # 자막 크기를 보냈을 때만 기록에 더한다 (대본만 고치면 기록 항목이 지금과 같다)
         entry = {**entry, **({"kind": "subtitle"} if script == cur["script"] else {}), "subtitle": _subtitle_record(style)}
-    if script == cur["script"] and (style is None or style[0] == style[1]):
+    if no_cue_changed:  # 강조를 빼거나 되살렸을 때만 기록에 더한다 (번호만)
+        entry = {**entry, "no_cue": {"before": scene_no_cue(cur), "after": scene_no_cue(target)}}
+    if script == cur["script"] and not no_cue_changed and (style is None or style[0] == style[1]):
         say(f"씬 {scene}: 대본이 그대로라 다시 만들지 않습니다")
         return {**entry, "changed": False}
     if real and script != cur["script"]:  # 숫자만 남긴다 (새로 부를 음성 글자 = 캐시에 없는 씬의 음성 글자 합계). 자막 크기만이면 음성 수정이 아니다
@@ -435,18 +500,18 @@ def apply_scene_edit(
     os.close(fd)
     try:
         return _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice,
-                             subtitle=style[1] if style is not None else _KEEP, on_fail=on_fail)  # fmt: skip
+                             subtitle=style[1] if style is not None else _KEEP, on_fail=on_fail, no_cue=no_cue)  # fmt: skip
     finally:
         rd.lock.unlink(missing_ok=True)
 
 
-def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice=None, subtitle=None, on_fail="failed") -> dict:  # noqa: ANN001
+def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice=None, subtitle=None, on_fail="failed", no_cue=None) -> dict:  # noqa: ANN001
     if not rd.original.exists():  # 첫 수정 전 대본 (덮어쓰지 않는다)
         _write_bytes_atomic(rd.original, scenes_bytes)
     if history is None:
         history = {"version": HISTORY_VERSION, "original_sha256": _sha256(rd.original.read_bytes()), "edits": []}
     n = len(history["edits"]) + 1
-    new_scenes = [*scenes[: scene - 1], _new_scene(scenes[scene - 1], script, subtitle), *scenes[scene:]]
+    new_scenes = [*scenes[: scene - 1], _new_scene(scenes[scene - 1], script, subtitle, no_cue), *scenes[scene:]]
     new_bytes = (json.dumps({"scenes": new_scenes}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     entry = {"n": n, **entry, "at": _now(), "finished_at": None, "state": "running", "error": None,
              "scenes_sha_before": _sha256(scenes_bytes), "scenes_sha_after": _sha256(new_bytes)}  # fmt: skip

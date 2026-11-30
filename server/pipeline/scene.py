@@ -16,7 +16,7 @@ from pathlib import Path
 
 from core.config import get_settings, resolve_voice
 from core.proc import run_limited
-from media.cues import ParsedScript, compute_cues, parse_markers
+from media.cues import CueMarkerError, ParsedScript, compute_cues, parse_markers
 from media.explainer import check_explainer, describe_warning, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
 from media.speech import Lexicon, Speech, timing_record, to_speech
@@ -224,6 +224,16 @@ def diagnose_mismatch(clean_text: str, stamps: list[CharTimestamp]) -> str | Non
     )
 
 
+def render_script(data: dict) -> str:
+    """렌더에 쓸 대본: script_gen.normalize_markers 로 보정한 것. 보정할 수 없으면 원래 대본."""
+    from pipeline.script_gen import normalize_markers  # script_gen 은 무거워서 씬을 렌더할 때만 가져온다
+
+    try:
+        return normalize_markers(data["script"], data)[0]
+    except (CueMarkerError, KeyError, TypeError):
+        return data["script"]
+
+
 def speech_request(
     script: str, tts_mode: str, lexicon: Lexicon | None = None, context: tuple[str | None, str | None] = (None, None)
 ) -> tuple[ParsedScript, Speech, dict]:
@@ -279,8 +289,11 @@ def run_scene(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # 렌더 직전 마커 보정 (저장할 때와 같은 함수): 중복은 첫 것만, no_cue(일부러 뺀 강조)는 강조 없음, 그 밖에 빠진 마커는 넣는다.
+    # 마커만 바뀌어 음성 글자·음성 캐시는 그대로다. 모양이 틀린 대본은 그대로 (아래 parse 가 예전처럼 오류를 낸다)
+    script = render_script(data)
     # 목소리 설정·앞뒤 글: real 에서 설정을 바꿨을 때만 값이 있다 (기본은 {} 라 요청이 예전과 같다)
-    parsed, speech, tts_opts = speech_request(data["script"], tts_mode, lexicon, context)
+    parsed, speech, tts_opts = speech_request(script, tts_mode, lexicon, context)
     tts_result = tts.synthesize(speech.text, voice, tts_opts)  # 마커 제거본만
     cue_result = compute_cues(speech.parsed, tts_result.char_timestamps)  # 마커는 음성 글자 위치로 옮긴 것
 
