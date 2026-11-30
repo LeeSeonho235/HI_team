@@ -214,7 +214,7 @@ def start(job_id: str, entries: dict, manager: JobManager, usage: real_run.Usage
     extra = {"layout": layout} if layout is not es.LAYOUT_DECK else {}
     voice = se.real_voice(store, job_dir)
     if not changed or not rebuild:  # 지금 대본에 그 낱말이 없다 / 저장만 하기로 했다: 저장만 (렌더 없음, 바로 끝난다)
-        manager.glossary_fn(out, entries, say=lambda _m: None, **extra, **({} if rebuild else {"rebuild": False}),
+        manager.glossary_fn(out, entries, say=lambda _m: None, on_fail=es.ON_FAIL_API, **extra, **({} if rebuild else {"rebuild": False}),
                             **({"allow_real": True, "tts": _NoTTS()} if voice else {}))  # fmt: skip
         record_added(job_dir, entries, before)
         return {"job_id": job_id, "state": "done", "changed": False, "scenes": []}
@@ -233,7 +233,7 @@ def start(job_id: str, entries: dict, manager: JobManager, usage: real_run.Usage
 
     def work(d: Path, _on_progress) -> None:  # noqa: ANN001
         try:
-            manager.glossary_fn(out, entries, say=lambda _m: None, **extra, **tts_extra)
+            manager.glossary_fn(out, entries, say=lambda _m: None, on_fail=es.ON_FAIL_API, **extra, **tts_extra)
         except BaseException as e:  # noqa: BLE001  (실패하면 용어집과 영상은 고치기 전 그대로다)
             se.settle_real(usage, hold, tts_extra)
             if not isinstance(e, Exception):
@@ -354,7 +354,7 @@ def start_rebuild(job_id: str, targets: list[int], manager: JobManager, usage: r
 
     def work(d: Path, _on_progress) -> None:  # noqa: ANN001
         try:
-            manager.glossary_fn(out, {}, say=lambda _m: None, stale_targets=targets, **extra, **tts_extra)
+            manager.glossary_fn(out, {}, say=lambda _m: None, stale_targets=targets, on_fail=es.ON_FAIL_API, **extra, **tts_extra)
         except BaseException as e:  # noqa: BLE001  (실패하면 영상은 고치기 전 그대로다)
             se.settle_real(usage, hold, tts_extra)
             if not isinstance(e, Exception):

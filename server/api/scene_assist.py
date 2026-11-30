@@ -1040,7 +1040,7 @@ def apply_scene_change(
                 log.warning("assist undo clips not captured: %s", type(e).__name__)
         try:
             res = es._relecture(rd, entry, history, new_scenes, restore, {"scene": scene}, f"씬 {scene}", tts, render, probe, concat, voice,
-                                es.job_lexicon(rd.out), es.scene_lexicon_for(rd, new_scenes, {scene}))  # fmt: skip
+                                es.job_lexicon(rd.out), es.scene_lexicon_for(rd, new_scenes, {scene}), es.ON_FAIL_API)  # fmt: skip
         except BaseException:
             if clips_kept:
                 assist_undo.discard_clips(rd, scene)

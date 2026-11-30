@@ -314,6 +314,31 @@ def test_render_failure_restores_script(result):
     assert hist["edits"][-1]["state"] == "failed" and not (result / "edits/.lock").exists()
 
 
+def test_render_failure_with_on_fail_done_writes_the_final_state_once(result, monkeypatch):
+    """API 가 넘기는 on_fail="done": 실패해도 강의 단계·작업은 done, 실패는 edit 에만. status.json 에 failed 를 한 번도 쓰지 않는다."""
+    written = []
+    orig = es._write_json_atomic
+
+    def record(path, data):
+        if Path(path) == result / "status.json":
+            written.append((data["state"], data["stages"]["lecture"]["state"], (data.get("edit") or {}).get("state")))
+        return orig(path, data)
+
+    monkeypatch.setattr(es, "_write_json_atomic", record)
+    with pytest.raises(EditError) as e:
+        edit(result, 3, scenes(result)[2]["script"].replace(OLD, NEW), CountingRender(fail_on=1), on_fail="done")
+    assert e.value.code == "render_failed"
+    assert written == [("running", "running", "running"), ("done", "done", "failed")]  # 시작, 그리고 최종 상태 한 번
+    st = json.loads((result / "status.json").read_text(encoding="utf-8"))
+    assert st["stages"]["lecture"]["error"] is None and st["edit"]["error"] == "render_failed"
+    edit(result, 3, scenes(result)[2]["script"].replace(OLD, NEW))  # done 이라 바로 다시 고칠 수 있다
+
+
+def test_on_fail_value_is_checked(result):
+    with pytest.raises(ValueError):
+        edit(result, 3, scenes(result)[2]["script"].replace(OLD, NEW), on_fail="ok")
+
+
 def test_after_failure_deck_rerun_recovers(result):
     with pytest.raises(EditError):
         edit(result, 3, scenes(result)[2]["script"].replace(OLD, NEW), CountingRender(fail_on=1))
