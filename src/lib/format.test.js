@@ -4,7 +4,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import {
   computeStages, deckEstimateText, deckLengthLine, rebuildRemainingText, remainingTimeText, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
-  jobHash, sceneRanges, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
+  jobHash, sceneRanges, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, videoKeyOf,
 } from './format.js'
 
 const ID = 'a'.repeat(32)
@@ -173,14 +173,22 @@ test('읽는 법(발음) 수정 오류 문구', () => {
   assert.match(errorText('glossary_too_large'), /낱말/)
 })
 
-test('다시 만든 영상 주소: 서명 주소에는 ?v= 를 붙이지 않는다 (로그인 켜짐, 붙이면 401)', () => {
-  const plain = '/api/jobs/abc/lectures/1/video'
-  const signed = `${plain}?exp=1793870000&sig=${'a'.repeat(64)}`
-  assert.equal(versionedUrl(plain, 0), plain)
-  assert.equal(versionedUrl(plain, 2), `${plain}?v=2`)
-  assert.equal(versionedUrl(signed, 0), signed)
-  assert.equal(versionedUrl(signed, 3), signed)
-  assert.equal(versionedUrl(undefined, 1), undefined)
+test('videoKeyOf: 서명 주소를 다시 받아 주소만 바뀌면 key 가 같다 (<video> 를 새로 만들지 않는다)', () => {
+  const path = '/api/jobs/abc/lectures/1/video'
+  const a = `${path}?exp=1793870000&sig=${'a'.repeat(64)}`
+  const b = `${path}?exp=1793872700&sig=${'b'.repeat(64)}` // 45분 뒤 다시 받은 서명 주소
+  assert.notEqual(a, b)
+  assert.equal(videoKeyOf(a, '18a-10'), videoKeyOf(b, '18a-10'))
+  assert.equal(videoKeyOf(`${path}?v=18a-10`, '18a-10'), videoKeyOf(a, '18a-10')) // 로그인이 꺼진 서버의 ?v= 도 key 에는 안 들어간다
+})
+
+test('videoKeyOf: 다시 만들기·덮어쓰기(버전이 바뀜)와 다른 강의는 key 가 달라 새로 불러온다', () => {
+  const path = '/api/jobs/abc/lectures/1/video'
+  const signed = `${path}?exp=1793870000&sig=${'a'.repeat(64)}`
+  assert.notEqual(videoKeyOf(signed, '18a-10'), videoKeyOf(signed, '18b-12')) // 같은 이름 파일을 덮어씀
+  assert.notEqual(videoKeyOf(signed, '18a-10'), videoKeyOf('/api/jobs/abc/lectures/2/video', '18a-10'))
+  assert.equal(videoKeyOf(undefined, '1'), '')
+  assert.equal(videoKeyOf(path, undefined), `${path}#`) // 버전이 없는 예전 응답도 그대로 동작
 })
 
 test('docLengthMode: 계산 전·추천 정상·10분 초과·추천 실패', async () => {

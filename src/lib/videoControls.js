@@ -107,3 +107,37 @@ export function shortcutFor(e) {
     default: return null
   }
 }
+
+// 영상 주소가 바뀌었을 때 할 일. prev·next: { key, src } (key 는 format.videoKeyOf)
+//   'remount': 새 영상 (다시 만들기·덮어쓰기로 버전이 바뀜, 다른 강의) → <video> 를 새로 만들고 처음부터
+//   'swap': 같은 영상의 주소만 바뀜 (서명을 다시 받음) → 같은 <video> 에서 주소만 바꾸고 재생 위치·재생 상태·배속을 되돌린다
+//   'none': 그대로
+export function sourceAction(prev, next) {
+  if (!prev || prev.key !== next.key) return 'remount'
+  return next.src && next.src !== prev.src ? 'swap' : 'none'
+}
+
+// 같은 <video> 의 주소만 바꾼다. 주소를 바꾸면 브라우저가 0초·멈춤·기본 배속으로 되돌리므로, 바꾸기 전 상태를 적어 두고
+// loadedmetadata 뒤에 되돌린다. 되돌리기 전에 또 바뀌면 처음 적어 둔 상태를 그대로 쓴다 (그 사이 위치는 0초라서). 적어 둔 상태를 돌려준다
+const pendingSwap = new WeakMap()
+export function swapSource(v, src) {
+  const pending = pendingSwap.get(v)
+  if (pending) v.removeEventListener('loadedmetadata', pending.restore)
+  const keep = pending ? pending.keep : { t: v.currentTime || 0, playing: !v.paused && !v.ended, rate: v.playbackRate || 1 }
+  const restore = () => {
+    v.removeEventListener('loadedmetadata', restore)
+    pendingSwap.delete(v)
+    const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : Infinity
+    if (keep.t > 0) v.currentTime = Math.min(keep.t, dur)
+    v.defaultPlaybackRate = keep.rate
+    v.playbackRate = keep.rate
+    if (keep.playing) {
+      const p = v.play()
+      if (p && typeof p.catch === 'function') p.catch(() => {}) // 브라우저가 자동 재생을 막으면 멈춘 채로 둔다
+    }
+  }
+  pendingSwap.set(v, { keep, restore })
+  v.addEventListener('loadedmetadata', restore)
+  v.src = src
+  return keep
+}

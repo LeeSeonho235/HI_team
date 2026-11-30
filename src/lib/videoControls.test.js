@@ -1,7 +1,8 @@
 // 실행: node --test src/lib/videoControls.test.js  (Node 내장 테스트 러너, 의존성 없음)
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { RATES, formatTime, parseRate, percent, rateLabel, shortcutFor, skipTo, stepRate, timeAtX } from './videoControls.js'
+import { RATES, formatTime, parseRate, percent, rateLabel, shortcutFor, skipTo, sourceAction, stepRate, swapSource, timeAtX } from './videoControls.js'
+import { videoKeyOf } from './format.js'
 
 test('skipTo: 0 ~ 영상 길이 안에서 옮긴다', () => {
   assert.equal(skipTo(30, -10, { duration: 100 }), 20)
@@ -228,4 +229,75 @@ test('놓는 이벤트를 놓쳐도 다음 움직임에서 마지막 위치로 �
     mv(70, 0), mv(80, 0), // 버튼이 이미 떼어짐
   ])
   assert.deepEqual(seen, [5, 9])
+})
+
+// 가짜 <video>: 주소를 바꾸면 브라우저처럼 0초·멈춤·기본 배속으로 돌아가고, fire('loadedmetadata') 로 메타데이터가 온 것처럼 한다
+function fakeVideo({ t = 0, paused = true, rate = 1, duration = 300 } = {}) {
+  const listeners = {}
+  const v = {
+    currentTime: t, paused, ended: false, playbackRate: rate, defaultPlaybackRate: 1, duration, plays: 0, _src: 'a',
+    get src() { return this._src },
+    set src(x) { this._src = x; this.currentTime = 0; this.paused = true; this.playbackRate = this.defaultPlaybackRate; this.duration = NaN },
+    addEventListener(e, f) { (listeners[e] ||= []).push(f) },
+    removeEventListener(e, f) { listeners[e] = (listeners[e] || []).filter((g) => g !== f) },
+    play() { this.paused = false; this.plays += 1; return Promise.resolve() },
+    fire(e) { [...(listeners[e] || [])].forEach((f) => f()) },
+    count: (e) => (listeners[e] || []).length,
+  }
+  return v
+}
+
+test('sourceAction: 서명만 바뀌면 swap(다시 마운트하지 않음), 버전·강의가 바뀌면 remount, 같으면 none', () => {
+  const path = '/api/jobs/abc/lectures/1/video'
+  const a = `${path}?exp=1&sig=${'a'.repeat(64)}`
+  const b = `${path}?exp=2&sig=${'b'.repeat(64)}`
+  const prev = { key: videoKeyOf(a, 'v1'), src: a }
+  assert.equal(sourceAction(prev, { key: videoKeyOf(b, 'v1'), src: b }), 'swap') // 45분마다 서명 주소를 다시 받음
+  assert.equal(sourceAction(prev, { key: videoKeyOf(a, 'v1'), src: a }), 'none')
+  assert.equal(sourceAction(prev, { key: videoKeyOf(b, 'v2'), src: b }), 'remount') // 다시 만들어 덮어씀: 새 서명 주소로 새로 불러온다
+  assert.equal(sourceAction(prev, { key: videoKeyOf('/api/jobs/abc/lectures/2/video', 'v1'), src: 'x' }), 'remount')
+  assert.equal(sourceAction(null, { key: 'k', src: a }), 'remount')
+})
+
+test('swapSource: 주소를 바꾼 뒤 재생 위치·재생 상태·배속을 되돌린다', async () => {
+  const v = fakeVideo({ t: 125.4, paused: false, rate: 1.5 })
+  const keep = swapSource(v, 'b')
+  assert.deepEqual(keep, { t: 125.4, playing: true, rate: 1.5 })
+  assert.equal(v.src, 'b')
+  assert.equal(v.currentTime, 0) // 메타데이터 전에는 브라우저가 0초로 돌려 둔 상태
+  v.duration = 300
+  v.fire('loadedmetadata')
+  assert.equal(v.currentTime, 125.4)
+  assert.equal(v.playbackRate, 1.5)
+  assert.equal(v.defaultPlaybackRate, 1.5)
+  assert.equal(v.paused, false)
+  assert.equal(v.plays, 1)
+  assert.equal(v.count('loadedmetadata'), 0) // 한 번만 되돌린다
+})
+
+test('swapSource: 멈춰 있던 영상은 멈춘 채로, 메타데이터 전에 또 바뀌면 처음 위치를 쓴다', () => {
+  const v = fakeVideo({ t: 42, paused: true, rate: 2 })
+  swapSource(v, 'b')
+  swapSource(v, 'c') // 되돌리기 전에 또 바뀜 (이때 currentTime 은 0)
+  assert.equal(v.count('loadedmetadata'), 1)
+  v.duration = 300
+  v.fire('loadedmetadata')
+  assert.equal(v.src, 'c')
+  assert.equal(v.currentTime, 42)
+  assert.equal(v.playbackRate, 2)
+  assert.equal(v.paused, true)
+  assert.equal(v.plays, 0)
+})
+
+test('swapSource: 0초면 위치를 건드리지 않고, 영상 길이를 넘지 않는다', () => {
+  const v = fakeVideo({ t: 0 })
+  swapSource(v, 'b')
+  v.duration = 300
+  v.fire('loadedmetadata')
+  assert.equal(v.currentTime, 0)
+  const w = fakeVideo({ t: 500 })
+  swapSource(w, 'b')
+  w.duration = 300
+  w.fire('loadedmetadata')
+  assert.equal(w.currentTime, 300)
 })

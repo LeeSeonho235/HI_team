@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { fetchDownload, renameJob, setVisibility } from '../api'
-import { errorText, formatDuration, versionedUrl } from '../lib/format'
+import { errorText, formatDuration, videoKeyOf } from '../lib/format'
 import SceneEditor from './SceneEditor'
 import ScriptView from './ScriptView'
 import VideoPlayer from './VideoPlayer'
@@ -47,7 +47,6 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
     const el = titleInput.current
     if (titleOpen && el) el.setSelectionRange(el.value.length, el.value.length)
   }, [titleOpen])
-  const [version, setVersion] = useState(0)
   const canEdit = job.can_edit !== false // 로그인이 꺼진 서버는 can_edit 가 없다 (예전처럼 누구나 고친다)
   const sharing = 'visibility' in job // 로그인이 켜진 서버만
   const [vis, setVis] = useState(job.visibility)
@@ -96,7 +95,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
         title={title.trim() || job.name}
         onClose={() => setShown(null)}
         onFinish={() => setShown('final')}
-        onSaved={() => { setVersion((v) => v + 1); onRefresh() }}
+        onSaved={onRefresh} // 새로 받은 응답의 video_version 이 바뀌어 새 영상으로 바뀐다
         onDirtyChange={onDirtyChange}
       />
     )
@@ -168,7 +167,9 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
       setPptxBusy(false)
     }
   }
-  const videoUrl = lecture && versionedUrl(lecture.video_url, version) // 서명 주소에는 ?v= 를 붙이지 않는다 (붙이면 401)
+  // 주소는 서버가 준 그대로 (서명 주소, 로그인이 꺼지면 ?v=버전). <video key> 는 경로 + 영상 버전이라 서명만 바뀌면(45분마다 다시 받음) 새로 만들지 않는다
+  const videoUrl = lecture && lecture.video_url
+  const videoKey = lecture ? videoKeyOf(lecture.video_url, lecture.video_version) : ''
 
   return (
     <section className={final ? 'panel result-panel is-final' : 'panel result-panel'} aria-labelledby="result-title">
@@ -260,7 +261,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
               </button>
             ))}
           </div>
-          <VideoPlayer videoRef={videoRef} videoKey={videoUrl} src={videoUrl} onRetry={onRefresh}>
+          <VideoPlayer videoRef={videoRef} videoKey={videoKey} src={videoUrl} onRetry={onRefresh}>
             이 브라우저는 영상 재생을 지원하지 않아요.
           </VideoPlayer>
           {/* 최종 영상 화면: 영상 아래 왼쪽에 공개 범위, 오른쪽에 [대본 수정하기] [최종 영상] (제목·안내는 위로 옮김) */}

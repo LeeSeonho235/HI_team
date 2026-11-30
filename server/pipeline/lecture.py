@@ -20,7 +20,6 @@ CLI 안전장치: --dry-run 은 씬별 음성 글자 수(발음 사전 적용 �
 import argparse
 import hashlib
 import json
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -533,7 +532,9 @@ def run_lecture(
         lec_warnings = list(lec["warnings"])
         method = "copy"
         if len(idxs) == 1:
-            shutil.copyfile(clips[0][0], out_mp4)
+            # 씬 하나도 파일 복사 대신 concat(-c copy + FASTSTART)으로 다시 쓴다: 재인코딩 없이 moov 를 앞에 두어
+            # 렌더러 출력이 언제 바뀌어도 바로 탐색되게 (여러 씬과 같은 방식)
+            concat(clips, out_dir / f"lecture_{li}.concat.txt", out_mp4, False)
             method = "single_copy"
         else:
             reencode = len(sigs) > 1
