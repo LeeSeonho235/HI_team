@@ -36,6 +36,7 @@ from pipeline.deck_to_video import STAGE_DIRS, summarize_lecture
 from pipeline.lecture import ConcatError, LectureParamError, ffmpeg_concat, probe_media, run_lecture, speech_plan
 from pipeline.scene import Renderer, RenderError, SceneInputError, remotion_render, validate_input
 from pipeline.script_gen import (
+    ANY_ORDER_TEMPLATES,
     WARNABLE_KINDS,
     Violation,
     describe_numbers,
@@ -50,7 +51,12 @@ HISTORY_VERSION = 1
 APPLIED_FILE = "glossary_applied.json"  # 읽는 법을 저장만 했을 때(rebuild 안 함) 아직 안 만든 씬들이 만들어진 때의 용어집 (없으면 모든 씬이 지금 용어집)
 MAX_SCRIPT_BYTES = 8192  # --script-file 크기 상한
 MAX_LENGTH_RATIO = 2.0  # 마커를 뺀 글자 수가 목표의 이 배수를 넘으면 거절 (그 아래 분량 위반은 경고만)
-CHANGE_KINDS = ("script", "subtitle")  # 지금 고칠 수 있는 것 (subtitle: 자막 크기). 화면 글·템플릿은 기업 답변 뒤에 kind 를 늘린다
+CHANGE_KINDS = ("script", "subtitle")
+# 사용자가 고친 대본의 강조 마커 순서 규칙 (마커 id 는 항목 번호 그대로, 위치만 바뀐다. 큐는 id 로 항목에 붙는다).
+#   free: 순서 자유 (ANY_ORDER_TEMPLATES: title_bullets, cards. 항목이 처음부터 다 보이고 말하는 항목만 강조된다)
+#   warn: 경고만 하고 저장 (steps·checklist·definition·설명형 explain_*: 말하는 순서대로 나타나거나 진행 표시가 붙어 화면 흐름이 어색할 수 있다)
+#   strict: 바꾸면 거절 (그 밖: 그림 e1 이 있는 image_focus·slide_image 등, 예전과 같다)
+ORDER_WARN_TEMPLATES = ("steps", "checklist", "definition")  # 지금 고칠 수 있는 것 (subtitle: 자막 크기). 화면 글·템플릿은 기업 답변 뒤에 kind 를 늘린다
 
 ERROR_IDS: dict[type, str] = {
     SceneInputError: "scene_input_invalid",
@@ -203,6 +209,15 @@ def read_script_file(path: Path) -> str:
 # ---------------------------------------------------------------- 대본 검사
 
 
+def marker_order_rule(template: str) -> str:
+    """free | warn | strict (위 ORDER_WARN_TEMPLATES 설명)."""
+    if template in ANY_ORDER_TEMPLATES:
+        return "free"
+    if template in ORDER_WARN_TEMPLATES or is_explainer(template):
+        return "warn"
+    return "strict"
+
+
 def check_script(script: str, scene_in: dict, scene_out: dict) -> dict:
     """{"hard": [...], "warnings": [...], "soft": [...]} (Violation). hard 가 있으면 거절.
 
@@ -210,9 +225,11 @@ def check_script(script: str, scene_in: dict, scene_out: dict) -> dict:
     """
     target = scene_in["target_chars"]
     n_markers = len(scene_markers(scene_out))
-    violations = validate_script(script, target, n_markers)
-    hard = [v for v in violations if not v.soft and v.kind not in WARNABLE_KINDS]
-    warnings = [v for v in violations if v.kind in WARNABLE_KINDS]
+    rule = marker_order_rule(scene_out.get("template", ""))
+    violations = validate_script(script, target, n_markers, any_order=rule == "free")
+    warnable = WARNABLE_KINDS | ({"marker_order"} if rule == "warn" else set())  # 순서만 바뀐 것은 경고 (개수·번호가 틀리면 그대로 거절)
+    hard = [v for v in violations if not v.soft and v.kind not in warnable]
+    warnings = [v for v in violations if v.kind in warnable]
     chars = _clean_chars(script)
     if chars is not None and chars > target * MAX_LENGTH_RATIO:
         hard.append(Violation("too_long", {"chars": chars, "max": int(target * MAX_LENGTH_RATIO), "target": target}))

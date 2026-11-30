@@ -110,8 +110,10 @@ def test_check_base_unit():
     assert scene_assist.check_base("  " + cur["script"] + "\n", cur, cur_in) is None  # 앞뒤 공백만 다르면 저장된 대본
     changed = "{{e1}}첫 문장을 고쳤어요. {{e2}}둘째 문장이에요."
     assert scene_assist.check_base(" " + changed + " ", cur, cur_in) == changed
+    swapped = "{{e2}}둘째 문장이에요. {{e1}}첫 문장이에요."  # 설명형은 순서를 바꿔도 경고만 (저장 검사와 같다)
+    assert scene_assist.check_base(swapped, cur, cur_in) == swapped
     with pytest.raises(scene_assist.ApiError):
-        scene_assist.check_base("{{e2}}둘째. {{e1}}첫째.", cur, cur_in)  # 마커 순서 위반
+        scene_assist.check_base("{{e2}}둘째. 첫째.", cur, cur_in)  # 마커가 빠짐
 
 
 def test_error_code_has_message_and_status():

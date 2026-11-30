@@ -53,9 +53,26 @@ def test_unchanged_table_does_not_call_the_ai(ctx):
     assert len(llm.calls) == calls
 
 
-def test_answer_that_moves_the_marks_is_asked_again_then_refused(ctx):
+def test_answer_that_only_reorders_the_marks_is_accepted(ctx):
+    """[대본도 맞추기]가 마커 순서만 바꾼 대본(번호·개수 그대로)을 돌려주면 받는다 (표는 설명형이라 저장 때 경고만)."""
+    import re
+
     answer = table_answer(ctx)
-    broken = answer["script"].replace("{{e1}}", "").replace("{{e2}}", "{{e2}}{{e1}}")
+    ids = re.findall(r"\{\{(e[0-9]+)\}\}", answer["script"])
+    it = iter(reversed(ids))
+    reordered = re.sub(r"\{\{e[0-9]+\}\}", lambda _m: "{{" + next(it) + "}}", answer["script"])
+    assert reordered != answer["script"]
+    llm, body, _ = table_proposal(ctx, {"script": reordered})
+    calls = len(llm.calls)
+    r = sync(ctx, body["proposal_id"], EDIT)
+    assert r.status_code == 200, r.text
+    assert re.findall(r"\{\{(e[0-9]+)\}\}", r.json()["script"]) == list(reversed(ids))
+    assert len(llm.calls) == calls + 1  # 순서 때문에 다시 묻지 않았다
+
+
+def test_answer_that_drops_a_mark_is_asked_again_then_refused(ctx):
+    answer = table_answer(ctx)
+    broken = answer["script"].replace("{{e1}}", "")  # 마커를 지움 (개수·번호가 다름)
     llm, body, _ = table_proposal(ctx, {"script": broken})
     calls = len(llm.calls)
     r = sync(ctx, body["proposal_id"], EDIT)

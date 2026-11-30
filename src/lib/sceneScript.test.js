@@ -71,7 +71,8 @@ test('checkMessage: README 의 문구', () => {
   assert.equal(checkMessage({ kind: 'too_long', chars: 410, target: 200, max: 400 }),
     '410자예요. 목표 200자의 두 배(400자)를 넘으면 저장할 수 없어요')
   assert.equal(checkMessage({ kind: 'sentence_too_long', sentence: 3, chars: 58, max: 50 }), '3번째 문장이 58자예요 (50자 권장)')
-  assert.match(checkMessage({ kind: 'marker_order' }), /강조 표시/)
+  assert.match(checkMessage({ kind: 'marker_order' }), /순서를 바꿀 수 없어요/) // 거절 (그 밖의 화면)
+  assert.match(checkMessage({ kind: 'marker_order' }, 'warn'), /저장은 되지만/) // 경고 (steps·checklist·definition·설명형)
   assert.equal(checkMessage({ kind: 'new_kind' }), '검사 항목: new_kind')
 })
 
@@ -122,12 +123,15 @@ test('sentenceTimeline: 원문 위치 (from/to) 로 문장을 되찾을 수 있�
   for (const x of tl) assert.equal(script.slice(x.from, x.to), x.raw)
 })
 
-test('replaceWholeScript: 글은 고치고 강조 표시는 지킨다', () => {
+test('replaceWholeScript: 글은 고치고 강조 표시는 지킨다 (순서는 바꿔도 된다)', () => {
   const script = '도입. {{e1}}가. {{e2}}나.'
   assert.equal(replaceWholeScript(script, '새 도입. ①가 고침. ②나.').script, '새 도입. {{e1}}가 고침. {{e2}}나.')
   assert.equal(replaceWholeScript(script, '①②').script, '{{e1}}{{e2}}') // 말 없는 강조는 경고만 (검사가 본다)
   assert.match(replaceWholeScript(script, '도입. 가. ②나.').error, /강조 표시/)
-  assert.match(replaceWholeScript(script, '②가. ①나.').error, /강조 표시/)
+  // 순서 바꾸기: 개수·번호가 같으면 통과 (마커 id 는 그대로, 자리만 바뀐다. 화면 종류별 경고·거절은 서버 검사가 한다)
+  assert.equal(replaceWholeScript(script, '②나 먼저. ①가.').script, '{{e2}}나 먼저. {{e1}}가.')
+  assert.equal(replaceWholeScript(script, '도입. ①②가. 나.').script, '도입. {{e1}}{{e2}}가. 나.') // 다른 문장으로 옮겨도 된다
+  assert.match(replaceWholeScript(script, '①가. ①나.').error, /지우거나 새로 넣을 수 없어요/) // 번호가 바뀌면 (②를 지우고 ①을 더함) 안 된다
   assert.match(replaceWholeScript(script, '①가. ②나. ③다.').error, /강조 표시/)
   assert.equal(replaceWholeScript('강조 없음.', '고친 글.').script, '고친 글.')
 })
@@ -144,6 +148,9 @@ test('markersToCircled / circledToMarkers / replaceSentence', () => {
   assert.deepEqual(sentenceTimeline(merged, 10, []).map((l) => l.text), ['첫 문장 고침.', '둘째 문장이에요.'])
   assert.match(replaceSentence(script, line, '다음은 부분 교체예요.').error, /강조 표시/)
   assert.match(replaceSentence(script, line, '①②').error, /강조 표시/)
+  const two = '도입. {{e1}}가와 {{e2}}나를 봐요.' // 한 문장 안에서 순서 바꾸기는 된다
+  const [, both] = sentenceTimeline(two, 10, [])
+  assert.equal(replaceSentence(two, both, '②나와 ①가를 봐요.').script, '도입. {{e2}}나와 {{e1}}가를 봐요.')
   assert.match(replaceSentence(script, line, '②').error, /비울 수 없어요/)
   const [first] = sentenceTimeline('도입이에요. {{e1}}가', 5, [])
   assert.equal(replaceSentence('도입이에요. {{e1}}가', first, '').script, ' {{e1}}가') // 강조 없는 문장은 지울 수 있다

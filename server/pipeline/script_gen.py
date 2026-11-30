@@ -1269,12 +1269,10 @@ def run_script_gen(
                 f"씬 {i} 대본 생성 실패, 중단합니다 ({error or ', '.join(v.kind for v in violations)}). "
                 f"{out_dir / 'errors.json'} 참고"
             ) from cause
-        # 강조 마커를 그 항목을 말하는 어절 앞으로 (음성 글자는 그대로). align_markers 는 찾을 말을 대본에 나온 k번째 마커에 짝지으므로
-        # 마커 번호로 찾아 대본 순서대로 넘긴다 (ANY_ORDER_TEMPLATES 는 e3, e2, e1 순서도 통과한다. 순서가 맞으면 예전과 같은 목록)
-        by_id = dict(zip(scene_markers(scene), cue_targets(scene), strict=True))
-        order = [m.id for m in parse_markers(script).markers] if script and _markers_ok(script) else []
-        targets = [by_id[mid] for mid in order] if set(order) == set(by_id) else cue_targets(scene)  # 집합이 다르면 align 이 손대지 않는다
-        script, cue_moves = align_markers(script, targets)
+        # 강조 마커를 그 항목을 말하는 어절 앞으로 (음성 글자는 그대로). 마커 id 로 항목 글을 짝짓는다
+        # (ANY_ORDER_TEMPLATES 는 e3, e2, e1 순서도 통과한다. 집합이 다르면 align 이 손대지 않는다)
+        targets = dict(zip(scene_markers(scene), cue_targets(scene), strict=True))
+        script, cue_moves = (align_markers(script, targets) if script and _markers_ok(script) else (script, []))
         moved_total += len(cue_moves)
         if cue_moves and marker_warn:  # 마커를 낱말 앞으로 옮겨 고쳐진 곳은 경고에서 뺀다 (옮긴 뒤 대본으로 다시 검사)
             marker_warn = marker_word_violations(script, bool(scene.get("image")))

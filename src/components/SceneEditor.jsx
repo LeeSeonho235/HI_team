@@ -1197,7 +1197,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             <ul ref={checksRef} className="scene-edit-checks" aria-label="검사 결과">
               <li className="is-err">이대로는 만들 수 없어요. 빨간 항목을 고친 뒤 다시 눌러 주세요.</li>
               {result.errors.map((v, k) => <li key={`e${k}`} className="is-err">{checkMessage(v)}</li>)}
-              {result.warnings.map((v, k) => <li key={`w${k}`} className="is-warn">{checkMessage(v)}</li>)}
+              {result.warnings.map((v, k) => <li key={`w${k}`} className="is-warn">{checkMessage(v, 'warn')}</li>)}
               {notes.map((n, k) => <li key={`n${k}`} className={`is-${n.level}`}>{n.text}</li>)}
             </ul>
           )}

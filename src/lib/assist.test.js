@@ -169,7 +169,9 @@ test('미리보기에서 고치기: 표 칸 읽기, 바뀐 칸만 edit 으로, �
   assert.deepEqual(applyEdit({ ...after, template: 'explain_lines' }, { title: ' 고친 제목', bullets: ['고친 글', '행2'] }), { title: '고친 제목', bullets: ['고친 글', '행2'] })
   assert.equal(marksKept(after.script, '①고친 문장. ②둘째.'), true)
   assert.equal(marksKept(after.script, '고친 문장. ②둘째.'), false)
-  assert.equal(marksKept(after.script, '②고친 문장. ①둘째.'), false)
+  assert.equal(marksKept(after.script, '②고친 문장. ①둘째.'), true) // 순서 바꾸기는 된다 (서버가 화면 종류별로 정한다)
+  assert.equal(marksKept(after.script, '①고친 문장. ①둘째.'), false) // 번호가 바뀌면 안 된다
+  assert.equal(marksKept(after.script, '①②고친 문장. ③둘째.'), false) // 새로 넣으면 안 된다
 })
 
 test('표시 칸 표의 칸 값은 영상과 같은 기호로 보인다 (check -> ✓, x -> ✗, none -> -), 다른 글은 그대로', () => {
@@ -205,4 +207,12 @@ test('표로 바꿔 달라는 요청이 그대로 돌아오면 비교할 내용�
   for (const t of ['1번 장면을 표(비교)로 바꿔 주세요', '표로 만들어 줘', '표 만들어 주세요', '두 안을 비교해 줘']) assert.equal(sameText(t), ASSIST_SAME_TABLE, t)
   for (const t of ['숫자를 크게 강조해 주세요', '목표를 더 쉽게', '발표하듯이 써 줘', '표시를 줄여 줘', '표현을 바꿔 줘', '']) assert.equal(sameText(t), ASSIST_SAME, t)
   assert.equal(asksTable(null), false)
+})
+
+test('noticeLines: 강조 순서 경고 (steps·checklist·definition·설명형에서 순서를 바꾼 제안은 저장되고 경고만)', async () => {
+  const { noticeLines } = await import('./assist.js')
+  const lines = noticeLines({ warnings: [{ kind: 'marker_order', detail: {} }] })
+  assert.equal(lines.length, 1)
+  assert.equal(lines[0].level, 'warn')
+  assert.match(lines[0].text, /순서가 화면 순서와 달라요. 저장은 되지만/)
 })

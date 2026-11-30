@@ -353,7 +353,7 @@ def test_build_accepts_a_valid_answer_and_drops_foreign_fields():
     ({"bullets": ["하나", "둘", "셋", "넷", "다섯"]}, "shape"),
     ({"template": "title_bullets", "bullets": ["열다섯글자를넘기는아주긴항목입니다", "둘"]}, "item_chars"),
     ({"script": "마커 없는 대본."}, "marker_set"),
-    ({"script": "{{e2}}둘째. {{e1}}첫째."}, "marker_order"),
+    ({"template": "image_focus", "script": "{{e2}}둘째. {{e1}}첫째."}, "template"),  # 그림 템플릿은 도우미가 고를 수 없다 (순서 거절 전에)
     ({"title": ""}, "title"),
     ({"bullets": ["하나", " "]}, "bullets"),
     ({"template": "slide_image", "bullets": []}, "template"),
@@ -364,10 +364,19 @@ def test_build_rejects_rule_breaking_answers(kw, kind):
     assert not b.ok and kind in b.hard and b.issues
 
 
-def test_build_keeps_the_existing_marker_order_rule():
-    cur, cur_in = scene_pair()  # 기존 수정(check_script)과 같다: 순서가 다르면 title_bullets 도 거절
+def test_build_follows_the_marker_order_rule_of_check_script():
+    """도우미가 순서를 바꾼 제안: 저장 검사(check_script)와 같은 규칙.
+    title_bullets·cards 는 통과 (경고 없음), explain_* 는 통과하고 경고 (다시 묻지 않는다), 번호가 틀리면 거절."""
+    cur, cur_in = scene_pair()
     swapped = "{{e2}}둘째 문장이에요. {{e1}}첫 문장이에요."
-    assert "marker_order" in scene_assist.build(out(template="title_bullets", script=swapped), cur, cur_in).hard
+    for template in ("title_bullets", "cards"):
+        b = scene_assist.build(out(template=template, script=swapped), cur, cur_in)
+        assert b.ok and b.hard == [] and "marker_order" not in [w.get("kind") for w in b.warnings], template
+        assert b.scene["script"] == swapped  # 마커 번호·자리 그대로
+    b = scene_assist.build(out(script=swapped), cur, cur_in)  # explain_flow
+    assert b.ok and b.hard == [] and {"kind": "marker_order"} in b.warnings
+    assert not any("순서" in i for i in b.issues)  # 순서 경고로는 다시 묻지 않는다 (issues 는 분량 경고뿐)
+    assert "marker_set" in scene_assist.build(out(template="title_bullets", script="{{e2}}둘째. {{e3}}첫째."), cur, cur_in).hard
 
 
 def test_build_applies_display_terms_like_the_original_pipeline():
