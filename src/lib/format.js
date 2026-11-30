@@ -333,6 +333,20 @@ export const deckEstimateText = (est) => {
   return `약 ${est.minutes}분 영상으로 만들어져요`
 }
 
+// PPT 화면의 예상 길이 줄 (문서 화면의 분량 안내 줄과 같은 동작). est: 이 파일의 어림 결과({minutes}) 또는 null(실패·아직),
+// estimating: 이 파일을 아직 어림하는 중, slow: 오래 걸린다, last: 앞에 보이던 줄({text, tone, minutes}).
+// 돌려주는 것: { shown: 보일 줄(접히는 동안에도 마지막 줄), open: 펼칠지 }.
+// 길이가 나오면 "약 N분"(ok), 오래 걸리면 "계산하고 있어요"(loading), 다른 파일로 다시 어림하는 동안은 앞 줄을 그대로 펼쳐 둔다 (깜빡이지 않게).
+// 파일이 없거나 어림하지 못하면 접는다 (접히는 동안 마지막 글은 남긴다)
+export function deckLengthLine({ est, estimating, slow, last }) {
+  const text = deckEstimateText(est)
+  const now = text
+    ? { text, tone: 'ok', minutes: est.minutes }
+    : estimating && slow ? { text: deckEstimateText('loading'), tone: 'loading', minutes: null } : null
+  const shown = now || last || { text: '', tone: 'loading', minutes: null }
+  return { shown, open: Boolean(now) || (Boolean(estimating) && Boolean(shown.text)) }
+}
+
 // max_chars 가 0(서버가 한도를 끈 경우)이면 한도 문구를 숨긴다
 export const realAutoNotice = (config) => (config && config.real_auto
   ? (Number(config.real_auto.max_chars) > 0
