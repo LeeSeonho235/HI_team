@@ -286,6 +286,17 @@ def _overall(stages: dict) -> str:
     return "done" if all(x == "done" for x in states) else "pending"
 
 
+# 다시 만들기가 실패했을 때 강의 단계에 남길 상태: "failed"(CLI 기본, 다음 deck_to_video 가 그 단계를 다시 만든다)
+# | "done"(API: 영상은 고치기 전 그대로이고 실패는 edit 에만. API 의 finish_edit_failed 가 쓰는 최종 상태와 같다)
+ON_FAIL = ("failed", "done")
+ON_FAIL_API = "done"  # 웹 API 가 넘기는 값 (api/scene_edit, pronunciation, scene_assist)
+
+
+def _check_on_fail(on_fail: str) -> None:
+    if on_fail not in ON_FAIL:
+        raise ValueError(f"on_fail 은 {'|'.join(ON_FAIL)} 중 하나여야 합니다 (현재: {on_fail!r})")
+
+
 def _update_status(rd: ResultDir, lecture: dict, edit: dict) -> None:
     st = _read_json(rd.status)
     st["stages"]["lecture"].update(lecture)
@@ -325,6 +336,7 @@ def apply_scene_edit(
     say: Callable[[str], None] = print,
     layout: Layout = LAYOUT_DECK,
     allow_real: bool = False,
+    on_fail: str = "failed",
 ) -> dict:
     """씬 하나를 고치고 그 강의들을 다시 만든다. scene 은 1부터 (scenes/NN, deck_result 와 같은 번호).
 
@@ -332,6 +344,7 @@ def apply_scene_edit(
     dry_run: 검사만 하고 아무 파일도 쓰지 않는다. layout: 단계 폴더·결과 파일 이름 (흐름 B 는 LAYOUT_DOC, out 은 <작업>/video).
     allow_real: 진짜 음성 결과도 고친다 (tts 필수: 호출하는 쪽이 만든 provider. 여기서는 키를 읽거나 provider 를 만들지 않는다).
     """
+    _check_on_fail(on_fail)
     unknown = sorted(set(changes) - set(CHANGE_KINDS))
     if unknown or not changes:
         raise EditError("unsupported_change", f"지금은 대본(script)과 자막 크기(subtitle)만 고칠 수 있습니다 (받은 것: {', '.join(unknown) or '없음'})")
@@ -405,12 +418,12 @@ def apply_scene_edit(
     os.close(fd)
     try:
         return _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice,
-                             subtitle=style[1] if style is not None else _KEEP)  # fmt: skip
+                             subtitle=style[1] if style is not None else _KEEP, on_fail=on_fail)  # fmt: skip
     finally:
         rd.lock.unlink(missing_ok=True)
 
 
-def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice=None, subtitle=None) -> dict:  # noqa: ANN001
+def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice=None, subtitle=None, on_fail="failed") -> dict:  # noqa: ANN001
     if not rd.original.exists():  # 첫 수정 전 대본 (덮어쓰지 않는다)
         _write_bytes_atomic(rd.original, scenes_bytes)
     if history is None:
@@ -430,13 +443,15 @@ def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, 
         _write_bytes_atomic(rd.scenes, scenes_bytes)
 
     return _relecture(rd, entry, history, new_scenes, restore, {"scene": scene}, f"씬 {scene}",
-                      tts, render, probe, concat, voice, job_lexicon(rd.out), scene_lexicon_for(rd, new_scenes, {scene}))  # fmt: skip
+                      tts, render, probe, concat, voice, job_lexicon(rd.out), scene_lexicon_for(rd, new_scenes, {scene}), on_fail)  # fmt: skip
 
 
-def _relecture(rd, entry, history, scenes, restore, edit_info, label, tts, render, probe, concat, voice, lexicon, lexicon_for=None) -> dict:  # noqa: ANN001
+def _relecture(rd, entry, history, scenes, restore, edit_info, label, tts, render, probe, concat, voice, lexicon, lexicon_for=None, on_fail: str = "failed") -> dict:  # noqa: ANN001
     """강의 단계를 다시 돌리고 기록한다 (대본 수정·용어집 수정 공통). 캐시 덕에 음성 글자가 바뀐 씬만 새로 만든다.
 
-    실패하면 restore() 로 고친 것을 되돌리고 history·status 에 실패를 남긴 뒤 EditError. edit_info 는 status.edit 에 들어갈 값."""
+    실패하면 restore() 로 고친 것을 되돌리고 history·status 에 실패를 남긴 뒤 EditError. edit_info 는 status.edit 에 들어갈 값.
+    on_fail: 실패했을 때 강의 단계 상태 (ON_FAIL). API 는 "done" 을 넘겨 최종 상태를 한 번에 쓴다."""
+    _check_on_fail(on_fail)
     mode = subtitle_mode(rd)
     _update_status(rd, {"state": "running", "started_at": _now(), "finished_at": None, "error": None, "reused": False},
                    {"state": "running", **edit_info, "started_at": _now(), "finished_at": None, "error": None})  # fmt: skip
@@ -460,8 +475,12 @@ def _relecture(rd, entry, history, scenes, restore, edit_info, label, tts, rende
         entry.update(state="failed", error=code, finished_at=_now(), rendered_scenes=rendered)
         history["edits"].append(entry)
         _write_json_atomic(rd.history, history)
-        _update_status(rd, {"state": "failed", "finished_at": _now(), "error": code},
-                       {"state": "failed", "finished_at": _now(), "error": code})  # fmt: skip
+        now = _now()
+        # on_fail="done"(API): 최종 상태(강의 단계·작업 done + edit 에만 실패)를 한 번에 쓴다. API 는 어차피 finish_edit_failed 로 done 을 쓰므로
+        # 여기서 failed 를 먼저 쓰면 그 사이(수 ms) 폴링이 작업 failed 를 보고 멈출 수 있다.
+        # 기본 "failed"(CLI): 강의 단계를 failed 로 남겨 다음 deck_to_video 다시 실행이 그 단계를 다시 만들게 한다 (예전과 같다)
+        lecture = {"state": "done", "finished_at": now, "error": None} if on_fail == "done" else {"state": "failed", "finished_at": now, "error": code}
+        _update_status(rd, lecture, {"state": "failed", "finished_at": now, "error": code})
         if isinstance(e, Exception):
             msg = str(e) if code != "unexpected_error" else type(e).__name__
             raise EditError(code, f"{label} 다시 만들기 실패: {msg}") from e
@@ -637,6 +656,7 @@ def apply_glossary_edit(
     allow_real: bool = False,
     rebuild: bool = True,
     stale_targets: list[int] | None = None,
+    on_fail: str = "failed",
 ) -> dict:
     """이 영상 용어집(glossary.json)의 읽는 법을 바꾸고, 음성 글자가 바뀐 씬만 다시 만든다. 대본·자막 글자는 그대로다.
 
@@ -645,9 +665,10 @@ def apply_glossary_edit(
     rebuild=False: 바뀌는 씬이 있어도 저장만 한다 (고친 대본을 만들 때 함께 적용). 그 씬들은 glossary_applied.json 으로 낡은 씬이 된다 (stale_scenes).
     기록(history.json)에는 낱말 수와 씬 번호만 남기고 낱말은 edits/glossary/NNNN.json 에 둔다.
     """
+    _check_on_fail(on_fail)
     if stale_targets is not None:  # 용어집은 그대로, 저장만 해 둔 읽는 법을 아직 안 만든 씬 중 이 씬들만 다시 만든다
         return apply_stale_rebuild(out_dir, stale_targets, dry_run=dry_run, tts=tts, render=render, probe=probe, concat=concat, say=say,
-                                   layout=layout, allow_real=allow_real)
+                                   layout=layout, allow_real=allow_real, on_fail=on_fail)
     rd = load_result_dir(out_dir, layout, allow_real)
     models = _read_json(rd.result).get("models") or {}
     real = models.get("tts") == "real"
@@ -707,7 +728,7 @@ def apply_glossary_edit(
                 _write_bytes_atomic(path, old_bytes)
 
         return _relecture(rd, entry, history, scenes, restore, {"kind": "glossary", "scenes": changed}, "읽는 법 바꾼 씬",
-                          tts, render, probe, concat, voice, new_lex)  # fmt: skip
+                          tts, render, probe, concat, voice, new_lex, on_fail=on_fail)  # fmt: skip
     finally:
         rd.lock.unlink(missing_ok=True)
 
@@ -724,10 +745,12 @@ def apply_stale_rebuild(
     say: Callable[[str], None] = print,
     layout: Layout = LAYOUT_DECK,
     allow_real: bool = False,
+    on_fail: str = "failed",
 ) -> dict:
     """저장만 해 둔 읽는 법을 아직 안 만든 씬(stale_scenes) 중 targets 만 지금 용어집으로 다시 만든다. 용어집·대본·자막은 그대로다.
 
     표시 파일(glossary_applied.json)이 없으면 씬을 골라 만들 수 없으므로 낡은 씬 전부를 골라야 한다 (아니면 EditError stale_selection)."""
+    _check_on_fail(on_fail)
     rd = load_result_dir(out_dir, layout, allow_real)
     models = _read_json(rd.result).get("models") or {}
     real = models.get("tts") == "real"
@@ -773,7 +796,7 @@ def apply_stale_rebuild(
         gdir.mkdir(exist_ok=True)
         _write_json_atomic(gdir / f"{n:04d}.json", {"entries": {}, "scenes": chosen})
         return _relecture(rd, entry, history, scenes, lambda: None, {"kind": "glossary", "scenes": chosen}, "읽는 법 바꾼 씬",
-                          tts, render, probe, concat, voice, new_lex, keep_for)  # fmt: skip
+                          tts, render, probe, concat, voice, new_lex, keep_for, on_fail)  # fmt: skip
     finally:
         rd.lock.unlink(missing_ok=True)
 

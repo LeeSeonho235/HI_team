@@ -380,6 +380,48 @@ def test_failed_edit_returns_job_to_done_and_keeps_video(tmp_path):
         assert manager.wait_idle()
 
 
+def test_failed_edit_never_writes_or_shows_a_failed_job_state(tmp_path, monkeypatch):
+    """장면 수정이 실패해도 작업 status.json 의 state 는 running -> done 으로만 바뀐다 (failed 를 거치지 않는다).
+    화면은 state 가 failed 면 끝난 것으로 보고 폴링을 멈춘다(App.jsx WAIT_STATES). 예전에는 edit_scene 이 failed 를 쓰고
+    finish_edit_failed 가 수 ms 뒤 done 으로 되돌려, 그 사이에 폴링하면 실패 화면에서 멈췄다."""
+    import api.jobs as jobs_mod
+    import pipeline.edit_scene as es_mod
+
+    written = []  # 작업 status.json 에 쓴 (state, edit.state) 차례대로
+
+    def recorder(orig):
+        def write(path, data):
+            if Path(path).name == "status.json" and Path(path).parent.parent == settings.resolved_jobs_dir():
+                written.append((data.get("state"), (data.get("edit") or {}).get("state")))
+            return orig(path, data)
+
+        return write
+
+    render = EditRender(fail=True)
+    app, manager, settings, _ = build(tmp_path, edit_render=render)
+    monkeypatch.setattr(es_mod, "_write_json_atomic", recorder(es_mod._write_json_atomic))
+    monkeypatch.setattr(jobs_mod, "write_json_atomic", recorder(jobs_mod.write_json_atomic))
+    with TestClient(app) as c:
+        job_id = upload(c).json()["job_id"]
+        wait_state(c, job_id, ("done",))
+        assert manager.wait_idle()
+        e = Env(c, manager, settings, job_id, render)
+        written.clear()
+        assert e.post(SCENE, "edit", e.new_script()).status_code == 202
+        seen = []  # 화면처럼 쉬지 않고 폴링한 응답의 state
+        while True:
+            body = c.get(f"/api/jobs/{job_id}").json()
+            seen.append(body["state"])
+            if (body.get("edit") or {}).get("state") in ("done", "failed") and not manager.is_active(job_id):
+                break
+        assert manager.wait_idle()
+        final = c.get(f"/api/jobs/{job_id}").json()
+    assert written and all(state != "failed" for state, _ in written), written
+    assert written[-1] == ("done", "failed")
+    assert "failed" not in seen, seen
+    assert final["state"] == "done" and final["edit"] == {"state": "failed", "scene": SCENE, "error": "render_failed"}
+
+
 def test_pptx_download_survives_failed_edit_on_doc_style_state(tmp_path):
     """흐름 B 의 PPT 받기는 상태가 done 일 때 나간다: 같은 되돌림(finish_edit_failed)이 그 상태를 지키는지 확인한다."""
     app, manager, settings, _ = build(tmp_path)
