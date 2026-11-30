@@ -19,6 +19,30 @@ test('splitScript / joinScript: 샘플 씬 7개 모두 왕복하면 그대로', 
   }
 })
 
+test('splitScript / joinScript: 순서를 바꾼 대본도 칸에 넣었다 빼면 번호가 그대로 (다시 매기지 않는다)', () => {
+  const reordered = '도입. {{e2}}나를 먼저 봐요. {{e1}}가는 다음이에요.'
+  const parts = splitScript(reordered, 2)
+  assert.deepEqual(parts, ['도입. ', '나를 먼저 봐요. ', '가는 다음이에요.'])
+  assert.deepEqual(parts.ids, ['e2', 'e1'])
+  assert.equal(joinScript(parts), reordered) // 예전에는 {{e1}}나를 … {{e2}}가는 … 로 바뀌어 다른 항목이 강조됐다
+  // 전체 대본 칸에서 순서를 바꾼 뒤 칸에 넣는 흐름 (SceneEditor.editWhole: replaceWholeScript → splitScript → joinScript)
+  const edited = replaceWholeScript('도입. {{e1}}가. {{e2}}나.', '도입. ②나 먼저. ①가.').script
+  assert.equal(joinScript(splitScript(edited, 2)), '도입. {{e2}}나 먼저. {{e1}}가.')
+  // 한 문장 안에서 바꾼 뒤도 같다 (editLine: replaceSentence → splitScript)
+  const two = '도입. {{e1}}가와 {{e2}}나를 봐요.'
+  const line = sentenceTimeline(two, 10, [])[1]
+  assert.equal(joinScript(splitScript(replaceSentence(two, line, '②나와 ①가를 봐요.').script, 2)), '도입. {{e2}}나와 {{e1}}가를 봐요.')
+  // 빈 칸으로 채울 때도 대본에 있는 번호는 그대로, 없는 번호를 뒤에
+  assert.equal(joinScript(splitScript('{{e2}}나', 2)), '{{e2}}나{{e1}}')
+  assert.equal(joinScript(['도입', '가', '나']), '도입{{e1}}가{{e2}}나') // 번호 없는 칸 목록은 예전처럼 차례대로
+})
+
+test('slotNotes: 순서를 바꾼 칸은 그 칸의 항목 이름으로 안내한다', () => {
+  const parts = splitScript('{{e2}}둘째 이야기. {{e1}}', 2)
+  const notes = slotNotes(parts, ['첫째', '둘째'])
+  assert.deepEqual(notes.map((x) => x.text), ['① 첫째 뒤에 말이 없어요. 말없이 강조만 지나가요'])
+})
+
 test('splitScript: 도입 칸, 모자란 칸은 빈 칸으로 채운다', () => {
   assert.deepEqual(splitScript('안녕 {{e1}}가 {{e2}}나', 2), ['안녕 ', '가 ', '나'])
   assert.deepEqual(splitScript('{{e1}}가', 3), ['', '가', '', ''])

@@ -1,19 +1,33 @@
 // 대본 수정 화면(SceneEditor)용 순수 함수 (React 없음). 테스트: sceneScript.test.js (node --test)
-// 대본은 강조 마커 {{e1}}, {{e2}} … 를 품고 있다. 화면은 마커를 ①②로 보여 주고, 지우거나 순서를 바꾸지 못하게 한다.
+// 대본은 강조 마커 {{e1}}, {{e2}} … 를 품고 있다. 화면은 마커를 ①②로 보여 준다. 번호는 항목 번호라 다시 매기지 않는다 (순서만 바뀔 수 있다).
 
 const MARKER = /\{\{e[1-9][0-9]*\}\}/
+const MARKER_ID = /\{\{(e[1-9][0-9]*)\}\}/g
 const ANY_MARKER = /\{\{[^}]*\}\}/g
 export const CIRCLED = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩']
 export const DEFAULT_LIMITS = { length_tolerance: 0.1, max_length_ratio: 2.0, sentence_max_chars: 50 }
 
 // "{{e1}}" 앞은 도입, "{{eN}}" 뒤부터 다음 마커 전까지가 N번 칸 (칸 수 = 항목 수 + 1)
 export function splitScript(script, n) {
-  const parts = (script || '').split(MARKER)
+  const s = script || ''
+  const ids = [...s.matchAll(MARKER_ID)].map((m) => m[1]) // 대본에 나온 차례대로의 마커 번호 (e2, e1 … 일 수 있다)
+  const parts = s.split(MARKER)
+  // 모자란 칸은 대본에 없는 번호로 뒤에 빈 칸을 붙인다 (예전과 같다)
+  for (let k = 1; parts.length < n + 1 && k <= n; k++) {
+    if (!ids.includes(`e${k}`)) { ids.push(`e${k}`); parts.push('') }
+  }
   while (parts.length < n + 1) parts.push('')
-  return parts.slice(0, n + 1)
+  const out = parts.slice(0, n + 1)
+  // 칸 i(1부터)의 마커 번호. 배열 비교(deepEqual)에 끼지 않게 보이지 않는 속성으로 붙인다
+  Object.defineProperty(out, 'ids', { value: ids.slice(0, out.length - 1), enumerable: false })
+  return out
 }
-// 칸을 이어 붙이며 마커를 다시 넣는다. 사용자는 {{ }}를 보지도 쓰지도 않는다
-export const joinScript = (parts) => parts.map((p, i) => (i === 0 ? '' : `{{e${i}}}`) + p).join('')
+// 칸을 이어 붙이며 마커를 다시 넣는다. 사용자는 {{ }}를 보지도 쓰지도 않는다.
+// 칸마다 splitScript 가 기억한 번호를 그대로 쓴다 (순서를 바꾼 대본을 칸에 넣었다 빼도 번호가 차례대로 다시 매겨지지 않게.
+// 다시 매기면 e번호가 다른 항목을 가리켜 다른 항목이 강조된다). 번호가 없으면 차례대로 (예전과 같다)
+export const joinScript = (parts, ids = parts.ids) => parts.map((p, i) => (i === 0 ? '' : `{{${(ids && ids[i - 1]) || `e${i}`}}}`) + p).join('')
+// 칸 i(1부터)가 가리키는 항목 번호 (1부터)
+export const slotItem = (parts, i) => (parts.ids && parts.ids[i - 1] ? Number(parts.ids[i - 1].slice(1)) : i)
 
 export const cleanScript = (s) => (s || '').replace(ANY_MARKER, '')
 // 마커를 뺀 글자 수 (서버의 chars 와 같은 기준: 앞뒤 공백 제외)
@@ -55,10 +69,11 @@ export function slotNotes(parts, items) {
   const notes = []
   parts.forEach((p, i) => {
     if (i === 0) return
-    const name = items[i - 1]
-    if (!p.trim()) notes.push({ level: 'warn', text: `${itemLabel(items, i)} 뒤에 말이 없어요. 말없이 강조만 지나가요` })
+    const item = slotItem(parts, i) // 순서를 바꾼 대본이면 칸 차례와 항목 번호가 다르다
+    const name = items[item - 1]
+    if (!p.trim()) notes.push({ level: 'warn', text: `${itemLabel(items, item)} 뒤에 말이 없어요. 말없이 강조만 지나가요` })
     else if (name && name !== '그림' && !p.includes(name)) {
-      notes.push({ level: 'info', text: `${itemLabel(items, i)} 뒤 대본에 화면 글 “${name}”이 없어요. 같은 뜻이면 괜찮아요` })
+      notes.push({ level: 'info', text: `${itemLabel(items, item)} 뒤 대본에 화면 글 “${name}”이 없어요. 같은 뜻이면 괜찮아요` })
     }
   })
   return notes
