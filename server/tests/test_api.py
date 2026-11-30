@@ -128,7 +128,9 @@ def test_upload_run_poll_and_download(tmp_path):
         res = done["result"]
         assert res["lecture_count"] >= 1 and res["mode"] == {"llm": "mock", "tts": "mock"}
         n = res["lectures"][0]["n"]
-        assert res["lectures"][0]["video_url"] == f"/api/jobs/{job_id}/lectures/{n}/video"
+        version = res["lectures"][0]["video_version"]  # 파일 수정 시각(ns)-크기, 16진수
+        assert re.fullmatch(r"[0-9a-f]+-[0-9a-f]+", version)
+        assert res["lectures"][0]["video_url"] == f"/api/jobs/{job_id}/lectures/{n}/video?v={version}"  # 로그인이 꺼지면 ?v=버전
         v = c.get(res["lectures"][0]["video_url"])
         assert v.status_code == 200 and v.headers["content-type"] == "video/mp4" and v.headers["accept-ranges"] == "bytes"
         assert v.headers["x-content-type-options"] == "nosniff"

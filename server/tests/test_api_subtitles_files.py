@@ -24,7 +24,7 @@ DECK_RESULT_KEYS = {"slide_count", "scene_count", "skipped_slides", "warning_cou
                     "total_duration_sec", "mode", "elapsed_sec", "pptx", "lectures"}  # fmt: skip
 DOC_RESULT_KEYS = {"scene_count", "point_count", "warning_count", "templates", "lecture_count", "total_duration_sec", "mode",
                    "elapsed_sec", "pptx", "lectures"}  # fmt: skip
-LECTURE_KEYS = {"n", "duration_sec", "scene_count", "section_count", "sections", "templates", "warning_count", "video_url"}
+LECTURE_KEYS = {"n", "duration_sec", "scene_count", "section_count", "sections", "templates", "warning_count", "video_url", "video_version"}
 
 
 def post_deck(c, form=None):

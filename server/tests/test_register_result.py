@@ -113,7 +113,7 @@ def test_api_reports_kind_sections_and_example_mode(tmp_path):
         assert body["result"]["mode"]["tts"] == "real"
         lec = body["result"]["lectures"][0]
         assert lec["sections"] == SECTIONS and lec["section_count"] == 2
-        assert set(lec) == {"n", "duration_sec", "scene_count", "section_count", "sections", "templates", "warning_count", "video_url"}
+        assert set(lec) == {"n", "duration_sec", "scene_count", "section_count", "sections", "templates", "warning_count", "video_url", "video_version"}
         v = c.get(lec["video_url"])
         assert v.status_code == 200 and v.headers["content-type"] == "video/mp4"
         assert c.get(f"/api/jobs/{example_id}/lectures/3/video").status_code == 404

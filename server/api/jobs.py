@@ -78,6 +78,23 @@ def clean_sections(raw: object) -> list[str]:
     return out[:SECTION_MAX_COUNT]
 
 
+def version_query_urls(body: object) -> object:
+    """로그인이 꺼진 서버(서명 없음)의 응답에만: 영상 주소 뒤에 ?v=<video_version> 을 붙인다.
+
+    서명이 없으면 주소가 늘 같아서, 다시 만들어 덮어쓴 직후 브라우저 캐시(영상만 5분)의 옛 영상이 나올 수 있다.
+    서명 주소에는 붙이지 않는다 (UrlSigner.valid 가 exp·sig 두 개만 받는다). 응답을 내보내기 직전에만 부른다."""
+    if isinstance(body, dict):
+        url, version = body.get("video_url"), body.get("video_version")
+        if isinstance(url, str) and isinstance(version, str) and "?" not in url:
+            body["video_url"] = f"{url}?v={version}"
+        for v in body.values():
+            version_query_urls(v)
+    elif isinstance(body, list):
+        for v in body:
+            version_query_urls(v)
+    return body
+
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with Path(path).open("rb") as f:
@@ -306,6 +323,22 @@ class JobStore:
         if path.is_symlink() or not path.is_file() or path.resolve().parent != lectures_dir.resolve():
             raise ApiError("lecture_not_found")
         return path
+
+    def lecture_version(self, job_dir: Path, n: int, *subdir: str) -> str | None:
+        """n 번째 강의 mp4 의 버전 (파일 수정 시각 ns + 크기, 16진수). 다시 만들어 같은 이름으로 덮어써도 바뀐다. 파일이 없으면 None."""
+        try:
+            s = self.lecture_file(job_dir, n, *subdir).stat()
+        except (ApiError, OSError):
+            return None
+        return f"{s.st_mtime_ns:x}-{s.st_size:x}"
+
+    def add_video_versions(self, job_dir: Path, lectures: object, *subdir: str) -> None:
+        """강의 목록(응답의 dict 목록)에 "video_version" 을 넣는다. 화면은 이 값이 바뀔 때만 <video> 를 새로 만든다 (서명만 바뀌면 그대로)."""
+        for lec in lectures if isinstance(lectures, list) else []:
+            if isinstance(lec, dict) and isinstance(lec.get("n"), int) and isinstance(lec.get("video_url"), str):
+                version = self.lecture_version(job_dir, lec["n"], *subdir)
+                if version:
+                    lec["video_version"] = version
 
     def result_summary(self, job_id: str, job_dir: Path) -> dict | None:
         """deck_result.json 에서 숫자·코드와 강의별 섹션 이름만 골라 쓴다 (경로, 입력 해시, 씬 제목, 본문은 뺀다)."""
