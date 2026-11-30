@@ -6,7 +6,7 @@ import { ASSIST_UNDO_DRAFT_NOTICE, ASSIST_UNDO_NOTICE } from '../lib/assist'
 import { assistBase, draftsAfterAssist } from '../lib/assistDraft'
 import { eulReul } from '../lib/josa'
 import { retryOnBusy } from '../lib/editRetry'
-import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, versionedUrl } from '../lib/format'
+import { editLimitText, errorText, rebuildRemainingText, sceneKindName, sceneRanges, videoKeyOf } from '../lib/format'
 import {
   DEFAULT_LIMITS, baseLines, checkMessage, removeSentence, draftStats, editedCount, formatClock, formatDuration, lengthDeltaSec, liveScript,
   reasonText, markersToCircled, replaceSentence, replaceWholeScript, sentenceAt, sentenceTimeline, slotNotes, splitScript,
@@ -650,6 +650,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const total = data.lectures.reduce((sum, l) => sum + (l.duration_sec || 0), 0)
   const ranges = sceneRanges(scenes)
   const version = data.edits ? data.edits.history.length : 0 // 다시 만든 뒤 같은 주소의 예전 영상을 쓰지 않게
+  // <video key>: 경로 + 서버의 영상 버전(파일 수정 시각) + 수정 횟수. 서명 주소만 바뀌면 그대로라 <video> 를 새로 만들지 않는다
+  const videoKey = lecture ? `${videoKeyOf(lecture.video_url, lecture.video_version)}#${version}` : ''
   // 따라 읽기는 지금 대본(고친 내용 포함)으로. 저장된 대본에 없는 문장은 "수정됨" (아직 음성에 반영 안 됨)
   const timeline = sentenceTimeline(text, scene.duration_sec, scene.cues)
   const baseTimeline = sentenceTimeline(scene.script, scene.duration_sec, scene.cues)
@@ -1105,14 +1107,14 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           {isTopNotice(notice) && <p className="scene-edit-notice is-top" role="status">{notice}</p>}
           {lecture && (
             <SubtitlePreview
-              enabled={sizeEnabled} videoKey={`${lecture.video_url}#${version}`} scale={sceneSize} saved={savedSize(scene)}
+              enabled={sizeEnabled} videoKey={videoKey} scale={sceneSize} saved={savedSize(scene)}
               text={(timeline[Math.max(0, current)] || {}).text}
             >
             {/* 우리 재생바: 10초 이동은 지금 씬 안에서만 (씬 끝 조금 앞까지: 재생 중이면 그대로 다음 씬으로 넘어간다) */}
             <VideoPlayer
-              videoKey={`${lecture.video_url}#${version}`} videoRef={videoRef}
+              videoKey={videoKey} videoRef={videoRef}
               min={scene.start_sec} max={scene.start_sec + scene.duration_sec - SCENE_END_EARLY - 0.1}
-              src={versionedUrl(lecture.video_url, version)}
+              src={lecture.video_url}
               subtitle={{ open: sizeOpen, controls: 'subtitle-size', onToggle: () => setSizeOpen((o) => !o) }}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget
