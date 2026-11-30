@@ -64,16 +64,19 @@ export function slotNotes(parts, items) {
   return notes
 }
 
-// 검사 결과(errors, warnings)의 kind → 문구. 서버는 숫자만 보낸다
-export function checkMessage(v) {
+// 검사 결과(errors, warnings)의 kind → 문구. 서버는 숫자만 보낸다. level: 'warn' 이면 경고 목록의 문구 (저장은 된다)
+export function checkMessage(v, level = 'error') {
   switch (v.kind) {
     case 'empty_script': return '대본이 비어 있어요'
     case 'too_long': return `${v.chars}자예요. 목표 ${v.target}자의 두 배(${v.max}자)를 넘으면 저장할 수 없어요`
     case 'marker_format':
     case 'marker_duplicate':
     case 'marker_set':
-    case 'marker_order':
       return '강조 표시가 맞지 않아요. 처음 대본으로 되돌린 뒤 다시 고쳐 주세요'
+    case 'marker_order':
+      return level === 'warn'
+        ? '강조 표시(①②…) 순서가 화면 순서와 달라요. 저장은 되지만, 이 화면은 말하는 순서대로 나타나서 흐름이 어색할 수 있어요'
+        : '이 화면은 강조 표시(①②…)의 순서를 바꿀 수 없어요. 원래 순서로 돌려 주세요'
     case 'length_out_of_range': return `${v.chars}자예요. 목표는 ${v.min}~${v.max}자예요. 저장은 할 수 있어요`
     case 'sentence_too_long': return `${v.sentence}번째 문장이 ${v.chars}자예요 (${v.max}자 권장)`
     default: return `검사 항목: ${v.kind}`
@@ -182,15 +185,16 @@ export function sentenceTimeline(script, durationSec, cues = []) {
 export const markersToCircled = (raw) => raw.replace(/\{\{e([1-9][0-9]*)\}\}/g, (m, n) => CIRCLED[n - 1] || m)
 export const circledToMarkers = (text) => text.replace(new RegExp(`[${CIRCLED.join('')}]`, 'g'), (c) => `{{e${CIRCLED.indexOf(c) + 1}}}`)
 const markerList = (raw) => raw.match(new RegExp(MARKER.source, 'g')) || []
+// 강조 표시가 그대로인가: 개수와 번호(집합)가 같으면 된다. 순서는 바꿔도 된다 (서버가 화면 종류별로 통과·경고·거절을 정한다)
+const sameMarks = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join()
+export const MARKS_CHANGED = '강조 표시(①②…)는 지우거나 새로 넣을 수 없어요. 순서는 바꿔도 돼요'
 
-// 문장 하나를 고친 대본. 강조 표시를 지우거나 옮기거나 더하면 {error} (칸 나누기 구조를 지킨다)
+// 문장 하나를 고친 대본. 강조 표시를 지우거나 더하면 {error} (한 문장 안에서 순서를 바꾸는 것은 된다)
 export function replaceSentence(script, line, edited) {
   const raw = circledToMarkers(edited.trim())
   const before = markerList(line.raw)
   const after = markerList(raw)
-  if (before.length !== after.length || before.some((m, i) => m !== after[i])) {
-    return { error: '강조 표시(①②…)는 지우거나 순서를 바꿀 수 없어요. 앞뒤 글만 고쳐 주세요' }
-  }
+  if (!sameMarks(before, after)) return { error: MARKS_CHANGED }
   if (before.length && !cleanScript(raw).trim()) return { error: '강조 표시가 있는 문장은 비울 수 없어요' }
   // 끝의 마침표(?!)를 지우면 다음 문장과 한 줄로 붙어 버린다 → 원래 끝맺음을 다시 붙여 그 줄에 남긴다
   const ending = (line.raw.match(/[.?!]+$/) || [''])[0]
@@ -283,14 +287,12 @@ export function removeSentence(script, line) {
   return { script: before + gap + after }
 }
 
-// 전체 대본 칸에서 고친 대본 (①②로 보이는 글). 강조 표시를 지우거나 옮기거나 더하면 {error}
+// 전체 대본 칸에서 고친 대본 (①②로 보이는 글). 강조 표시를 지우거나 더하면 {error} (순서를 바꾸거나 다른 문장으로 옮기는 것은 된다)
 export function replaceWholeScript(script, edited) {
   const raw = circledToMarkers(edited)
   const before = markerList(script)
   const after = markerList(raw)
-  if (before.length !== after.length || before.some((m, i) => m !== after[i])) {
-    return { error: '강조 표시(①②…)는 지우거나 순서를 바꿀 수 없어요. 앞뒤 글만 고쳐 주세요' }
-  }
+  if (!sameMarks(before, after)) return { error: MARKS_CHANGED }
   return { script: raw }
 }
 

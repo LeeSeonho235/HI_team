@@ -120,8 +120,10 @@ export const cellMark = (v) => (Object.prototype.hasOwnProperty.call(CELL_MARKS,
 
 // 고친 대본의 강조 표시(①②…)가 제안과 같은 순서·개수인가 (화면의 행·항목과 이어져 있어 지우거나 옮기면 안 된다)
 const MARKS = /\{\{e[1-9][0-9]*\}\}/g
-export const marksKept = (afterScript, edited) => sameList(String(afterScript || '').match(MARKS) || [], circledToMarkers(String(edited || '')).match(MARKS) || [])
-export const ASSIST_MARKS_CHANGED = '강조 표시(①②…)는 지우거나 순서를 바꿀 수 없어요. 앞뒤 글만 고쳐 주세요'
+// 미리보기에서 고친 대본의 강조 표시가 그대로인가: 개수와 번호(집합)가 같으면 된다. 순서는 바꿔도 된다 (서버가 화면 종류별로 정한다)
+const sortedMarks = (text) => (text.match(MARKS) || []).slice().sort()
+export const marksKept = (afterScript, edited) => sameList(sortedMarks(String(afterScript || '')), sortedMarks(circledToMarkers(String(edited || ''))))
+export const ASSIST_MARKS_CHANGED = '강조 표시(①②…)는 지우거나 새로 넣을 수 없어요. 순서는 바꿔도 돼요'
 
 const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -153,11 +155,11 @@ export const syncErrorText = (code) => (code === 'assist_invalid' ? ASSIST_SYNC_
 // 미리보기 표에 보일 줄: 바뀐 줄만 (그대로인 화면 종류·제목 등은 숨긴다, 11/27). 하나도 안 바뀌었으면(사진만 바꾼 제안 등) 모든 줄을 그대로 보인다
 export const changedRows = (rows) => (rows.some((r) => r.changed) ? rows.filter((r) => r.changed) : rows)
 
-// 서버 경고(대본 길이·문장 길이)와 안내(notes)를 사용자 문구로. 모르는 것은 보여 주지 않는다
+// 서버 경고(대본 길이·문장 길이·강조 순서)와 안내(notes)를 사용자 문구로. 모르는 것은 보여 주지 않는다
 export function noticeLines(proposal) {
   const out = []
   for (const w of (proposal && proposal.warnings) || []) {
-    if (w && (w.kind === 'length_out_of_range' || w.kind === 'sentence_too_long')) out.push({ level: 'warn', text: checkMessage(w) })
+    if (w && (w.kind === 'length_out_of_range' || w.kind === 'sentence_too_long' || w.kind === 'marker_order')) out.push({ level: 'warn', text: checkMessage(w, 'warn') })
   }
   const notes = {
     photo_tone_differs: '사진은 영상의 색·분위기와 다르게 보일 수 있어요',
