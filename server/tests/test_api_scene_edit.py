@@ -79,10 +79,7 @@ class Env:
         while time.monotonic() < end:
             body = self.c.get(f"/api/jobs/{self.job_id}").json()
             if (body.get("edit") or {}).get("state") in states and body["state"] in ("done", "failed"):
-                # edit_scene 이 state 를 failed 로 쓴 직후와 finish_edit_failed 가 done 으로 되돌리기 전 사이(수 ms)의 응답일 수 있다:
-                # 작업 스레드가 끝나길 기다린 뒤 최종 상태를 다시 받는다
-                assert self.manager.wait_idle()
-                return self.c.get(f"/api/jobs/{self.job_id}").json()
+                return body
             time.sleep(0.02)
         raise AssertionError(f"timeout: {body}")
 
