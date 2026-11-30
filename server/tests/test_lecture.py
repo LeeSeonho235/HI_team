@@ -311,7 +311,26 @@ def test_run_single_scene_input(tmp_path):
     f = Fakes()
     res, _ = _run(tmp_path, f, input=p)
     assert len(res["lectures"]) == 1 and res["lectures"][0]["concat_method"] == "single_copy"
-    assert f.concats == []
+    # 씬 하나도 파일 복사가 아니라 concat(-c copy + faststart)으로 다시 쓴다 (재인코딩 없음)
+    assert len(f.concats) == 1 and f.concats[0][0] == ["01"] and f.concats[0][2] is False
+
+
+def test_ffmpeg_concat_copies_with_faststart_for_one_clip(tmp_path, monkeypatch):
+    """씬 하나짜리 강의가 쓰는 ffmpeg 인자: -c copy 와 FASTSTART(-movflags +faststart), 재인코딩·crf·codec 옵션 없음 (진짜 ffmpeg 를 부르지 않는다)."""
+    calls = []
+    monkeypatch.setattr(lecture, "_remotion", lambda tool, args: calls.append((tool, args)))
+    clip = tmp_path / "scenes" / "01" / "clip.mp4"
+    clip.parent.mkdir(parents=True)
+    clip.write_bytes(b"x")
+    lecture.ffmpeg_concat([(clip, 12.5)], tmp_path / "l.concat.txt", tmp_path / "lecture_1.mp4", False)
+    (tool, args), = calls
+    assert tool == "ffmpeg"
+    i = args.index("-movflags")
+    assert args[i : i + 2] == lecture.FASTSTART == ["-movflags", "+faststart"]
+    assert args[args.index("-c") + 1] == "copy"
+    assert not {"-crf", "-c:v", "libx264", "-b:v"} & set(args)
+    assert args[-1] == str((tmp_path / "lecture_1.mp4").resolve())
+    assert "duration 12.500000" in (tmp_path / "l.concat.txt").read_text(encoding="utf-8")
 
 
 def test_run_empty_and_invalid_input(tmp_path):

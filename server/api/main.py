@@ -54,6 +54,7 @@ from api.jobs import (
     mock_settings,
     now_iso,
     sha256_file,
+    version_query_urls,
     write_json_atomic,
 )
 from api.settings import ApiSettings
@@ -424,9 +425,11 @@ def create_app(
             else:
                 body["result"] = result
                 subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
+                if isinstance(body["result"], dict):  # 강의마다 영상 버전 (화면은 이 값이 바뀔 때만 <video> 를 새로 만든다)
+                    store.add_video_versions(d, body["result"].get("lectures"), *lecture_subdir(d))
         if gate:  # 영상·자막·PPT 주소에 서명(만료 1시간)을 붙인다. <video> 는 헤더를 못 보낸다
             return gate.sign_urls(body, who(request), meta)
-        return body
+        return version_query_urls(body)  # 서명이 없을 때만 ?v=버전 (덮어쓴 영상이 캐시에서 나오지 않게)
 
     @app.post("/api/jobs/{job_id}/visibility")
     async def set_visibility(request: Request, job_id: str):
@@ -521,12 +524,15 @@ def create_app(
             raise ApiError("thumb_not_found")
         return FileResponse(path, media_type="image/jpeg", content_disposition_type="inline")
 
+    def lecture_subdir(d: Path) -> list[str]:  # 강의 mp4 폴더: 흐름 B(문서)는 video/ 아래
+        return [doc_flow.LECTURE_DIR] if store.flow(d) == FLOW_DOC else []
+
     @app.get("/api/jobs/{job_id}/lectures/{n}/video")
     def get_video(job_id: str, n: str):
         d = store.job_dir(job_id)
         if not re.fullmatch(r"[0-9]{1,3}", n):
             raise ApiError("lecture_not_found")
-        path = store.lecture_file(d, int(n), *([doc_flow.LECTURE_DIR] if store.flow(d) == FLOW_DOC else []))
+        path = store.lecture_file(d, int(n), *lecture_subdir(d))
         return FileResponse(  # Range 요청(206)은 FileResponse 가 처리한다
             path, media_type="video/mp4", content_disposition_type="inline", filename=f"lecture_{int(n)}.mp4",
             headers={"Cache-Control": VIDEO_CACHE_CONTROL},  # 영상만: 탐색할 때마다 다시 받지 않게 (아래 상수 설명). 나머지 응답은 위 미들웨어의 no-store 그대로
@@ -543,9 +549,11 @@ def create_app(
     def get_scenes(request: Request, job_id: str):
         body = scene_edit.view(job_id, store, settings)
         subtitle_size.add_to_view(body, store, job_id)  # 자막을 화면에 넣은 작업만 장면별 자막 크기 (아니면 그대로)
+        d = store.job_dir(job_id)
+        store.add_video_versions(d, body.get("lectures"), *lecture_subdir(d))
         if gate:
-            return gate.sign_urls(body, who(request), store.meta(store.job_dir(job_id)))
-        return body
+            return gate.sign_urls(body, who(request), store.meta(d))
+        return version_query_urls(body)
 
     async def read_script(request: Request, parse=scene_edit.parse_script):  # noqa: ANN001, ANN202
         if request.url.query:  # llm, tts 등 어떤 쿼리도 받지 않는다

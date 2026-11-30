@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  RATES, RATE_KEY, SKIP_SEC, barDragStarts, barMoveAction, formatTime, makeSeekThrottle, parseRate, percent, rateLabel, shortcutFor, skipTo, stepRate, timeAtX,
+  RATES, RATE_KEY, SKIP_SEC, barDragStarts, barMoveAction, formatTime, makeSeekThrottle, parseRate, percent, rateLabel, shortcutFor, skipTo, sourceAction, stepRate, swapSource, timeAtX,
 } from '../lib/videoControls'
 import './VideoPlayer.css'
 
@@ -14,6 +14,7 @@ import './VideoPlayer.css'
 // - 마우스로 영상을 누르면 0.25초 기다렸다 재생·멈춤, 그 안에 한 번 더 누르면 재생·멈춤 없이 전체 화면만 (소리가 끊기지 않게).
 // - 손가락으로 누르면 재생·멈춤 없이 재생바만 보이기·숨기기 (재생·멈춤은 ▶/⏸ 버튼으로).
 // props: videoRef (부모가 영상 위치를 직접 옮길 때도 쓴다), videoKey (<video key>, 바뀌면 새 영상), className (<video> 의 class),
+//        src (영상 주소. videoKey 가 같은데 src 만 바뀌면(서명 주소를 다시 받음) <video> 를 그대로 두고 주소만 바꿔 재생 위치·재생 상태·배속을 이어 간다),
 //        min·max (⟲ ⟳·J·L·←→ 가 옮길 수 있는 범위: 대본 수정 화면은 지금 씬 안. 진행바는 영상 전체), 나머지는 <video> 에 그대로 (src, onTimeUpdate …)
 // 고른 배속은 이 브라우저의 localStorage(video:rate)에 남겨 결과 화면 ↔ 대본 수정 화면, 새로고침에도 그대로.
 const readRate = () => { try { return parseRate(window.localStorage.getItem(RATE_KEY)) } catch { return 1 } }
@@ -64,7 +65,13 @@ const FullIcon = ({ exit }) => (
 )
 
 // subtitle: {open, controls, onToggle} 를 넘기면 배속 버튼 왼쪽에 자막 버튼 (대본 수정 화면만). 전체 화면에서는 숨긴다 (자막 칸이 영상 밖에 있어서)
-export default function VideoPlayer({ videoRef, videoKey, className = 'video', min, max, children, onRetry, onError, subtitle, ...videoProps }) {
+export default function VideoPlayer({ videoRef, videoKey, src, className = 'video', min, max, children, onRetry, onError, subtitle, ...videoProps }) {
+  // <video> 에 처음 붙인 주소: videoKey 가 바뀔 때(새 영상)만 지금 src 로 바꾼다. 같은 영상의 주소 바꾸기는 아래 효과가 직접 한다
+  // (src 를 JSX 로 바로 넘기면 React 가 주소를 먼저 바꿔 재생 위치가 0초가 된 뒤라 되돌릴 수 없다)
+  const [mounted, setMounted] = useState({ key: videoKey, src })
+  if (mounted.key !== videoKey) setMounted({ key: videoKey, src })
+  const mountSrc = mounted.key === videoKey ? mounted.src : src
+  const applied = useRef({ key: videoKey, src: mountSrc })
   const wrapRef = useRef(null)
   const barRef = useRef(null)
   const [rate, setRate] = useState(readRate)
@@ -92,6 +99,18 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
     VIDEO_EVENTS.forEach((e) => v.addEventListener(e, sync))
     return () => VIDEO_EVENTS.forEach((e) => v.removeEventListener(e, sync))
   }, [videoRef, videoKey])
+
+  // 서명 주소를 다시 받아 주소만 바뀌었다(같은 videoKey): <video> 를 새로 만들지 않고 주소만 바꾼 뒤 재생 위치·재생 상태·배속을 되돌린다
+  useEffect(() => {
+    const v = videoRef.current
+    const next = { key: videoKey, src }
+    const action = sourceAction(applied.current, next)
+    if (action === 'remount') applied.current = { key: videoKey, src: mountSrc } // 새 <video> 가 mountSrc 로 붙었다
+    if (sourceAction(applied.current, next) === 'swap' && v) {
+      applied.current = next
+      swapSource(v, src)
+    }
+  }, [videoRef, videoKey, src, mountSrc])
 
   // 배속: 새 영상(다시 만든 영상 포함)에도 다시 건다. defaultPlaybackRate 도 같이 (다시 불러오면 브라우저가 이 값으로 되돌린다)
   useEffect(() => {
@@ -273,7 +292,7 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
   }, [videoRef])
 
   // 주소가 바뀌면(새 영상이나 새로 받은 서명 주소) 오류 표시를 지운다
-  useEffect(() => { setLoadFailed(false) }, [videoKey, videoProps.src])
+  useEffect(() => { setLoadFailed(false) }, [videoKey, src])
   function retryLoad() {
     setLoadFailed(false)
     if (onRetry) onRetry() // 부모가 주소를 새로 받는다 (서명 주소는 바뀌어 새로 불러온다)
@@ -294,7 +313,7 @@ export default function VideoPlayer({ videoRef, videoKey, className = 'video', m
       onFocus={wake}
     >
       <video
-        key={videoKey} ref={videoRef} className={className} preload="metadata" playsInline {...videoProps}
+        key={videoKey} ref={videoRef} className={className} preload="metadata" playsInline src={mountSrc} {...videoProps}
         onClick={onVideoClick}
         onError={(e) => { setLoadFailed(true); if (onError) onError(e) }}
       >

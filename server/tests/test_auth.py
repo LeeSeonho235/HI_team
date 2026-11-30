@@ -3,8 +3,10 @@
 
 import base64
 import json
+import re
 import time
 from functools import partial
+from urllib.parse import parse_qsl
 
 import pytest
 from cryptography.hazmat.primitives import hashes
@@ -129,12 +131,29 @@ def test_off_changes_nothing(tmp_path):
         job_id = upload(c).json()["job_id"]
         assert wait_state(c, job_id, {"done", "failed"})["state"] == "done"
         assert "scope" not in c.get("/api/jobs").json()["jobs"][0]
-        assert "?" not in c.get(f"/api/jobs/{job_id}").json()["result"]["lectures"][0]["video_url"]
+        lec = c.get(f"/api/jobs/{job_id}").json()["result"]["lectures"][0]
+        assert lec["video_url"] == f"/api/jobs/{job_id}/lectures/1/video?v={lec['video_version']}"  # 서명이 없으면 ?v=버전만 (덮어쓴 영상이 캐시에서 나오지 않게)
         assert "owner" not in json.loads((settings.resolved_jobs_dir() / job_id / "job.json").read_text(encoding="utf-8"))
         pre = c.options("/api/jobs", headers={"Origin": "http://localhost:3007", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "x-auth-token"})
         assert pre.status_code == 400  # 꺼져 있으면 허용 헤더에 X-Auth-Token 이 없다
         assert manager.wait_idle()
     assert not (tmp_path / "real").exists()
+
+
+def test_off_version_query_follows_an_overwritten_video(tmp_path):
+    """로그인이 꺼진 서버: 같은 이름으로 덮어쓰면 video_version 과 ?v= 가 바뀌어 브라우저 캐시(5분)의 옛 영상을 쓰지 않는다."""
+    app, manager, settings = make(tmp_path)
+    with TestClient(app) as c:
+        job_id = upload(c).json()["job_id"]
+        assert wait_state(c, job_id, {"done", "failed"})["state"] == "done"
+        before = c.get(f"/api/jobs/{job_id}").json()["result"]["lectures"][0]
+        mp4 = manager.store.lecture_file(settings.resolved_jobs_dir() / job_id, 1)
+        mp4.write_bytes(mp4.read_bytes() + b"new")  # 다시 만들어 같은 이름으로 덮어씀
+        after = c.get(f"/api/jobs/{job_id}").json()["result"]["lectures"][0]
+        assert after["video_version"] != before["video_version"]
+        assert after["video_url"] == f"/api/jobs/{job_id}/lectures/1/video?v={after['video_version']}" != before["video_url"]
+        assert c.get(after["video_url"]).content == mp4.read_bytes()
+        assert manager.wait_idle()
 
 
 def test_start_is_refused_when_auth_required_but_not_configured(tmp_path):
@@ -269,6 +288,26 @@ def test_signed_urls_replace_the_header_for_media_only(tmp_path):
         e.now[0] += 3601  # 만료
         r = anon.get(url)
         assert r.status_code == 401 and r.json()["error"] == "login_required"
+
+
+def test_signed_video_url_has_no_version_query_and_is_signed_again_after_overwrite(tmp_path):
+    """서명 주소에는 ?v= 를 넣지 않는다 (valid 는 exp·sig 두 개만). 버전은 따로 오고, 덮어쓴 뒤 새로 받은 주소는 새 서명이다."""
+    e = Env(tmp_path)
+    job_id = made_by(e)
+    with e.client(ALICE) as c:
+        before = c.get(f"/api/jobs/{job_id}").json()["result"]["lectures"][0]
+        path, _, query = before["video_url"].partition("?")
+        assert path == f"/api/jobs/{job_id}/lectures/1/video" and set(dict(parse_qsl(query))) == {"exp", "sig"}
+        assert e.signer.valid(path, query) and re.fullmatch(r"[0-9a-f]+-[0-9a-f]+", before["video_version"])
+        mp4 = e.manager.store.lecture_file(e.root / job_id, 1)
+        mp4.write_bytes(mp4.read_bytes() + b"new")
+        e.now[0] += 5  # 덮어쓴 뒤 화면이 다시 받는 응답
+        after = c.get(f"/api/jobs/{job_id}").json()["result"]["lectures"][0]
+    path2, _, query2 = after["video_url"].partition("?")
+    assert after["video_version"] != before["video_version"] and after["video_url"] != before["video_url"]
+    assert path2 == path and set(dict(parse_qsl(query2))) == {"exp", "sig"} and e.signer.valid(path2, query2)
+    with e.client() as anon:
+        assert anon.get(after["video_url"]).content == mp4.read_bytes()
 
 
 def test_signed_url_of_one_job_does_not_open_another(tmp_path):

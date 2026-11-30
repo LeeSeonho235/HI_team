@@ -115,7 +115,7 @@ def test_scenes_view_has_the_documented_shape(env):
     assert body["limits"] == {"length_tolerance": 0.1, "max_length_ratio": 2.0, "sentence_max_chars": 50}
     assert body["edits"] == {"count": 0, "history": []}
     lec = body["lectures"][0]
-    assert lec["n"] == 1 and lec["video_url"] == f"/api/jobs/{env.job_id}/lectures/1/video" and lec["duration_sec"] > 0
+    assert lec["n"] == 1 and lec["video_url"] == f"/api/jobs/{env.job_id}/lectures/1/video?v={lec['video_version']}" and lec["duration_sec"] > 0
     assert env.c.get(lec["video_url"]).status_code == 200
     scenes = body["scenes"]
     assert [s["n"] for s in scenes] == list(range(1, len(scenes) + 1)) and len(scenes) >= 5
