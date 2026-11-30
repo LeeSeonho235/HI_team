@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import {
-  computeStages, deckEstimateText, rebuildRemainingText, remainingTimeText, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
+  computeStages, deckEstimateText, deckLengthLine, rebuildRemainingText, remainingTimeText, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
   jobHash, sceneRanges, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, versionedUrl,
 } from './format.js'
 
@@ -348,4 +348,21 @@ test('showLengthHint: 만들 때 허용 개수를 넘으면 늘, 그 이하(2분
   // 응답 형식 실패는 "목차 글이 안 들어가요"가 아니라 AI 답을 못 읽었다는 뜻의 문구
   assert.match(errorText('scenes_response_invalid'), /AI의 답을 읽지 못했어요/)
   assert.notEqual(errorText('scenes_response_invalid'), errorText('scenes_failed'))
+})
+
+test('deckLengthLine: PPT 예상 길이 줄은 문서 화면처럼 접혀 있다가 펼쳐진다', () => {
+  // 파일을 넣기 전: 접힘 (예전에는 빈 줄 높이를 남겼다)
+  assert.deepEqual(deckLengthLine({ est: null, estimating: false, slow: false, last: null }).open, false)
+  // 어림하는 중 (빠르면 아무것도 안 보이게 접어 둔다), 오래 걸리면 회색 "계산하고 있어요"
+  assert.equal(deckLengthLine({ est: null, estimating: true, slow: false, last: null }).open, false)
+  const loading = deckLengthLine({ est: null, estimating: true, slow: true, last: null })
+  assert.deepEqual(loading, { shown: { text: '예상 길이를 계산하고 있어요…', tone: 'loading', minutes: null }, open: true })
+  // 길이가 나오면 연분홍 "약 N분"
+  const ok = deckLengthLine({ est: { slides: 9, minutes: 4 }, estimating: false, slow: false, last: loading.shown })
+  assert.deepEqual(ok, { shown: { text: '약 4분 영상으로 만들어져요', tone: 'ok', minutes: 4 }, open: true })
+  // 다른 파일로 다시 어림하는 동안: 앞 줄을 그대로 펼쳐 둔다 (접혔다 펼쳐지며 [영상 만들기]가 흔들리지 않게)
+  assert.deepEqual(deckLengthLine({ est: null, estimating: true, slow: false, last: ok.shown }), { shown: ok.shown, open: true })
+  // 파일을 빼거나 어림하지 못하면 접고, 접히는 동안 마지막 글은 남긴다
+  assert.deepEqual(deckLengthLine({ est: null, estimating: false, slow: false, last: ok.shown }), { shown: ok.shown, open: false })
+  assert.deepEqual(deckLengthLine({ est: { slides: 3, minutes: null }, estimating: false, slow: false, last: null }).open, false)
 })

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { estimateDeck } from '../api'
-import { deckEstimateText, formatBytes, validateFile } from '../lib/format'
+import { deckLengthLine, formatBytes, validateFile } from '../lib/format'
 import { REVEAL_DELAY_MS, REVEAL_WAIT_MS, backToTop, revealBelow } from '../lib/revealBelow'
 
 const ESTIMATE_SLOW_MS = 700 // 이보다 오래 걸릴 때만 "계산하고 있어요"를 보인다 (보통 0.2초 안, 그 전에는 안내 그대로)
@@ -10,7 +10,7 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
   // 파일을 넣어 박스가 길어지면 박스 아래 끝이 보이게 화면을 부드럽게 한 번에 내린다 (뺄 때는 그대로).
-  // 넣은 뒤 예상 길이 상자가 생기며 또 길어지므로, 예상 길이가 오면(늦으면 REVEAL_WAIT_MS 뒤) 한 번만 잰다
+  // 넣은 뒤 예상 길이 줄이 펼쳐지며 또 길어지므로, 예상 길이가 오면(늦으면 REVEAL_WAIT_MS 뒤) 한 번만 잰다
   const panelRef = useRef(null)
   const reveal = useRef({ pending: false, timer: null })
   const revealSoon = (delay) => {
@@ -29,31 +29,38 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
   useEffect(() => () => clearTimeout(reveal.current.timer), [])
   const fileError = validateFile(file, config)
   // 예상 영상 길이: 파일이 바뀌면 서버가 장면 구성으로 어림한다. 실패하면 안내 없이 (만들기는 그대로 된다)
-  const [est, setEst] = useState(null) // { slides, minutes } | null
+  const [estState, setEstState] = useState(null) // { file, est } | null. est: { slides, minutes } | null(실패)
   const [slow, setSlow] = useState(false)
   useEffect(() => {
     setSlow(false)
     if (!file || fileError) {
-      setEst(null)
+      setEstState(null)
       return undefined
     }
     let alive = true
-    setEst(null)
     const slowTimer = setTimeout(() => alive && setSlow(true), ESTIMATE_SLOW_MS)
     estimateDeck(file)
-      .then((r) => alive && setEst(r))
-      .catch(() => alive && setEst(null))
+      .then((r) => alive && setEstState({ file, est: r }))
+      .catch(() => alive && setEstState({ file, est: null }))
       .finally(() => { if (alive) { clearTimeout(slowTimer); setSlow(false) } })
     return () => { alive = false; clearTimeout(slowTimer) }
   }, [file, fileError])
+  const active = Boolean(file) && !fileError
+  const est = active && estState && estState.file === file ? estState.est : null
+  const estimating = active && !(estState && estState.file === file)
   useEffect(() => {
-    if (reveal.current.pending && est) revealSoon(REVEAL_DELAY_MS) // 예상 길이 상자가 생긴 뒤 내린다
+    if (reveal.current.pending && est) revealSoon(REVEAL_DELAY_MS) // 예상 길이 줄이 다 펼쳐진 뒤 내린다
   }, [est]) // eslint-disable-line react-hooks/exhaustive-deps
-  // 파일 칸 아래 한 줄: 파일을 넣기 전(또는 길이를 어림하지 못하면)에는 빈 줄 ("분량을 고를 수 없어요" 안내는 뺐다, 11/27. 줄 높이는 남겨 [영상 만들기] 자리가 그대로),
-  // 길이가 나오면 같은 자리에서 "약 N분"(연분홍, "약 N분"만 진하게). 오래 걸리면 그 사이 "계산하고 있어요"
-  const estText = deckEstimateText(est)
-  const lengthLine = estText || (slow ? deckEstimateText('loading') : '\u00a0')
-  const lengthTone = estText ? 'ok' : slow ? 'loading' : 'info'
+  // 예상 길이 줄 (문서 화면의 분량 안내 줄과 같은 자리·모양: [영상 만들기] 바로 위, 접혀 있다가 펼쳐진다).
+  // 길이가 나오면 "약 N분 영상으로 만들어져요"(연분홍, "약 N분"만 진하게). 계산이 오래 걸릴 때만 회색 "계산하고 있어요".
+  // 파일을 넣기 전·길이를 어림하지 못하면 접는다. 다른 파일로 다시 계산하는 동안은 앞 문구를 그대로 둔다 (깜빡이지 않게)
+  const lastLine = useRef(null)
+  const { shown, open: lineOpen } = deckLengthLine({ est, estimating, slow, last: lastLine.current })
+  lastLine.current = shown
+  // 접혀 있다가 펼쳐질 때는 색을 바로 바꾼다 (접힐 때 남긴 앞 색이 비치지 않게. 문서 화면 recInstant 와 같다)
+  const wasOpen = useRef(false)
+  const lineInstant = lineOpen && !wasOpen.current
+  useEffect(() => { wasOpen.current = lineOpen })
 
   function pick(files) {
     onFileChange(files && files[0] ? files[0] : null)
@@ -91,10 +98,6 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
         )}
       </div>
 
-      {/* 예상 영상 길이: 파일 칸 바로 아래. 파일을 넣기 전에는 빈 줄(높이만),
-          길이가 나오면 같은 자리에서 연분홍 상자 "약 N분"으로 바뀐다 */}
-      <p className={`recommend-line deck-length is-${lengthTone}`} role="status">{estText ? <><strong>약 {est.minutes}분</strong> 영상으로 만들어져요</> : lengthLine}</p>
-
       {/* 넣은 파일: 문서 화면과 같은 흰 줄 + [빼기], 펼치며 나타난다 (key 가 파일마다 달라 바꿔 넣어도 다시 펼쳐진다) */}
       {file && (
         <ul className="file-list">
@@ -107,6 +110,15 @@ export default function UploadPanel({ config, configError, file, onFileChange, o
       {fileError && <p className="error-text" role="alert">{fileError}</p>}
       {submitError && <p className="error-text" role="alert">{submitError}</p>}
       {onBusyRetry && <p className="actions busy-retry"><button type="button" className="primary" disabled={submitting} onClick={onBusyRetry}>다시 시도</button></p>}
+
+      {/* 예상 길이 줄: 문서 화면처럼 [영상 만들기] 바로 위. 늘 그려 두고 높이를 0 ↔ 내용 높이로 부드럽게 펼친다 */}
+      <div className={`recommend-wrap${lineOpen ? ' is-open' : ''}`} aria-hidden={!lineOpen}>
+        <div className="recommend-inner">
+          <p className={`recommend-line is-${shown.tone}${lineInstant ? ' is-instant' : ''}`} role="status">
+            {shown.minutes ? <><strong>약 {shown.minutes}분</strong> 영상으로 만들어져요</> : shown.text}
+          </p>
+        </div>
+      </div>
 
       <div className="actions">
         <button type="button" className="primary" disabled={!file || !!fileError || submitting || !config} onClick={onSubmit}>

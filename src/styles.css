@@ -783,27 +783,6 @@ a:focus-visible {
   transition: none;
 }
 
-/* PPT 화면: 예전 "분량을 고를 수 없어요" 안내(11/27 뺌). 넣은 파일 줄과 같은 흰 상자, 길이가 나오면 연분홍으로 바뀐다 */
-.recommend-line.is-info {
-  background: var(--color-canvas);
-  color: var(--color-mute);
-}
-
-/* PPT 화면의 예상 길이 줄은 파일 칸 아래: 안내·계산 중일 때는 상자 없이 회색 글만 (파일 칸에 붙여 설명처럼), 길이가 나오면 아래 연분홍 상자 */
-.recommend-line.deck-length { margin-top: calc(var(--space-5) * -1 + var(--space-2)); }
-.recommend-line.deck-length.is-info,
-.recommend-line.deck-length.is-loading {
-  padding: 0 var(--space-1);
-  background: transparent;
-  /* 문서 박스와 같은 높이로: 파일 칸 아래 8px 에 두고 아래는 -4px (8 + 줄 20px - 4 = 문서 박스의 파일 칸 아래 간격 24px).
-     파일 칸에 너무 붙어 보여서 4→8px 로 내리고, 늘어난 4px 는 아래에서 빼 [영상 만들기] 자리는 그대로.
-     글은 왼쪽, [영상 만들기]는 오른쪽이라 붙어도 겹쳐 보이지 않는다 */
-  margin-top: calc(var(--space-5) * -1 + var(--space-2));
-  margin-bottom: calc(var(--space-1) * -1);
-  line-height: 20px;
-}
-.recommend-line.deck-length.is-ok { margin-top: 0; }
-
 /* 추천이 나오면 연한 브랜드색 하나로 (자료가 넘쳐도 같은 색, 문구의 "일부"만 진하게) */
 .recommend-line.is-ok {
   background: var(--color-primary-pale);
