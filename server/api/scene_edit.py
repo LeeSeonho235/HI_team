@@ -288,7 +288,7 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
         out, layout = target(store, d)
         extra = {"layout": layout} if layout is not es.LAYOUT_DECK else {}  # 흐름 A 는 지금과 같은 호출
         try:
-            manager.edit_fn(out, int(n), changes, say=lambda _m: None, **extra, **tts_extra)
+            manager.edit_fn(out, int(n), changes, say=lambda _m: None, on_fail=es.ON_FAIL_API, **extra, **tts_extra)
         except BaseException as e:  # noqa: BLE001  (실패해도 영상은 고치기 전 그대로다. 메시지는 남기지 않는다)
             settle_real(usage, hold, tts_extra)  # 음성 전이면 환불, 음성 단계에 들어간 뒤면 그대로 둔다
             if not isinstance(e, Exception):
