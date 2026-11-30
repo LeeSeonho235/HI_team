@@ -205,15 +205,121 @@ def test_bad_scene_number(result, scene):
 @pytest.mark.parametrize(
     "change",
     [
-        lambda s: s.replace("{{e4}}", ""),  # 마커 빠짐
-        lambda s: s.replace("{{e1}}", "{{eX}}"),  # 형식이 다름 (마커로 읽히지 않아 개수가 모자람)
-        lambda s: s + " {{e1}}다시 볼게요.",  # 중복
+        lambda s: s.replace("{{e1}}", "{{eX}}"),  # 형식이 다름 (marker_format: 보정하지 않는다)
         lambda s: s.replace("{{e1}}", "{{e5}}"),  # 없는 항목
         lambda s: s.replace("{{e1}}", "{{e1"),  # 닫히지 않음
     ],
 )
 def test_marker_violations_are_refused(result, change):
     assert_refused(result, 3, change(scenes(result)[2]["script"]), "script_invalid")
+
+
+def test_missing_or_duplicate_marker_is_fixed_on_save(result):
+    """저장 전 보정(normalize_markers): no_cue 에 없는데 빠진 마커는 넣고(실수 안전장치), 중복은 첫 것만 남긴다. 음성 글자는 그대로."""
+    base = scenes(result)[2]["script"]
+    edit(result, 3, base.replace("{{e4}}", "").replace(OLD, NEW))
+    fixed = scenes(result)[2]["script"]
+    assert fixed.count("{{e4}}") == 1 and es.parse_markers(fixed).clean_text == es.parse_markers(base.replace(OLD, NEW)).clean_text
+    edit(result, 3, fixed + " {{e1}}다시 볼게요.")
+    assert scenes(result)[2]["script"].count("{{e1}}") == 1 and scenes(result)[2]["script"].endswith(" 다시 볼게요.")
+
+
+# ---------------------------------------------------------------- 강조 빼기 (no_cue)
+
+
+def _edit(result, n, script, **changes):
+    r = CountingRender()
+    return apply_scene_edit(result, n, {"script": script, **changes}, render=r, probe=r.probe, concat=r.concat, say=lambda m: None)
+
+
+def _n_of(result, template):
+    """그 템플릿의 첫 장면 번호 (테스트 설정에 따라 그림 장면 수가 달라 번호를 고정하지 않는다)."""
+    return next(i for i, s in enumerate(scenes(result), 1) if s["template"] == template)
+
+
+def _props_cues(result, n):
+    return [c["target"] for c in json.loads((result / "4_lecture" / "scenes" / f"{n:02d}" / "props.json").read_text(encoding="utf-8"))["cues"]]
+
+
+def test_removing_a_cue_saves_no_cue_and_the_render_has_no_cue_for_it(result):
+    """title_bullets(씬 3)에서 ④ 강조를 빼면: no_cue 에 남고, 대본에 ④ 가 없고, 다시 렌더한 props 의 큐에 e4 가 없다. 번호는 다시 매기지 않는다."""
+    sc = scenes(result)[2]
+    assert sc["template"] == "title_bullets" and _props_cues(result, 3) == ["e1", "e2", "e3", "e4"]
+    res = _edit(result, 3, sc["script"].replace("{{e4}}", ""), no_cue=["e4"])
+    saved = scenes(result)[2]
+    assert saved["no_cue"] == ["e4"] and "{{e4}}" not in saved["script"] and res["no_cue"] == {"before": [], "after": ["e4"]}
+    assert [m.id for m in es.parse_markers(saved["script"]).markers] == ["e1", "e2", "e3"]  # 다른 번호는 그대로
+    assert _props_cues(result, 3) == ["e1", "e2", "e3"]
+    assert res["warnings"] == [] or all(w["kind"] != "cue_removed" for w in res["warnings"])  # title_bullets 는 경고 없음
+
+
+def test_no_cue_stays_when_the_script_is_edited_again_and_is_not_autofixed(result):
+    """저장한 no_cue 는 다시 열어도(다시 읽어도) 그대로이고, no_cue 를 보내지 않는 다음 대본 수정에서도 유지된다 (빠진 ④ 를 다시 넣지 않는다)."""
+    sc = scenes(result)[2]
+    _edit(result, 3, sc["script"].replace("{{e4}}", ""), no_cue=["e4"])
+    again = scenes(result)[2]
+    _edit(result, 3, again["script"].replace(OLD, NEW))  # no_cue 를 보내지 않는다
+    after = scenes(result)[2]
+    assert after["no_cue"] == ["e4"] and "{{e4}}" not in after["script"] and "e4" not in _props_cues(result, 3)
+
+
+def test_no_cue_marker_left_in_the_script_is_stripped(result):
+    """no_cue 에 있는데 대본에 그 마커가 남아 있으면 보정이 뺀다 (no_cue 가 이긴다)."""
+    sc = scenes(result)[2]
+    _edit(result, 3, sc["script"].replace(OLD, NEW), no_cue=["e2"])
+    saved = scenes(result)[2]
+    assert saved["no_cue"] == ["e2"] and "{{e2}}" not in saved["script"] and _props_cues(result, 3) == ["e1", "e3", "e4"]
+
+
+def test_removing_every_cue_and_restoring_them(result):
+    """전부 빼면 큐가 없고, 마커를 다시 넣고 no_cue 를 비우면 키가 사라지고 큐가 돌아온다 (\"원래 대본으로\")."""
+    sc = scenes(result)[2]
+    original = sc["script"]
+    bare = es.parse_markers(original).clean_text
+    _edit(result, 3, bare, no_cue=["e1", "e2", "e3", "e4"])
+    assert scenes(result)[2]["no_cue"] == ["e1", "e2", "e3", "e4"] and _props_cues(result, 3) == []
+    _edit(result, 3, original, no_cue=[])
+    restored = scenes(result)[2]
+    assert "no_cue" not in restored and restored["script"] == original and _props_cues(result, 3) == ["e1", "e2", "e3", "e4"]
+
+
+def test_no_removal_keeps_the_old_behaviour(result):
+    """빼지 않으면 예전과 같다: no_cue 키가 생기지 않는다."""
+    sc = scenes(result)[2]
+    _edit(result, 3, sc["script"].replace(OLD, NEW))
+    assert "no_cue" not in scenes(result)[2] and _props_cues(result, 3) == ["e1", "e2", "e3", "e4"]
+
+
+def test_removal_on_steps_and_checklist_warns(result):
+    """steps·checklist 는 빼면 경고(cue_removed)가 함께 기록된다 (저장은 된다)."""
+    for n in (_n_of(result, "steps"), _n_of(result, "checklist")):
+        sc = scenes(result)[n - 1]
+        res = _edit(result, n, sc["script"].replace("{{e2}}", ""), no_cue=["e2"])
+        assert scenes(result)[n - 1]["no_cue"] == ["e2"] and "cue_removed" in [w["kind"] for w in res["warnings"]]
+
+
+def test_removal_and_reorder_together(result):
+    """cards(씬 2): 순서를 바꾸고(e3 먼저) e2 를 빼도 저장되고, 큐는 말하는 차례대로 그 id 에 붙는다."""
+    sc = scenes(result)[1]
+    assert sc["template"] == "cards"
+    import re as _re
+
+    parts = _re.split(r"\{\{e[0-9]+\}\}", sc["script"])  # 도입, e1 뒤, e2 뒤, e3 뒤
+    script = parts[0] + "{{e3}}" + parts[3].strip() + " {{e1}}" + parts[1].strip() + " " + parts[2].strip()
+    _edit(result, 2, script, no_cue=["e2"])
+    saved = scenes(result)[1]
+    assert saved["no_cue"] == ["e2"] and [m.id for m in es.parse_markers(saved["script"]).markers] == ["e3", "e1"]
+    assert _props_cues(result, 2) == ["e3", "e1"]
+
+
+def test_bad_or_blocked_no_cue_is_refused(result):
+    """없는 번호(e9)·그림 화면(image_focus) 강조 빼기는 거절 (파일은 그대로)."""
+    for n, no_cue in ((3, ["e9"]), (_n_of(result, "image_focus"), ["e2"])):
+        before = snapshot(result)
+        r = CountingRender()
+        with pytest.raises(EditError) as e:
+            apply_scene_edit(result, n, {"script": scenes(result)[n - 1]["script"], "no_cue": no_cue}, render=r, probe=r.probe, concat=r.concat, say=lambda m: None)
+        assert e.value.code == "script_invalid" and r.calls == 0 and snapshot(result) == before
 
 
 def test_marker_order_follows_the_template_rule(result):
@@ -379,7 +485,7 @@ def test_read_script_file(tmp_path):
 
 def test_cli_exit_codes(result, tmp_path, capsys):
     bad = tmp_path / "bad.txt"
-    bad.write_text(scenes(result)[2]["script"].replace("{{e4}}", ""), encoding="utf-8")
+    bad.write_text(scenes(result)[2]["script"].replace("{{e1}}", "{{e5}}"), encoding="utf-8")  # 없는 항목 (빠진 마커는 저장 전에 보정되므로 거절되는 대본으로)
     assert main([str(result), "--scene", "3", "--script-file", str(bad)]) == 1
     assert "script_invalid" in capsys.readouterr().err
     assert main([str(result), "--scene", "99", "--script-file", str(bad)]) == 1

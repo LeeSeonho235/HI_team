@@ -8,16 +8,17 @@ export const CIRCLED = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', 
 export const DEFAULT_LIMITS = { length_tolerance: 0.1, max_length_ratio: 2.0, sentence_max_chars: 50 }
 
 // "{{e1}}" 앞은 도입, "{{eN}}" 뒤부터 다음 마커 전까지가 N번 칸 (칸 수 = 항목 수 + 1)
-export function splitScript(script, n) {
+export function splitScript(script, n, skip = []) {
   const s = script || ''
   const ids = [...s.matchAll(MARKER_ID)].map((m) => m[1]) // 대본에 나온 차례대로의 마커 번호 (e2, e1 … 일 수 있다)
   const parts = s.split(MARKER)
-  // 모자란 칸은 대본에 없는 번호로 뒤에 빈 칸을 붙인다 (예전과 같다)
-  for (let k = 1; parts.length < n + 1 && k <= n; k++) {
-    if (!ids.includes(`e${k}`)) { ids.push(`e${k}`); parts.push('') }
+  // 모자란 칸은 대본에 없는 번호로 뒤에 빈 칸을 붙인다 (예전과 같다). 일부러 뺀 강조(skip = no_cue)는 칸을 만들지 않는다
+  const want = n + 1 - skip.length
+  for (let k = 1; parts.length < want && k <= n; k++) {
+    if (!ids.includes(`e${k}`) && !skip.includes(`e${k}`)) { ids.push(`e${k}`); parts.push('') }
   }
-  while (parts.length < n + 1) parts.push('')
-  const out = parts.slice(0, n + 1)
+  while (parts.length < want) parts.push('')
+  const out = parts.slice(0, Math.max(want, 1))
   // 칸 i(1부터)의 마커 번호. 배열 비교(deepEqual)에 끼지 않게 보이지 않는 속성으로 붙인다
   Object.defineProperty(out, 'ids', { value: ids.slice(0, out.length - 1), enumerable: false })
   return out
@@ -92,6 +93,9 @@ export function checkMessage(v, level = 'error') {
       return level === 'warn'
         ? '강조 표시(①②…) 순서가 화면 순서와 달라요. 저장은 되지만, 이 화면은 말하는 순서대로 나타나서 흐름이 어색할 수 있어요'
         : '이 화면은 강조 표시(①②…)의 순서를 바꿀 수 없어요. 원래 순서로 돌려 주세요'
+    case 'cue_removed': return `강조를 뺀 항목이 ${v.count}개 있어요. 저장은 되지만, 이 화면은 그 항목에 단계·확인 표시가 붙지 않을 수 있어요`
+    case 'cue_remove_not_allowed': return '이 화면은 강조를 뺄 수 없어요. 뺀 강조 표시(①②…)를 다시 넣어 주세요'
+    case 'no_cue_invalid': return '강조를 뺀 항목 정보가 맞지 않아요. 처음 대본으로 되돌린 뒤 다시 고쳐 주세요'
     case 'length_out_of_range': return `${v.chars}자예요. 목표는 ${v.min}~${v.max}자예요. 저장은 할 수 있어요`
     case 'sentence_too_long': return `${v.sentence}번째 문장이 ${v.chars}자예요 (${v.max}자 권장)`
     default: return `검사 항목: ${v.kind}`
@@ -202,19 +206,44 @@ export const circledToMarkers = (text) => text.replace(new RegExp(`[${CIRCLED.jo
 const markerList = (raw) => raw.match(new RegExp(MARKER.source, 'g')) || []
 // 강조 표시가 그대로인가: 개수와 번호(집합)가 같으면 된다. 순서는 바꿔도 된다 (서버가 화면 종류별로 통과·경고·거절을 정한다)
 const sameMarks = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join()
-export const MARKS_CHANGED = '강조 표시(①②…)는 지우거나 새로 넣을 수 없어요. 순서는 바꿔도 돼요'
+export const MARKS_CHANGED = '강조 표시(①②…)는 새로 넣거나 번호를 바꿀 수 없어요. 순서는 바꿔도 돼요'
+export const CUE_REMOVE_BLOCKED = '이 화면은 강조를 뺄 수 없어요'
+// 강조 표시가 어떻게 바뀌었나. opts: { noCue: 일부러 뺀 번호(이미 저장했거나 이번에 뺀), removable: 'free'|'warn'|'blocked' (서버 cue_remove) }
+//   같은 번호 그대로(순서만 바뀜) → {}, 뺀 번호가 있으면 → { removed: [...] } (확인창을 띄운다), 막힌 화면이면 → { error }
+//   새 번호를 넣거나 같은 번호를 두 번 쓰면 → { error }. 뺐던 번호(noCue)를 다시 넣는 것은 된다 (강조 되살리기)
+// 기본값(removable 없음)은 예전처럼 빼기를 막는다
+export function markChange(before, after, { noCue = [], removable = 'blocked' } = {}) {
+  if (sameMarks(before, after)) return {}
+  const b = new Set(before)
+  const a = new Set(after)
+  if (a.size !== after.length) return { error: MARKS_CHANGED } // 같은 번호 두 번
+  const added = [...a].filter((m) => !b.has(m))
+  if (added.some((m) => !noCue.includes(m.slice(2, -2)))) return { error: MARKS_CHANGED }
+  const removed = [...b].filter((m) => !a.has(m)).map((m) => m.slice(2, -2))
+  if (!removed.length) return {}
+  if (removable === 'blocked') return { error: CUE_REMOVE_BLOCKED }
+  return { removed }
+}
+// 저장할 no_cue: (지금까지 뺀 번호 + 이번에 뺀 번호) 중 대본에 다시 나오지 않는 것 (마커를 다시 넣으면 강조가 되살아난다). 번호 차례대로
+export function nextNoCue(noCue, removed, script) {
+  const present = new Set(markerList(script || '').map((m) => m.slice(2, -2)))
+  return [...new Set([...(noCue || []), ...(removed || [])])].filter((id) => !present.has(id)).sort((x, y) => Number(x.slice(1)) - Number(y.slice(1)))
+}
+// 확인창 문구: "③ 강조를 뺄까요?" (여러 개면 "②③ 강조를 뺄까요?")
+export const removeCueTitle = (ids) => `${ids.map((id) => CIRCLED[Number(id.slice(1)) - 1] || id).join('')} 강조를 뺄까요?`
 
 // 문장 하나를 고친 대본. 강조 표시를 지우거나 더하면 {error} (한 문장 안에서 순서를 바꾸는 것은 된다)
-export function replaceSentence(script, line, edited) {
+export function replaceSentence(script, line, edited, opts) {
   const raw = circledToMarkers(edited.trim())
   const before = markerList(line.raw)
   const after = markerList(raw)
-  if (!sameMarks(before, after)) return { error: MARKS_CHANGED }
+  const change = markChange(before, after, opts)
+  if (change.error) return { error: change.error }
   if (before.length && !cleanScript(raw).trim()) return { error: '강조 표시가 있는 문장은 비울 수 없어요' }
   // 끝의 마침표(?!)를 지우면 다음 문장과 한 줄로 붙어 버린다 → 원래 끝맺음을 다시 붙여 그 줄에 남긴다
   const ending = (line.raw.match(/[.?!]+$/) || [''])[0]
   const kept = raw && ending && !/[.?!]$/.test(raw) ? raw + ending : raw
-  return { script: script.slice(0, line.from) + kept + script.slice(line.to) }
+  return { script: script.slice(0, line.from) + kept + script.slice(line.to), ...(change.removed ? { removed: change.removed } : {}) }
 }
 
 // 줄 되돌리기: 지금 문장마다 저장된 대본의 어느 문장이었는지 (바뀌지 않은 줄, 짝을 알 수 없는 줄은 null)
@@ -303,12 +332,11 @@ export function removeSentence(script, line) {
 }
 
 // 전체 대본 칸에서 고친 대본 (①②로 보이는 글). 강조 표시를 지우거나 더하면 {error} (순서를 바꾸거나 다른 문장으로 옮기는 것은 된다)
-export function replaceWholeScript(script, edited) {
+export function replaceWholeScript(script, edited, opts) {
   const raw = circledToMarkers(edited)
-  const before = markerList(script)
-  const after = markerList(raw)
-  if (!sameMarks(before, after)) return { error: MARKS_CHANGED }
-  return { script: raw }
+  const change = markChange(markerList(script), markerList(raw), opts)
+  if (change.error) return { error: change.error }
+  return { script: raw, ...(change.removed ? { removed: change.removed } : {}) }
 }
 
 // 지금 재생 위치(씬 시작 기준 초)의 문장 번호. 씬 밖이면 -1

@@ -1,6 +1,6 @@
 // AI 도우미 (대본 수정 화면의 ✦ 버튼): 화면에 보이는 문구와 순수 계산. 모델·회사 이름은 어떤 문구에도 쓰지 않는다 ("도우미"로만 부른다).
 import { errorText } from './format.js'
-import { checkMessage, circledToMarkers, formatDuration, markersToCircled } from './sceneScript.js'
+import { checkMessage, circledToMarkers, formatDuration, markChange, markersToCircled, nextNoCue } from './sceneScript.js'
 
 export const ASSIST_MAX_CHARS = 200
 export const ASSIST_NOTICE = '이 도우미는 준비된 화면 템플릿 안에서 이 장면의 화면 글과 대본만 바꿔줘요. 이미지·화면 모양 변경은 안 돼요.'
@@ -124,14 +124,26 @@ const MARKS = /\{\{e[1-9][0-9]*\}\}/g
 const sortedMarks = (text) => (text.match(MARKS) || []).slice().sort()
 export const marksKept = (afterScript, edited) => sameList(sortedMarks(String(afterScript || '')), sortedMarks(circledToMarkers(String(edited || ''))))
 export const ASSIST_MARKS_CHANGED = '강조 표시(①②…)는 지우거나 새로 넣을 수 없어요. 순서는 바꿔도 돼요'
+// 미리보기에서 고친 대본의 강조 표시 ("기대 집합 − no_cue" 기준): 순서만 바뀜 → {}, 뺀 것이 있으면 → { removed } (확인창),
+// 뺄 수 없는 화면이거나 새 번호를 넣었으면 → { error }. after: 제안 (no_cue, cue_remove 를 서버가 준다)
+export const draftMarks = (after, edited) => markChange(
+  String((after && after.script) || '').match(MARKS) || [],
+  circledToMarkers(String(edited || '')).match(MARKS) || [],
+  { noCue: (after && after.no_cue) || [], removable: (after && after.cue_remove) || 'blocked' },
+)
 
 const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 // [적용] 때 보낼 edit: 고친 칸 중 제안과 달라진 것만. 없으면 null. draft: { script?(①② 보이는 글), bullets?, columns?, texts? }
-export function applyEdit(after, draft) {
+// removed: 미리보기에서 뺀 강조 (확인창에서 [강조 빼기]를 고른 것). no_cue 가 제안과 달라지면 같이 보낸다
+export function applyEdit(after, draft, removed = []) {
   if (!after || !draft) return null
   const out = {}
   if (typeof draft.script === 'string' && circledToMarkers(draft.script.trim()) !== after.script) out.script = circledToMarkers(draft.script.trim())
+  if (typeof draft.script === 'string') {
+    const noCue = nextNoCue(after.no_cue || [], removed, circledToMarkers(draft.script))
+    if (!sameList(noCue, after.no_cue || [])) out.no_cue = noCue
+  }
   if (typeof draft.title === 'string' && draft.title.trim() !== after.title) out.title = draft.title.trim()
   const f = after.fields || {}
   if (draft.bullets && !sameList(draft.bullets, after.bullets)) out.bullets = draft.bullets.map((x) => x.trim())
@@ -159,12 +171,13 @@ export const changedRows = (rows) => (rows.some((r) => r.changed) ? rows.filter(
 export function noticeLines(proposal) {
   const out = []
   for (const w of (proposal && proposal.warnings) || []) {
-    if (w && (w.kind === 'length_out_of_range' || w.kind === 'sentence_too_long' || w.kind === 'marker_order')) out.push({ level: 'warn', text: checkMessage(w, 'warn') })
+    if (w && ['length_out_of_range', 'sentence_too_long', 'marker_order', 'cue_removed'].includes(w.kind)) out.push({ level: 'warn', text: checkMessage(w, 'warn') })
   }
   const notes = {
     photo_tone_differs: '사진은 영상의 색·분위기와 다르게 보일 수 있어요',
     photo_not_in_pptx: '사진을 넣으면 PPT 받기 파일에는 사진이 들어가지 않고, 새로 만들어지지도 않아요',
-    display_terms_applied: '나만의 용어 사전의 표시 글자를 적용했어요', display_terms_skipped: '용어 사전의 표시 글자는 문장 규칙 때문에 적용하지 않았어요', subtitle_reset: '자막 크기는 이 화면에 맞게 기본으로 돌아가요' }
+    display_terms_applied: '나만의 용어 사전의 표시 글자를 적용했어요', display_terms_skipped: '용어 사전의 표시 글자는 문장 규칙 때문에 적용하지 않았어요', subtitle_reset: '자막 크기는 이 화면에 맞게 기본으로 돌아가요',
+    cue_remove_blocked: '이 화면은 강조를 뺄 수 없어서 강조 표시를 그대로 뒀어요' }
   for (const n of (proposal && proposal.notes) || []) if (notes[n]) out.push({ level: 'info', text: notes[n] })
   if (proposal && proposal.image && proposal.voice_kept) out.push({ level: 'info', text: '목소리는 그대로 써요' })
   if (proposal && proposal.tts && proposal.tts.exceeded && proposal.tts.exceeded.length) out.push({ level: 'warn', text: '목소리를 새로 만드는 양이 한도를 넘어 적용할 수 없을 수 있어요' })

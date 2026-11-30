@@ -362,10 +362,13 @@ def split_sentences(text: str) -> list[str]:
     return [s for s in _SENTENCE_SPLIT.split(text.strip()) if s]
 
 
-def validate_script(script: str, target_chars: int, n_markers: int = DEFAULT_ITEMS, any_order: bool = False) -> list[Violation]:
+def validate_script(
+    script: str, target_chars: int, n_markers: int = DEFAULT_ITEMS, any_order: bool = False, skip: frozenset[str] | set[str] | tuple = ()
+) -> list[Violation]:
     """위반 목록 (빈 목록이면 통과). 상세에는 숫자만 담는다. n_markers: 대본에 한 번씩 있어야 할 마커 수(0 허용).
 
     any_order: 마커 집합만 보고 순서는 보지 않는다 (ANY_ORDER_TEMPLATES 의 LLM 생성에서만 켠다. 기본은 e1..eN 순서).
+    skip: 사용자가 일부러 강조를 뺀 마커(장면의 no_cue). 기대 집합에서 뺀다 (번호는 다시 매기지 않는다).
     """
     if not script.strip():
         return [Violation("empty_script")]
@@ -378,8 +381,8 @@ def validate_script(script: str, target_chars: int, n_markers: int = DEFAULT_ITE
     if parsed.warnings:
         out.append(Violation("marker_duplicate", {"count": len(parsed.warnings)}))
     ids = [m.id for m in parsed.markers]
-    expected = expected_markers(n_markers)
-    if sorted(ids) != expected:
+    expected = [e for e in expected_markers(n_markers) if e not in skip]
+    if sorted(ids) != sorted(expected):
         out.append(Violation("marker_set", {"found": len(ids), "expected": len(expected)}))
     elif ids != expected and not any_order:
         out.append(Violation("marker_order"))
@@ -638,6 +641,15 @@ def _fill(template: str, values: dict[str, str]) -> str:
 
 def scene_markers(scene: dict) -> list[str]:
     return expected_markers(len(scene["bullets"]), bool(scene.get("image")))
+
+
+def scene_no_cue(scene: dict) -> list[str]:
+    """장면에서 사용자가 일부러 강조를 뺀 마커 (3_script/scenes.json 의 "no_cue"). 이 장면에 있는 번호만, 차례대로. 없거나 모양이 틀리면 []."""
+    raw = scene.get("no_cue")
+    if not isinstance(raw, list):
+        return []
+    expected = scene_markers(scene)
+    return [e for e in expected if e in raw]
 
 
 def cue_targets(scene: dict) -> list[str | None]:
@@ -1091,8 +1103,10 @@ def _insert_pos(script: str, scene: dict, expected: list[str], mid: str) -> int 
 
 
 def autofix_markers(script: str, scene: dict) -> tuple[str, list[str]] | None:
-    """빠진 마커를 넣은 (대본, 넣은 마커 id 목록). 보정할 것이 없거나 보정할 수 없으면 None. 음성 글자(마커를 뺀 글)는 그대로다."""
+    """빠진 마커를 넣은 (대본, 넣은 마커 id 목록). 보정할 것이 없거나 보정할 수 없으면 None. 음성 글자(마커를 뺀 글)는 그대로다.
+    장면의 no_cue(사용자가 일부러 강조를 뺀 마커)는 빠진 것으로 보지 않는다 (실수로 빠진 마커에만 쓰는 안전장치)."""
     expected = scene_markers(scene)
+    no_cue = set(scene_no_cue(scene))
     if not expected or not script or not _markers_ok(script):
         return None
     parsed = parse_markers(script)
@@ -1101,7 +1115,7 @@ def autofix_markers(script: str, scene: dict) -> tuple[str, list[str]] | None:
         return None  # 중복, 마커 0개, 없는 번호
     if ids != sorted(ids, key=expected.index):
         return None  # 순서가 꼬임
-    missing = [e for e in expected if e not in ids]
+    missing = [e for e in expected if e not in ids and e not in no_cue]
     if not missing:
         return None
     for mid in missing:  # 앞 번호부터 넣는다 (먼저 넣은 마커가 다음 마커의 "앞 마커"가 된다)
@@ -1109,9 +1123,40 @@ def autofix_markers(script: str, scene: dict) -> tuple[str, list[str]] | None:
         if p is None:
             return None
         script = script[:p] + "{{" + mid + "}}" + script[p:]
-    if not _markers_ok(script) or [m.id for m in parse_markers(script).markers] != expected:
-        return None  # 순서 검사: 보정 뒤 정확히 e1, e2, … 이어야 한다
+    if not _markers_ok(script) or [m.id for m in parse_markers(script).markers] != [e for e in expected if e not in no_cue]:
+        return None  # 순서 검사: 보정 뒤 정확히 e1, e2, … (no_cue 는 빼고) 이어야 한다
     return script, missing
+
+
+def normalize_markers(script: str, scene: dict) -> tuple[str, dict]:
+    """저장할 때와 렌더 직전에 같이 쓰는 마커 보정. (보정한 대본, {"deduped": 지운 중복 수, "stripped": 뺀 no_cue 마커, "autofixed": 넣은 마커}).
+
+    - 같은 마커가 또 나오면 첫 것만 남긴다
+    - no_cue(사용자가 일부러 강조를 뺀 마커)에 있으면 대본에서 뺀다 (강조 없음)
+    - 그 밖에 빠진 마커는 autofix_markers 로 넣는다 (실수 안전장치. 넣을 수 없으면 그대로 두고 검사가 거절한다)
+    - 마커 모양이 틀리면(marker_format) 고치지 않는다: CueMarkerError 를 그대로 올린다 (검사가 거절한다)
+    마커만 더하거나 빼므로 음성 글자(마커를 뺀 글)는 그대로다."""
+    parse_markers(script)  # marker_format 이면 CueMarkerError
+    no_cue = set(scene_no_cue(scene))
+    seen: set[str] = set()
+    info: dict = {"deduped": 0, "stripped": [], "autofixed": []}
+
+    def keep(m: re.Match) -> str:
+        mid = m.group(1)
+        if mid in seen:
+            info["deduped"] += 1
+            return ""
+        seen.add(mid)
+        if mid in no_cue:
+            info["stripped"].append(mid)
+            return ""
+        return m.group(0)
+
+    fixed = _MARKER_TOKEN.sub(keep, script)
+    fix = autofix_markers(fixed, scene)
+    if fix is not None:
+        fixed, info["autofixed"] = fix
+    return fixed, info
 
 
 def script_warning_count(result: dict) -> int:

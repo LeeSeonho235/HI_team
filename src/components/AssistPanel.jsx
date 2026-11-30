@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { applyAssist, suggestAssist, syncAssistScript, undoAssist } from '../api'
-import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, ASSIST_SYNC_LABEL, sameProposal, sameText, applyEdit, syncEdit, syncErrorText, syncKey, assistErrorText, cellMark, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
+import { ASSIST_BASIC, ASSIST_CANT, ASSIST_MAX_CHARS, ASSIST_UNDO_CONFIRM, ASSIST_UNDO_LABEL, ASSIST_MARKS_CHANGED, ASSIST_SYNC_LABEL, draftMarks, sameProposal, sameText, applyEdit, syncEdit, syncErrorText, syncKey, assistErrorText, cellMark, marksKept, changedRows, sentenceDiff, tableOf, noticeLines, photoHint, photoNoteText, previewRows, promptState, rerenderText, showRemovePhoto, undoInfo, validProposal } from '../lib/assist'
 import { assistPlaceholder, assistSupport, checkPhotoFile, exampleSentences, sceneCanBeTable, sceneHasNumber, namedPhoto, movedNoteApplies, movedNoteText, parseSceneNumber, sceneMoveTarget, targetLine, targetProblem } from '../lib/assistTarget'
 import { ASSIST_BASE_LABEL, ASSIST_DRAFT_STALE, assistBase, proposalFresh, undoBlockedWhy } from '../lib/assistDraft'
 import { sceneKindName } from '../lib/format'
-import { markersToCircled } from '../lib/sceneScript'
+import { markersToCircled, removeCueTitle } from '../lib/sceneScript'
+import { useConfirm } from './ConfirmDialog'
 
 // AI 도우미 (대본 수정 화면의 장면 목록 위): "[장면 n ▾] 어떻게 바꿀까요?" + 요청 한 줄(+사진 한 장) → 전/후 글 미리보기 → [적용] / [버리기]. 예시·안내는 상자 맨 아래.
 // 특정 장면에 붙어 있지 않다: 대상 장면은 질문 속 장면 번호 메뉴(ScenePicker)이고, 요청 속의 "3번 장면" 같은 말로도 바뀐다. 한 번에 한 장면씩만 다룬다.
@@ -162,7 +163,9 @@ function Sentences({ parts }) {
 export default function AssistPanel({
   jobId, scenes, currentN, disabled, why, onApplied, undoList = [], onUndone = () => {}, onPickScene = () => {},
   drafts = {}, onPrepare = () => drafts, onUndoDraft = () => {},
+  noCueFor = () => undefined, // (장면 번호, 고친 대본) → 그 고친 대본에서 일부러 뺀 강조 (대본 수정 화면이 안다)
 }) {
+  const [askConfirm, confirmDialog] = useConfirm() // 미리보기에서 강조를 뺐을 때 "③ 강조를 뺄까요?"
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [override, setOverride] = useState(null) // 사용자가 고르거나 요청 글의 번호로 바뀐 대상 (null 이면 지금 보는 장면을 따라간다)
@@ -290,7 +293,8 @@ export default function AssistPanel({
     setProposal(null)
     try {
       const prompt = ps.ok ? text.trim() : '사진을 빼 주세요'
-      const p = await suggestAssist(jobId, target.n, prompt, { image: removeImage ? null : file, removeImage, baseScript: base })
+      const p = await suggestAssist(jobId, target.n, prompt, { image: removeImage ? null : file, removeImage, baseScript: base,
+        baseNoCue: typeof base === 'string' ? noCueFor(target.n, base) : undefined })
       if (!alive.current) return
       if (validProposal(p) && sameProposal(p)) setSame(sameText(prompt)) // 지금과 똑같은 제안: 미리보기·[적용] 없이 안내 한 줄만
       else if (validProposal(p)) setProposal({ ...p, base }) // base: 이 제안의 바탕 글 (그 뒤에 더 고쳤는지 본다)
@@ -307,11 +311,18 @@ export default function AssistPanel({
     const latest = onPrepare()
     if (!latest) return
     if (!proposalFresh(proposal, latest, target.n)) { setProposal(null); setError(ASSIST_DRAFT_STALE); return }
-    if (typeof draft.script === 'string' && !marksKept(proposal.after.script, draft.script)) { setError(ASSIST_MARKS_CHANGED); return }
+    // 강조 표시: 순서만 바뀌면 그대로, 뺐으면 확인창 ([되돌리기]면 적용하지 않는다), 뺄 수 없는 화면·새 번호는 오류
+    const marks = typeof draft.script === 'string' ? draftMarks(proposal.after, draft.script) : {}
+    if (marks.error) { setError(marks.error); return }
+    if (marks.removed && !(await askConfirm({
+      title: removeCueTitle(marks.removed), text: '그 항목은 말할 때 강조되지 않아요. 적용하면 다시 만들어도 강조 없이 나와요.',
+      confirmLabel: '강조 빼고 적용', cancelLabel: '되돌리기',
+    }))) return
+    if (!alive.current) return
     setApplying(true)
     setError('')
     try {
-      await applyAssist(jobId, target.n, proposal.proposal_id, applyEdit(proposal.after, draft)) // 미리보기에서 고친 칸만 함께
+      await applyAssist(jobId, target.n, proposal.proposal_id, applyEdit(proposal.after, draft, marks.removed || [])) // 미리보기에서 고친 칸만 함께
       if (!alive.current) return
       const n = target.n
       setProposal(null)
@@ -391,6 +402,7 @@ export default function AssistPanel({
 
   return (
     <section className="assist" aria-label="도우미">
+      {confirmDialog}
       <button
         ref={toggleRef} type="button" className="ghost assist-toggle" aria-expanded={open} aria-controls="assist-box"
         aria-label="AI 도우미에게 부탁하기" title={disabled && why ? why : 'AI 도우미에게 장면 하나를 부탁하기'}
