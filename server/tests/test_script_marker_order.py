@@ -13,7 +13,7 @@ from media.cues import compute_cues, parse_markers
 from media.speech import to_speech
 from media.templates import EXPLAINER_TEMPLATES
 from pipeline import script_gen as sg
-from pipeline.edit_scene import check_script
+from pipeline.edit_scene import check_script, marker_order_rule
 from providers.tts.mock import MockTTS
 
 ORDER_INPUT = Path(__file__).resolve().parents[1] / "quality" / "inputs" / "order_mismatch.json"
@@ -199,7 +199,8 @@ def test_reversed_markers_move_before_their_own_words(tmp_path):
 
 def test_ordered_script_aligns_exactly_as_before(tmp_path):
     _, script = run(tmp_path, fit(OSI, EARLY_ORDERED), FakeLLM(EARLY_ORDERED))
-    assert script == align_markers(EARLY_ORDERED, sg.cue_targets(checked(OSI)))[0]
+    sc = checked(OSI)
+    assert script == align_markers(EARLY_ORDERED, dict(zip(sg.scene_markers(sc), sg.cue_targets(sc), strict=True)))[0]
     assert script == "먼저 {{e1}}네트워크 계층은 길을 찾아요. 이어서 {{e2}}데이터 링크 계층은 옆 장비로 넘겨요. 마지막으로 {{e3}}물리 계층은 신호를 보내요."
 
 
@@ -227,10 +228,44 @@ def test_reversed_markers_give_cues_in_spoken_order(tmp_path):
         assert t[target] == round(stamps[text.index(word)].start, 3), target
 
 
-def test_scene_edit_still_rejects_reversed_order():
-    sc = checked(fit(OSI, REVERSED))
-    hard = check_script(REVERSED, {"target_chars": sc["target_chars"], "role": "body"}, sc)["hard"]
-    assert [v.kind for v in hard] == ["marker_order"]
+@pytest.mark.parametrize("template", ["title_bullets", "cards"])
+def test_scene_edit_accepts_reordered_markers_on_any_order_templates(template):
+    """대본 수정 저장 검사도 생성과 같은 규칙: title_bullets·cards 는 순서 자유 (예전에는 저장 때만 marker_order 로 거절했다)."""
+    sc = checked(fit({**OSI, "template": template}, REVERSED))
+    res = check_script(REVERSED, {"target_chars": sc["target_chars"], "role": "body"}, sc)
+    assert res["hard"] == [] and "marker_order" not in [v.kind for v in res["warnings"]]
+
+
+def _reversed(n, image=False):
+    total = n + int(image)
+    return " ".join(f"{{{{e{i}}}}}항목 {i} 이야기를 해요." for i in range(total, 0, -1))
+
+
+@pytest.mark.parametrize(
+    ("template", "bullets"),
+    [("steps", ["준비", "실행", "정리"]), ("checklist", ["전원 확인", "케이블 확인", "화면 확인"]), ("definition", ["용어", "정의 문장"]),
+     ("explain_lines", ["첫 문장", "둘째 문장"])],  # 설명형은 is_explainer 하나로 정한다 (marker_order_rule 검사는 아래)
+)  # fmt: skip
+def test_scene_edit_warns_but_saves_reordered_markers(template, bullets):
+    """steps·checklist·definition·설명형(explain_*)은 순서를 바꾸면 경고만 (저장은 된다)."""
+    script = _reversed(len(bullets))
+    sc = {"title": "제목", "bullets": bullets, "template": template, "script": ""}
+    res = check_script(script, {"target_chars": len(sg.parse_markers(script).clean_text), "role": "body"}, sc)
+    assert res["hard"] == [] and [v.kind for v in res["warnings"]] == ["marker_order"]
+
+
+def test_scene_edit_still_rejects_reordered_markers_on_other_templates():
+    """그 밖(그림 e1 이 있는 image_focus 등)은 예전처럼 거절. 개수·번호가 틀린 것은 어느 템플릿이든 거절."""
+    script = _reversed(1, image=True)
+    sc = {"title": "제목", "bullets": ["캡션"], "template": "image_focus", "image": "media/x.png", "script": ""}
+    res = check_script(script, {"target_chars": len(sg.parse_markers(script).clean_text), "role": "body"}, sc)
+    assert [v.kind for v in res["hard"]] == ["marker_order"]
+    missing = "{{e3}}물리 계층은 신호를 보내요. {{e1}}네트워크 계층은 길을 찾아요."  # e2 가 없다
+    for template in ("cards", "steps"):
+        sc = checked(fit({**OSI, "template": template}, missing))
+        assert [v.kind for v in check_script(missing, {"target_chars": sc["target_chars"], "role": "body"}, sc)["hard"]] == ["marker_set"]
+    assert [marker_order_rule(t) for t in ("title_bullets", "cards", "steps", "explain_table", "image_focus", "big_statement")] == [
+        "free", "free", "warn", "warn", "strict", "strict"]
 
 
 # ---- 평가 입력 ----------------------------------------------------------------------

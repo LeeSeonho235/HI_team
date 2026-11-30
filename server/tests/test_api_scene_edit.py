@@ -422,6 +422,46 @@ def test_failed_edit_never_writes_or_shows_a_failed_job_state(tmp_path, monkeypa
     assert final["state"] == "done" and final["edit"] == {"state": "failed", "scene": SCENE, "error": "render_failed"}
 
 
+def _reversed_ids(script):
+    """마커 자리는 그대로 두고 번호만 거꾸로 (e1 e2 e3 -> e3 e2 e1): 항목을 거꾸로 말하는 대본과 같은 마커 차례."""
+    import re
+
+    ids = re.findall(r"\{\{(e[0-9]+)\}\}", script)
+    it = iter(reversed(ids))
+    return re.sub(r"\{\{e[0-9]+\}\}", lambda _m: "{{" + next(it) + "}}", script), ids
+
+
+def test_reordered_markers_on_an_explainer_scene_warn_save_and_cue_by_id(env):
+    """설명형(explain_lines) 장면에서 강조 순서를 바꾸면: 검사는 경고만, 저장되고, 큐는 마커 id 로 그 항목에 붙는다."""
+    n = next(i for i, s in enumerate(env.scenes()["scenes"], 1) if s["template"] == "explain_lines" and s["script"].count("{{e") >= 3)
+    script, ids = _reversed_ids(env.scenes()["scenes"][n - 1]["script"])
+    check = env.post(n, "check", script).json()
+    assert check["ok"] is True and check["errors"] == [] and "marker_order" in [w["kind"] for w in check["warnings"]]
+    assert env.post(n, "edit", script).status_code == 202
+    assert env.wait_edit(("done",))["edit"]["error"] is None
+    assert env.manager.wait_idle()
+    assert env.scenes()["scenes"][n - 1]["script"] == script  # 바꾼 순서 그대로 저장
+    props = json.loads((env.dir / "4_lecture" / "scenes" / f"{n:02d}" / "props.json").read_text(encoding="utf-8"))
+    cues = props["cues"]
+    assert [c["target"] for c in cues] == list(reversed(ids))  # 말하는 차례대로 en … e1
+    assert [c["t"] for c in cues] == sorted(c["t"] for c in cues)
+    from media.cues import parse_markers
+
+    by_id = {m.id: m.char_index for m in parse_markers(script).markers}
+    assert by_id[ids[-1]] < by_id[ids[0]]  # 마지막 항목의 마커가 대본 앞에 있고, 그 큐가 먼저 온다
+    t = {c["target"]: c["t"] for c in cues}
+    assert all((by_id[a] < by_id[b]) == (t[a] < t[b]) for a in ids for b in ids if a != b)  # 큐 시각은 그 id 마커의 자리 순서 그대로
+
+
+def test_reordered_markers_on_an_image_scene_are_still_refused(env):
+    """그림 e1 이 있는 image_focus 는 예전처럼 순서를 바꾸면 거절 (저장 안 됨)."""
+    script, _ = _reversed_ids(env.scenes()["scenes"][SCENE - 1]["script"])
+    assert env.scenes()["scenes"][SCENE - 1]["template"] == "image_focus"
+    check = env.post(SCENE, "check", script).json()
+    assert check["ok"] is False and [e["kind"] for e in check["errors"]] == ["marker_order"]
+    assert env.post(SCENE, "edit", script).status_code == 422
+
+
 def test_pptx_download_survives_failed_edit_on_doc_style_state(tmp_path):
     """흐름 B 의 PPT 받기는 상태가 done 일 때 나간다: 같은 되돌림(finish_edit_failed)이 그 상태를 지키는지 확인한다."""
     app, manager, settings, _ = build(tmp_path)

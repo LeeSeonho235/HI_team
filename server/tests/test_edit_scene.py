@@ -207,7 +207,6 @@ def test_bad_scene_number(result, scene):
     [
         lambda s: s.replace("{{e4}}", ""),  # 마커 빠짐
         lambda s: s.replace("{{e1}}", "{{eX}}"),  # 형식이 다름 (마커로 읽히지 않아 개수가 모자람)
-        lambda s: s.replace("{{e1}}", "{{e_}}").replace("{{e2}}", "{{e1}}").replace("{{e_}}", "{{e2}}"),  # 순서
         lambda s: s + " {{e1}}다시 볼게요.",  # 중복
         lambda s: s.replace("{{e1}}", "{{e5}}"),  # 없는 항목
         lambda s: s.replace("{{e1}}", "{{e1"),  # 닫히지 않음
@@ -215,6 +214,17 @@ def test_bad_scene_number(result, scene):
 )
 def test_marker_violations_are_refused(result, change):
     assert_refused(result, 3, change(scenes(result)[2]["script"]), "script_invalid")
+
+
+def test_marker_order_follows_the_template_rule(result):
+    """순서만 바꾼 대본(e1·e2 자리 바꿈): 화면 종류의 규칙대로 (strict 면 거절, free·warn 이면 저장)."""
+    sc = scenes(result)[2]
+    swapped = sc["script"].replace("{{e1}}", "{{e_}}").replace("{{e2}}", "{{e1}}").replace("{{e_}}", "{{e2}}")
+    if es.marker_order_rule(sc["template"]) == "strict":
+        assert_refused(result, 3, swapped, "script_invalid")
+    else:
+        edit(result, 3, swapped)
+        assert scenes(result)[2]["script"] == swapped
 
 
 def test_more_than_double_target_is_refused(result):

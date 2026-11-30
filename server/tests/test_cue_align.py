@@ -21,6 +21,8 @@ def no_network(monkeypatch):
 
 
 def moved(script, targets):
+    if isinstance(targets, list):  # 목록이면 e1, e2, … 순서의 항목 글
+        targets = {f"e{i}": t for i, t in enumerate(targets, start=1)}
     out, moves = align_markers(script, targets)
     assert parse_markers(out).clean_text == parse_markers(script).clean_text  # 음성 글자는 그대로
     return out, [(m.marker, m.from_index, m.to_index) for m in moves]
@@ -65,7 +67,17 @@ def test_words_drop_trailing_particles():
 
 def test_mismatched_marker_count_is_left_alone():
     script = "{{e1}}하나와 둘을 봐요."
-    assert align_markers(script, ["하나", "둘"]) == (script, [])
+    assert align_markers(script, {"e1": "하나", "e2": "둘"}) == (script, [])
+    assert align_markers("{{e1}}하나와 {{e3}}둘을 봐요.", {"e1": "하나", "e2": "둘"}) == ("{{e1}}하나와 {{e3}}둘을 봐요.", [])  # 집합이 다르면 그대로
+
+
+def test_reordered_markers_find_their_own_item_by_id():
+    """순서를 바꾼 대본(e2 를 먼저 말함): 각 마커가 자기 항목(id)의 말로 옮겨 간다. 대본 속 마커 차례는 그대로."""
+    script = "{{e2}}먼저 결제를 보면 쉬운 결제가 중요해요. {{e1}}다음은 배송인데 빠른 배송이 핵심이에요."
+    out, moves = moved(script, {"e1": "빠른 배송", "e2": "쉬운 결제"})
+    assert out == "먼저 결제를 보면 {{e2}}쉬운 결제가 중요해요. 다음은 배송인데 {{e1}}빠른 배송이 핵심이에요."
+    assert [m[0] for m in moves] == ["e2", "e1"]
+    assert [m.id for m in parse_markers(out).markers] == ["e2", "e1"]
 
 
 # ---------------------------------------------------------------- script_gen 연결

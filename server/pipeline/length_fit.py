@@ -156,10 +156,7 @@ def _shorten(llm: LLMProvider, scenes_in: list[dict], i: int, previous: str) -> 
     found = validate_script(script, scene["target_chars"], len(scene_markers(scene)), scene.get("template") in ANY_ORDER_TEMPLATES)
     if found:
         return None, {"reason": "validation", "kinds": sorted({v.kind for v in found}), "violations": [v.as_dict() for v in found], "raw": mask(script)}
-    by_id = dict(zip(scene_markers(scene), cue_targets(scene), strict=True))
-    order = [m.id for m in parse_markers(script).markers]
-    targets = [by_id[mid] for mid in order] if set(order) == set(by_id) else cue_targets(scene)
-    return align_markers(script, targets)[0], None
+    return align_markers(script, dict(zip(scene_markers(scene), cue_targets(scene), strict=True)))[0], None  # id 로 짝짓는다
 
 
 def fit_to_minutes(

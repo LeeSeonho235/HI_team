@@ -4,7 +4,8 @@
 모델이 마커를 한두 어절 앞이나 다음 문장 앞에 두면 강조가 목소리보다 먼저 또는 늦게 켜진다.
 
 규칙 (결정적):
-- 항목마다 찾을 말(target)을 받는다. None 이면 그 마커는 그대로 둔다 (그림 e1 등).
+- 마커 id 마다 찾을 말(target)을 받는다 ({"e1": 항목 글, ...}). None 이면 그 마커는 그대로 둔다 (그림 e1 등).
+  id 로 짝지으므로 대본 속 마커 순서가 항목 순서와 달라도(e3, e1, e2) 각 마커가 자기 항목의 말을 찾는다.
 - 찾는 범위: 마커가 있는 문장의 시작(앞 마커보다 뒤) ~ 다음 마커의 원래 위치 앞. 앞 문장으로는 가지 않는다
   (도입 문장의 미리 보기 나열로 모든 강조가 몰리지 않게).
 - 찾는 말: 항목 글 전체, 없으면 항목의 낱말(2글자 이상, 뒤 조사를 뗀 것) 중 범위에서 가장 먼저 나오는 것.
@@ -73,19 +74,21 @@ def _find(text: str, target: str, lo: int, hi: int) -> int | None:
     return min(hits) if hits else None
 
 
-def align_markers(script: str, targets: list[str | None]) -> tuple[str, list[Move]]:
-    """(마커를 옮긴 대본, 옮긴 기록). targets[k] 는 k 번째 마커(대본에 나온 순서)의 항목 글.
+def align_markers(script: str, targets: dict[str, str | None]) -> tuple[str, list[Move]]:
+    """(마커를 옮긴 대본, 옮긴 기록). targets: {마커 id: 그 항목 글 또는 None}.
 
-    마커 수가 targets 와 다르거나 순서가 바뀌면 손대지 않는다 (검증이 이미 e1..eN 순서를 확인한 대본에만 쓴다).
+    대본의 마커 id 집합이 targets 의 키와 다르거나 중복 마커가 있으면 손대지 않는다. 찾는 범위는 대본에 나온 차례로 정한다
+    (앞 마커보다 앞으로 가지 않고 다음 마커의 원래 위치를 넘지 않는다): 마커 순서는 그대로 두고 자리만 옮긴다.
     """
     parsed = parse_markers(script)
     text, markers = parsed.clean_text, parsed.markers
-    if len(markers) != len(targets) or parsed.warnings:
+    if parsed.warnings or sorted(m.id for m in markers) != sorted(targets):
         return script, []
     old = [m.char_index for m in markers]
     new: list[int] = []
     moves: list[Move] = []
-    for k, (m, target) in enumerate(zip(markers, targets, strict=True)):
+    for k, m in enumerate(markers):
+        target = targets[m.id]
         floor = new[-1] if new else 0  # 앞 마커보다 앞으로 가지 않는다 (원래 같은 자리면 그대로)
         pos = max(old[k], floor)
         if target:  # 찾기는 앞 마커 바로 뒤 글자부터 (같은 낱말을 가진 앞 항목의 어절로 끌려가지 않게)
