@@ -19,6 +19,7 @@ from core.proc import run_limited
 from media.cues import CueMarkerError, ParsedScript, compute_cues, parse_markers
 from media.explainer import check_explainer, describe_warning, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
+from media.placement import PlacementError, check_placement, scene_placement
 from media.speech import Lexicon, Speech, timing_record, to_speech
 from media.speech import clean_char_times
 from media.subtitles import scene_subtitles
@@ -102,6 +103,11 @@ def validate_input(data: dict) -> None:
             raise SceneInputError(err)
     elif foreign_keys(template, data):
         raise SceneInputError(f"{template} 템플릿이 받지 않는 필드: {', '.join(foreign_keys(template, data))}")
+    if "placement" in data:  # 화면 배치 (media/placement.py): 틀린 값은 TTS 전에 거른다
+        try:
+            check_placement(data["placement"], data)
+        except PlacementError as e:
+            raise SceneInputError(str(e)) from None
 
 
 def check_renderable(render: object, template: str) -> None:
@@ -350,6 +356,7 @@ def run_scene(
         "cues": cues,
         **({"subtitles": sub.cues} if burn else {}),  # 자막 [{start, end, lines}] (renderer subtitle/Subtitle.tsx)
         **({"subtitleStyle": style} if burn and (style := subtitle_render_style(sub_scale, sub_lift)) else {}),  # 자막 크기·위치 (기본이면 키 없음)
+        **({"placement": placed} if (placed := scene_placement(data)) else {}),  # 화면 배치 (기본이면 키 없음: props 가 예전과 바이트까지 같다)
     }
     props_path = out_dir / "props.json"
     props_path.write_text(json.dumps(props, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

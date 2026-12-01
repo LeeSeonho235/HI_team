@@ -37,6 +37,7 @@ from media.pron_check import hints_for
 from api import real_run
 from api import scene_edit
 from api import scene_assist
+from api import scene_layout
 from media.images import MAX_IMAGE_BYTES
 from api import scene_speak
 from api import subtitles
@@ -549,6 +550,7 @@ def create_app(
     def get_scenes(request: Request, job_id: str):
         body = scene_edit.view(job_id, store, settings)
         subtitle_size.add_to_view(body, store, job_id)  # 자막을 화면에 넣은 작업만 장면별 자막 크기 (아니면 그대로)
+        scene_layout.add_to_view(body, store, job_id)  # 장면별 옮길 수 있는 상자(placeable)와 저장된 화면 배치
         d = store.job_dir(job_id)
         store.add_video_versions(d, body.get("lectures"), *lecture_subdir(d))
         if gate:
@@ -576,20 +578,30 @@ def create_app(
     @app.post("/api/jobs/{job_id}/scenes/{n}/edit", status_code=202)
     async def edit_scene(request: Request, job_id: str, n: str):
         """[저장하고 이 씬 다시 만들기]: 검사를 통과하면 202 를 돌려주고 뒤에서 그 씬만 다시 만든다. 진행은 GET /api/jobs/{id} 의 edit."""
-        def parse_edit(raw: bytes):  # noqa: ANN202
-            rest, no_cue = scene_edit.split_no_cue(raw)  # no_cue: 일부러 뺀 강조 (선택, 없으면 저장된 것 그대로)
-            return (*subtitle_size.parse_edit_body(rest), no_cue)
-
-        script, subtitle, no_cue = await read_script(request, parse_edit)  # subtitle: 선택 자막 크기 (없으면 지금과 같다)
+        # subtitle: 선택 자막 크기, no_cue: 일부러 뺀 강조, placement: 선택 화면 배치 (모두 없으면 지금과 같다)
+        script, subtitle, no_cue, placement = await read_script(request, scene_layout.parse_edit)
 
         def work() -> dict:
             with approve_lock:  # 같은 작업의 다른 수정, 목차 저장과 겹치지 않게
-                return scene_edit.start_edit(job_id, n, script, manager, usage, subtitle=subtitle, no_cue=no_cue)
+                return scene_edit.start_edit(job_id, n, script, manager, usage, subtitle=subtitle, no_cue=no_cue, placement=placement)
 
         res = await run_in_threadpool(work)
         if res["state"] == "done":  # 바뀐 게 없어 다시 만들지 않았다 (202 대신 200)
             return JSONResponse(res, status_code=200)
         return res
+
+    @app.get("/api/jobs/{job_id}/scenes/{n}/stage")
+    def get_scene_stage(request: Request, job_id: str, n: str):
+        """[화면 배치] 편집 화면이 렌더러 Scene 에 넘길 props (소리·강조 시각·자막 흐름 없음, 대본 없음)와 가장 넓은 자막 한 줄."""
+        body = scene_layout.stage(job_id, n, store)
+        if gate:
+            return gate.sign_urls(body, who(request), store.meta(store.job_dir(job_id)))
+        return body
+
+    @app.get("/api/jobs/{job_id}/scenes/{n}/image")
+    def get_scene_image(job_id: str, n: str):
+        """그 장면 사진 (편집 화면의 <img>). 로그인이 켜진 서버에서는 서명 주소나 보기 권한 (미들웨어)."""
+        return scene_layout.image(job_id, n, store)
 
     @app.post("/api/jobs/{job_id}/scenes/{n}/speak")
     async def speak_sentence(request: Request, job_id: str, n: str):

@@ -45,6 +45,7 @@ from media.cues import parse_markers
 from media.explainer import check_explainer, is_explainer
 from media.images import ALLOWED_EXTS as UPLOAD_EXTS
 from media.images import MAX_IMAGE_BYTES, ImageRefError, resolve_in
+from media.placement import PlacementError, check_placement, scene_placement
 from media.subtitles import SubtitleStyleError, check_subtitle
 from media.templates import ALL_EXPLAINER_KEYS, DEFAULT_TEMPLATE, EXPLAINER_DEFAULT_THEME, EXPLAINER_FIELDS, TEMPLATES, check_shape, max_item_chars
 from pipeline import edit_scene as es
@@ -637,6 +638,14 @@ def carried_no_cue(cur: dict, new: dict, asked: list[str] | None) -> list[str]:
     return [i for i in new_items if i in final]
 
 
+def scene_placement_or_none(scene: dict) -> dict | None:
+    """저장된 화면 배치 (틀린 값이면 None)."""
+    try:
+        return scene_placement(scene)
+    except PlacementError:
+        return None
+
+
 def build(raw: AssistOut, cur: dict, cur_in: dict, display: dict[str, str] | None = None, image: dict | None = None,
           *, ai: bool = True) -> Built:  # fmt: skip
     """AI 의 답 하나를 검증해 새 장면 두 개(scenes.json, scenes_input.json 용)로 만든다. 규칙에 어긋나면 hard 에 코드를 모은다.
@@ -692,7 +701,7 @@ def build(raw: AssistOut, cur: dict, cur_in: dict, display: dict[str, str] | Non
     if any(_UNSAFE.search(t) for t in texts) or _UNSAFE.search(raw.script.replace("{{", "").replace("}}", "")):
         return fail("unsafe_text", "링크, 코드, HTML 같은 글은 쓸 수 없습니다 (마커 {{eN}} 외의 중괄호도 안 됩니다)")
 
-    base_out = {k: v for k, v in cur.items() if k not in ALL_EXPLAINER_KEYS and k not in ("title", "bullets", "template", "script", "image", "regions", "subtitle", "no_cue")}
+    base_out = {k: v for k, v in cur.items() if k not in ALL_EXPLAINER_KEYS and k not in ("title", "bullets", "template", "script", "image", "regions", "subtitle", "no_cue", "placement")}
     scene = {"section": base_out.pop("section", cur.get("section")), "title": title, "bullets": bullets, "template": template, "script": raw.script.strip(),
              **base_out, **fields, **({"image": image} if image else {})}  # fmt: skip
     if spec.explainer and not is_explainer(cur.get("template", "")):  # 기본 템플릿 -> 설명형: 설명형 기본 팔레트 (burgundy·orange 는 경고색과 가까워 비권장)
@@ -703,6 +712,15 @@ def build(raw: AssistOut, cur: dict, cur_in: dict, display: dict[str, str] | Non
             scene["subtitle"] = cur["subtitle"]
         except SubtitleStyleError:
             b.notes.append("subtitle_reset")
+    if cur.get("placement") is not None:  # 화면 배치는 같은 템플릿이고 그 상자가 아직 있을 때만 이어 간다 (화면 모양이 바뀌면 기본 자리로)
+        try:
+            kept = check_placement(cur["placement"], scene) if template == cur.get("template") else None
+        except PlacementError:
+            kept = None
+        if kept:
+            scene["placement"] = kept
+        if kept != scene_placement_or_none(cur):
+            b.notes.append("placement_reset")
     # 강조를 뺀 항목: 지금 장면의 no_cue 를 항목 글로 새 번호에 옮기고(항목을 지우거나 순서를 바꿔도 따라간다), AI 가 뺀 것을 더한다.
     # 옮겨 온 것은 대본에 그 마커가 다시 있으면 뺀다 (강조 되살리기). 강조를 뺄 수 없는 화면이면 모두 버린다 (빠진 마커는 아래 보정이 넣는다)
     no_cue = carried_no_cue(cur, scene, raw.no_cue)
