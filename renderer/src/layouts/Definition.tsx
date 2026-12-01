@@ -3,6 +3,7 @@ import { FONT_FAMILY } from "../theme/fonts";
 import { useTheme } from "../theme/ThemeContext";
 import { dimmedOpacity } from "../shapes";
 import { cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
+import { Placed } from "../placement";
 
 import type { DefinitionProps } from "../types";
 
@@ -19,7 +20,7 @@ export const titleFontSize = step([[12, 72], [24, 60]], 48);
 const TERM_SCALE = 1.06;
 const DEF_SCALE = 1.03;
 
-export const Definition = ({ title, bullets, audioSrc, durationInSeconds, cues }: DefinitionProps) => {
+export const Definition = ({ title, bullets, audioSrc, durationInSeconds, cues, placement }: DefinitionProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const state = cueState(frame, 2, validCues(cues, 2, durationInSeconds));
@@ -70,6 +71,7 @@ export const Definition = ({ title, bullets, audioSrc, durationInSeconds, cues }
           flexDirection: "column",
         }}
       >
+        <Placed id="title" placement={placement}>
         <div style={{ width: 120, height: 10, backgroundColor: theme.primary, marginBottom: 32 }} />
         <h1
           style={{
@@ -84,7 +86,10 @@ export const Definition = ({ title, bullets, audioSrc, durationInSeconds, cues }
         >
           {title}
         </h1>
+        </Placed>
         <div style={{ flex: 1, display: "flex", alignItems: "center", minHeight: 0 }}>
+          {/* 글상자: 오른쪽 정의 글 묶음만 (왼쪽 용어 칸은 화면 높이 전체 배경이라 고정) */}
+          <Placed id="body" placement={placement}>
           <div
             style={{
               display: "flex",
@@ -116,6 +121,7 @@ export const Definition = ({ title, bullets, audioSrc, durationInSeconds, cues }
               {definition}
             </div>
           </div>
+          </Placed>
         </div>
       </div>
     </AbsoluteFill>

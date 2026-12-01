@@ -4,6 +4,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { IconSlot, dimmedOpacity, highlightShadow } from "../shapes";
 import { cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
 import { blockStyle } from "./density";
+import { Placed } from "../placement";
 
 import type { CardsProps } from "../types";
 
@@ -19,7 +20,7 @@ const CARD_HIGHLIGHT_SCALE = 1.03;
 
 const FONT_SIZE: Record<number, number> = { 2: 72, 3: 60, 4: 52 };
 
-export const Cards = ({ title, bullets, audioSrc, durationInSeconds, cues }: CardsProps) => {
+export const Cards = ({ title, bullets, audioSrc, durationInSeconds, cues, placement }: CardsProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
@@ -32,8 +33,11 @@ export const Cards = ({ title, bullets, audioSrc, durationInSeconds, cues }: Car
     <AbsoluteFill style={{ backgroundColor: theme.bg, fontFamily: FONT_FAMILY, padding: "140px 160px" }}>
       <Audio src={resolveAudio(audioSrc)} />
       <div style={blockStyle}>
+        <Placed id="title" placement={placement}>
         <div style={{ width: 120, height: 10, backgroundColor: theme.primary, marginBottom: 40 }} />
         <h1 style={{ fontSize: 96, fontWeight: 700, color: theme.primary, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
+        </Placed>
+        <Placed id="body" placement={placement}>
         <div
           style={{
             marginTop: 40,
@@ -84,6 +88,7 @@ export const Cards = ({ title, bullets, audioSrc, durationInSeconds, cues }: Car
             );
           })}
         </div>
+        </Placed>
       </div>
     </AbsoluteFill>
   );

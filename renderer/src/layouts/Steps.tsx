@@ -5,6 +5,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { ArrowRight, NumberCircle, dimmedOpacity, highlightShadow } from "../shapes";
 import { cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
 import { blockStyle } from "./density";
+import { Placed } from "../placement";
 
 import type { StepsProps } from "../types";
 
@@ -19,7 +20,7 @@ const BAND_H = CARD_H + 100;
 const CARD_BORDER = 6;
 const STEP_HIGHLIGHT_SCALE = 1.05;
 
-export const Steps = ({ title, bullets, audioSrc, durationInSeconds, cues }: StepsProps) => {
+export const Steps = ({ title, bullets, audioSrc, durationInSeconds, cues, placement }: StepsProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
@@ -34,8 +35,10 @@ export const Steps = ({ title, bullets, audioSrc, durationInSeconds, cues }: Ste
     <AbsoluteFill style={{ backgroundColor: theme.bg, fontFamily: FONT_FAMILY, padding: "140px 160px" }}>
       <Audio src={resolveAudio(audioSrc)} />
       <div style={blockStyle}>
+        <Placed id="title" placement={placement}>
         <div style={{ width: 120, height: 10, backgroundColor: theme.primary, marginBottom: 40 }} />
         <h1 style={{ fontSize: 96, fontWeight: 700, color: theme.primary, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
+        </Placed>
         <div
           style={{
             margin: "60px -160px 0",
@@ -46,6 +49,8 @@ export const Steps = ({ title, bullets, audioSrc, durationInSeconds, cues }: Ste
             alignItems: "center",
           }}
         >
+          {/* 글상자: 띠(배경)는 그대로 두고 띠 안의 카드·화살표 줄만 옮긴다 */}
+          <Placed id="body" placement={placement} style={{ display: "flex", alignItems: "center" }}>
           {bullets.map((text, i) => {
             const enter = fadeUp(frame, 20 + i * 10);
             const h = state.highlight[i];
@@ -92,6 +97,7 @@ export const Steps = ({ title, bullets, audioSrc, durationInSeconds, cues }: Ste
               </div>
             );
           })}
+          </Placed>
         </div>
       </div>
     </AbsoluteFill>

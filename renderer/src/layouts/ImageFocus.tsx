@@ -5,6 +5,7 @@ import { cueTargetCount } from "../cueTargets";
 import { HIGHLIGHT_SCALE, cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
 import { ExTitle } from "../explainer/common";
 import { EX } from "../theme/explainer";
+import { Placed } from "../placement";
 
 import type { ImageFocusProps } from "../types";
 
@@ -61,7 +62,7 @@ export const chooseLayout = (image: { width: number; height: number }, captions:
 };
 
 export const ImageFocus = (props: ImageFocusProps) => {
-  const { title, image, bullets, audioSrc, durationInSeconds, cues } = props;
+  const { title, image, bullets, audioSrc, durationInSeconds, cues, placement } = props;
   const theme = useTheme();
   const frame = useCurrentFrame();
   const count = cueTargetCount(props); // e1 = 그림
@@ -72,6 +73,7 @@ export const ImageFocus = (props: ImageFocusProps) => {
   const h0 = state.highlight[0];
 
   const picture = (
+    <Placed id="image" placement={placement}>
     <div
       style={{
         boxSizing: "content-box",
@@ -85,6 +87,7 @@ export const ImageFocus = (props: ImageFocusProps) => {
     >
       <Img src={resolveImage(image.src)} style={{ width: layout.size.width, height: layout.size.height, display: "block" }} />
     </div>
+    </Placed>
   );
 
   const captions = bullets.map((text, i) => {
@@ -113,19 +116,23 @@ export const ImageFocus = (props: ImageFocusProps) => {
   return (
     <AbsoluteFill style={{ backgroundColor: EX.bg, fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} />
+      <ExTitle title={title} frame={frame} point={theme.primary} placement={placement} />
       {stacked ? (
         <div style={{ position: "absolute", top: CONTENT_TOP, left: EX.padX, width: CONTENT_W, height: CONTENT_H, display: "flex", flexDirection: "column", alignItems: "center" }}>
           <div style={{ height: CONTENT_H - STACK_CAPTION_H - STACK_GAP, display: "flex", alignItems: "center" }}>{picture}</div>
+          <Placed id="body" placement={placement}>
           <ul style={{ listStyle: "none", padding: 0, margin: `${STACK_GAP}px 0 0`, width: CONTENT_W, height: STACK_CAPTION_H, display: "flex", gap: 40 }}>
             {captions}
           </ul>
+          </Placed>
         </div>
       ) : (
         <div style={{ position: "absolute", top: CONTENT_TOP, left: EX.padX, width: CONTENT_W, display: "flex", alignItems: "center", justifyContent: "center", gap: GAP, height: CONTENT_H }}>
           {picture}
           {bullets.length > 0 ? (
+            <Placed id="body" placement={placement}>
             <ul style={{ listStyle: "none", padding: 0, margin: 0, width: layout.captionW }}>{captions}</ul>
+            </Placed>
           ) : null}
         </div>
       )}

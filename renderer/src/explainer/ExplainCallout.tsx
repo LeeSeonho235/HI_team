@@ -5,6 +5,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { Icon } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
 import { BodyV2, ExTitle, MarkedText, appearFrame, dimmed, isLayoutV2, progress } from "./common";
+import { Placed } from "../placement";
 import { TEXT_W, calloutBadgeStep, calloutStep, validMark } from "./textBudget";
 
 import { CARD, COUNT, V3Text, boxCardStyle, exRootBg, highlightColors, isLayoutV3, enterV3 } from "./v3";
@@ -24,7 +25,7 @@ const ENTER_STAGGER = 15;
 const UNDERLINE_DELAY = 8;
 const UNDERLINE_FRAMES = 12;
 
-export const ExplainCallout = ({ title, label: sectionLabel, badge, bullets, marks, tone, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainCalloutProps) => {
+export const ExplainCallout = ({ title, label: sectionLabel, badge, bullets, marks, tone, audioSrc, durationInSeconds, cues, layoutVersion, placement }: ExplainCalloutProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
   const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
@@ -98,12 +99,15 @@ export const ExplainCallout = ({ title, label: sectionLabel, badge, bullets, mar
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={sectionLabel} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={sectionLabel} placement={placement} />
+      {/* 글상자: 제목 아래 본문 묶음 전체를 화면 전체 틀로 감싼다 (안쪽 좌표 그대로, 기준점은 묶음 왼쪽 위) */}
+      <Placed id="body" placement={placement} fill origin={[EX.padX, EX_BODY_TOP]}>
       {isLayoutV2(layoutVersion) ? (
         <BodyV2 style={v3 ? boxStyleV3 : boxStyle}>{inner}</BodyV2>
       ) : (
         <div style={{ position: "absolute", left: EX.padX, top: EX_BODY_TOP, ...boxStyle }}>{inner}</div>
       )}
+      </Placed>
     </AbsoluteFill>
   );
 };
