@@ -15,8 +15,11 @@ import TopNav from './components/TopNav.jsx'
 // #glossary-demo 는 나만의 용어 사전 (가짜 목록, 로그인 없이).
 // #mypage-demo 는 관리자 마이페이지 (가짜 영상 목록: 정렬 칩·🌐 전체 공개 먼저·카드 표시 확인용).
 // #result-demo 는 결과 화면부터 (대본 수정 → [이대로 만들기] → 최종 영상 화면까지 이어 볼 수 있다), #final-demo 는 최종 영상 화면 바로, #example-demo 는 예시 결과 화면.
+// 가짜 모드에서 주소 끝(#…)이 없거나 모르는 값이면 대본 수정 미리 보기를 연다 (로그인 화면·서버 설정을 거치지 않는다).
+// 가짜 모드에서 원래 앱 화면이 필요하면 주소 끝에 #app. 가짜 모드가 아닌 빌드(공개 사이트)는 이 줄과 상관없다.
 const FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'
-const DEMO = FAKE && { '#scene-edit-demo': 'edit', '#scene-edit-error': 'edit', '#scene-edit-locked': 'edit', '#result-demo': 'result', '#final-demo': 'final', '#example-demo': 'example', '#mypage-demo': 'mine', '#glossary-demo': 'glossary' }[window.location.hash]
+const DEMO = FAKE && ({ '#scene-edit-demo': 'edit', '#scene-edit-error': 'edit', '#scene-edit-locked': 'edit', '#result-demo': 'result', '#final-demo': 'final', '#example-demo': 'example', '#mypage-demo': 'mine', '#glossary-demo': 'glossary' }[window.location.hash]
+  || (window.location.hash === '#app' ? null : 'edit'))
 const FAKE_VIDEO = import.meta.env.VITE_SCENE_EDIT_FAKE_VIDEO
 const DEMO_HASHES = ['#scene-edit-demo', '#scene-edit-error', '#scene-edit-locked', '#result-demo', '#final-demo', '#example-demo', '#mypage-demo', '#glossary-demo']
 // 미리 보기 주소는 처음 불러올 때만 읽으므로, 열린 화면에서 주소 끝(#…)만 바꿔 미리 보기로 들어가거나 나올 때는 새로 불러온다

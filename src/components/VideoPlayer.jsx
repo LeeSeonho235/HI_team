@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   RATES, RATE_KEY, SKIP_SEC, barDragStarts, barMoveAction, formatTime, makeSeekThrottle, parseRate, percent, rateLabel, shortcutFor, skipTo, sourceAction, stepRate, swapSource, timeAtX,
 } from '../lib/videoControls'
+import LayoutButton from './LayoutButton'
 import './VideoPlayer.css'
 
 // 우리가 만든 영상 재생바 (브라우저 기본 재생바 대신, 유튜브처럼 영상 위 아래쪽에 겹친다)
@@ -65,7 +66,8 @@ const FullIcon = ({ exit }) => (
 )
 
 // subtitle: {open, controls, onToggle} 를 넘기면 배속 버튼 왼쪽에 자막 버튼 (대본 수정 화면만). 전체 화면에서는 숨긴다 (자막 칸이 영상 밖에 있어서)
-export default function VideoPlayer({ videoRef, videoKey, src, className = 'video', min, max, children, onRetry, onError, subtitle, ...videoProps }) {
+// layout: {open, blocked, controls, onToggle} 를 넘기면 자막 버튼 바로 왼쪽에 [화면 배치] 버튼 (LayoutButton.jsx). 전체 화면에서는 숨긴다
+export default function VideoPlayer({ videoRef, videoKey, src, className = 'video', min, max, children, onRetry, onError, subtitle, layout, ...videoProps }) {
   // <video> 에 처음 붙인 주소: videoKey 가 바뀔 때(새 영상)만 지금 src 로 바꾼다. 같은 영상의 주소 바꾸기는 아래 효과가 직접 한다
   // (src 를 JSX 로 바로 넘기면 React 가 주소를 먼저 바꿔 재생 위치가 0초가 된 뒤라 되돌릴 수 없다)
   const [mounted, setMounted] = useState({ key: videoKey, src })
@@ -323,6 +325,7 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
         <div className="player-error" role="alert">
           <p>영상을 불러오지 못했어요</p>
           <button type="button" className="primary" onClick={retryLoad}>다시 불러오기</button>
+          {layout && !full && <LayoutButton {...layout} text />}
         </div>
       )}
 
@@ -370,6 +373,7 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
 
           <span className="player-spacer" />
 
+          {layout && !full && <LayoutButton {...layout} />}
           {subtitle && !full && (
             <button type="button" className={`player-btn${subtitle.open ? ' is-on' : ''}`} aria-label="자막 크기와 위치" title="자막 크기와 위치"
               aria-expanded={subtitle.open} aria-controls={subtitle.controls} onClick={subtitle.onToggle}>

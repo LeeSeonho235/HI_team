@@ -8,12 +8,15 @@
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node --test src/lib/format.test.js src/lib/sceneScript.test.js src/lib/pronunciation.test.js src/lib/subtitleSize.test.js src/lib/sentenceVoice.test.js src/lib/voicePlayer.test.js src/lib/videoControls.test.js src/lib/accountSwitch.test.js src/lib/errorText.test.js src/lib/cancel.test.js src/lib/outlineMove.test.js src/lib/outlinePick.test.js src/lib/autoScroll.test.js src/lib/glossaryEdit.test.js src/lib/authUi.test.js src/lib/assist.test.js src/lib/assistTarget.test.js src/lib/assistUndo.test.js src/lib/galleryView.test.js src/lib/revealBelow.test.js src/lib/josa.test.js src/lib/editRetry.test.js src/lib/jobMerge.test.js"
+    "test": "node --test src/lib/format.test.js src/lib/sceneScript.test.js src/lib/pronunciation.test.js src/lib/subtitleSize.test.js src/lib/sentenceVoice.test.js src/lib/voicePlayer.test.js src/lib/videoControls.test.js src/lib/accountSwitch.test.js src/lib/errorText.test.js src/lib/cancel.test.js src/lib/outlineMove.test.js src/lib/outlinePick.test.js src/lib/autoScroll.test.js src/lib/glossaryEdit.test.js src/lib/authUi.test.js src/lib/assist.test.js src/lib/assistTarget.test.js src/lib/assistUndo.test.js src/lib/galleryView.test.js src/lib/revealBelow.test.js src/lib/josa.test.js src/lib/editRetry.test.js src/lib/jobMerge.test.js src/lib/sceneLayout.test.js"
   },
   "dependencies": {
+    "@remotion/fonts": "4.0.536",
+    "@remotion/player": "4.0.536",
     "@supabase/supabase-js": "^2.119.0",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "remotion": "4.0.536"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^6.1.1",

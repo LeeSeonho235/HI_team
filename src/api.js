@@ -150,13 +150,24 @@ export const checkScene = (jobId, n, script, noCue) => (SCENE_EDIT_FAKE
   : postScript(sceneUrl(jobId, n, 'check'), script, noCue))
 // [저장하고 이 씬 다시 만들기]: 202 {job_id, state: running}. 진행은 getEditState 로 본다
 // subtitle(선택): 자막 크기 {scale}. 없으면 본문이 지금과 같은 {script}, 있으면 {script?, subtitle} (script 가 없으면 크기만 바꾼다)
-export const editScene = (jobId, n, script, subtitle, noCue) => (SCENE_EDIT_FAKE
+// placement(선택): 화면 배치 {title|body|image: {dx, dy, s}} ({} 이면 기본 자리로). 있으면 본문에 더한다 (script 가 없으면 배치만 바꾼다)
+export const editScene = (jobId, n, script, subtitle, noCue, placement) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.editScene(jobId, n, script)).catch(rethrow)
-  : subtitle === undefined ? postScript(sceneUrl(jobId, n, 'edit'), script, noCue) : postEdit(sceneUrl(jobId, n, 'edit'), script, subtitle, noCue))
-const postEdit = (url, script, subtitle, noCue) => request(url, {
+  : subtitle === undefined && placement === undefined ? postScript(sceneUrl(jobId, n, 'edit'), script, noCue)
+    : postEdit(sceneUrl(jobId, n, 'edit'), script, subtitle, noCue, placement))
+const postEdit = (url, script, subtitle, noCue, placement) => request(url, {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ ...(script !== undefined ? { script } : {}), subtitle, ...(noCue !== undefined ? { no_cue: noCue } : {}) }),
+  body: JSON.stringify({
+    ...(script !== undefined ? { script } : {}), ...(subtitle !== undefined ? { subtitle } : {}),
+    ...(noCue !== undefined ? { no_cue: noCue } : {}), ...(placement !== undefined ? { placement } : {}),
+  }),
 })
+// [화면 배치] 편집 화면: 렌더러 Scene 에 넘길 props(소리·강조 시각 없음)와 가장 넓은 자막 한 줄 {props, placeable, subtitle_line}
+export const getStage = (jobId, n) => (SCENE_EDIT_FAKE
+  ? fake().then((f) => f.getStage(jobId, n)).catch(rethrow)
+  : request(sceneUrl(jobId, n, 'stage')))
+// 가짜 모드인지 (가짜 모드는 화면 배치를 만들지 않는다: [이대로 만들기]만 막는다)
+export const isSceneEditFake = () => SCENE_EDIT_FAKE
 // 음성처럼 JSON 이 아닌 응답: 성공하면 Response, 실패하면 request() 와 같은 ApiError
 async function requestRaw(path, options = {}) {
   let res

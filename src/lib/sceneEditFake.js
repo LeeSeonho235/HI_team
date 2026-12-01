@@ -8,6 +8,12 @@ import { countChars, fakeCheck } from './sceneScript.js'
 const EDIT_MS = 4000
 const FAKE_VIDEO = import.meta.env.VITE_SCENE_EDIT_FAKE_VIDEO
 const data = structuredClone(sample)
+// 화면 배치: 옮길 수 있는 상자 (서버 media/placement.py 의 PLACEABLE 과 같은 표. 샘플 장면의 템플릿만)
+const PLACEABLE = {
+  title_bullets: ['title', 'body'], image_focus: ['title', 'image', 'body'], slide_image: [], steps: ['title', 'body'], cards: ['title', 'body'],
+  section_title: ['title'], big_statement: ['title', 'body'], definition: ['title', 'body'], checklist: ['title', 'body'],
+}
+data.scenes.forEach((s) => { s.placeable = (PLACEABLE[s.template] || ['title', 'body']).filter((b) => b !== 'body' || s.items.some((x) => x !== '그림')) })
 if (FAKE_VIDEO) data.lectures.forEach((l) => { l.video_url = FAKE_VIDEO })
 let edit = null // {state, scene, error} — 서버의 GET /api/jobs/{id} 의 edit 필드 흉내
 
@@ -57,6 +63,26 @@ export async function editScene(jobId, n, script) {
   edit = { state: 'running', scene: scene.n, error: null }
   setTimeout(() => finish(scene, script), EDIT_MS)
   return { job_id: jobId, state: 'running' }
+}
+
+// [화면 배치] 편집 화면의 장면 그림 재료: 샘플에는 렌더 props 가 없어서 제목·항목·템플릿·길이로 만든다.
+// 사진은 웹 public/ 의 시험용 도형 그림 (우리가 만든 단색 도형). 자막 띠는 샘플 영상에 없어서 대본 첫 문장을 자막처럼 보여 준다 (겹침 확인용)
+export async function getStage(_jobId, n) {
+  await delay(200)
+  const scene = sceneOf(n)
+  if (!scene) throw fail('scene_out_of_range', 404)
+  const image = scene.template === 'image_focus'
+  const bullets = image ? scene.items.slice(1) : scene.items
+  const first = scene.script.replace(/\{\{e\d+\}\}/g, '').split(/(?<=[.?!])\s+/)[0].slice(0, 34)
+  return {
+    props: {
+      template: scene.template, title: scene.title, bullets, durationInSeconds: scene.duration_sec,
+      ...(image ? { image: { src: '/scene-edit-sample.png', width: 1200, height: 800 } } : {}),
+      ...(scene.placement ? { placement: scene.placement } : {}),
+    },
+    placeable: scene.placeable,
+    subtitle_line: first,
+  }
 }
 
 // 대본만 바꾸고 기록을 하나 늘린다 (영상 길이와 cues 는 그대로: 가짜 모드는 영상을 다시 만들지 않는다)
