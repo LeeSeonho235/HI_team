@@ -17,6 +17,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from api import player_preview
 from api import subtitles
 from api.settings import ApiSettings
 from api.thumbnail import thumb_file
@@ -84,9 +85,10 @@ def version_query_urls(body: object) -> object:
     서명이 없으면 주소가 늘 같아서, 다시 만들어 덮어쓴 직후 브라우저 캐시(영상만 5분)의 옛 영상이 나올 수 있다.
     서명 주소에는 붙이지 않는다 (UrlSigner.valid 가 exp·sig 두 개만 받는다). 응답을 내보내기 직전에만 부른다."""
     if isinstance(body, dict):
-        url, version = body.get("video_url"), body.get("video_version")
-        if isinstance(url, str) and isinstance(version, str) and "?" not in url:
-            body["video_url"] = f"{url}?v={version}"
+        for kind in ("video", "preview"):  # 재생바 미리보기 그림(api/player_preview.py)도 영상을 다시 만들면 바뀐다
+            url, version = body.get(f"{kind}_url"), body.get(f"{kind}_version")
+            if isinstance(url, str) and isinstance(version, str) and "?" not in url:
+                body[f"{kind}_url"] = f"{url}?v={version}"
         for v in body.values():
             version_query_urls(v)
     elif isinstance(body, list):
@@ -340,6 +342,13 @@ class JobStore:
                 if version:
                     lec["video_version"] = version
 
+    def add_player_info(self, job_id: str, job_dir: Path, lectures: object, *subdir: str) -> None:
+        """강의 목록에 재생바용 장면 경계(chapters)와, 지금 영상에 맞는 미리보기 그림이 있으면 그 주소·정보를 넣는다 (api/player_preview.py)."""
+        lectures_dir = job_dir / (subdir[0] if subdir else d2v.STAGE_DIRS["lecture"])
+        if lectures_dir.is_symlink() or job_dir.resolve() not in lectures_dir.resolve().parents:
+            return
+        player_preview.add_to_lectures(lectures, lectures_dir, job_id, lambda n: self.lecture_version(job_dir, n, *subdir))
+
     def result_summary(self, job_id: str, job_dir: Path) -> dict | None:
         """deck_result.json 에서 숫자·코드와 강의별 섹션 이름만 골라 쓴다 (경로, 입력 해시, 씬 제목, 본문은 뺀다)."""
         res = read_json(job_dir / "deck_result.json")
@@ -418,6 +427,7 @@ class JobManager:
         self._cancellable: set[str] = set()  # 취소할 수 있는 실행 (대본 수정·읽는 법 수정은 빠진다)
         self._progress: dict[str, dict] = {}
         self._thumbs: dict[str, threading.Thread] = {}  # 슬롯을 돌려준 뒤 썸네일을 만드는 중인 스레드 (슬롯과 별개. 삭제가 기다리고, 같은 작업의 썸네일은 한 번에 하나)
+        self._thumb_stop: set[str] = set()  # 삭제가 기다리는 작업: 썸네일 스레드의 재생바 미리보기가 다음 묶음 전에 멈춘다
 
     # --- 동시 실행 상한 (큐 없음: 가득 차면 busy)
     def running_count(self) -> int:
@@ -481,9 +491,25 @@ class JobManager:
         with self._lock:  # 슬롯을 돌려준 뒤 썸네일을 만드는 스레드도 끝나길 기다린다 (지운 폴더에 파일을 만들지 않게)
             th = self._thumbs.get(job_id)
         if th is not None:
-            th.join(timeout)
+            with self._lock:
+                self._thumb_stop.add(job_id)
+            try:
+                th.join(timeout)
+            finally:
+                with self._lock:
+                    self._thumb_stop.discard(job_id)
             return not th.is_alive()
         return True
+
+    def thumb_running(self, job_id: str) -> bool:
+        """영상이 완성된 뒤 썸네일·재생바 미리보기를 만드는 중인가 (결과 화면이 미리보기를 조금 뒤에 다시 묻게)."""
+        with self._lock:
+            return job_id in self._thumbs
+
+    def thumb_wanted(self, job_id: str) -> bool:
+        """썸네일 스레드가 하던 일(재생바 미리보기)을 이어 가도 되는가: 삭제가 기다리는 중이 아니다."""
+        with self._lock:
+            return job_id not in self._thumb_stop
 
     def _run_deck(self, job_dir: Path, on_progress: ProgressFn) -> None:
         # 인자가 고정이다: mock, 확인 단계 우회 없음(yes=False 이지만 mock 이라 묻지 않는다), 키 없는 설정, provider 직접 주입 없음
