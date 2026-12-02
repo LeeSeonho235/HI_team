@@ -66,7 +66,7 @@ def test_minimal_scene_passes_and_no_extra_fields():
 
 @pytest.mark.parametrize("template", ["explain_lines", "explain_contrast", "checklist"])
 def test_other_templates_do_not_gain_fields(template):
-    assert t.EXPLAINER_FIELDS.get(template, ()) == {"explain_lines": ("icons", "marks", "tones"), "explain_contrast": ("labels", "icons")}.get(template, ())
+    assert t.EXPLAINER_FIELDS.get(template, ()) == {"explain_lines": ("icons", "marks", "tones", "preview"), "explain_contrast": ("labels", "icons")}.get(template, ())
 
 
 # ---------------------------------------------------------------- 글 예산 (근거: 글 폭 1360px, 48/44px, 항목당 2줄, 합계 7줄)
