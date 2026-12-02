@@ -4,6 +4,7 @@ import { errorText, formatDuration, videoKeyOf } from '../lib/format'
 import SceneEditor from './SceneEditor'
 import ScriptView from './ScriptView'
 import VideoPlayer from './VideoPlayer'
+import { lecturePreview } from '../lib/playerPreview'
 
 const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
 const CHECK = 'M5 12l5 5L20 7'
@@ -261,7 +262,8 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
               </button>
             ))}
           </div>
-          <VideoPlayer videoRef={videoRef} videoKey={videoKey} src={videoUrl} onRetry={onRefresh}>
+          <VideoPlayer videoRef={videoRef} videoKey={videoKey} src={videoUrl} onRetry={onRefresh}
+            chapters={lecture && lecture.chapters} preview={lecturePreview(lecture)}>
             이 브라우저는 영상 재생을 지원하지 않아요.
           </VideoPlayer>
           {/* 최종 영상 화면: 영상 아래 왼쪽에 공개 범위, 오른쪽에 [대본 수정하기] [최종 영상] (제목·안내는 위로 옮김) */}
