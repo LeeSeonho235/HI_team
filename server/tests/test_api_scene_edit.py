@@ -120,7 +120,7 @@ def test_scenes_view_has_the_documented_shape(env):
     scenes = body["scenes"]
     assert [s["n"] for s in scenes] == list(range(1, len(scenes) + 1)) and len(scenes) >= 5
     keys = {"n", "lecture", "title", "template", "items", "script", "original_script", "edited", "chars", "target_chars",
-            "start_sec", "duration_sec", "cues", "cue_remove"}  # fmt: skip  (no_cue 는 강조를 뺀 장면만)
+            "start_sec", "duration_sec", "cues", "cue_remove", "placeable"}  # fmt: skip  (no_cue 는 강조를 뺀 장면만, placeable 은 화면 배치)
     assert all(set(s) == keys for s in scenes)
     assert scenes[0]["start_sec"] == 0 and scenes[1]["start_sec"] == pytest.approx(scenes[0]["duration_sec"])  # 강의 안에서 이어 붙인다
     assert all(s["script"] == s["original_script"] and s["edited"] is False for s in scenes)

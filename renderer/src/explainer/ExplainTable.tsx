@@ -6,6 +6,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { Icon } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
 import { ExTitle, appearFrame, dimmed, isLayoutV2, toneAt } from "./common";
+import { Placed } from "../placement";
 import { NUMBER_SCALE, TEXT_W, cellAt, numberEmphasis, numberLead, numberPieces, numberScaleFits, tableStep, tableTextStep, textAt } from "./textBudget";
 
 import { COUNT, CountNumber, cardStyle, exRootBg, isLayoutV3, enterV3 } from "./v3";
@@ -43,7 +44,7 @@ const TABLE_CARD_Y = 16;
 // 세는 동안(CountNumber 의 inline-grid)도 같은 스타일이라 같은 위치다. 영문 대문자("MB", "PPT")와는 중심이 맞고 아래 끝은 숫자가 3px 아래.
 const NUMBER_DROP_EM = 0.075;
 
-export const ExplainTable = ({ title, label, columns, bullets, cells, texts, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainTableProps) => {
+export const ExplainTable = ({ title, label, columns, bullets, cells, texts, tones, audioSrc, durationInSeconds, cues, layoutVersion, placement }: ExplainTableProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
   const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
@@ -69,7 +70,9 @@ export const ExplainTable = ({ title, label, columns, bullets, cells, texts, ton
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} placement={placement} />
+      {/* 글상자: 제목 아래 본문 묶음 전체를 화면 전체 틀로 감싼다 (안쪽 좌표 그대로, 기준점은 묶음 왼쪽 위) */}
+      <Placed id="body" placement={placement} fill origin={[EX.padX - (v3 ? TABLE_CARD_X : 0), EX_BODY_TOP - (v3 ? TABLE_CARD_Y : 0)]}>
       {v3 ? (
         <div
           style={{
@@ -204,6 +207,7 @@ export const ExplainTable = ({ title, label, columns, bullets, cells, texts, ton
           </div>
         );
       })}
+      </Placed>
     </AbsoluteFill>
   );
 };

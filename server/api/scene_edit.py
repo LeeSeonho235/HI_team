@@ -23,6 +23,7 @@ from api.jobs import EDIT_PENDING_NAME, FLOW_DOC, KIND_EXAMPLE, JobManager, JobS
 from api.settings import ApiSettings
 from api.uploads import ApiError
 from core.config import get_settings
+from media.placement import PlacementError, check_placement, scene_placement
 from media.subtitles import SubtitleStyleError, check_subtitle, scene_subtitle
 from pipeline import edit_scene as es
 from pipeline.outline_to_video import PPTX_NAME
@@ -221,7 +222,8 @@ def view(job_id: str, store: JobStore, settings: ApiSettings | None = None) -> d
             **({"no_cue": no_cue} if (no_cue := es.scene_no_cue(scene)) else {}),  # 일부러 뺀 강조 (없으면 키 없음)
         })  # fmt: skip
     history = [{**{k: e.get(k) for k in ("n", "scene", "before_chars", "after_chars", "rendered_scenes", "state", "finished_at")},
-                **({"kind": "glossary", "scenes": e.get("scenes")} if e.get("kind") == "glossary" else {})}  # 읽는 법 수정 (씬 대신 scenes)
+                **({"kind": "glossary", "scenes": e.get("scenes")} if e.get("kind") == "glossary" else {}),  # 읽는 법 수정 (씬 대신 scenes)
+                **({"kind": "placement", "boxes": (e.get("placement") or {}).get("boxes")} if e.get("kind") == "placement" else {})}  # 화면 배치만 (숫자만)
                for e in (read_json(rd.history) or {}).get("edits", []) if e.get("state") == "done"] if rd.history.is_file() else []
     limits = LIMITS
     extra = {}
@@ -274,10 +276,11 @@ def pick(n: str, cur: list[dict], cur_in: list[dict]) -> tuple[dict, dict]:
 
 
 def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usage: real_run.Usage | None = None,
-               subtitle: dict | None = None, no_cue: list[str] | None = None) -> dict:  # fmt: skip
+               subtitle: dict | None = None, no_cue: list[str] | None = None, placement: object = es._SAME) -> dict:  # fmt: skip
     """검사에 통과하면 202 를 위한 응답. 호출하는 쪽이 같은 작업의 목차 저장·다른 수정과 겹치지 않게 잠금을 잡는다.
     usage: 하루 카운터. 진짜 음성 결과는 자동 모드가 켜진 서버에서만 고치고(그때 usage 가 필요하다), 새 음성 글자를 여기서 예약한다.
-    subtitle: 자막 크기 {"scale": N} (api/subtitle_size.py). script 가 None 이면 크기만 바꾼다: 대본 검사·음성 예약 없이 그 씬만 다시 렌더."""
+    subtitle: 자막 크기 {"scale": N} (api/subtitle_size.py). script 가 None 이면 크기만 바꾼다: 대본 검사·음성 예약 없이 그 씬만 다시 렌더.
+    placement: 화면 배치 (api/scene_layout.py, 보내지 않으면 es._SAME). 자막 크기와 같은 길: 대본이 그대로면 대본 검사·음성 예약 없음."""
     store = manager.store
     job_dir = store.job_dir(job_id)
     settings = manager.settings
@@ -289,6 +292,8 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
     _, cur, cur_in = _scene_files(store, job_dir)
     scene, scene_in = pick(n, cur, cur_in)
     size = subtitle_size_change(store, job_dir, scene, subtitle)  # ((크기, 위치) 고치기 전, 고친 뒤). 보내지 않았으면 None (지금과 같은 수정)
+    placed = placement_change(scene, placement)  # 화면 배치 (고치기 전, 고친 뒤). 보내지 않았으면 None
+    placement_changed = placed is not None and placed[0] != placed[1]
     if script is None:
         script = scene["script"]  # 자막 크기만: 대본은 그대로
     edited = es.with_no_cue(scene, no_cue)  # 강조 빼기 (보내지 않으면 저장된 것 그대로). 이름 target 은 아래 work() 의 함수와 겹친다
@@ -297,11 +302,11 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
         script = es.normalize_for_save(script, edited)  # 중복은 첫 것만, no_cue 마커는 빼고, 그 밖에 빠진 마커는 넣는다
     script_changed = script != scene["script"]
     checked = es.check_script(script, scene_in, edited) if script else {"hard": [True]}
-    if size is not None and not script_changed:
-        checked = {"hard": []}  # 자막 크기만: 대본이 그대로라 막지 않는다 (예전 대본의 경고 때문에 크기를 못 바꾸지 않게)
+    if (size is not None or placed is not None) and not script_changed and not no_cue_changed:
+        checked = {"hard": []}  # 자막 크기·화면 배치만: 대본이 그대로라 막지 않는다 (예전 대본의 경고 때문에 못 바꾸지 않게)
     if checked["hard"]:
         raise ApiError("script_invalid")
-    if not script_changed and not no_cue_changed and (size is None or size[0] == size[1]):  # 바뀐 게 없으면 다시 만들지 않는다
+    if not script_changed and not no_cue_changed and (size is None or size[0] == size[1]) and not placement_changed:  # 바뀐 게 없으면 다시 만들지 않는다
         return {"job_id": job_id, "state": "done", "changed": False}
     voice = real_voice(store, job_dir)
     hold = None  # 진짜 음성: (예약 키, 날짜, 예산 껍데기). 새 글자가 0이면 예약하지 않는다
@@ -310,11 +315,13 @@ def start_edit(job_id: str, n: str, script: str | None, manager: JobManager, usa
         if usage is None:
             raise ApiError("real_edit_not_supported")
         hold, tts_extra = reserve_real(manager, usage, job_id, job_dir, int(n), script, cur, voice)
-    elif voice:  # 진짜 음성 결과의 자막 크기만: 예약 없음(하루 카운터 그대로). 음성은 모두 캐시여야 하고, 아니면 보내지 않고 실패한다
+    elif voice:  # 진짜 음성 결과의 자막 크기·화면 배치만: 예약 없음(하루 카운터 그대로). 음성은 모두 캐시여야 하고, 아니면 보내지 않고 실패한다
         tts_extra = size_only_tts(manager)
     size_changed = size is not None and size[0] != size[1]  # 크기가 그대로면 보내지 않는다 (대본만 고친 것과 같은 기록)
-    changes = {**({"script": script} if script_changed or not size_changed else {}), **({"subtitle": {"scale": size[1][0], "lift": size[1][1]}} if size_changed else {}),
-               **({"no_cue": edited.get("no_cue", [])} if no_cue_changed else {})}  # fmt: skip
+    changes = {**({"script": script} if script_changed or not (size_changed or placement_changed) else {}),
+               **({"subtitle": {"scale": size[1][0], "lift": size[1][1]}} if size_changed else {}),
+               **({"no_cue": edited.get("no_cue", [])} if no_cue_changed else {}),
+               **({"placement": placed[1] or {}} if placement_changed else {})}  # fmt: skip
     saved = None
     try:
         saved = store.start_edit_record(job_dir, int(n))
@@ -369,6 +376,16 @@ def subtitle_size_change(store: JobStore, job_dir: Path, scene: dict, subtitle: 
     if not burned:
         raise ApiError("bad_subtitle")
     return before, after
+
+
+def placement_change(scene: dict, placement: object) -> tuple[dict | None, dict | None] | None:
+    """보낸 화면 배치 (고치기 전, 고친 뒤). 기본값은 None. 보내지 않았으면 None. 틀린 값(옮길 수 없는 상자, 범위 밖)은 bad_placement."""
+    if placement is es._SAME:
+        return None
+    try:
+        return scene_placement(scene), check_placement(placement, scene)
+    except PlacementError:
+        raise ApiError("bad_placement") from None
 
 
 def size_only_tts(manager: JobManager) -> dict:

@@ -5,6 +5,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { CARD_DIM_OPACITY, CheckBox } from "../shapes";
 import { CUE_TRANSITION_FRAMES, cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
 import { blockStyle } from "./density";
+import { Placed } from "../placement";
 
 import type { ChecklistProps } from "../types";
 
@@ -25,7 +26,7 @@ export const itemFontSize = (chars: number, count = 4) => {
 };
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
-export const Checklist = ({ title, bullets, audioSrc, durationInSeconds, cues }: ChecklistProps) => {
+export const Checklist = ({ title, bullets, audioSrc, durationInSeconds, cues, placement }: ChecklistProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
@@ -35,8 +36,13 @@ export const Checklist = ({ title, bullets, audioSrc, durationInSeconds, cues }:
     <AbsoluteFill style={{ backgroundColor: theme.bg, fontFamily: FONT_FAMILY, padding: "140px 160px" }}>
       <Audio src={resolveAudio(audioSrc)} />
       <div style={blockStyle}>
+        {/* 제목 위 막대는 감싸지 않고 제자리에 둔다: 항목 3~4개면 내용이 안전 영역보다 조금 커서 막대가 줄어 사라지는데,
+            감싸면 막대가 줄지 않아 안 옮긴 장면도 모습이 달라진다. 그래서 화면 배치의 "제목"은 제목 글만 옮긴다 */}
         <div style={{ width: 120, height: 10, backgroundColor: theme.primary, marginBottom: 40 }} />
+        <Placed id="title" placement={placement}>
         <h1 style={{ fontSize: 96, fontWeight: 700, color: theme.primary, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
+        </Placed>
+        <Placed id="body" placement={placement}>
         <div style={{ marginTop: 60, width: CONTENT_W }}>
           {bullets.map((text, i) => {
             const enter = fadeUp(frame, 20 + i * 10);
@@ -76,6 +82,7 @@ export const Checklist = ({ title, bullets, audioSrc, durationInSeconds, cues }:
             );
           })}
         </div>
+        </Placed>
       </div>
     </AbsoluteFill>
   );

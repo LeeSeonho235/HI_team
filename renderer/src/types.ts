@@ -18,8 +18,9 @@
 //   - explain_contrast: 설명형. 왼쪽 잘못된 예(e1) -> 화살표 -> 오른쪽 올바른 예(e2). 칸 라벨 labels(마커 없음, 선택)
 
 import type { PaletteId } from "./theme/palettes";
+import type { Placement } from "./placement";
 
-export type { PaletteId };
+export type { PaletteId, Placement };
 export type Cue = { t: number; target: string; action: "highlight" };
 // 자막 한 개: 씬 기준 초 [start, end), lines 는 서버가 나눈 1~2줄 (subtitle/Subtitle.tsx)
 export type SubtitleCue = { start: number; end: number; lines: string[] };
@@ -54,6 +55,7 @@ export type SceneBaseProps = {
   theme?: PaletteId | (string & {}); // 팔레트 ID (theme/palettes.ts). 생략하거나 모르는 ID 면 기본 팔레트(burgundy)
   subtitles?: SubtitleCue[]; // 자막 (서버 --subtitles burn 일 때만). 없거나 비어 있으면 아무것도 그리지 않아 기존과 같다
   subtitleStyle?: SubtitleStyle; // 자막 모양 (subtitle/Subtitle.tsx). 없으면 기본 크기라 기존과 같다
+  placement?: Placement; // 화면 배치 (placement.tsx). 없으면 감싸개를 그리지 않아 기존과 같다
 };
 
 // 구현됨

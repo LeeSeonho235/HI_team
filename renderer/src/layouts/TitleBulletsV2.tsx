@@ -3,6 +3,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { FONT_FAMILY } from "../theme/fonts";
 import { DIM_OPACITY, HIGHLIGHT_SCALE, cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
 import { blockStyle } from "./density";
+import { Placed } from "../placement";
 
 import type { TitleBulletsProps } from "../types";
 
@@ -15,7 +16,7 @@ const LONG_FONT = 56;
 const LIST_MARGIN_TOP = 64;
 export const bulletFontSize = (count: number, longest: number) => (longest > 18 ? LONG_FONT : (FONT_BY_COUNT[count] ?? 64));
 
-export const TitleBulletsV2 = ({ title, bullets, audioSrc, durationInSeconds, cues }: TitleBulletsProps) => {
+export const TitleBulletsV2 = ({ title, bullets, audioSrc, durationInSeconds, cues, placement }: TitleBulletsProps) => {
   const theme = useTheme();
   const frame = useCurrentFrame();
   const n = bullets.length;
@@ -25,8 +26,11 @@ export const TitleBulletsV2 = ({ title, bullets, audioSrc, durationInSeconds, cu
     <AbsoluteFill style={{ backgroundColor: theme.bg, fontFamily: FONT_FAMILY, padding: "140px 160px" }}>
       <Audio src={resolveAudio(audioSrc)} />
       <div style={blockStyle}>
+        <Placed id="title" placement={placement}>
         <div style={{ width: 120, height: 10, backgroundColor: theme.accent, marginBottom: 40 }} />
         <h1 style={{ fontSize: 96, fontWeight: 700, color: theme.accent, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
+        </Placed>
+        <Placed id="body" placement={placement}>
         <ul style={{ listStyle: "none", padding: 0, margin: `${LIST_MARGIN_TOP}px 0 0`, display: "flex", flexDirection: "column", gap: GAP_BY_COUNT[n] ?? 44 }}>
           {bullets.map((text, i) => {
             const enter = fadeUp(frame, 20 + i * 15);
@@ -52,6 +56,7 @@ export const TitleBulletsV2 = ({ title, bullets, audioSrc, durationInSeconds, cu
             );
           })}
         </ul>
+        </Placed>
       </div>
     </AbsoluteFill>
   );

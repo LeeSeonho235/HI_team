@@ -5,6 +5,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { Icon, isIconName } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
 import { ExTitle, appearFrame, dimmed, progress, toneAt } from "./common";
+import { Placed } from "../placement";
 import { flowStep } from "./textBudget";
 
 import { CARD, LIFT, liftShadow, boxCardStyle, exRootBg, isLayoutV3, enterV3 } from "./v3";
@@ -30,7 +31,7 @@ const ENTER_STAGGER = 15;
 const ARROW_FRAMES = 12;
 const STEP_DELAY = 6;
 
-export const ExplainFlow = ({ title, label, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFlowProps) => {
+export const ExplainFlow = ({ title, label, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion, placement }: ExplainFlowProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
   const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
@@ -51,7 +52,9 @@ export const ExplainFlow = ({ title, label, bullets, icons, tones, audioSrc, dur
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} placement={placement} />
+      {/* 글상자: 제목 아래 본문 묶음 전체를 화면 전체 틀로 감싼다 (안쪽 좌표 그대로, 기준점은 묶음 왼쪽 위) */}
+      <Placed id="body" placement={placement} fill origin={[EX.padX, top]}>
       <svg width={1920} height={1080} style={{ position: "absolute", left: 0, top: 0 }} fill="none">
         {bullets.map((_, i) => {
           if (i === 0) return null;
@@ -131,6 +134,7 @@ export const ExplainFlow = ({ title, label, bullets, icons, tones, audioSrc, dur
           </div>
         );
       })}
+      </Placed>
     </AbsoluteFill>
   );
 };

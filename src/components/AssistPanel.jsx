@@ -101,7 +101,7 @@ function ScenePicker({ scenes, value, disabled, onPick }) {
 
 // scenes: 서버 scenes 응답의 장면들. currentN: 지금 보고 있는 장면 번호 (대상 장면의 기본값).
 // undoList: 서버가 알려 준 되돌릴 수 있는 장면 [{n, changed}] (도우미로 바뀐 장면). onUndone(n): 되돌리기를 시작했다 (이동·강조는 호출한 쪽이 한다)
-// disabled: 다시 만드는 중일 때 (why 가 이유). onApplied(n): 적용을 시작했다 (그 장면으로 이동·강조는 호출한 쪽이 한다)
+// disabled: 다시 만드는 중일 때 (why 가 이유). onApplied(n, {photo}): 적용을 시작했다 (그 장면으로 이동·강조는 호출한 쪽이 한다. photo: 사진을 넣는 제안)
 // drafts: {장면 번호: 고친 대본} (아직 만들지 않은 수정, 지금 입력 중인 글 포함). 대상 장면에 있으면 [부탁하기]가 그 글을 바탕으로 보내고, [되돌리기]는 막는다.
 // onPrepare(): 입력 중인 줄을 마치고 고친 대본 묶음을 돌려준다 (줄을 마칠 수 없으면 null: 보내지 않는다). lib/assistDraft.js
 // onUndoDraft(n, draft): 되돌리기 응답의 draft (고친 대본을 바탕으로 적용했던 장면이면 그 글, 아니면 null). onUndone 바로 앞에 부른다
@@ -325,12 +325,13 @@ export default function AssistPanel({
       await applyAssist(jobId, target.n, proposal.proposal_id, applyEdit(proposal.after, draft, marks.removed || [])) // 미리보기에서 고친 칸만 함께
       if (!alive.current) return
       const n = target.n
+      const photo = Boolean(proposal.image && proposal.image.thumb) // 사진을 넣은 제안 (빼는 제안은 thumb 가 없다)
       setProposal(null)
       setOpen(false)
       setText('')
       setFile(null)
       setMoved(null)
-      onApplied(n)
+      onApplied(n, { photo })
     } catch (e) {
       if (alive.current) setError(assistErrorText(e.code))
     } finally {

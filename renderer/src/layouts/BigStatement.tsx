@@ -2,6 +2,7 @@ import { AbsoluteFill, Audio, interpolate, interpolateColors, useCurrentFrame } 
 import { FONT_FAMILY } from "../theme/fonts";
 import { useTheme } from "../theme/ThemeContext";
 import { cueState, fadeUp, resolveAudio, validCues } from "./TitleBullets";
+import { Placed } from "../placement";
 
 import type { BigStatementProps } from "../types";
 
@@ -23,7 +24,7 @@ const LINE_IDLE = 160;
 const LINE_ACTIVE = 560;
 const HIGHLIGHT_SCALE = 1.03;
 
-export const BigStatement = ({ title, bullets, audioSrc, durationInSeconds, cues }: BigStatementProps) => {
+export const BigStatement = ({ title, bullets, audioSrc, durationInSeconds, cues, placement }: BigStatementProps) => {
   const { strong } = useTheme();
   const frame = useCurrentFrame();
   const state = cueState(frame, 1, validCues(cues, 1, durationInSeconds));
@@ -34,10 +35,14 @@ export const BigStatement = ({ title, bullets, audioSrc, durationInSeconds, cues
   return (
     <AbsoluteFill style={{ backgroundColor: strong.bg, fontFamily: FONT_FAMILY, padding: "120px 160px" }}>
       <Audio src={resolveAudio(audioSrc)} />
+      <Placed id="title" placement={placement}>
       <div style={{ fontSize: 48, fontWeight: 400, letterSpacing: 2, color: strong.accent, wordBreak: "keep-all", ...fadeUp(frame, 0) }}>
         {title}
       </div>
+      </Placed>
       <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center", minHeight: 0 }}>
+        {/* 글상자: 막대 + 핵심 문장 + 밑줄을 한 덩어리로 */}
+        <Placed id="body" placement={placement}>
         <div style={{ display: "flex", gap: 56, alignItems: "stretch", ...enter }}>
           <div style={{ width: BAR_W, borderRadius: BAR_W / 2, backgroundColor: strong.accent, flexShrink: 0 }} />
           <div
@@ -66,6 +71,7 @@ export const BigStatement = ({ title, bullets, audioSrc, durationInSeconds, cues
             backgroundColor: strong.accent,
           }}
         />
+        </Placed>
       </div>
     </AbsoluteFill>
   );

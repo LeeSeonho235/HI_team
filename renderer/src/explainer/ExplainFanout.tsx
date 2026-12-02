@@ -5,6 +5,7 @@ import { useTheme } from "../theme/ThemeContext";
 import { Icon, isIconName } from "../icons/Icon";
 import { cueState, fadeUp, resolveAudio, validCues } from "../layouts/TitleBullets";
 import { ExTitle, MarkedText, appearFrame, dimmed, progress, toneAt } from "./common";
+import { Placed } from "../placement";
 import { STEPS, TEXT_W, hubStep, itemStep } from "./textBudget";
 
 import { CARD, COUNT, LIFT, liftShadow, V3Text, boxCardStyle, cardStyle, exRootBg, highlightColors, isLayoutV3, enterV3 } from "./v3";
@@ -34,7 +35,7 @@ const ITEM_DELAY = 6;
 const ITEM_CARD_X = 20;
 const ITEM_CARD_Y = 10;
 
-export const ExplainFanout = ({ title, label, hub, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion }: ExplainFanoutProps) => {
+export const ExplainFanout = ({ title, label, hub, bullets, icons, tones, audioSrc, durationInSeconds, cues, layoutVersion, placement }: ExplainFanoutProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
   const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
@@ -55,7 +56,9 @@ export const ExplainFanout = ({ title, label, hub, bullets, icons, tones, audioS
   return (
     <AbsoluteFill style={{ backgroundColor: exRootBg(layoutVersion), fontFamily: FONT_FAMILY, padding: `${EX.safeTop}px ${EX.padX}px 0` }}>
       <Audio src={resolveAudio(audioSrc)} />
-      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} />
+      <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} placement={placement} />
+      {/* 글상자: 제목 아래 본문 묶음 전체를 화면 전체 틀로 감싼다 (안쪽 좌표 그대로, 기준점은 묶음 왼쪽 위) */}
+      <Placed id="body" placement={placement} fill origin={[EX.padX, Math.min(CENTER_Y - hubH / 2, rowY(0) - ROW_H / 2 - (v3 ? ITEM_CARD_Y : 0))]}>
       <div
         style={{
           position: "absolute",
@@ -156,6 +159,7 @@ export const ExplainFanout = ({ title, label, hub, bullets, icons, tones, audioS
           </div>
         );
       })}
+      </Placed>
     </AbsoluteFill>
   );
 };

@@ -4707,3 +4707,314 @@ button.chip.assist-sync:focus-visible { background: var(--color-surface-pressed)
     align-items: stretch;
   }
 }
+
+/* ============================================================ 화면 배치 (대본 수정 화면 → 재생바 [화면 배치])
+   시안: docs/scene_edit/scene_layout_mockup.html. 영상 자리(16:9 전체)가 그대로 편집 화면이 되고, 바로 아래 어두운 편집 막대 (자막 칸과 같은 모양).
+   장면 그림은 렌더러 Scene(@remotion/player), 그 위에 투명한 조작층 (.layout-edit-layer): 상자 점선·이름표, 고른 상자 버건디 실선·모서리 손잡이 */
+.layout-btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.layout-edit {
+  max-width: var(--video-max-width);
+}
+
+.layout-edit-screen {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius);
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--color-surface-dark);
+  outline: 3px solid var(--color-primary);
+}
+
+.layout-edit-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  color: var(--color-on-dark);
+  font-size: var(--font-size-small);
+}
+
+.layout-edit-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  touch-action: none;
+  user-select: none;
+}
+
+.layout-edit-layer:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.layout-edit-box {
+  position: absolute;
+  cursor: move;
+  border-radius: 6px;
+  outline: 2px dashed color-mix(in srgb, var(--color-surface-dark) 55%, transparent);
+  outline-offset: 4px;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-canvas) 35%, transparent);
+}
+
+.layout-edit-box.is-sel {
+  outline: 3px solid var(--color-primary);
+  box-shadow: none;
+}
+
+.layout-edit-label {
+  position: absolute;
+  left: -4px;
+  bottom: calc(100% + var(--space-2));
+  padding: 2px var(--space-2);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-surface-dark) 80%, transparent);
+  color: var(--color-on-dark);
+  font-size: var(--font-size-caption);
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.layout-edit-box.is-sel .layout-edit-label {
+  background: var(--color-primary);
+}
+
+/* 위에 자리가 없는 상자(화면 위에 붙은 제목)는 이름표를 안쪽 위에 */
+.layout-edit-box.is-label-in .layout-edit-label {
+  bottom: auto;
+  top: var(--space-1);
+  left: var(--space-1);
+}
+
+.layout-edit-handle {
+  position: absolute;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--color-canvas);
+  border: 3px solid var(--color-primary);
+  z-index: 1;
+}
+
+/* 손잡이 가운데가 상자 모서리 (상자가 화면 끝에 붙어도 안쪽 절반은 잡힌다). 손잡이 20 + 테두리 3 */
+.layout-edit-handle.is-nw { left: -10px; top: -10px; cursor: nwse-resize; }
+.layout-edit-handle.is-ne { right: -10px; top: -10px; cursor: nesw-resize; }
+.layout-edit-handle.is-sw { left: -10px; bottom: -10px; cursor: nesw-resize; }
+.layout-edit-handle.is-se { right: -10px; bottom: -10px; cursor: nwse-resize; }
+
+/* 자막 띠: 보기만 (누르면 안내). 상자와 겹치면 빨간 테두리 */
+.layout-edit-band {
+  position: absolute;
+  border-radius: 6px;
+  cursor: help;
+}
+
+.layout-edit-band.is-hit {
+  outline: 3px solid var(--color-error);
+  outline-offset: 3px;
+}
+
+.layout-edit-guide {
+  position: absolute;
+  background: var(--color-primary);
+  pointer-events: none;
+}
+
+.layout-edit-guide.is-v { top: 0; bottom: 0; width: 2px; margin-left: -1px; }
+.layout-edit-guide.is-h { left: 0; right: 0; height: 2px; margin-top: -1px; }
+
+/* 편집 막대 (자막 칸 .subtitle-size-bar 와 같은 어두운 칸) */
+.layout-edit-bar {
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--color-surface-dark);
+  color: var(--color-on-dark);
+  font-size: var(--font-size-small);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.layout-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.layout-edit-title {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.layout-edit-hint {
+  color: var(--color-stone);
+  word-break: keep-all;
+}
+
+.layout-edit-spacer {
+  flex: 1;
+}
+
+.layout-edit-x {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) calc(-1 * var(--space-1)) 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--color-on-dark);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.layout-edit-size {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.layout-edit-size input {
+  width: 160px;
+  max-width: 40vw;
+  accent-color: var(--color-primary);
+}
+
+.layout-edit-size input:disabled {
+  opacity: 0.4;
+}
+
+.layout-edit-size output {
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+}
+
+.layout-edit-btns {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.layout-edit-btn {
+  height: 36px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--color-on-dark) 35%, transparent);
+  background: none;
+  color: var(--color-on-dark);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.layout-edit-btn.is-primary {
+  background: var(--color-canvas);
+  border-color: var(--color-canvas);
+  color: var(--color-ink);
+}
+
+.layout-edit-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .layout-edit-x:hover,
+  .layout-edit-btn:hover {
+    background: color-mix(in srgb, var(--color-on-dark) 12%, transparent);
+  }
+  .layout-edit-btn.is-primary:hover {
+    background: var(--color-surface-pressed);
+  }
+}
+
+.layout-edit-warn {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: 10px;
+  background: var(--color-warn-bg);
+  color: var(--color-warn-text);
+  font-weight: 500;
+}
+
+/* 도우미로 사진을 넣은 뒤 안내 (영상 바로 위): [사진 위치 바꾸기] 버튼이 붙는다 */
+.layout-photo-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.layout-photo-notice button {
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-success);
+  color: var(--color-on-dark);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* 잠깐 떴다 사라지는 안내 (적용했어요, 버렸어요, 자막은 자막 버튼에서) */
+.layout-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 50;
+  max-width: calc(100vw - 32px);
+  padding: var(--space-3) 20px;
+  border-radius: 12px;
+  background: var(--color-ink);
+  color: var(--color-on-dark);
+  font-size: var(--font-size-small);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+}
+
+.scene-edit-list button[data-locked='true'] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* 영상을 불러오지 못했을 때 안내 상자 안의 [화면 배치 고치기] (재생바가 가려져도 배치는 고칠 수 있게) */
+.layout-btn-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 40px;
+  padding: 0 var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--color-on-dark) 35%, transparent);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--color-on-dark);
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.layout-btn-text svg {
+  width: 20px;
+  height: 20px;
+}
+
+@media (hover: hover) {
+  .layout-btn-text:hover {
+    background: color-mix(in srgb, var(--color-on-dark) 12%, transparent);
+  }
+}

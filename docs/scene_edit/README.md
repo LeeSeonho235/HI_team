@@ -59,6 +59,8 @@
 | `edits.history[]` | 수정 기록(숫자만) |
 | `limits` | `length_tolerance` 0.1, `max_length_ratio` 2.0, `sentence_max_chars` 50. 진짜 음성 영상이면 `real_edit_max_chars`(한 번에 새로 부를 음성 글자, 기본 600), `real_edit_max_count`(작업당 수정 횟수, 기본 5)가 더해진다 |
 | `real` | 진짜 음성으로 만든 영상이면 `true` (없으면 mock 영상). 있으면 화면이 "고친 씬만 음성을 다시 만들고 그만큼 하루 사용량이 줄어요"를 알린다 |
+| `scenes[].placeable` | 화면 배치로 옮길 수 있는 상자 이름 목록 (`title`, `body`, `image` 중. 원본 슬라이드 그림 `slide_image` 는 `[]`, 사진 장면에 설명 글이 없으면 `body` 없음). 아래 5절 |
+| `scenes[].placement` | 저장된 화면 배치 (기본 자리면 키 없음). 아래 5절 |
 
 ### 2. `POST /api/jobs/{id}/scenes/{n}/check` — [검사]
 
@@ -76,7 +78,7 @@
 
 ### 3. `POST /api/jobs/{id}/scenes/{n}/edit` — [저장하고 이 씬 다시 만들기]
 
-요청은 check와 같다(`{"script": ...}` 하나만, 다른 필드와 쿼리는 400). `202 {"job_id": "...", "state": "running"}`을 바로 돌려주고 뒤에서 다시 만든다(30초쯤). 바뀐 게 없으면 다시 만들지 않고 `200 {"job_id", "state": "done", "changed": false}`.
+요청은 check와 같은 `{"script": ...}`에 선택 필드 `subtitle`(자막 크기·위치), `no_cue`(일부러 뺀 강조), `placement`(화면 배치, 5절)를 더할 수 있다. 대본 없이 `subtitle`·`placement`만 보내도 된다(그때는 대본 검사·음성 예약 없이 그 장면만 다시 렌더). 그 밖의 필드와 쿼리는 400. `202 {"job_id": "...", "state": "running"}`을 바로 돌려주고 뒤에서 다시 만든다(30초쯤). 바뀐 게 없으면 다시 만들지 않고 `200 {"job_id", "state": "done", "changed": false}`.
 
 - 진행은 지금처럼 `GET /api/jobs/{id}`를 폴링한다. `state`가 `running` → `done`이 되면 `GET …/scenes`를 다시 불러 영상과 기록을 새로 고친다
 - `GET /api/jobs/{id}`에 `edit: {state, scene, error}`가 추가된다(수정한 적이 없으면 키가 없다). 202를 돌려주기 전에 `running`으로 기록하므로 첫 폴링부터 보인다. 실패하면 `edit.state: "failed"`, `edit.error`에 코드가 오고 **작업의 `state`는 `done`으로 되돌아가 있다**(영상과 결과가 그대로 나간다). 대본도 고치기 전으로 돌아가 있다. 서버가 다시 켜지며 끊긴 수정은 `error: "interrupted"`
@@ -98,6 +100,23 @@
 
 **"음성은 씬 단위" 규칙(docs/CLAUDE.md 2번)의 예외인 이유**: 미리듣기 음성은 사람이 고친 문장을 [이대로 만들기] 전에 귀로 확인하는 **임시 음성**이다. 영상·작업 폴더에 저장하지 않고 영상 조립에도 쓰지 않는다. 영상에 들어가는 음성은 지금처럼 [이대로 만들기]에서 씬 단위로 다시 만든다. 씬 전체를 미리 만들면(최종 음성 캐시를 데울 수 있지만) 문장을 고칠 때마다 씬 전체 글자(약 250자)를 다시 내야 해서, 한 문장(약 40자)만 부르는 쪽이 하루 사용량을 덜 쓴다(11/9 결정, 류한울).
 
+### 5. 화면 배치 (제목·사진·글상자 옮기기, PR①)
+
+장면(`3_script/scenes.json`)의 선택 키 `placement`: `{"title"|"body"|"image": {"dx": px, "dy": px, "s": 배율}}`.
+1920×1080 기준으로 상자를 원래 자리에서 옮긴 거리(정수)와 배율(0.4~1.6, 소수 둘째 자리)이다. 기준점은 상자 왼쪽 위다(렌더러 `renderer/src/placement.tsx`가 translate + scale 로 그린다).
+기본값(0, 0, 1)인 상자는 쓰지 않고, 모두 기본값이면 키를 쓰지 않는다. 그래서 배치를 바꾸지 않은 장면은 props·클립이 예전과 바이트까지 같다. 값 규칙은 `server/media/placement.py`.
+
+- **`POST …/scenes/{n}/edit`** 에 `"placement": {...}`. `{}`는 "기본 자리로". 그 장면의 `placeable`에 없는 상자, 범위 밖(`s` 0.4~1.6, `|dx|` ≤ 1920, `|dy|` ≤ 1080), 정수가 아닌 `dx`·`dy`는 `bad_placement`(400). 저장된 것과 같으면 `200 {"changed": false}`.
+  - 대본이 그대로면 대본 검사·음성 예약을 하지 않는다. 진짜 음성 영상은 예산 0 TTS(캐시에 있는 음성만)로 다시 렌더해서 하루 사용량이 줄지 않는다.
+  - 기록(`edits/history.json`)은 대본이 그대로면 `kind: "placement"`, `placement: {"boxes": 바뀐 상자 수}`(숫자만). 대본도 바꿨으면 `kind: "script"`에 `placement`만 덧붙인다. GET 응답의 `edits.history[]`에도 `kind: "placement"`, `boxes`가 보인다.
+  - 흐름 B 는 성공 뒤 지금처럼 `deck.pptx`를 다시 내보낸다(PPT 에는 배치가 들어가지 않는다).
+  - 도우미가 장면의 템플릿을 바꾸면 그 장면의 배치는 기본으로 돌아가고 `placement_reset` 안내가 붙는다(같은 템플릿이면 이어 간다).
+- **`GET …/scenes/{n}/stage`**: 편집 화면이 렌더러 `Scene`을 `@remotion/player`로 띄울 재료. `{"props", "placeable", "subtitle_line"}`.
+  - `props`: 마지막 렌더에 쓴 `props.json`에서 소리(`audioSrc`)·강조 시각(`cues`)·자막(`subtitles`)을 뺀 것. 사진 주소는 아래 `image` 경로(로그인 서버는 서명 주소). 대본 본문은 들어 있지 않다.
+  - `subtitle_line`: 그 장면 자막 중 화면에서 가장 넓은 한 줄(자막을 화면에 넣은 작업만, 아니면 `null`). 자막 언어가 여럿이면 모두 본다. 겹침 확인용.
+  - 고칠 수 없는 작업은 `reason` 코드(409), 없는 장면은 `scene_out_of_range`(404).
+- **`GET …/scenes/{n}/image`**: 그 장면 사진(마지막 렌더에 쓴 파일, png·jpg·webp). 사진이 없는 장면은 `image_not_found`(404). `<img>`가 헤더를 못 보내서 영상처럼 서명 주소로 연다(`api/auth.py` `MEDIA_RE`).
+
 ### 오류 코드와 문구 예시
 
 | code | 언제 | 문구 예시 |
@@ -112,9 +131,11 @@
 | `edit_count_exceeded` | 진짜 음성 영상: 작업당 수정 횟수(5회) 소진, 호출 0회 (400) | 이 영상은 진짜 음성으로 고칠 수 있는 횟수를 다 썼어요 |
 | `estimate_exceeded` | 진짜 음성 영상: 서버 하루 글자 한도 초과, `exceeded: ["daily_chars_exceeded"]`, 호출 0회 (400) | 오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요 |
 | `real_not_configured` | 진짜 음성 영상: 서버에 키·보이스가 없음 (503) | 지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요 |
+| `bad_placement` | 화면 배치 값이 틀림: 옮길 수 없는 상자, 범위 밖 (400) | 화면 배치 값이 올바르지 않아요 (화면이 미리 막으므로 보통 나오지 않는다) |
+| `image_not_found` | 사진이 없는 장면의 `…/image` (404) | (화면에 보이지 않는다) |
 | `rate_limited`, `network_error` | 지금과 같음 | 지금 화면의 문구를 그대로 쓴다 |
 
-HTTP 상태: `script_invalid` 422, `edit_busy`와 `editable: false` 이유 3개 409, `busy` 429, `scene_out_of_range` 404, `script_too_large` 413, `edit_chars_exceeded`와 `edit_count_exceeded`와 `estimate_exceeded` 400, `real_not_configured` 503, 모양이 틀린 요청 `bad_request` 400, 알 수 없는 쿼리 `unsupported_param` 400.
+HTTP 상태: `bad_placement` 400, `image_not_found` 404, `script_invalid` 422, `edit_busy`와 `editable: false` 이유 3개 409, `busy` 429, `scene_out_of_range` 404, `script_too_large` 413, `edit_chars_exceeded`와 `edit_count_exceeded`와 `estimate_exceeded` 400, `real_not_configured` 503, 모양이 틀린 요청 `bad_request` 400, 알 수 없는 쿼리 `unsupported_param` 400.
 
 ### 검사 결과 `kind`
 

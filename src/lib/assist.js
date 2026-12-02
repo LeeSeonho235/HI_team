@@ -176,7 +176,7 @@ export function noticeLines(proposal) {
   const notes = {
     photo_tone_differs: '사진은 영상의 색·분위기와 다르게 보일 수 있어요',
     photo_not_in_pptx: '사진을 넣으면 PPT 받기 파일에는 사진이 들어가지 않고, 새로 만들어지지도 않아요',
-    display_terms_applied: '나만의 용어 사전의 표시 글자를 적용했어요', display_terms_skipped: '용어 사전의 표시 글자는 문장 규칙 때문에 적용하지 않았어요', subtitle_reset: '자막 크기는 이 화면에 맞게 기본으로 돌아가요',
+    display_terms_applied: '나만의 용어 사전의 표시 글자를 적용했어요', display_terms_skipped: '용어 사전의 표시 글자는 문장 규칙 때문에 적용하지 않았어요', subtitle_reset: '자막 크기는 이 화면에 맞게 기본으로 돌아가요', placement_reset: '화면 배치(옮긴 자리·크기)는 기본으로 돌아가요',
     cue_remove_blocked: '이 화면은 강조를 뺄 수 없어서 강조 표시를 그대로 뒀어요' }
   for (const n of (proposal && proposal.notes) || []) if (notes[n]) out.push({ level: 'info', text: notes[n] })
   if (proposal && proposal.image && proposal.voice_kept) out.push({ level: 'info', text: '목소리는 그대로 써요' })

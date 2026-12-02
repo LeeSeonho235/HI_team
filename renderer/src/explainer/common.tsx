@@ -5,6 +5,7 @@ import { FPS } from "../theme/tokens";
 import { fadeUp, type validCues } from "../layouts/TitleBullets";
 import { useSlideIn } from "./SlideTransition";
 import { ENTER, HIGHLIGHT, SectionLabel, enterV3 } from "./v3";
+import { Placed } from "../placement";
 
 // 설명형 템플릿 공용: 제목 블록, 요소가 나타나는 프레임, 밑줄이 그려지는 핵심어.
 type ValidCues = ReturnType<typeof validCues>;
@@ -29,10 +30,15 @@ export const progress = (frame: number, start: number, frames: number) => interp
 // 프레임 0 부터 끝난 상태(opacity 1, translateY(0px))이고, 그 뒤 프레임의 스타일은 원래와 같다.
 // v3(배치 버전 3): 등장 곡선만 enterV3 (20프레임이라 들어오기 때는 -20 으로 당긴다).
 // label(배치 버전 3 에서만): 제목 막대 자리(막대 8 + 간격 24 = 32px)에 섹션 라벨 한 줄 (SectionLabel). 제목 y·본문 시작 316 은 그대로.
-export const ExTitle = ({ title, frame, point, v3, label }: { title: string; frame: number; point: string; v3?: boolean; label?: string }) => {
+// placement(선택): 화면 배치 (placement.tsx). 있으면 제목 블록을 "title" 감싸개로 감싼다.
+export const ExTitle = ({ title, frame, point, v3, label, placement }: { title: string; frame: number; point: string; v3?: boolean; label?: string; placement?: unknown }) => {
   const slideIn = useSlideIn();
   const lbl = v3 && typeof label === "string" && label.trim() ? label.trim() : null;
-  return <ExTitleBody title={title} point={point} label={lbl} enter={v3 ? enterV3(frame, slideIn ? -ENTER.frames : 0) : fadeUp(frame, slideIn ? -15 : 0)} />;
+  return (
+    <Placed id="title" placement={placement}>
+      <ExTitleBody title={title} point={point} label={lbl} enter={v3 ? enterV3(frame, slideIn ? -ENTER.frames : 0) : fadeUp(frame, slideIn ? -15 : 0)} />
+    </Placed>
+  );
 };
 const ExTitleBody = ({ title, point, enter, label }: { title: string; point: string; enter: CSSProperties; label: string | null }) => (
   <div style={{ ...enter }}>
