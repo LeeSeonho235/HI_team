@@ -42,6 +42,7 @@ from media.images import MAX_IMAGE_BYTES
 from api import scene_speak
 from api import subtitles
 from api import thumbnail
+from api import player_preview
 from api import title_number
 from api import subtitle_size
 from api.jobs import (
@@ -74,6 +75,7 @@ from api.uploads import (
 )
 from pipeline.outline import DEFAULT_MINUTES, MAX_MINUTES, MIN_MINUTES, make_outline_llm
 from pipeline.deck_to_video import COPYRIGHT_NOTICE as DECK_NOTICE
+from pipeline.deck_to_video import STAGE_DIRS as DECK_STAGE_DIRS
 from pipeline.deck_to_video import STAGE_KEYS, DeckSettings
 from pipeline.outline_to_video import COPYRIGHT_NOTICE as DOC_NOTICE
 
@@ -194,7 +196,12 @@ def create_app(
 
     def make_thumb(d: Path) -> None:
         flow_doc = store.flow(d) == FLOW_DOC
-        thumbnail.make_for_job(d, store.lecture_file(d, 1, *([doc_flow.LECTURE_DIR] if flow_doc else [])))
+        sub = [doc_flow.LECTURE_DIR] if flow_doc else []
+        thumbnail.make_for_job(d, store.lecture_file(d, 1, *sub))
+        # 재생바 미리보기 (강의마다 작은 화면 스프라이트). 썸네일보다 오래 걸려 뒤에. 실패해도 작업은 성공이다 (모듈이 예외를 내지 않는다)
+        player_preview.make_for_job(d / (sub[0] if sub else DECK_STAGE_DIRS["lecture"]), video_of=lambda n: store.lecture_file(d, n, *sub),
+                                    version_of=lambda n: store.lecture_version(d, n, *sub), keep_going=lambda: manager.thumb_wanted(d.name)
+                                    and store.status(d).get("state") == "done")  # fmt: skip
     limiter = RateLimiter(settings.upload_rate_per_min, clock)
     edit_limiter = RateLimiter(settings.edit_rate_per_min, clock)
     # 추천 분량: 파일을 넣고 뺄 때마다 부르므로 업로드 한도와 따로 센다 (업로드 한도를 먹으면 정작 만들기가 막힌다)
@@ -428,6 +435,11 @@ def create_app(
                 subtitles.add_to_result(body["result"], job_id, d, flow == FLOW_DOC, meta)  # 자막 파일이 있을 때만 받기 주소 (없으면 그대로)
                 if isinstance(body["result"], dict):  # 강의마다 영상 버전 (화면은 이 값이 바뀔 때만 <video> 를 새로 만든다)
                     store.add_video_versions(d, body["result"].get("lectures"), *lecture_subdir(d))
+                    store.add_player_info(job_id, d, body["result"].get("lectures"), *lecture_subdir(d))  # 재생바 장면 칸·미리보기 그림
+                    if manager.thumb_running(job_id):  # 미리보기 그림을 아직 만드는 중: 화면이 몇 초 뒤 다시 묻는다
+                        for lec in body["result"].get("lectures") or []:
+                            if isinstance(lec, dict) and "preview_url" not in lec:
+                                lec["preview_pending"] = True
         if gate:  # 영상·자막·PPT 주소에 서명(만료 1시간)을 붙인다. <video> 는 헤더를 못 보낸다
             return gate.sign_urls(body, who(request), meta)
         return version_query_urls(body)  # 서명이 없을 때만 ?v=버전 (덮어쓴 영상이 캐시에서 나오지 않게)
@@ -539,6 +551,22 @@ def create_app(
             headers={"Cache-Control": VIDEO_CACHE_CONTROL},  # 영상만: 탐색할 때마다 다시 받지 않게 (아래 상수 설명). 나머지 응답은 위 미들웨어의 no-store 그대로
         )
 
+    @app.get("/api/jobs/{job_id}/lectures/{n}/preview.jpg")
+    def get_player_preview(job_id: str, n: str):
+        """재생바 미리보기 스프라이트(jpg). 지금 영상에 맞는 것만 (영상을 다시 만들었는데 아직 새로 못 만들었으면 없다). 권한은 영상과 같다 (미들웨어)."""
+        d = store.job_dir(job_id)
+        if not re.fullmatch(r"[0-9]{1,3}", n):
+            raise ApiError("preview_not_found")
+        sub = lecture_subdir(d)
+        try:
+            lectures_dir = store.lecture_file(d, int(n), *sub).parent
+        except ApiError:
+            raise ApiError("preview_not_found") from None
+        path = player_preview.sprite_file(lectures_dir, int(n), store.lecture_version(d, int(n), *sub))
+        if path is None:
+            raise ApiError("preview_not_found")
+        return FileResponse(path, media_type="image/jpeg", content_disposition_type="inline")
+
     @app.get("/api/jobs/{job_id}/lectures/{n}/subtitles.{ext}")
     def get_subtitles(job_id: str, n: str, ext: str):
         """강의 자막 파일: vtt(영상의 <track>, inline) 또는 srt(내려받기). 작업이 done 이고 그 강의에 자막이 있을 때만."""
@@ -553,6 +581,7 @@ def create_app(
         scene_layout.add_to_view(body, store, job_id)  # 장면별 옮길 수 있는 상자(placeable)와 저장된 화면 배치
         d = store.job_dir(job_id)
         store.add_video_versions(d, body.get("lectures"), *lecture_subdir(d))
+        store.add_player_info(job_id, d, body.get("lectures"), *lecture_subdir(d))  # 재생바 장면 칸·미리보기 그림 (결과 화면과 같다)
         if gate:
             return gate.sign_urls(body, who(request), store.meta(d))
         return version_query_urls(body)

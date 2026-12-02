@@ -111,6 +111,7 @@ ERROR_MESSAGES = {
     "bad_name": "영상 제목을 입력해 주세요 (80자까지)",
     "not_renamable": "이 영상은 제목을 바꿀 수 없습니다",
     "thumb_not_found": "썸네일이 없습니다",
+    "preview_not_found": "미리보기 그림이 없습니다",
     "not_retryable": "이 작업은 이어서 다시 만들 수 없습니다 (멈춘 작업만 다시 시도할 수 있습니다)",
     "not_cancellable": "지금은 취소할 수 없는 작업입니다 (만드는 중인 작업만 취소할 수 있습니다)",
     "not_deletable": "지금은 지울 수 없는 작업입니다 (다 만든 영상과 대본 수정 중인 작업은 지울 수 없고, 멈추는 중이면 잠시 뒤 다시 시도해 주세요)",
@@ -141,7 +142,7 @@ STATUS_CODES = {
     "subtitles_not_found": 404,
     "bad_placement": 400, "image_not_found": 404,
     "approve_body_too_large": 413,
-    "not_cancellable": 409, "not_deletable": 409, "not_retryable": 409, "thumb_not_found": 404, "bad_name": 400, "not_renamable": 409,
+    "not_cancellable": 409, "not_deletable": 409, "not_retryable": 409, "thumb_not_found": 404, "preview_not_found": 404, "bad_name": 400, "not_renamable": 409,
     "login_required": 401, "invalid_token": 401, "forbidden": 403,
 }  # fmt: skip
 

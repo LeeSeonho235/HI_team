@@ -24,7 +24,8 @@ DECK_RESULT_KEYS = {"slide_count", "scene_count", "skipped_slides", "warning_cou
                     "total_duration_sec", "mode", "elapsed_sec", "pptx", "lectures"}  # fmt: skip
 DOC_RESULT_KEYS = {"scene_count", "point_count", "warning_count", "templates", "lecture_count", "total_duration_sec", "mode",
                    "elapsed_sec", "pptx", "lectures"}  # fmt: skip
-LECTURE_KEYS = {"n", "duration_sec", "scene_count", "section_count", "sections", "templates", "warning_count", "video_url", "video_version"}
+LECTURE_KEYS = {"n", "duration_sec", "scene_count", "section_count", "sections", "templates", "warning_count", "video_url", "video_version",
+                "chapters"}  # 재생바 장면 칸 (api/player_preview.py). 미리보기 그림은 테스트의 manager 가 만들지 않아 없다
 
 
 def post_deck(c, form=None):

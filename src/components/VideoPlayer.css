@@ -62,12 +62,55 @@
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* 미리보기: 작은 화면 + 장면 이름 + 시간 (유튜브처럼). 왼쪽 위치는 JS 가 플레이어 안으로 맞춘다 */
+.player-preview {
+  position: absolute;
+  bottom: calc(100% + var(--space-1));
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+
+.player-preview-frame {
+  border: 2px solid #fff;
+  border-radius: 6px;
+  background-color: #000;
+  background-repeat: no-repeat;
+  box-sizing: content-box;
+}
+
+.player-preview-title {
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.player-preview-time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 장면 칸: 칸마다 따로 그린다 (칸 사이 3px 틈, lib/playerPreview.segmentStyle) */
+.player-progress-segments {
+  position: absolute;
+  inset: 0;
+}
+
 .player-progress-track {
   position: absolute;
   top: 50%;
-  right: 0;
-  left: 0;
   height: 3px;
+  overflow: hidden;
   border-radius: 999px;
   background: color-mix(in srgb, var(--color-on-dark) 30%, transparent);
   transform: translateY(-50%);
@@ -75,9 +118,7 @@
 }
 
 .player-progress-fill {
-  width: var(--played);
   height: 100%;
-  border-radius: inherit;
   background: var(--color-primary);
 }
 
@@ -93,8 +134,8 @@
   transition: transform 0.1s;
 }
 
-.player-progress:hover .player-progress-track,
-.player-progress.is-dragging .player-progress-track,
+/* 마우스를 올린(끄는) 장면 칸만 굵게. 키보드로 고를 때는 전부 */
+.player-progress-track.is-hover,
 .player-progress:focus-visible .player-progress-track {
   height: 5px;
 }
@@ -103,6 +144,27 @@
 .player-progress.is-dragging .player-progress-thumb,
 .player-progress:focus-visible .player-progress-thumb {
   transform: translate(-50%, -50%) scale(1);
+}
+
+/* 꾹 눌러 2배속: 영상 위 가운데에 작은 표시 */
+.player-hold {
+  position: absolute;
+  top: var(--space-3);
+  left: 50%;
+  z-index: 1;
+  padding: var(--space-1) var(--space-3);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: var(--font-size-small);
+  font-weight: 700;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.player > .video {
+  -webkit-touch-callout: none; /* 아이폰: 꾹 눌러도 저장 메뉴를 띄우지 않게 (꾹 누르기 2배속) */
+  user-select: none;
 }
 
 /* ---------------- 버튼 줄 */

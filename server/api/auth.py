@@ -40,10 +40,10 @@ PRIVATE = "private"  # job.json 의 visibility 값: 소유자와 관리자만 (�
 VISIBILITIES = (PRIVATE, PUBLIC)
 PUBLIC_PATHS = ("/api/health", "/api/config")
 # scenes/N/image: 화면 배치 편집 화면의 장면 사진 (<img> 라 헤더를 못 보낸다, api/scene_layout.py)
-MEDIA_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})/(?:lectures/[0-9]{1,3}/(?:video|subtitles\.(?:vtt|srt))|scenes/[0-9]{1,3}/image|deck\.pptx|thumb)$")
+MEDIA_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})/(?:lectures/[0-9]{1,3}/(?:video|preview\.jpg|subtitles\.(?:vtt|srt))|scenes/[0-9]{1,3}/image|deck\.pptx|thumb)$")
 JOB_PATH_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})(?:/.*)?$")
 REAL_PATH_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/real-(?:estimate|approve)$")
-_SIGNABLE_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/(?:lectures/[0-9]{1,3}/(?:video|subtitles\.(?:vtt|srt))|scenes/[0-9]{1,3}/image|deck\.pptx|thumb)$")
+_SIGNABLE_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/(?:lectures/[0-9]{1,3}/(?:video|preview\.jpg|subtitles\.(?:vtt|srt))|scenes/[0-9]{1,3}/image|deck\.pptx|thumb)$")
 Fetch = Callable[[], dict]
 
 

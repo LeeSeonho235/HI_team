@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import {
   RATES, RATE_KEY, SKIP_SEC, barDragStarts, barMoveAction, formatTime, makeSeekThrottle, parseRate, percent, rateLabel, shortcutFor, skipTo, sourceAction, stepRate, swapSource, timeAtX,
 } from '../lib/videoControls'
+import {
+  barVisible, chapterSegments, holdRate, makeHold, previewLeft, previewSize, segmentAt, segmentFill, segmentStyle, spriteStyle,
+} from '../lib/playerPreview'
 import LayoutButton from './LayoutButton'
 import './VideoPlayer.css'
 
@@ -11,12 +14,16 @@ import './VideoPlayer.css'
 // - ⟲ ⟳: 10초 뒤로·앞으로. ⏲: 누르면 배속 메뉴. ⛶: 전체 화면 (재생바째로)
 // - 단축키: K 재생·멈춤, J / L 10초, ← / → 5초, < / > 배속, M 소리, F 전체 화면 (글 쓰는 칸에서는 안 먹는다. lib/videoControls.shortcutFor)
 //   유튜브처럼 영상·재생바를 마지막으로 눌렀을 때만 먹는다 (멈춘 상태에서도). 다른 곳을 누르거나 초점이 나가면 꺼진다. 확인 창(<dialog>)이 떠 있으면 안 먹는다.
-// - 재생 중 마우스를 2.5초 움직이지 않으면 재생바가 숨는다. 멈춤·메뉴를 연 동안·키보드로 고르는 동안은 보인다.
+// - 재생 중 마우스를 2.5초 움직이지 않거나 영상 밖으로 나가면 재생바가 숨는다. 멈춤·메뉴·자막 크기 칸·화면 배치를 연 동안·끄는 동안·키보드로 고르는 동안은 보인다.
+//   자막은 영상에 구워져 있어(burn) 재생바가 보이는 동안 겹칠 수 있다. 그래서 가만히 있으면 빨리 숨긴다
 // - 마우스로 영상을 누르면 0.25초 기다렸다 재생·멈춤, 그 안에 한 번 더 누르면 재생·멈춤 없이 전체 화면만 (소리가 끊기지 않게).
 // - 손가락으로 누르면 재생·멈춤 없이 재생바만 보이기·숨기기 (재생·멈춤은 ▶/⏸ 버튼으로).
+// - 재생 중 영상을 꾹(0.5초) 누르고 있으면 2배속, 떼면 원래 속도 (유튜브처럼, 위에 "2배속" 표시). 꾹 누른 뒤의 클릭은 무시한다.
+// - 진행바는 장면 길이대로 칸을 나눈다(칸 사이 3px). 마우스를 올리거나 끄는 동안 작은 화면·장면 이름·시간을 띄운다 (lib/playerPreview).
 // props: videoRef (부모가 영상 위치를 직접 옮길 때도 쓴다), videoKey (<video key>, 바뀌면 새 영상), className (<video> 의 class),
 //        src (영상 주소. videoKey 가 같은데 src 만 바뀌면(서명 주소를 다시 받음) <video> 를 그대로 두고 주소만 바꿔 재생 위치·재생 상태·배속을 이어 간다),
 //        min·max (⟲ ⟳·J·L·←→ 가 옮길 수 있는 범위: 대본 수정 화면은 지금 씬 안. 진행바는 영상 전체), 나머지는 <video> 에 그대로 (src, onTimeUpdate …)
+//        chapters ([{title, start}], 서버의 장면 경계. 없으면 한 줄 진행바), preview ({url, version, interval, count, cols}, 서버의 작은 화면 스프라이트. 없으면 시간 글자만)
 // 고른 배속은 이 브라우저의 localStorage(video:rate)에 남겨 결과 화면 ↔ 대본 수정 화면, 새로고침에도 그대로.
 const readRate = () => { try { return parseRate(window.localStorage.getItem(RATE_KEY)) } catch { return 1 } }
 const writeRate = (r) => { try { window.localStorage.setItem(RATE_KEY, String(r)) } catch { /* 저장 못 해도 재생은 그대로 */ } }
@@ -67,7 +74,7 @@ const FullIcon = ({ exit }) => (
 
 // subtitle: {open, controls, onToggle} 를 넘기면 배속 버튼 왼쪽에 자막 버튼 (대본 수정 화면만). 전체 화면에서는 숨긴다 (자막 칸이 영상 밖에 있어서)
 // layout: {open, blocked, controls, onToggle} 를 넘기면 자막 버튼 바로 왼쪽에 [화면 배치] 버튼 (LayoutButton.jsx). 전체 화면에서는 숨긴다
-export default function VideoPlayer({ videoRef, videoKey, src, className = 'video', min, max, children, onRetry, onError, subtitle, layout, ...videoProps }) {
+export default function VideoPlayer({ videoRef, videoKey, src, className = 'video', min, max, children, onRetry, onError, subtitle, layout, chapters, preview, ...videoProps }) {
   // <video> 에 처음 붙인 주소: videoKey 가 바뀔 때(새 영상)만 지금 src 로 바꾼다. 같은 영상의 주소 바꾸기는 아래 효과가 직접 한다
   // (src 를 JSX 로 바로 넘기면 React 가 주소를 먼저 바꿔 재생 위치가 0초가 된 뒤라 되돌릴 수 없다)
   const [mounted, setMounted] = useState({ key: videoKey, src })
@@ -82,6 +89,9 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
   const [menu, setMenu] = useState(false) // 배속 메뉴
   const [dragT, setDragT] = useState(null) // 진행바를 끄는 중이면 그 시각
   const [hoverT, setHoverT] = useState(null) // 눌리지 않은 채 진행바 위에 올린 자리의 시각 (미리보기 표시만, 영상은 옮기지 않는다)
+  const [pointX, setPointX] = useState(null) // 미리보기를 띄울 커서 위치 (진행바 왼쪽 기준 px)
+  const [holding, setHolding] = useState(false) // 영상을 꾹 눌러 2배속 중
+  const [spriteUrl, setSpriteUrl] = useState(null) // 다 받은 미리보기 그림 주소 (다 받기 전에는 시간 글자만)
   const [full, setFull] = useState(false)
   const [tapHidden, setTapHidden] = useState(false) // 손가락으로 눌러 재생바를 숨겼다 (멈춤이어도 숨긴다)
   const [loadFailed, setLoadFailed] = useState(false) // 영상을 불러오지 못했다 (주소가 만료됐거나 파일이 없다)
@@ -160,6 +170,51 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
     }
   }, [])
 
+  // 미리보기 그림: 버전(영상을 다시 만들면 바뀐다)마다 한 번만 받는다. 서명 주소가 다시 와도 버전이 같으면 새로 받지 않는다
+  const previewUrl = preview && preview.url
+  const previewVersion = preview && (preview.version || preview.url)
+  const previewUrlRef = useRef(previewUrl)
+  previewUrlRef.current = previewUrl
+  useEffect(() => {
+    setSpriteUrl(null)
+    const url = previewUrlRef.current
+    if (!previewVersion || !url) return undefined
+    let alive = true
+    const img = new Image()
+    img.onload = () => { if (alive) setSpriteUrl(url) }
+    img.src = url
+    return () => { alive = false }
+  }, [previewVersion])
+
+  // 꾹 누르기 2배속: 지금 고른 배속(rate)은 바꾸지 않고(저장도 안 한다) 영상 속도만 잠깐 바꾼다
+  const rateRef = useRef(rate)
+  rateRef.current = rate
+  const hold = useRef(null)
+  if (!hold.current) {
+    hold.current = makeHold({
+      onStart: () => {
+        const v = videoRef.current
+        if (v) v.playbackRate = holdRate(rateRef.current)
+        clearTimeout(clickTimer.current) // 바로 앞의 한 번 누름(재생·멈춤 대기)도 없던 일로
+        clickTimer.current = null
+        setHolding(true)
+      },
+      onEnd: () => {
+        const v = videoRef.current
+        if (v) v.playbackRate = rateRef.current
+        setHolding(false)
+      },
+    })
+  }
+  useEffect(() => () => hold.current.cancel(), [])
+  useEffect(() => { hold.current.cancel() }, [videoKey]) // 새 영상이면 끝낸다
+  function onVideoDown(e) {
+    const v = video()
+    if (!v || v.paused || v.ended || (e.pointerType === 'mouse' && e.button !== 0)) return // 재생 중일 때만
+    hold.current.down()
+  }
+  const endHold = () => hold.current.up()
+
   const video = () => videoRef.current
   function wake() {
     setTapHidden(false)
@@ -204,6 +259,7 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
   }
   // 영상을 눌렀을 때. 손가락: 재생바만 보이기·숨기기. 마우스: 0.25초 안에 또 누르면 전체 화면만, 아니면 재생·멈춤
   function onVideoClick() {
+    if (!hold.current.takeClick()) return // 꾹 누른 뒤 손을 뗄 때 오는 클릭: 재생·멈춤·전체 화면을 바꾸지 않는다
     if (touch.current) {
       if (shown) hideBar()
       else wake()
@@ -235,6 +291,7 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
     const v = video()
     if (!bar || !v || !(st.dur > 0)) return null
     const r = bar.getBoundingClientRect()
+    setPointX(Math.min(r.width, Math.max(0, e.clientX - r.left)))
     return timeAtX(e.clientX, r.left, r.width, v.duration)
   }
   // 끄는 동안 영상 위치는 100ms 마다 한 번만 옮기고 (SEEK_THROTTLE_MS), 손을 떼면 마지막 위치로 한 번 더 옮긴다
@@ -252,6 +309,7 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
     lastDragT.current = t
     setDragT(t)
     setHoverT(null)
+    wake()
     seeker.current.flush(t)
   }
   // 눌렀을 때만 옮긴다. 누르지 않은 hover 는 미리보기 시각만 갱신 (영상 위치는 그대로)
@@ -303,7 +361,28 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
   }
 
   const shownT = dragT ?? st.t
-  const shown = (st.paused && !tapHidden) || active || menu || dragT !== null
+  // 진행바 칸 (장면마다) 과 미리보기: 끄는 중이면 끄는 자리, 아니면 마우스를 올린 자리
+  const segments = chapterSegments(chapters, st.dur)
+  const peekT = dragT ?? hoverT
+  const peekSeg = peekT === null ? -1 : segmentAt(segments, peekT)
+  const wrapW = wrapRef.current ? wrapRef.current.clientWidth : 0
+  const size = previewSize(wrapW)
+  const sprite = spriteUrl && peekT !== null ? spriteStyle(preview, peekT, size) : null
+  let peekLeft = 0
+  let peekW = 0
+  if (peekT !== null && pointX !== null && barRef.current && wrapRef.current) {
+    const bar = barRef.current.getBoundingClientRect()
+    const wrap = wrapRef.current.getBoundingClientRect()
+    peekW = sprite ? size.width : 0
+    // 그림이 없으면 글자 말풍선 폭을 모르니 가운데 정렬 대신 넉넉히 잡는다 (시간만: 60px)
+    const boxW = sprite ? size.width : 60
+    peekLeft = previewLeft(pointX, boxW, wrap.left - bar.left, wrap.right - bar.left)
+    if (!sprite) peekLeft += boxW / 2 // 시간 글자는 가운데 기준(translateX(-50%))
+  }
+  const peekTitle = segments.length > 1 && peekSeg >= 0 ? segments[peekSeg].title : ''
+  // 자막 크기 칸·화면 배치를 열어 둔 동안은 숨기지 않는다 (재생바의 버튼으로 연 칸이라 버튼이 사라지면 닫을 곳을 잃는다)
+  const panelOpen = Boolean((subtitle && subtitle.open) || (layout && layout.open))
+  const shown = barVisible({ paused: st.paused, tapHidden, active, menu, dragging: dragT !== null, panelOpen })
   return (
     <div
       ref={wrapRef}
@@ -317,10 +396,14 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
       <video
         key={videoKey} ref={videoRef} className={className} preload="metadata" playsInline src={mountSrc} {...videoProps}
         onClick={onVideoClick}
+        onPointerDown={onVideoDown} onPointerUp={endHold} onPointerCancel={endHold} onPointerLeave={endHold}
+        // 손가락으로 꾹 누르면 휴대폰이 '저장·공유' 메뉴를 띄운다: 영상 위에서는 막는다 (마우스 오른쪽 버튼 메뉴는 그대로)
+        onContextMenu={(e) => { if (touch.current) e.preventDefault() }}
         onError={(e) => { setLoadFailed(true); if (onError) onError(e) }}
       >
         {children}
       </video>
+      {holding && <div className="player-hold" aria-live="polite">{holdRate(rate)}배속 ▶▶</div>}
       {loadFailed && (
         <div className="player-error" role="alert">
           <p>영상을 불러오지 못했어요</p>
@@ -340,10 +423,22 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
           onPointerDown={onBarDown} onPointerMove={onBarMove} onPointerUp={onBarUp} onPointerCancel={onBarUp} onLostPointerCapture={onBarUp}
           onPointerLeave={() => setHoverT(null)}
         >
-          {hoverT !== null && dragT === null && (
-            <span className="player-progress-hover" aria-hidden="true" style={{ left: `${percent(hoverT, st.dur)}%` }}>{formatTime(hoverT)}</span>
-          )}
-          <div className="player-progress-track"><div className="player-progress-fill" /></div>
+          {peekT !== null && pointX !== null && (sprite ? (
+            <div className="player-preview" aria-hidden="true" style={{ left: `${peekLeft}px`, width: `${peekW}px` }}>
+              <div className="player-preview-frame" style={{ width: `${size.width}px`, height: `${size.height}px`, backgroundImage: `url("${spriteUrl}")`, ...sprite }} />
+              {peekTitle && <div className="player-preview-title">{peekTitle}</div>}
+              <div className="player-preview-time">{formatTime(peekT)}</div>
+            </div>
+          ) : (
+            <span className="player-progress-hover" aria-hidden="true" style={{ left: `${peekLeft}px` }}>{formatTime(peekT)}</span>
+          ))}
+          <div className="player-progress-segments">
+            {segments.map((seg) => (
+              <div key={seg.index} className={`player-progress-track${seg.index === peekSeg ? ' is-hover' : ''}`} style={segmentStyle(seg, segments.length)}>
+                <div className="player-progress-fill" style={{ width: `${segmentFill(seg, shownT)}%` }} />
+              </div>
+            ))}
+          </div>
           <div className="player-progress-thumb" />
         </div>
 

@@ -23,6 +23,7 @@ import AssistPanel from './AssistPanel'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
 import VideoPlayer from './VideoPlayer'
+import { lecturePreview } from '../lib/playerPreview'
 import BackIcon from './BackIcon'
 
 // [화면 배치] 편집 화면: 렌더러(@remotion/player)를 함께 불러오므로 누를 때만 따로 받는다 (평소 페이지 크기는 그대로)
@@ -1249,6 +1250,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               videoKey={videoKey} videoRef={videoRef}
               min={scene.start_sec} max={scene.start_sec + scene.duration_sec - SCENE_END_EARLY - 0.1}
               src={lecture.video_url}
+              chapters={lecture.chapters} preview={lecturePreview(lecture)}
               subtitle={{ open: sizeOpen, controls: 'subtitle-size', onToggle: () => setSizeOpen((o) => !o) }}
               layout={{ open: editingLayout, blocked: layoutBlocked, controls: 'layout-edit', onToggle: () => openLayout() }}
               onTimeUpdate={(e) => {
