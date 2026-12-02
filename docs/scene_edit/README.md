@@ -78,7 +78,7 @@
 
 ### 3. `POST /api/jobs/{id}/scenes/{n}/edit` — [저장하고 이 씬 다시 만들기]
 
-요청은 check와 같은 `{"script": ...}`에 선택 필드 `subtitle`(자막 크기·위치), `no_cue`(일부러 뺀 강조), `placement`(화면 배치, 5절)를 더할 수 있다. 대본 없이 `subtitle`·`placement`만 보내도 된다(그때는 대본 검사·음성 예약 없이 그 장면만 다시 렌더). 그 밖의 필드와 쿼리는 400. `202 {"job_id": "...", "state": "running"}`을 바로 돌려주고 뒤에서 다시 만든다(30초쯤). 바뀐 게 없으면 다시 만들지 않고 `200 {"job_id", "state": "done", "changed": false}`.
+요청은 check와 같은 `{"script": ...}`에 선택 필드 `subtitle`(자막 크기·위치), `no_cue`(일부러 뺀 강조), `placement`(화면 배치, 5절), 화면 글 `title`·`bullets`·`columns`·`texts`·`hub`·`badge`·`labels`(6절)를 더할 수 있다. 대본 없이 `subtitle`·`placement`·화면 글만 보내도 된다(그때는 대본 검사·음성 예약 없이 그 장면만 다시 렌더). 그 밖의 필드와 쿼리는 400. `202 {"job_id": "...", "state": "running"}`을 바로 돌려주고 뒤에서 다시 만든다(30초쯤). 바뀐 게 없으면 다시 만들지 않고 `200 {"job_id", "state": "done", "changed": false}`.
 
 - 진행은 지금처럼 `GET /api/jobs/{id}`를 폴링한다. `state`가 `running` → `done`이 되면 `GET …/scenes`를 다시 불러 영상과 기록을 새로 고친다
 - `GET /api/jobs/{id}`에 `edit: {state, scene, error}`가 추가된다(수정한 적이 없으면 키가 없다). 202를 돌려주기 전에 `running`으로 기록하므로 첫 폴링부터 보인다. 실패하면 `edit.state: "failed"`, `edit.error`에 코드가 오고 **작업의 `state`는 `done`으로 되돌아가 있다**(영상과 결과가 그대로 나간다). 대본도 고치기 전으로 돌아가 있다. 서버가 다시 켜지며 끊긴 수정은 `error: "interrupted"`
@@ -117,6 +117,18 @@
   - 고칠 수 없는 작업은 `reason` 코드(409), 없는 장면은 `scene_out_of_range`(404).
 - **`GET …/scenes/{n}/image`**: 그 장면 사진(마지막 렌더에 쓴 파일, png·jpg·webp). 사진이 없는 장면은 `image_not_found`(404). `<img>`가 헤더를 못 보내서 영상처럼 서명 주소로 연다(`api/auth.py` `MEDIA_RE`).
 
+### 6. 화면 글 고치기 (PR②)
+
+`POST …/scenes/{n}/edit` 선택 필드: `title`(문자열), `bullets`(문자열 목록), 설명형 추가 칸 `hub`·`badge`(문자열), `columns`·`labels`(문자열 목록), `texts`(문자열 목록의 목록). 바뀐 칸만 보내면 된다. 모양이 틀리면 `bad_request`(400).
+
+- 그 장면에 있는 칸만, **개수는 그대로**(화면 글·표의 행·열·칸 라벨). 원본 슬라이드 그림 장면은 고칠 수 없다. 아니면 `assist_edit_invalid`(422).
+- 내용 검사는 **도우미 [적용]과 같은 함수**(`server/media/screen_text.py`: 제목 40자, 개수, 기본 템플릿 칸별 글자 수, 설명형 줄 수 `check_explainer`·`text_budget.py`, 링크·HTML 금지). 통과 못 하면 `assist_edit_invalid`(422). 웹은 같은 규칙(렌더러 `textBudget.ts`)으로 미리 막는다(`src/lib/screenText.js`, 렌더러 fixture 로 서버와 같은 판정인지 테스트).
+- 강조 낱말(`marks`)은 고친 글에 남아 있으면 유지, 없으면 뺀다(도우미와 같은 snap). 바뀐 칸은 `3_script/scenes.json`과 `2_scenes/scenes_input.json`에 같이 들어간다(실패하면 둘 다 되돌리고, 서버가 끊기면 `edits/scenes_input.pending.json`으로 다음 수정 전에 되돌린다).
+- **대본은 그대로**다. 대본이 그대로면 대본 검사·음성 예약 없이 그 장면만 다시 렌더한다(진짜 음성은 예산 0 TTS). 같은 글이면 `200 {"changed": false}`.
+- 기록: 대본이 그대로면 `kind: "screen_text"`, `screen_text: {"fields": 바뀐 칸 수}`(숫자만, GET 응답 `edits.history[]`에도 `kind`·`fields`). 글 본문은 `edits/scripts/NNNN.json`의 `screen`에만.
+- 흐름 B 는 성공 뒤 `deck.pptx`를 다시 내보내서 PPT 에도 고친 화면 글이 들어간다.
+- `GET …/scenes/{n}/stage` 에 `text_rules: {"title_chars": 40, "explainer": bool, "item_chars": [칸별 글자 수]}`(기본 템플릿의 글자 수 한도. 설명형 줄 수는 웹이 `textBudget.ts`로 본다).
+
 ### 오류 코드와 문구 예시
 
 | code | 언제 | 문구 예시 |
@@ -133,6 +145,7 @@
 | `real_not_configured` | 진짜 음성 영상: 서버에 키·보이스가 없음 (503) | 지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요 |
 | `bad_placement` | 화면 배치 값이 틀림: 옮길 수 없는 상자, 범위 밖 (400) | 화면 배치 값이 올바르지 않아요 (화면이 미리 막으므로 보통 나오지 않는다) |
 | `image_not_found` | 사진이 없는 장면의 `…/image` (404) | (화면에 보이지 않는다) |
+| `assist_edit_invalid` | 화면 글이 칸에 맞지 않음·개수가 다름 (422) | 화면 글이 칸에 맞지 않아 만들지 못했어요 (화면이 미리 막으므로 보통 나오지 않는다) |
 | `rate_limited`, `network_error` | 지금과 같음 | 지금 화면의 문구를 그대로 쓴다 |
 
 HTTP 상태: `bad_placement` 400, `image_not_found` 404, `script_invalid` 422, `edit_busy`와 `editable: false` 이유 3개 409, `busy` 429, `scene_out_of_range` 404, `script_too_large` 413, `edit_chars_exceeded`와 `edit_count_exceeded`와 `estimate_exceeded` 400, `real_not_configured` 503, 모양이 틀린 요청 `bad_request` 400, 알 수 없는 쿼리 `unsupported_param` 400.

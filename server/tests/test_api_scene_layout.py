@@ -118,7 +118,7 @@ def test_bad_placement_is_refused_without_writing(burn, value):
 def test_unknown_fields_next_to_placement_are_refused(burn):
     n = burn.first(not_template="image_focus")
     before = burn.files()
-    for body in ({"placement": MOVE, "tts": "real"}, {"placement": MOVE, "title": "새 제목"}):
+    for body in ({"placement": MOVE, "tts": "real"}, {"placement": MOVE, "color": "red"}):
         r = burn.edit(n, body)
         assert r.status_code == 400 and r.json()["error"] == "bad_request"
     assert burn.files() == before
@@ -145,7 +145,7 @@ def test_stage_has_props_without_audio_cues_script(burn):
     r = burn.c.get(burn.url(n, "stage"))
     assert r.status_code == 200
     body = r.json()
-    assert set(body) == {"props", "placeable", "subtitle_line"}
+    assert set(body) == {"props", "placeable", "subtitle_line", "text_rules"}
     assert not {"audioSrc", "cues", "subtitles"} & set(body["props"])
     assert body["props"]["title"] and body["props"]["durationInSeconds"] > 0
     assert isinstance(body["subtitle_line"], str) and body["subtitle_line"]

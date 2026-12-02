@@ -17,10 +17,11 @@ from pathlib import Path
 
 from fastapi.responses import FileResponse
 
-from api import scene_edit, subtitle_size
+from api import scene_edit, scene_text, subtitle_size
 from api.jobs import JobStore, read_json
 from api.uploads import ApiError
 from media.placement import PlacementError, placeable, scene_placement
+from media.screen_text import text_rules
 from media.text_budget import char_em
 from pipeline import edit_scene as es
 
@@ -43,14 +44,16 @@ def split_placement(raw: bytes) -> tuple[bytes, object, bool]:
     return json.dumps(body, ensure_ascii=False).encode("utf-8"), value, True
 
 
-def parse_edit(raw: bytes) -> tuple[str | None, dict | None, list[str] | None, object]:
-    """POST .../edit 본문 -> (대본 또는 None, 자막 크기 또는 None, no_cue 또는 None, 화면 배치 또는 es._SAME).
-    placement 를 떼어 낸 나머지는 지금과 같은 규칙 (subtitle_size.parse_edit_body). placement 만 보냈으면 대본·자막은 None."""
+def parse_edit(raw: bytes) -> tuple[str | None, dict | None, list[str] | None, object, dict | None]:
+    """POST .../edit 본문 -> (대본 또는 None, 자막 크기 또는 None, no_cue 또는 None, 화면 배치 또는 es._SAME, 화면 글 또는 None).
+    placement·화면 글(api/scene_text.py)을 떼어 낸 나머지는 지금과 같은 규칙 (subtitle_size.parse_edit_body).
+    placement·화면 글만 보냈으면 대본·자막은 None."""
     rest, no_cue = scene_edit.split_no_cue(raw)
     rest, placement, sent = split_placement(rest)
-    if sent and json.loads(rest.decode("utf-8")) == {}:
-        return None, None, no_cue, placement
-    return (*subtitle_size.parse_edit_body(rest), no_cue, placement if sent else es._SAME)
+    rest, screen = scene_text.split_screen(rest)
+    if (sent or screen) and json.loads(rest.decode("utf-8")) == {}:
+        return None, None, no_cue, placement if sent else es._SAME, screen
+    return (*subtitle_size.parse_edit_body(rest), no_cue, placement if sent else es._SAME, screen)
 
 
 def add_to_view(body: dict, store: JobStore, job_id: str) -> None:
@@ -106,7 +109,7 @@ def stage(job_id: str, n: str, store: JobStore) -> dict:
     out = {k: v for k, v in props.items() if k not in STAGE_DROP}
     if isinstance(out.get("image"), dict):
         out["image"] = {**out["image"], "src": f"/api/jobs/{job_id}/scenes/{int(n)}/image"}
-    return {"props": out, "placeable": list(placeable(scene)), "subtitle_line": longest_subtitle_line(tracks)}
+    return {"props": out, "placeable": list(placeable(scene)), "subtitle_line": longest_subtitle_line(tracks), "text_rules": text_rules(scene)}
 
 
 def image(job_id: str, n: str, store: JobStore) -> FileResponse:

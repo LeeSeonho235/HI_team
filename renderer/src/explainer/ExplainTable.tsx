@@ -89,7 +89,7 @@ export const ExplainTable = ({ title, label, columns, bullets, cells, texts, ton
       <div style={{ position: "absolute", left: EX.padX, top: EX_BODY_TOP, width: tableW, height: HEAD_H, display: "flex", ...headEnter }}>
         <div style={{ width: labelW, flexShrink: 0 }} />
         {columns.map((name, c) => (
-          <div
+          <div data-slot={`columns.${c}`}
             key={c}
             style={{
               width: colW,
@@ -122,7 +122,7 @@ export const ExplainTable = ({ title, label, columns, bullets, cells, texts, ton
         const color = warn ? EX.warn : theme.primary;
         return (
           <div key={r} style={{ position: "absolute", left: EX.padX, top: rowTop(r), width: tableW, height: rowH, display: "flex", opacity: dimmed(state.dim[r]) }}>
-            <div
+            <div data-slot={`bullets.${r}`}
               style={{
                 width: labelW,
                 flexShrink: 0,
@@ -155,7 +155,7 @@ export const ExplainTable = ({ title, label, columns, bullets, cells, texts, ton
                 };
                 const p = interpolate(frame, [s0, s0 + CELL_FRAMES], [0, 1], clampOpts);
                 return (
-                  <div
+                  <div data-slot={`texts.${r}.${c}`}
                     key={c}
                     style={{
                       width: colW,

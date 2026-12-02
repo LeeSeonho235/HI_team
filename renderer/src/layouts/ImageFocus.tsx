@@ -108,7 +108,7 @@ export const ImageFocus = (props: ImageFocusProps) => {
         }}
       >
         <span style={{ color: theme.accent, marginRight: 20 }}>●</span>
-        {text}
+        <span data-slot={`bullets.${i}`}>{text}</span>
       </li>
     );
   });

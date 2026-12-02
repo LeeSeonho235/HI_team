@@ -114,7 +114,7 @@ export const ExplainContrast = ({ title, label, bullets, labels, icons, audioSrc
                 <div style={{ width: EX.iconBox, height: EX.iconBox, flexShrink: 0 }}>
                   <Icon name={icon} size={EX.iconBox} color={color} strokePx={EX.iconStrokePx} />
                 </div>
-                <div
+                <div data-slot={`labels.${i}`}
                   style={{
                     fontSize: LABEL_SIZE,
                     lineHeight: `${LABEL_LINE_H}px`,
@@ -127,7 +127,7 @@ export const ExplainContrast = ({ title, label, bullets, labels, icons, audioSrc
                   {labelAt(i)}
                 </div>
               </div>
-              <div
+              <div data-slot={`bullets.${i}`}
                 style={{
                   fontSize: step.size,
                   lineHeight: `${step.lineH}px`,

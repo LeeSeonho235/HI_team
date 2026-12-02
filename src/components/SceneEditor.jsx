@@ -16,6 +16,7 @@ import ConfirmDialog, { useConfirm } from './ConfirmDialog'
 import PronunciationPanel from './PronunciationPanel'
 import { applyToAll, changedSizes, draftSize, mergeEdits, savedSize, sizeRange } from '../lib/subtitleSize'
 import { changedLayouts, draftLayout, layoutBlockedReason, mergeLayouts, samePlacement } from '../lib/sceneLayout'
+import { mergeScreens } from '../lib/screenText'
 import { speakerState, voiceKey } from '../lib/sentenceVoice'
 import { createVoicePlayer, speechClip, wholeClip } from '../lib/voicePlayer'
 import AssistPanel from './AssistPanel'
@@ -379,6 +380,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const [sizeOpen, setSizeOpen] = useState(false) // 자막 크기·위치 칸 (재생바의 자막 버튼으로 열고 닫는다. 장면을 옮겨도 그대로)
   const [layoutOpen, setLayoutOpen] = useState(null) // [화면 배치] 편집 화면이 열려 있으면 {pick}: 처음 고를 상자 ('image' 등, 보통 null)
   const [layoutDrafts, setLayoutDrafts] = useState({}) // {씬 번호: 배치 또는 null}: [적용]했지만 아직 만들지 않은 화면 배치 (lib/sceneLayout)
+  const [textDrafts, setTextDrafts] = useState({}) // {씬 번호: 바뀐 화면 글 칸}: [적용]했지만 아직 만들지 않은 화면 글 (lib/screenText)
   const [photoNotice, setPhotoNotice] = useState(null) // 도우미로 사진을 넣은 장면 번호: "사진 위치 바꾸기" 안내
   const [toast, setToast] = useState('') // 잠깐 떴다 사라지는 안내 (화면 배치)
   const toastTimer = useRef(null)
@@ -557,7 +559,10 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             if (failed) setActionError(`${rebuilding.undo ? '이전 모습으로 되돌리지 못했어요' : '도우미가 바꾼 내용을 만들지 못했어요'}. 영상은 그대로예요 (${errorText(edit.error)})`)
             else if (rebuilding.photo) setPhotoNotice(rebuilding.scene) // 사진을 넣었다: "사진 위치 바꾸기" 안내 (도우미 끝 안내 대신)
             else setNotice(rebuilding.undo ? (restored ? ASSIST_UNDO_DRAFT_NOTICE : ASSIST_UNDO_NOTICE) : ASSIST_DONE_NOTICE)
-            if (!failed) setLayoutDrafts((d) => { const { [rebuilding.scene]: _gone, ...rest } = d; return rest }) // 도우미가 장면을 바꿨다: 그 장면의 적용해 둔 배치는 버린다
+            if (!failed) { // 도우미가 장면을 바꿨다: 그 장면의 적용해 둔 배치·화면 글은 버린다
+              setLayoutDrafts((d) => { const { [rebuilding.scene]: _gone, ...rest } = d; return rest })
+              setTextDrafts((d) => { const { [rebuilding.scene]: _gone, ...rest } = d; return rest })
+            }
             savedRef.current()
             load(rebuilding.scene)
             return
@@ -582,6 +587,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           delete left[rebuilding.scene]
           draftsRef.current = left
           setDrafts(left)
+          setTextDrafts((d) => { const { [rebuilding.scene]: _made, ...rest } = d; return rest }) // 만든 장면의 화면 글은 이제 서버에 있다
           const [next, ...rest] = rebuilding.queue
           if (!next && (rebuilding.staleBatches || []).length) { // 고친 씬을 다 만들었다: 이어서 낡은 씬
             const [b, ...more] = rebuilding.staleBatches
@@ -595,7 +601,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             return
           }
           // 앞 장면이 막 끝난 틈에 서버가 아직 작업 중으로 보면 edit_busy: 잠깐 기다려 다시 시도한다 (처음 누른 장면은 재시도 없이 바로 보여 준다)
-          retryOnBusy(() => editScene(jobId, next.n, next.script, next.subtitle, next.no_cue, next.placement), { shouldStop: () => !alive.current })
+          retryOnBusy(() => editScene(jobId, next.n, next.script, next.subtitle, next.no_cue, next.placement, next.screen), { shouldStop: () => !alive.current })
             .then(() => alive.current && setRebuilding({ ...rebuilding, scene: next.n, startedAt: Date.now(), queue: rest, done: rebuilding.done + 1 }))
             .catch((e) => {
               if (!alive.current) return
@@ -706,6 +712,8 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const sceneSize = draftSize(scene, sizeDrafts)
   // 화면 배치: [적용]해 두고 아직 만들지 않은 것 {씬 번호: 배치|null}. 편집 화면이 열려 있으면 장면 목록·[이대로 만들기]·도우미를 잠근다
   const layoutChanges = changedLayouts(scenes, layoutDrafts)
+  const textChanges = Object.fromEntries(Object.entries(textDrafts).filter(([, v]) => v)) // {씬 번호: 바뀐 화면 글 칸}
+  const titleOf = (s) => (textChanges[s.n] && textChanges[s.n].title) || s.title // 제목을 고쳤으면 목록·장면 제목도 고친 글로
   const editingLayout = Boolean(layoutOpen)
   const layoutBlocked = layoutBlockedReason(scene) || (busy || checking ? '다시 만드는 중에는 화면 배치를 바꿀 수 없어요' : null)
   function openLayout(pick = null) {
@@ -716,13 +724,14 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     setPhotoNotice(null)
     setLayoutOpen({ pick })
   }
-  function applyLayout(placement) {
+  function applyLayout(placement, texts) {
     const n = scene.n
     setLayoutDrafts((d) => ({ ...d, [n]: placement }))
+    setTextDrafts((d) => { const { [n]: _old, ...rest } = d; return texts ? { ...rest, [n]: texts } : rest })
     setLayoutOpen(null)
-    showToast(samePlacement(placement, scene.placement)
-      ? `장면 ${n}${eunNeun(n)} 지금 영상과 같은 배치예요`
-      : `장면 ${n}에 적용했어요. [이대로 만들기]를 누르면 이 장면만 다시 만들어요`)
+    showToast(samePlacement(placement, scene.placement) && !texts
+      ? `장면 ${n}${eunNeun(n)} 지금 영상과 같은 모습이에요`
+      : `장면 ${n}에 적용했어요. [이대로 만들기]를 누르면 이 장면만 다시 만들어요${texts ? '. 화면 글만 바뀌고 대본(목소리)은 그대로예요' : ''}`)
   }
   function closeLayout(discarded) {
     setLayoutOpen(null)
@@ -922,11 +931,12 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     }).sort((a, b) => a.n - b.n)
     // 화면 배치: 가짜 모드는 서버에 보내지 않는다 (편집 화면은 써 볼 수 있고 [이대로 만들기]만 막는다)
     const layouts = isSceneEditFake() ? {} : layoutChanges
-    if (isSceneEditFake() && Object.keys(layoutChanges).length) {
-      showToast('가짜 모드라 화면 배치는 만들지 않아요')
+    const screens = isSceneEditFake() ? {} : textChanges
+    if (isSceneEditFake() && (Object.keys(layoutChanges).length || Object.keys(textChanges).length)) {
+      showToast('가짜 모드라 화면 배치·화면 글은 만들지 않아요')
       if (!pending.length && !Object.keys(sizeChanges).length) return
     }
-    if (!pending.length && !Object.keys(sizeChanges).length && !Object.keys(layouts).length) {
+    if (!pending.length && !Object.keys(sizeChanges).length && !Object.keys(layouts).length && !Object.keys(screens).length) {
       if (plan.scenes.length) rebuildStaleNow(true) // 저장만 해 둔 읽는 법이 남아 있으면 반영한 뒤 끝낸다 (고친 대본이 없을 때)
       else onFinish()
       return
@@ -969,7 +979,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         setActionError(blocked)
         return
       }
-      const queue = mergeLayouts(mergeEdits(pending.filter((p, k) => results[k].changed), sizeChanges), layouts) // 크기·배치만 바뀐 씬도 넣는다 ({n, subtitle}, {n, placement})
+      const queue = mergeScreens(mergeLayouts(mergeEdits(pending.filter((p, k) => results[k].changed), sizeChanges), layouts), screens) // 크기·배치·화면 글만 바뀐 씬도 넣는다
       if (!queue.length) {
         if (plan.scenes.length) rebuildStaleNow(true)
         else onFinish()
@@ -993,7 +1003,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       if (ask && !(await askConfirm({ title: '여러 번에 나눠 만들어요', text: ask.replace(/ 시작할까요\?$/, ''), confirmLabel: '시작하기' }))) return
       if (!alive.current) return
       const [head, ...rest] = queue
-      await editScene(jobId, head.n, head.script, head.subtitle, head.no_cue, head.placement)
+      await editScene(jobId, head.n, head.script, head.subtitle, head.no_cue, head.placement, head.screen)
       if (!alive.current) return
       setCheck(null)
       setRebuilding({ scene: head.n, startedAt: Date.now(), queue: rest, done: 0, total: queue.length + (withStale ? fresh.batches.length : 0), finish: true, staleBatches: withStale ? fresh.batches : [] })
@@ -1029,7 +1039,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
 
   // 발음 교정의 [저장]: 바뀌는 씬이 있으면 서버가 뒤에서 그 씬들을 다시 만들고 폴링이 끝을 본다. 오류 문구를 돌려준다 (없으면 null)
   const pendingDrafts = Object.keys(allDrafts).length > 0
-  dirtyRef.current = pendingDrafts || Object.keys(sizeChanges).length > 0 || Object.keys(layoutChanges).length > 0
+  dirtyRef.current = pendingDrafts || Object.keys(sizeChanges).length > 0 || Object.keys(layoutChanges).length > 0 || Object.keys(textChanges).length > 0
   // accountEntries: 그중 회사(계정) 용어집에도 저장할 낱말들 (줄마다 "모든 영상" 체크). 이 영상 저장이 받아들여진 뒤에 저장한다
   async function savePron(entries, accountEntries = null) {
     setActionError('')
@@ -1127,7 +1137,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     <section className="panel scene-edit" aria-labelledby="scene-edit-title">
       {leaving && (
         <ConfirmDialog
-          title="수정한 내용이 사라져요" text="돌아가면 수정한 대본과 자막 크기, 화면 배치가 모두 사라져요." confirmLabel="버리고 돌아가기" cancelLabel="계속 수정하기" primary="cancel"
+          title="수정한 내용이 사라져요" text="돌아가면 수정한 대본과 자막 크기, 화면 배치·화면 글이 모두 사라져요." confirmLabel="버리고 돌아가기" cancelLabel="계속 수정하기" primary="cancel"
           onCancel={() => setLeaving(false)} onConfirm={() => { setLeaving(false); onClose() }}
         />
       )}
@@ -1146,7 +1156,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
             title="이전 화면으로 돌아가기"
             onClick={() => {
               if (videoRef.current) videoRef.current.pause() // 돌아가기를 누르면 영상은 멈춘다 (확인 창이 떠 있는 동안 뒤에서 재생되지 않게)
-              if (pendingDrafts || Object.keys(sizeChanges).length > 0 || Object.keys(layoutChanges).length > 0 || editingLayout) setLeaving(true)
+              if (pendingDrafts || Object.keys(sizeChanges).length > 0 || Object.keys(layoutChanges).length > 0 || Object.keys(textChanges).length > 0 || editingLayout) setLeaving(true)
               else onClose()
             }}
           >
@@ -1187,7 +1197,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               <button type="button" className={flash === s.n ? 'is-flash' : undefined} aria-current={s.n === scene.n} disabled={busy || checking || (editingLayout && s.n !== scene.n)}
                 title={editingLayout && s.n !== scene.n ? '화면 배치를 적용하거나 닫은 뒤 옮길 수 있어요' : undefined} onClick={() => go(s.n)}>
                 <span className="scene-edit-n">{s.n}</span>
-                <span className="scene-edit-name">{s.title}</span>
+                <span className="scene-edit-name">{titleOf(s)}</span>
                 <span className="scene-edit-tags">
                   <span className="muted">{ranges[i]}</span>
                   {rebuildingScene(s.n) && <span className="mark-tag is-busy">다시 만드는 중</span>}
@@ -1196,6 +1206,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                     ? <span className="mark-tag is-added">문장 {count}개 고침</span>
                     : (draft !== undefined || s.edited) && <span className="mark-tag">수정됨</span>} {/* 대본을 고친 장면만. 자막 크기·위치는 저장했든 고르는 중이든 표시하지 않는다 ('모든 장면 적용'이면 전부 떠서 뜻이 없어진다) */}
                   {s.n in layoutChanges && <span className="mark-tag">배치 바꿈</span>} {/* [적용]해 두고 아직 만들지 않은 화면 배치 */}
+                  {s.n in textChanges && <span className="mark-tag">화면 글 고침</span>} {/* [적용]해 두고 아직 만들지 않은 화면 글 */}
                 </span>
               </button>
             </li>
@@ -1204,7 +1215,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
         </ol>
 
         <div className="scene-edit-title">
-          <h3 className="outline-heading">장면 {scene.n} · {scene.title}</h3>
+          <h3 className="outline-heading">장면 {scene.n} · {titleOf(scene)}</h3>
           <p className="muted">
             {sceneKindName(scene.template)} · {formatClock(scene.start_sec)}부터 {formatClock(scene.duration_sec)}
           </p>
@@ -1222,7 +1233,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
           {editingLayout && (
             <Suspense fallback={<div className="layout-edit"><div className="layout-edit-screen"><p className="layout-edit-status">화면 배치를 여는 중이에요…</p></div></div>}>
               <LayoutEditor
-                key={scene.n} jobId={jobId} scene={scene} initial={draftLayout(scene, layoutDrafts)} pick={layoutOpen.pick}
+                key={scene.n} jobId={jobId} scene={scene} initial={draftLayout(scene, layoutDrafts)} initialText={textChanges[scene.n] || null} pick={layoutOpen.pick}
                 subtitleSize={sceneRange ? sceneSize : null} onApply={applyLayout} onClose={closeLayout} onToast={showToast}
               />
             </Suspense>

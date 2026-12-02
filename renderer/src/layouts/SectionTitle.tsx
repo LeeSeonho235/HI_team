@@ -23,7 +23,7 @@ export const SectionTitle = ({ title, label, audioSrc, placement }: SectionTitle
           {label}
         </div>
       ) : null}
-      <h1
+      <h1 data-slot="title"
         style={{
           fontSize: 136,
           fontWeight: 700,

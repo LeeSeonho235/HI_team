@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Scene } from '../../renderer/src/Scene'
 import { getStage } from '../api'
 import { errorText } from '../lib/format'
+import { applyScreen, changedScreen, checkScreen, screenMessage, screenOf, slotText, withSlot } from '../lib/screenText'
 import {
   BOX_LABEL, W, dragCorner, moveTo, normalize, nudge, overlaps, samePlacement, sliderTo, sliderValue, stillFrame, subtitleBand, subtitleStyleOf,
   valueOf, visualRect,
@@ -14,7 +15,8 @@ import {
 // 상자 위치는 렌더러가 그린 감싸개(data-place)를 재서 얻는다 (그래서 템플릿마다 좌표를 따로 적지 않는다).
 // [적용]은 서버에 보내지 않고 onApply 로 화면 안 수정본에 넣는다 ([이대로 만들기]가 보낸다). ×는 적용하지 않은 것을 버린다.
 const FPS = 30
-const HINT = '상자를 눌러 고른 뒤 끌어 옮기고, 모서리를 끌어 크기를 바꿔요. 방향키로 조금씩 옮길 수도 있어요.'
+const HINT = '상자를 눌러 고른 뒤 끌어 옮기고, 모서리를 끌어 크기를 바꿔요. 글은 상자 위 연필 버튼이나 두 번 눌러 고쳐요.'
+const slotBox = (key) => (key === 'title' ? 'title' : 'body') // 글 칸이 속한 상자 (사진 상자에는 글이 없다)
 const CORNERS = ['nw', 'ne', 'sw', 'se']
 const SILENCE = '/silence.wav' // 템플릿이 모두 <Audio> 를 두어서 넣는 아주 짧은 무음 (멈춘 그림이라 소리는 나지 않는다)
 const abs = (src) => (/^https?:\/\//.test(src) ? src : new URL(src, window.location.origin).href) // 렌더러는 http(s) 주소만 그대로 쓴다
@@ -64,12 +66,44 @@ function measure(host, layer, draft, ids) {
   return out
 }
 
+// 렌더러가 그린 글 칸(data-slot)을 잰다: 화면 위 사각형(영상 px, 배치가 적용된 모습)과 글자 모양 (영상 px)
+function measureSlots(host, layer) {
+  const base = layer.getBoundingClientRect()
+  const k = base.width / W
+  if (!k) return {}
+  const out = {}
+  for (const el of host.querySelectorAll('[data-slot]')) {
+    const cs = getComputedStyle(el)
+    const r = el.getBoundingClientRect()
+    // 글이 줄을 나누는 폭: 렌더러가 폭을 정해 둔 칸(인라인 style width)은 그 칸의 글 영역, 아니면(글 길이만큼 줄어든 칸, 글머리 뒤 span)
+    // 부모의 글 영역 오른쪽 끝까지 (입력칸이 실제 영상과 같은 곳에서 줄을 나누게)
+    const sc = r.width / (el.offsetWidth || r.width || 1) // 상자 배율·플레이어 축소 (화면 px / CSS px)
+    const pl = (parseFloat(cs.paddingLeft) || 0) * sc
+    const pr = (parseFloat(cs.paddingRight) || 0) * sc
+    const left = r.left + pl
+    let right = r.right - pr
+    if (!el.style.width && el.parentElement) {
+      const pcs = getComputedStyle(el.parentElement)
+      const prr = el.parentElement.getBoundingClientRect()
+      right = Math.max(right, prr.right - (parseFloat(pcs.paddingRight) || 0) * sc)
+    }
+    const lh = parseFloat(cs.lineHeight)
+    out[el.dataset.slot] = {
+      x: (left - base.left) / k, y: (r.top - base.top) / k, w: (right - left) / k, h: r.height / k,
+      font: parseFloat(cs.fontSize) || 40, lineH: Number.isFinite(lh) ? lh : (parseFloat(cs.fontSize) || 40) * 1.3,
+      weight: cs.fontWeight, align: cs.textAlign === 'center' ? 'center' : 'left',
+    }
+  }
+  return out
+}
+
 const sameGeoms = (a, b) => JSON.stringify(a, (_, v) => (typeof v === 'number' ? Math.round(v) : v)) === JSON.stringify(b, (_, v) => (typeof v === 'number' ? Math.round(v) : v))
 const fullDraft = (ids, placement) => Object.fromEntries(ids.map((id) => [id, valueOf(placement, id)]))
 
 // scene: GET .../scenes 의 장면 (placeable). initial: 지금 배치 (적용해 둔 것 또는 저장된 것). pick: 처음부터 고를 상자 ('image' 등)
-// subtitleSize: 자막 칸에서 고른 크기 {scale %, lift} (자막 띠를 그 모양으로 보여 준다). onApply(배치|null), onClose(버린 게 있는지), onToast(글)
-export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize, onApply, onClose, onToast }) {
+// initialText: 적용해 두고 아직 만들지 않은 화면 글 (바뀐 칸만, 없으면 null)
+// subtitleSize: 자막 칸에서 고른 크기 {scale %, lift} (자막 띠를 그 모양으로 보여 준다). onApply(배치|null, 화면 글|null), onClose(버린 게 있는지), onToast(글)
+export default function LayoutEditor({ jobId, scene, initial, initialText = null, pick, subtitleSize, onApply, onClose, onToast }) {
   const ids = scene.placeable || []
   const [stage, setStage] = useState(null)
   const [error, setError] = useState('')
@@ -80,6 +114,12 @@ export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize
   const [guides, setGuides] = useState({ x: null, y: null })
   const [k, setK] = useState(0) // 화면 px / 영상 px
   const [lineW, setLineW] = useState(0)
+  // 화면 글: base = 서버에 저장된 것(마지막 렌더 props), screen = 지금 고치는 것, openedText = 편집 화면을 연 때 ([원래대로]는 여기로)
+  const [screen, setScreen] = useState(null)
+  const [openedText, setOpenedText] = useState(null)
+  const [textBox, setTextBox] = useState(null) // 글을 고치는 상자 ('title' | 'body')
+  const [slots, setSlots] = useState({})
+  const fieldRefs = useRef({})
   const hostRef = useRef(null)
   const layerRef = useRef(null)
   const playerRef = useRef(null)
@@ -88,7 +128,13 @@ export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize
   useEffect(() => {
     let alive = true
     getStage(jobId, scene.n)
-      .then((s) => alive && setStage(s))
+      .then((s) => {
+        if (!alive) return
+        const start = { ...screenOf(s.props), ...initialText }
+        setStage(s)
+        setScreen(start)
+        setOpenedText(start)
+      })
       .catch((e) => alive && setError(errorText(e.code)))
     return () => { alive = false }
   }, [jobId, scene.n])
@@ -101,13 +147,13 @@ export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize
   const style = useMemo(() => JSON.parse(styleKey) ?? undefined, [styleKey]) // 값이 같으면 같은 객체 (그릴 때마다 장면을 다시 그리지 않게)
   const inputProps = useMemo(() => {
     if (!stage) return null
-    const p = { ...stage.props, audioSrc: abs(SILENCE), cues: [], placement: draft }
+    const p = { ...applyScreen(stage.props, screen), audioSrc: abs(SILENCE), cues: [], placement: draft } // 고치는 글을 바로 그린다 (줄바꿈도 실제와 같다)
     if (p.image && p.image.src) p.image = { ...p.image, src: abs(p.image.src) }
     if (line) p.subtitles = [{ start: 0, end: stage.props.durationInSeconds, lines: [line] }]
     if (style) p.subtitleStyle = style
     else delete p.subtitleStyle
     return p
-  }, [stage, draft, line, style])
+  }, [stage, draft, line, style, screen])
 
   // 상자 위치 재기: 그림이 바뀔 때마다 (글꼴이 늦게 들어와 글 폭이 바뀌어도 맞게), 화면 크기가 바뀔 때
   const remeasure = useCallback(() => {
@@ -118,6 +164,8 @@ export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize
     setK((old) => (Math.abs(old - kk) > 1e-6 ? kk : old))
     const g = measure(host, layer, draft, ids)
     if (g) setGeoms((old) => (sameGeoms(old, g) ? old : g))
+    const sl = measureSlots(host, layer)
+    setSlots((old) => (sameGeoms(old, sl) ? old : sl))
     setLineW(textWidth(line))
   }, [draft, ids, line])
   useLayoutEffect(() => { remeasure() })
@@ -136,7 +184,62 @@ export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize
   const rects = Object.fromEntries(ids.filter((id) => geoms[id]).map((id) => [id, visualRect(geoms[id], draft[id])]))
   const band = line ? subtitleBand(lineW, style) : null
   const hits = ids.filter((id) => rects[id] && overlaps(rects[id], band))
-  const changed = !samePlacement(draft, opened)
+  const base = stage ? screenOf(stage.props) : null
+  const template = stage ? String(stage.props.template || 'title_bullets') : ''
+  const check = stage && screen ? checkScreen(template, screen, stage.text_rules || {}) : { ok: true, bad: [] }
+  const badKeys = new Set(check.bad.map((b) => b.key))
+  const slotKeys = Object.keys(slots).filter((key) => ids.includes(slotBox(key))) // 렌더러가 그린 순서 (Enter 로 다음 칸)
+  const boxSlots = (id) => slotKeys.filter((key) => slotBox(key) === id)
+  const textChanged = Boolean(screen && openedText && JSON.stringify(screen) !== JSON.stringify(openedText))
+  const changed = !samePlacement(draft, opened) || textChanged
+
+  // 글 고치기 시작: 그 상자의 글 칸마다 겹친 입력칸 (처음 칸에 커서)
+  function startText(id) {
+    if (!boxSlots(id).length) return
+    setSel(id)
+    setTextBox(id)
+  }
+  function endText() {
+    setTextBox(null)
+    if (layerRef.current) layerRef.current.focus({ preventScroll: true })
+  }
+  useEffect(() => { // 입력칸이 생기면 첫 칸 끝에 커서
+    if (!textBox) return
+    const first = fieldRefs.current[boxSlots(textBox)[0]]
+    if (!first) return
+    first.focus({ preventScroll: true })
+    const range = document.createRange()
+    range.selectNodeContents(first)
+    range.collapse(false)
+    const selection = window.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }, [textBox]) // eslint-disable-line react-hooks/exhaustive-deps -- 시작할 때만
+  function onFieldInput(key, el) {
+    setScreen((now) => withSlot(now, key, el.textContent))
+  }
+  function onFieldKey(e, key) {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endText(); return }
+    if (e.key === 'Enter' && e.shiftKey) { // 줄바꿈은 넣지 않는다: 고치기는 그대로 두고 안내만 (줄은 칸 폭에 맞춰 나뉜다)
+      e.preventDefault()
+      e.stopPropagation()
+      onToast('줄은 칸 너비에 맞춰 자동으로 나뉘어요')
+      return
+    }
+    if (e.key === 'Enter') { // 줄바꿈 대신 다음 칸, 마지막 칸이면 끝
+      e.preventDefault()
+      e.stopPropagation()
+      const list = boxSlots(textBox)
+      const next = fieldRefs.current[list[list.indexOf(key) + 1]]
+      if (next) next.focus()
+      else endText()
+    }
+  }
+  function onFieldPaste(e) { // 붙여넣기는 글자만, 줄바꿈은 빈칸으로
+    e.preventDefault()
+    const text = (e.clipboardData.getData('text/plain') || '').replace(/\s+/g, ' ')
+    document.execCommand('insertText', false, text)
+  }
 
   function setBox(id, v) {
     setDraft((d) => ({ ...d, [id]: v }))
@@ -144,7 +247,9 @@ export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize
 
   function onPointerDown(e) {
     if (e.button !== 0) return
+    if (e.target.closest('.layout-edit-tx') || e.target.closest('.layout-edit-float')) return // 글 고치는 중의 입력칸·도구 막대
     const layer = layerRef.current
+    if (textBox) endText() // 다른 곳을 누르면 글 고치기 끝
     layer.focus({ preventScroll: true })
     if (e.target.closest('[data-band]')) { onToast('자막은 재생바의 자막 버튼에서 옮기고 키워요'); return }
     const box = e.target.closest('[data-box]')
@@ -174,7 +279,16 @@ export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize
     drag.current = null
     setGuides({ x: null, y: null })
   }
+  // 상자를 두 번 누르면 바로 글 고치기. 상자를 누르면 끌기 때문에 조작층이 포인터를 붙잡아(setPointerCapture) 두 번 누르기 신호가
+  // 상자가 아니라 조작층으로 온다: 누른 자리에 있는 상자를 찾아서 연다 (입력칸 안에서 두 번 누르면 낱말 고르기 그대로)
+  function onDoubleClick(e) {
+    if (e.target.closest && e.target.closest('.layout-edit-tx')) return
+    const at = document.elementFromPoint(e.clientX, e.clientY)
+    const box = at && at.closest('[data-box]')
+    if (box && !textBox) startText(box.dataset.box)
+  }
   function onKeyDown(e) {
+    if (e.target.closest && e.target.closest('.layout-edit-tx')) return
     if (e.key === 'Escape') { setSel(null); return }
     if (!sel || !geoms[sel] || !e.key.startsWith('Arrow')) return
     e.preventDefault()
@@ -183,6 +297,23 @@ export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize
 
   const px = (r) => ({ left: r.x * k, top: r.y * k, width: r.w * k, height: r.h * k })
   const selValue = sel ? sliderValue(draft[sel]) : 100
+  // 고른 상자 위 가운데 도구 막대 (연필): 글이 있는 상자만. 위에 자리가 없으면 상자 아래로
+  const floatAt = sel && rects[sel] && boxSlots(sel).length ? (() => {
+    const r = rects[sel]
+    const top = r.y * k - 48
+    return { left: (r.x + r.w / 2) * k, top: top < 6 ? (r.y + r.h) * k + 14 : top }
+  })() : null
+  const fieldStyle = (sl, id) => {
+    const s = (draft[id] && draft[id].s) || 1
+    return {
+      left: sl.x * k, top: sl.y * k, width: Math.max(sl.w, 40) * k, minHeight: Math.max(sl.h, sl.lineH * s) * k,
+      fontSize: sl.font * s * k, lineHeight: `${sl.lineH * s * k}px`, fontWeight: sl.weight, textAlign: sl.align,
+    }
+  }
+  // 글 칸이 하나면(제목 등) Enter 가 바로 끝, 여러 칸이면 다음 칸 (마지막 칸에서는 끝)
+  const hint = !textBox ? HINT : boxSlots(textBox).length > 1
+    ? `${BOX_LABEL[textBox]}의 글을 고치는 중이에요. Enter는 다음 칸(마지막 칸에서는 끝), Esc나 빈 곳을 눌러도 끝나요. 줄은 칸 너비에 맞춰 자동으로 나뉘어요.`
+    : `${BOX_LABEL[textBox]}의 글을 고치는 중이에요. 다 고쳤으면 Enter나 Esc, 빈 곳을 눌러요. 줄은 칸 너비에 맞춰 자동으로 나뉘어요.`
 
   return (
     <div className="layout-edit" id="layout-edit">
@@ -198,16 +329,48 @@ export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize
         <div
           ref={layerRef} className="layout-edit-layer" tabIndex={0} role="application" aria-label={`장면 ${scene.n} 화면 배치. 상자를 눌러 고르고 방향키로 옮겨요`}
           onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag} onKeyDown={onKeyDown}
+          onDoubleClick={onDoubleClick}
         >
           {band && (
             <div data-band className={`layout-edit-band${hits.length ? ' is-hit' : ''}`} style={px(band)} title="자막은 재생바의 자막 버튼에서 바꿔요" />
           )}
           {ids.filter((id) => rects[id]).map((id) => (
-            <div key={id} data-box={id} className={`layout-edit-box${sel === id ? ' is-sel' : ''}${rects[id].y * k < 32 ? ' is-label-in' : ''}`} style={px(rects[id])}>
+            <div
+              key={id} data-box={id} className={`layout-edit-box${sel === id ? ' is-sel' : ''}${textBox === id ? ' is-text' : ''}${rects[id].y * k < 32 ? ' is-label-in' : ''}`}
+              style={px(rects[id])}
+            >
               <span className="layout-edit-label">{BOX_LABEL[id]}</span>
-              {sel === id && CORNERS.map((c) => <i key={c} data-corner={c} className={`layout-edit-handle is-${c}`} />)}
+              {sel === id && textBox !== id && CORNERS.map((c) => <i key={c} data-corner={c} className={`layout-edit-handle is-${c}`} />)}
             </div>
           ))}
+          {/* 칸에 들어가지 않는 글: 빨간 테두리 (글 고치는 중이 아니어도) */}
+          {slotKeys.filter((key) => badKeys.has(key) && slotBox(key) !== textBox).map((key) => (
+            <div key={`bad-${key}`} className="layout-edit-bad" style={px(slots[key])} />
+          ))}
+          {textBox && boxSlots(textBox).map((key) => (
+            <div
+              key={`${textBox}-${key}`} ref={(el) => {
+                if (el && fieldRefs.current[key] !== el) { el.textContent = slotText(screen, key); fieldRefs.current[key] = el }
+              }}
+              className={`layout-edit-tx${badKeys.has(key) ? ' is-over' : ''}`} style={fieldStyle(slots[key], textBox)}
+              contentEditable suppressContentEditableWarning spellCheck={false} role="textbox" aria-label={`${BOX_LABEL[textBox]} 글`}
+              onInput={(e) => onFieldInput(key, e.currentTarget)} onKeyDown={(e) => onFieldKey(e, key)} onPaste={onFieldPaste}
+            />
+          ))}
+          {floatAt && (
+            <div className="layout-edit-float" style={floatAt}>
+              <button
+                type="button" className={`layout-edit-fbtn${textBox ? ' is-on' : ''}`} aria-label={textBox ? '텍스트 수정 끝' : '텍스트 수정'} title={textBox ? '텍스트 수정 끝' : '텍스트 수정'}
+                onClick={() => (textBox ? endText() : startText(sel))}
+              >
+                {textBox ? (
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z" /><path d="M14.5 5.5l3 3" /></svg>
+                )}
+              </button>
+            </div>
+          )}
           {guides.x !== null && <div className="layout-edit-guide is-v" style={{ left: guides.x * k }} />}
           {guides.y !== null && <div className="layout-edit-guide is-h" style={{ top: guides.y * k }} />}
         </div>
@@ -216,7 +379,7 @@ export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize
       <div className="layout-edit-bar">
         <div className="layout-edit-row">
           <span className="layout-edit-title">화면 배치 · 장면 {scene.n}</span>
-          <span className="layout-edit-hint">{HINT}</span>
+          <span className="layout-edit-hint">{hint}</span>
           <span className="layout-edit-spacer" />
           <button type="button" className="layout-edit-x" aria-label="닫기 (적용하지 않은 것은 버려요)" title="닫기" onClick={() => onClose(changed)}>×</button>
         </div>
@@ -224,17 +387,24 @@ export default function LayoutEditor({ jobId, scene, initial, pick, subtitleSize
           <label className="layout-edit-size">
             크기
             <input
-              type="range" min={40} max={160} step={5} value={selValue} disabled={!sel || !geoms[sel]}
+              type="range" min={40} max={160} step={5} value={selValue} disabled={!sel || !geoms[sel] || Boolean(textBox)}
               onChange={(e) => sel && geoms[sel] && setBox(sel, sliderTo(geoms[sel], draft[sel], Number(e.target.value)))}
             />
             <output>{sel ? `${selValue}%` : '–'}</output>
           </label>
           <span className="layout-edit-spacer" />
           <span className="layout-edit-btns">
-            <button type="button" className="layout-edit-btn" onClick={() => setDraft(fullDraft(ids, opened))}>원래대로</button>
-            <button type="button" className="layout-edit-btn is-primary" disabled={!stage} onClick={() => onApply(normalize(draft))}>적용</button>
+            {/* [원래대로]: 배치와 화면 글 모두 이번에 편집 화면을 연 때의 모습으로 */}
+            <button type="button" className="layout-edit-btn" onClick={() => { endText(); setDraft(fullDraft(ids, opened)); setScreen(openedText) }}>원래대로</button>
+            <button
+              type="button" className="layout-edit-btn is-primary" disabled={!stage || !check.ok}
+              onClick={() => { endText(); onApply(normalize(draft), base && screen ? changedScreen(base, screen) : null) }}
+            >
+              적용
+            </button>
           </span>
         </div>
+        {!check.ok && <p className="layout-edit-err" role="alert">{screenMessage(check)}</p>}
         {hits.length > 0 && (
           <p className="layout-edit-warn" role="status">
             자막과 겹쳐요 ({hits.map((id) => BOX_LABEL[id]).join(', ')}). 글이 가려질 수 있으니 상자를 조금 위로 올려 주세요. 적용은 할 수 있어요.

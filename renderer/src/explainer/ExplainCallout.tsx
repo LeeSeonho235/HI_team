@@ -53,7 +53,7 @@ export const ExplainCallout = ({ title, label: sectionLabel, badge, bullets, mar
         <div style={{ width: ICON, height: ICON, flexShrink: 0, transform: `scale(${iconScale.toFixed(4)})` }}>
           <Icon name={warn ? "triangle-alert" : "info"} size={ICON} color={color} strokePx={EX.iconStrokePx} />
         </div>
-        <div
+        <div data-slot="badge"
           style={{
             width: TEXT_W.badge,
             fontSize: badgeStep.size,
@@ -72,7 +72,7 @@ export const ExplainCallout = ({ title, label: sectionLabel, badge, bullets, mar
           const start = appearFrame(valid, i, 24 + i * ENTER_STAGGER);
           const enter = enterAt(frame, start);
           return (
-            <div
+            <div data-slot={`bullets.${i}`}
               key={i}
               style={{
                 width: TEXT_W.callout,

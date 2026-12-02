@@ -42,12 +42,14 @@ from api.settings import ApiSettings
 from api.uploads import ApiError
 from core.config import Settings, get_settings
 from media.cues import parse_markers
-from media.explainer import check_explainer, is_explainer
+from media.explainer import is_explainer
 from media.images import ALLOWED_EXTS as UPLOAD_EXTS
 from media.images import MAX_IMAGE_BYTES, ImageRefError, resolve_in
 from media.placement import PlacementError, check_placement, scene_placement
+from media.screen_text import MAX_TITLE_CHARS as SCREEN_MAX_TITLE_CHARS
+from media.screen_text import UNSAFE, UNSAFE_ISSUE, check_basics, check_fields
 from media.subtitles import SubtitleStyleError, check_subtitle
-from media.templates import ALL_EXPLAINER_KEYS, DEFAULT_TEMPLATE, EXPLAINER_DEFAULT_THEME, EXPLAINER_FIELDS, TEMPLATES, check_shape, max_item_chars
+from media.templates import ALL_EXPLAINER_KEYS, DEFAULT_TEMPLATE, EXPLAINER_DEFAULT_THEME, EXPLAINER_FIELDS, TEMPLATES, max_item_chars
 from pipeline import edit_scene as es
 from pipeline.display_terms import _kinds, apply_display
 from pipeline.lecture import ffmpeg_concat, probe_media, slide_flags
@@ -62,7 +64,7 @@ log = logging.getLogger("api.scene_assist")
 ALLOWED_TEMPLATES = tuple(n for n, s in TEMPLATES.items() if s.image == "none")  # 그림 템플릿(image_focus, slide_image)은 제외
 AI_FIELDS = ("hub", "columns", "cells", "texts", "badge", "tone", "labels")  # AI 가 채울 수 있는 추가 칸 (아이콘·밑줄·톤은 묻지 않는다)
 DROPPABLE_FIELDS = ("hub", "columns", "cells", "texts", "badge", "tone", "tones", "icons", "marks", "labels")
-MAX_TITLE_CHARS = 40
+MAX_TITLE_CHARS = SCREEN_MAX_TITLE_CHARS  # media/screen_text.py (도우미·대본 수정 화면 공통)
 SEC_PER_SCENE = 30  # 장면 하나 다시 만드는 시간 추정 (렌더 약 20~30초. 직접 잰 값이 아니다)
 PROPOSAL_DIR = "assist_proposals"
 PROPOSAL_TTL_SEC = 3600
@@ -76,9 +78,9 @@ LLM_MAX_SIDE = 768  # AI 에 보내는 사본: 긴 변 상한 (이미지 입력 
 THUMB_SIDE = 160  # 미리보기 썸네일
 _IMG_NAME = re.compile(r"assist_[0-9a-f]{16}\.(png|jpg|webp)")
 _FORMATS = {"png": "PNG", "jpg": "JPEG", "jpeg": "JPEG", "webp": "WEBP"}
-PENDING_INPUT = "scenes_input.pending.json"  # 적용 중 scenes_input.json 의 원본 (서버가 끊겨도 되돌릴 수 있게)
+PENDING_INPUT = es.INPUT_PENDING  # 적용 중 scenes_input.json 의 원본 (서버가 끊겨도 되돌릴 수 있게). 화면 글 고치기(edit_scene)와 같은 파일
 _HEX = re.compile(r"[0-9a-f]{32}")
-_UNSAFE = re.compile(r"https?://|<|>|```|\{\{|\}\}|[\x00-\x08\x0b-\x1f]", re.IGNORECASE)
+_UNSAFE = UNSAFE  # media/screen_text.py
 
 FIELD_HELP = {
     "hub": "hub(중심 개념, 짧은 글, 필수)",
@@ -588,22 +590,6 @@ class Built:
         return not self.hard and self.scene is not None
 
 
-def _clean_strings(values: list[str]) -> list[str] | None:
-    out = [v.strip() for v in values if isinstance(v, str)]
-    return out if len(out) == len(values) and all(out) else None
-
-
-def _strings(obj: object) -> list[str]:
-    """중첩된 목록·dict 안의 문자열을 모두 모은다 (화면에 나가는 글 검사용)."""
-    if isinstance(obj, str):
-        return [obj]
-    if isinstance(obj, dict):
-        return [t for v in obj.values() for t in _strings(v)]
-    if isinstance(obj, list):
-        return [t for v in obj for t in _strings(v)]
-    return []
-
-
 def _squash(text: str) -> str:
     return re.sub(r"\s+", "", str(text))
 
@@ -661,20 +647,11 @@ def build(raw: AssistOut, cur: dict, cur_in: dict, display: dict[str, str] | Non
     allowed_templates = (IMAGE_TEMPLATE,) if image else ALLOWED_TEMPLATES
     if template not in allowed_templates:
         return fail("template", f"template 은 {'|'.join(allowed_templates)} 중 하나여야 합니다")
-    title = raw.title.strip()
-    bullets = _clean_strings(raw.bullets)
-    if not title or len(title) > MAX_TITLE_CHARS:
-        return fail("title", f"title 은 비어 있지 않은 {MAX_TITLE_CHARS}자 이내여야 합니다")
-    if bullets is None:
-        return fail("bullets", "bullets 의 각 항목은 비어 있지 않은 문자열이어야 합니다")
-    shape = check_shape(template, len(bullets), image is not None)
-    if shape:
-        return fail("shape", shape)
+    basics = check_basics(template, raw.title, raw.bullets, image is not None)  # 제목·화면 글·개수·글자 수 (media/screen_text.py, 대본 수정 화면과 같은 검사)
+    if not basics.ok:
+        return fail(basics.code, basics.issue)
+    title, bullets = basics.title, basics.bullets
     spec = TEMPLATES[template]
-    if not spec.explainer:
-        for i, text in enumerate(bullets):
-            if len(text) > max_item_chars(template, i):
-                return fail("item_chars", f"bullets[{i}] 는 {max_item_chars(template, i)}자 이내여야 합니다 (현재 {len(text)}자)")
 
     given = {k: getattr(raw, k) for k in DROPPABLE_FIELDS if getattr(raw, k) is not None}
     allowed = set(EXPLAINER_FIELDS.get(template, ()))
@@ -690,16 +667,13 @@ def build(raw: AssistOut, cur: dict, cur_in: dict, display: dict[str, str] | Non
         # AI 의 답만 본다 (사람이 미리보기에서 고친 표는 그대로 받는다: edited_scene·sync_script 는 ai=False)
         return fail("table_axes", "표의 행 이름과 열 이름이 같은 내용입니다. 행은 비교할 대상, 열은 비교 기준으로 따로 쓰거나, 비교할 것이 없으면 지금 템플릿을 유지하세요")
 
-    if spec.explainer:
-        chk = check_explainer(template, {"title": title, "bullets": bullets, **fields}, snap_marks=True)
-        if chk.error:
-            return fail("screen", chk.error)
-        fields = chk.fields
-        b.warnings += [w for w in chk.warnings if isinstance(w, dict)]
-
-    texts = [title, *bullets, *_strings(fields)]
-    if any(_UNSAFE.search(t) for t in texts) or _UNSAFE.search(raw.script.replace("{{", "").replace("}}", "")):
-        return fail("unsafe_text", "링크, 코드, HTML 같은 글은 쓸 수 없습니다 (마커 {{eN}} 외의 중괄호도 안 됩니다)")
+    screen = check_fields(basics, template, fields)  # 설명형 줄 수 한도·강조 낱말 맞추기·위험한 글 (대본 수정 화면과 같은 검사)
+    if not screen.ok:
+        return fail(screen.code, screen.issue)
+    fields = screen.fields
+    b.warnings += screen.warnings
+    if _UNSAFE.search(raw.script.replace("{{", "").replace("}}", "")):
+        return fail("unsafe_text", UNSAFE_ISSUE)
 
     base_out = {k: v for k, v in cur.items() if k not in ALL_EXPLAINER_KEYS and k not in ("title", "bullets", "template", "script", "image", "regions", "subtitle", "no_cue", "placement")}
     scene = {"section": base_out.pop("section", cur.get("section")), "title": title, "bullets": bullets, "template": template, "script": raw.script.strip(),

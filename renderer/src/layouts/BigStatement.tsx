@@ -36,7 +36,7 @@ export const BigStatement = ({ title, bullets, audioSrc, durationInSeconds, cues
     <AbsoluteFill style={{ backgroundColor: strong.bg, fontFamily: FONT_FAMILY, padding: "120px 160px" }}>
       <Audio src={resolveAudio(audioSrc)} />
       <Placed id="title" placement={placement}>
-      <div style={{ fontSize: 48, fontWeight: 400, letterSpacing: 2, color: strong.accent, wordBreak: "keep-all", ...fadeUp(frame, 0) }}>
+      <div data-slot="title" style={{ fontSize: 48, fontWeight: 400, letterSpacing: 2, color: strong.accent, wordBreak: "keep-all", ...fadeUp(frame, 0) }}>
         {title}
       </div>
       </Placed>
@@ -45,7 +45,7 @@ export const BigStatement = ({ title, bullets, audioSrc, durationInSeconds, cues
         <Placed id="body" placement={placement}>
         <div style={{ display: "flex", gap: 56, alignItems: "stretch", ...enter }}>
           <div style={{ width: BAR_W, borderRadius: BAR_W / 2, backgroundColor: strong.accent, flexShrink: 0 }} />
-          <div
+          <div data-slot="bullets.0"
             style={{
               minWidth: 0,
               fontSize: statementFontSize(text.length),

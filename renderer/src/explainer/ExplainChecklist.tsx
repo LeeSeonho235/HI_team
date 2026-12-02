@@ -55,7 +55,7 @@ export const ExplainChecklist = ({ title, label, bullets, audioSrc, durationInSe
                 <Icon name="circle-check" size={EX.iconBox} color={theme.primary} strokePx={EX.iconStrokePx} />
               </div>
             </div>
-            <div
+            <div data-slot={`bullets.${i}`}
               style={{
                 width: TEXT_W.checklist,
                 fontSize,

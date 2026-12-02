@@ -35,7 +35,7 @@ export const Cards = ({ title, bullets, audioSrc, durationInSeconds, cues, place
       <div style={blockStyle}>
         <Placed id="title" placement={placement}>
         <div style={{ width: 120, height: 10, backgroundColor: theme.primary, marginBottom: 40 }} />
-        <h1 style={{ fontSize: 96, fontWeight: 700, color: theme.primary, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
+        <h1 data-slot="title" style={{ fontSize: 96, fontWeight: 700, color: theme.primary, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
         </Placed>
         <Placed id="body" placement={placement}>
         <div
@@ -72,7 +72,7 @@ export const Cards = ({ title, bullets, audioSrc, durationInSeconds, cues, place
                 }}
               >
                 <IconSlot index={i} />
-                <div
+                <div data-slot={`bullets.${i}`}
                   style={{
                     fontSize: FONT_SIZE[n] ?? 44,
                     lineHeight: 1.3,

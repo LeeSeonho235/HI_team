@@ -5018,3 +5018,96 @@ button.chip.assist-sync:focus-visible { background: var(--color-surface-pressed)
     background: color-mix(in srgb, var(--color-on-dark) 12%, transparent);
   }
 }
+
+/* 화면 글 고치기 (PR②): 고른 상자 위 흰 동그라미 도구 막대(연필), 글 칸 위에 겹친 입력칸, 칸에 들어가지 않는 글은 빨간 테두리 */
+.layout-edit-float {
+  position: absolute;
+  z-index: 4;
+  transform: translateX(-50%);
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--color-canvas);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+}
+
+.layout-edit-fbtn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+
+.layout-edit-fbtn.is-on {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+@media (hover: hover) {
+  .layout-edit-fbtn:not(.is-on):hover {
+    background: var(--color-surface-card);
+  }
+}
+
+.layout-edit-box.is-text {
+  cursor: auto;
+}
+
+.layout-edit-tx {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border-radius: 4px;
+  outline: 2px solid color-mix(in srgb, var(--color-primary) 45%, transparent);
+  outline-offset: 3px;
+  background: color-mix(in srgb, var(--color-canvas) 92%, transparent);
+  color: var(--color-ink);
+  font-family: var(--font-family);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  cursor: text;
+  caret-color: var(--color-primary);
+  user-select: text;
+}
+
+.layout-edit-tx:focus {
+  outline: 3px solid var(--color-primary);
+}
+
+.layout-edit-tx.is-over,
+.layout-edit-bad {
+  outline: 3px solid var(--color-error);
+  outline-offset: 3px;
+}
+
+.layout-edit-tx.is-over {
+  background: color-mix(in srgb, var(--color-canvas) 85%, var(--color-error) 8%);
+}
+
+.layout-edit-bad {
+  position: absolute;
+  z-index: 2;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.layout-edit-err {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-error) 12%, var(--color-canvas));
+  color: var(--color-error);
+  font-weight: 500;
+  word-break: keep-all;
+}
