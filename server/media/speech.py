@@ -36,7 +36,9 @@ class Replacement:
     say: str
     clean: tuple[int, int]  # clean_text[a:b] == word
     speech: tuple[int, int]  # speech_text[c:d] == say
-    native: bool = False  # 고유어 숫자(12장면 -> 열두 장면)로 바꾼 것: 사람이 등록한 낱말이 아니라 발음 교정 화면에 "바꾼 낱말"로 보이지 않는다
+    # 숫자를 자동으로 읽은 것 (고유어 숫자 12장면 -> 열두 장면, 숫자+단위 30MB -> 삼십 메가바이트):
+    # 사람이 등록한 낱말이 아니라 발음 교정 화면에 "바꾼 낱말"로 보이지 않고, 용어집 낱말을 찾았는지 셀 때도 빠진다
+    native: bool = False
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,24 @@ def load_dictionary(path: Path = DICTIONARY_PATH) -> dict[str, str]:
 @lru_cache(maxsize=1)
 def load_phrases(path: Path = DICTIONARY_PATH) -> dict[str, str]:
     return check_phrases(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def check_units(data: object) -> dict[str, str]:
+    """선택 키 "units": 숫자 뒤에서만 바꾸는 단위(영어·숫자, 대소문자 구분) -> 발음. 없으면 {}."""
+    units = data.get("units", {}) if isinstance(data, dict) else None
+    if not isinstance(units, dict):
+        raise PronunciationError('"units" 는 {"단위": "발음", ...} 형식이어야 합니다')
+    for k, v in units.items():
+        if not _WORD.fullmatch(k):
+            raise PronunciationError(f"단위 {k!r}: 영어로 시작하는 영어·숫자만 됩니다")
+        if not isinstance(v, str) or not v.strip() or "{" in v or "}" in v:
+            raise PronunciationError(f"단위 {k!r}: 발음은 비어 있지 않은 문자열이고 {{ }} 를 넣을 수 없습니다")
+    return dict(units)
+
+
+@lru_cache(maxsize=1)
+def load_units(path: Path = DICTIONARY_PATH) -> dict[str, str]:
+    return check_units(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
 # ---------------------------------------------------------------- 용어집 (사람이 등록한 읽는 법)
@@ -300,6 +320,64 @@ def native_number_spans(clean: str) -> list[tuple[int, int, str]]:
     return out
 
 
+# 숫자 + 단위: "30MB" -> "삼십 메가바이트" (음성 글자만, 대본·자막은 그대로). 단위와 발음은 사전의 "units" (2026-12-02, 진짜 음성으로 들어 보고
+# 숫자+단위만 어색하게 읽어서 넣음: 30MB 의 메가, 3ms 의 3 을 영어로). 숫자는 한자어 한글(1,024 -> 천이십사, 1.5 -> 일 점 오).
+_SINO = "영일이삼사오육칠팔구"
+_SINO_GROUPS = ("", "만", "억", "조", "경")
+_UNIT_NUM = r"[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?"  # 1,024 · 1.5 · 30 (쉼표는 세 자리씩일 때만)
+# 숫자 앞: 영어·숫자·소수점·쉼표·밑줄·범위·비율 기호가 붙지 않음 (A4MB, v1.5MB, 1~3GB, 10-20ms, 1:2GB 는 그대로), "~ 3GB"·"- 3GB" 도 그대로.
+# 단위 뒤: 영어·숫자·밑줄이 이어지지 않음 (MBps, MBTI 는 그대로, 한글 조사는 된다), 범위의 앞쪽(3GB~5GB, 3GB - 5GB)도 그대로.
+_UNIT_BEFORE = r"(?<![0-9A-Za-z_.,~:/\-–])(?<![~\-–] )"
+_UNIT_AFTER = r"(?![A-Za-z0-9_])(?! ?[~\-–] ?[0-9])"
+
+
+def _sino_four(n: int) -> str:
+    out = ""
+    for unit, name in ((1000, "천"), (100, "백"), (10, "십")):
+        d = n // unit % 10
+        if d:
+            out += ("" if d == 1 else _SINO[d]) + name
+    return out + (_SINO[n % 10] if n % 10 else "")
+
+
+def sino_number(text: str) -> str:
+    """숫자 글자(쉼표·소수점 가능)의 한자어 읽기: 30 삼십, 1,024 천이십사, 10000 만, 1.5 일 점 오, 0.25 영 점 이 오. 너무 크면(경 넘음) 한 자씩."""
+    whole, _, frac = text.replace(",", "").partition(".")
+    n = int(whole)
+    if n == 0:
+        head = "영"
+    elif n >= 10**20:
+        head = " ".join(_SINO[int(c)] for c in whole)
+    else:
+        parts, i = [], 0
+        while n:
+            g = n % 10000
+            if g:
+                parts.append(("" if i == 1 and g == 1 else _sino_four(g)) + _SINO_GROUPS[i])  # 10000 은 일만이 아니라 만
+            n //= 10000
+            i += 1
+        head = "".join(reversed(parts))
+    return f"{head} 점 {' '.join(_SINO[int(c)] for c in frac)}" if frac else head
+
+
+@lru_cache(maxsize=8)
+def _unit_pattern(units: tuple[str, ...]) -> re.Pattern:
+    alts = "|".join(re.escape(u) for u in sorted(units, key=lambda u: (-len(u), u)))  # 긴 단위 먼저 (Mbps > MB 는 겹치지 않지만 안전하게)
+    return re.compile(rf"{_UNIT_BEFORE}({_UNIT_NUM})( ?)({alts}){_UNIT_AFTER}")
+
+
+def unit_number_spans(clean: str, units: dict[str, str]) -> list[tuple[int, int, str]]:
+    """clean_text 에서 숫자+단위로 바꿀 구간: (시작, 끝, 읽는 글자). 30MB / 30 MB -> "삼십 메가바이트" (숫자와 단위 사이에 한 칸)."""
+    if not units:
+        return []
+    out = []
+    for m in _unit_pattern(tuple(units)).finditer(clean):
+        if not m.group(2) and glued_to_word(clean, m.start(3), m.end(3)):  # #215 예외 (B2B, A4MB, v1.5MB, 3x) 를 그대로 따른다
+            continue
+        out.append((m.start(), m.end(), f"{sino_number(m.group(1))} {units[m.group(3)]}"))
+    return out
+
+
 def to_speech(parsed: ParsedScript, words: dict[str, str] | None = None,
               phrases: dict[str, str] | None = None, lexicon: Lexicon | None = None) -> Speech:  # fmt: skip
     """lexicon 을 주면 그 표(공통 사전 + 용어집)를 쓴다. 없으면 words/phrases, 그것도 없으면 공통 사전."""
@@ -315,6 +393,10 @@ def to_speech(parsed: ParsedScript, words: dict[str, str] | None = None,
     matches = [m for m in pat.finditer(clean)
                if not (m.group(0) in glued and glued_to_word(clean, m.start(), m.end()))] if pat else []  # fmt: skip
     spans = [(m.start(), m.end(), table[m.group(0)], False) for m in matches]
+    # 숫자+단위 (30MB -> 삼십 메가바이트): 같은 단위를 사람이 등록했으면(대소문자 변형 포함) 그 읽는 법이 우선이라 공통 단위를 쓰지 않고,
+    # 사전·용어집에 걸린 구간과 겹쳐도 그쪽이 우선
+    units = {u: say for u, say in load_units().items() if u not in words}
+    spans += [(a, b, say, True) for a, b, say in unit_number_spans(clean, units) if not any(x < b and a < y for x, y, _, _ in spans)]
     # 고유어 숫자 (12장면 -> 열두 장면): 사전·용어집에 걸린 구간과 겹치면 사람이 등록한 쪽이 우선
     spans += [(a, b, say, True) for a, b, say in native_number_spans(clean) if not any(x < b and a < y for x, y, _, _ in spans)]
     spans.sort()

@@ -693,3 +693,120 @@ def test_native_numbers_keep_markers_and_glossary_wins():
     assert [(m.id, sp.text[m.char_index:m.char_index + 2]) for m in sp.parsed.markers] == [("e1", "열두"), ("e2", "세 ")]
     lex = build_lexicon(check_glossary({"phrases": {"12장면": "십이 장면"}}))  # 사람이 등록한 읽는 법이 우선
     assert ts(parse_markers("12장면과 3편"), lexicon=lex).text == "십이 장면과 세 편"
+
+
+# ---------------------------------------------------------------- 숫자 + 단위 (30MB -> 삼십 메가바이트, 2026-12-02)
+# 진짜 음성으로 들어 보니 약어(API, OSI, LG CNS)는 잘 읽고 숫자+단위만 어색했다 (30MB 의 메가, 3ms 의 3 을 영어로). 음성 글자만 바꾼다.
+
+
+def common_speech(script):
+    return to_speech(parse_markers(script)).text
+
+
+@pytest.mark.parametrize("script, want", [
+    ("30MB", "삼십 메가바이트"),
+    ("30 MB", "삼십 메가바이트"),
+    ("3ms", "삼 밀리초"),
+    ("2GHz", "이 기가헤르츠"),
+    ("100Mbps", "백 메가비피에스"),
+    ("1Gbps", "일 기가비피에스"),
+    ("1.5GB", "일 점 오 기가바이트"),
+    ("3.2GHz", "삼 점 이 기가헤르츠"),
+    ("1,024MB", "천이십사 메가바이트"),
+    ("512KB", "오백십이 킬로바이트"),
+    ("2TB", "이 테라바이트"),
+    ("0.5GB", "영 점 오 기가바이트"),
+    ("10000MB", "만 메가바이트"),
+])  # fmt: skip
+def test_number_and_unit_read_in_korean(script, want):
+    assert common_speech(script) == want
+
+
+@pytest.mark.parametrize("script, want", [
+    ("2GHz입니다", "이 기가헤르츠입니다"),
+    ("2GHz로", "이 기가헤르츠로"),
+    ("30MB를", "삼십 메가바이트를"),
+    ("1TB가", "일 테라바이트가"),
+    ("3ms의", "삼 밀리초의"),
+    ("용량은 30 MB예요.", "용량은 삼십 메가바이트예요."),
+])  # fmt: skip
+def test_number_and_unit_followed_by_korean(script, want):
+    assert common_speech(script) == want
+
+
+@pytest.mark.parametrize("script", [
+    "30Mb", "30mb", "30MS", "30Ms",  # 대소문자 구분 (MB 와 Mb 는 다르다)
+    "MS Office", "KB국민은행", "MB 단위", "GB를",  # 숫자 뒤가 아니면 그대로
+    "B2B", "A4MB", "v1.5MB", "3x", "3.5X",  # #215 glued_to_word 예외
+    "30MBps", "MBTI", "2GB2", "30MB_x",  # 단위 뒤에 영어·숫자·밑줄
+    "1~3GB", "10-20ms", "3GB~5GB", "1 ~ 3GB", "3GB - 5GB", "1:2GB", "1/2GB",  # 범위·비율은 판단을 미룬다
+    "1,02MB",  # 쉼표가 세 자리씩이 아닌 숫자
+])  # fmt: skip
+def test_number_and_unit_left_alone(script):
+    assert common_speech(script) == script
+
+
+def test_number_and_unit_keeps_clean_text_and_moves_markers():
+    sp = to_speech(parse_markers("{{e1}}용량은 {{e2}}30MB예요. {{e3}}3ms면 충분해요."))
+    assert sp.text == "용량은 삼십 메가바이트예요. 삼 밀리초면 충분해요."
+    assert [(m.id, sp.text[m.char_index:m.char_index + 2]) for m in sp.parsed.markers] == [("e1", "용량"), ("e2", "삼십"), ("e3", "삼 ")]
+    assert [(r.word, r.say, r.native) for r in sp.replacements] == [("30MB", "삼십 메가바이트", True), ("3ms", "삼 밀리초", True)]
+    r = compute_cues(sp.parsed, synth(sp.text).char_timestamps)  # 가짜 음성 글자 시각으로 큐 계산
+    assert r.reason is None and [c["t"] for c in r.cues] == [0.0, round(sp.text.index("삼십") * SEC_PER_CHAR, 3),
+                                                             round(sp.text.index("삼 밀") * SEC_PER_CHAR, 3)]  # fmt: skip
+
+
+def test_number_and_unit_with_other_rules():
+    assert common_speech("12장면과 30MB") == "열두 장면과 삼십 메가바이트"  # 고유어 숫자와 함께
+    assert common_speech("GET으로 30MB를") == "겟으로 삼십 메가바이트를"  # 공통 낱말과 함께
+    assert common_speech("7700MB") == "칠칠공공MB"  # 등록된 구절(7700)이 먼저 걸리면 그쪽이 우선
+
+
+@pytest.mark.parametrize("words, script, want", [
+    ({"MB": "엠비"}, "30MB와 2GB", "30엠비와 이 기가바이트"),  # 같은 단위를 등록하면 사용자 것, 다른 단위는 공통
+    ({"MB": "엠비"}, "30 MB", "30 엠비"),
+    ({"mb": "메가"}, "30MB", "30메가"),  # 대소문자 변형도 사용자 것 (#215 묶기)
+    ({"ms": "밀리세컨드"}, "3ms", "3밀리세컨드"),
+])  # fmt: skip
+def test_user_glossary_unit_wins_over_common_unit(words, script, want):
+    assert glossary_speech(script, words) == want
+
+
+def test_user_phrase_number_wins_over_common_unit():
+    lex = build_lexicon(check_glossary({"phrases": {"1024": "천 이십사"}}))  # 사람이 등록한 숫자 읽기가 걸리면 단위는 그대로
+    assert to_speech(parse_markers("1024MB"), lexicon=lex).text == "천 이십사MB"
+
+
+def test_dictionary_units_section():
+    from media.speech import check_units, load_units
+
+    assert load_units() == {"KB": "킬로바이트", "MB": "메가바이트", "GB": "기가바이트", "TB": "테라바이트", "ms": "밀리초",
+                            "Mbps": "메가비피에스", "Gbps": "기가비피에스", "GHz": "기가헤르츠"}  # fmt: skip
+    assert check_units({}) == {}
+    for bad in ({"units": []}, {"units": {"3MB": "x"}}, {"units": {"MB": ""}}, {"units": {"MB": "{x}"}}):
+        with pytest.raises(PronunciationError):
+            check_units(bad)
+
+
+def test_sino_number_reading():
+    from media.speech import sino_number
+
+    got = [sino_number(t) for t in ("0", "1", "10", "11", "30", "100", "512", "1000", "1,024", "10000", "12345", "100000000", "1.5", "0.25")]
+    assert got == ["영", "일", "십", "십일", "삼십", "백", "오백십이", "천", "천이십사", "만", "만이천삼백사십오", "일억", "일 점 오", "영 점 이 오"]
+
+
+def test_scene_with_unit_keeps_subtitles_and_clean_text(tmp_path):
+    tts = SpyTTS()
+    props = {}
+
+    def render(props_path, public, out):
+        props.update(json.loads(Path(props_path).read_text(encoding="utf-8")))
+
+    res = run_scene(_scene_input(tmp_path, "{{e1}}파일은 {{e2}}30MB까지 올려요."), tmp_path / "o", tts=tts, render=render, subtitles=True)
+    assert tts.texts == ["파일은 삼십 메가바이트까지 올려요."]  # 음성에 보내는 글자만 바뀐다
+    assert res["clean_text"] == "파일은 30MB까지 올려요."
+    assert "30MB" in json.dumps(props["subtitles"], ensure_ascii=False) and "메가바이트" not in json.dumps(props, ensure_ascii=False)
+    timing = json.loads((tmp_path / "o" / "timing.json").read_text(encoding="utf-8"))
+    assert timing["clean_text"] == res["clean_text"] and timing["speech_text"] == tts.texts[0]
+    assert len(timing["chars"]) == len(res["clean_text"])
+    assert [c["t"] for c in res["cues"]] == [0.0, round(tts.texts[0].index("삼십") * SEC_PER_CHAR, 3)]
