@@ -16,6 +16,7 @@ export type { ExplainLinesProps };
 
 // 설명형: 짧은 문장 1~4개가 말하는 순서대로(자기 큐 e{i+1} 시각에) 하나씩 나타나고, 문장 옆에 선 아이콘(선택).
 // 큐가 시작되면 그 문장의 핵심어(marks)에 밑줄이 그려지고 남는다. tones 가 warn 인 문장은 경고 아이콘과 밑줄이 빨강.
+// preview(목차 미리 보기 도입)면 문장은 큐와 상관없이 처음부터 차례로 나타나고(숫자 카운트업도 함께), 밑줄·강조는 그대로 큐를 따른다.
 // 글자 크기는 textBudget.ts 의 linesStep (지금은 48px 한 단계, 계약: 문장당 2줄, 합계 6줄).
 // 넘는 입력(계약 위반)은 40px 로 줄여 덜 넘치게만 한다.
 const ROW_GAP = 48;
@@ -23,7 +24,7 @@ const ENTER_STAGGER = 15; // 큐가 없을 때 예비 등장 간격
 const UNDERLINE_DELAY = 8;
 const UNDERLINE_FRAMES = 12;
 
-export const ExplainLines = ({ title, label, bullets, icons, marks, tones, audioSrc, durationInSeconds, cues, layoutVersion, placement }: ExplainLinesProps) => {
+export const ExplainLines = ({ title, label, bullets, icons, marks, tones, preview, audioSrc, durationInSeconds, cues, layoutVersion, placement }: ExplainLinesProps) => {
   const theme = useTheme();
   const v3 = isLayoutV3(layoutVersion);
   const enterAt = v3 ? enterV3 : fadeUp; // 버전 3 등장 곡선 (explainer/v3.tsx ENTER)
@@ -39,8 +40,9 @@ export const ExplainLines = ({ title, label, bullets, icons, marks, tones, audio
   const rows = (
     <>
       {bullets.map((text, i) => {
-        const start = appearFrame(valid, i, 20 + i * ENTER_STAGGER);
-        const enter = enterAt(frame, start);
+        const start = appearFrame(valid, i, 20 + i * ENTER_STAGGER); // 내레이션 시각 (밑줄·강조)
+        const shown = preview ? 20 + i * ENTER_STAGGER : start; // 나타나는 시각
+        const enter = enterAt(frame, shown);
         const color = toneAt(tones, i) === "warn" ? EX.warn : theme.primary;
         return (
           <div
@@ -64,7 +66,7 @@ export const ExplainLines = ({ title, label, bullets, icons, marks, tones, audio
               }}
             >
               {v3 ? (
-                <V3Text text={text} mark={validMark(text, marks?.[i])} markP={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} highlight={highlightColors(color)} numberColor={color} countP={progress(frame, start, COUNT.frames)} />
+                <V3Text text={text} mark={validMark(text, marks?.[i])} markP={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} highlight={highlightColors(color)} numberColor={color} countP={progress(frame, shown, COUNT.frames)} />
               ) : (
                 <MarkedText text={text} mark={validMark(text, marks?.[i])} p={progress(frame, start + UNDERLINE_DELAY, UNDERLINE_FRAMES)} color={color} />
               )}

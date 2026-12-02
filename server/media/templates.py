@@ -70,7 +70,7 @@ def check_regions(regions: object, n_bullets: int) -> str | None:
 # 설명형 템플릿별 추가 필드 (renderer/src/types.ts 와 같은 이름). 이 순서로 props 에 넣는다.
 # 모든 설명형은 slideIn·slideOut(bool, 장면 전환)도 받는다 (덱 순서로 pipeline.lecture 가 정한다).
 EXPLAINER_FIELDS: dict[str, tuple[str, ...]] = {
-    "explain_lines": ("icons", "marks", "tones"),
+    "explain_lines": ("icons", "marks", "tones", "preview"),  # preview: 목차 미리 보기 도입이면 true (문장이 처음부터 다 보임, 없으면 키 없음)
     "explain_fanout": ("hub", "icons", "tones"),
     "explain_table": ("columns", "cells", "texts", "tones"),  # texts: 글 칸 표 (cells 대신, 둘 중 하나만)
     "explain_flow": ("icons", "tones"),

@@ -101,6 +101,7 @@ export type ExplainLinesProps = SceneBaseProps & ExplainSlideProps & {
   icons?: (string | null)[];
   marks?: (string | null)[];
   tones?: ExplainTone[];
+  preview?: boolean; // 목차 미리 보기 도입: 문장이 처음부터 차례로 다 보이고 밑줄·강조만 내레이션을 따른다 (없으면 false)
 };
 export type ExplainFanoutProps = SceneBaseProps & ExplainSlideProps & {
   template: "explain_fanout";

@@ -636,12 +636,19 @@ def add_guide(scene: dict, section_titles: list[str]) -> bool:
         want = "preview"
     elif scene["role"] == "outro":
         want = "recap"
-    if scene.get("guide") == want:
+    # 렌더 표시: 목차 미리 보기 도입(explain_lines)은 섹션 이름을 처음부터 다 보여 준다 (renderer ExplainLines preview). 아니면 키를 뺀다
+    show = want == "preview" and scene.get("template") == "explain_lines"
+    preview_ok = scene.get("preview") is True if show else "preview" not in scene
+    if scene.get("guide") == want and preview_ok:
         return False
     if want is None:
         scene.pop("guide", None)
     else:
         scene["guide"] = want
+    if show:
+        scene["preview"] = True
+    else:
+        scene.pop("preview", None)
     return True
 
 

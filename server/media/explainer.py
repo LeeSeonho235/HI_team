@@ -145,6 +145,11 @@ def check_explainer(template: str, data: dict, *, snap_marks: bool = False) -> E
         if not all(t in TONES for t in data["tones"]):
             return fail(f"'tones' 의 값은 {'|'.join(TONES)} 중 하나여야 합니다")
         res.fields["tones"] = list(data["tones"])
+    if "preview" in allowed and "preview" in data:  # 목차 미리 보기 도입: true 일 때만 키를 넣는다 (없거나 false 면 props 가 예전과 같다)
+        if not isinstance(data["preview"], bool):
+            return fail("'preview' 는 true 또는 false 여야 합니다")
+        if data["preview"]:
+            res.fields["preview"] = True
     res.fields = {k: res.fields[k] for k in allowed if k in res.fields}  # 순서 고정
 
     # 화면 글 한도: 가장 작은 글자 단계로 들어가는지 (렌더러 textBudget.ts 와 같은 규칙)
