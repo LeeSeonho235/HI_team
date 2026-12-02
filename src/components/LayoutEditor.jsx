@@ -108,6 +108,7 @@ export default function LayoutEditor({ jobId, scene, initial, initialText = null
   const [stage, setStage] = useState(null)
   const [error, setError] = useState('')
   const [opened] = useState(() => normalize(initial)) // 편집 화면을 연 때의 모습 ([원래대로]는 배치와 화면 글 모두 여기로)
+  const [fromDraft] = useState(() => !samePlacement(initial, scene.placement) || Boolean(initialText)) // 연 때가 이미 [적용]해 둔 모습이다 (지금 영상과 다르다)
   const [draft, setDraft] = useState(() => fullDraft(ids, initial))
   const [sel, setSel] = useState(() => (pick && ids.includes(pick) ? pick : null))
   const [geoms, setGeoms] = useState({})
@@ -394,8 +395,14 @@ export default function LayoutEditor({ jobId, scene, initial, initialText = null
           </label>
           <span className="layout-edit-spacer" />
           <span className="layout-edit-btns">
-            {/* [원래대로]: 배치와 화면 글 모두 이번에 편집 화면을 연 때의 모습으로 */}
-            <button type="button" className="layout-edit-btn" onClick={() => { endText(); setDraft(fullDraft(ids, opened)); setScreen(openedText) }}>원래대로</button>
+            {/* [원래대로]: 배치와 화면 글 모두 이번에 편집 화면을 연 때의 모습으로 (전에 [적용]해 둔 것이 있으면 그 모습) */}
+            <button type="button" className="layout-edit-btn" title="이번에 화면 배치를 연 때의 모습으로 되돌려요 (전에 적용해 둔 것 포함)"
+              onClick={() => { endText(); setDraft(fullDraft(ids, opened)); setScreen(openedText) }}>원래대로</button>
+            {/* [지금 영상대로]: 적용해 두고 아직 만들지 않은 것까지 버리고, 마지막으로 만든 영상의 배치·화면 글로. 연 때와 영상이 다를 때만 */}
+            {fromDraft && (
+              <button type="button" className="layout-edit-btn" title="적용해 두고 아직 만들지 않은 것을 버리고, 지금 영상의 모습으로 되돌려요"
+                onClick={() => { endText(); setDraft(fullDraft(ids, normalize(scene.placement))); if (base) setScreen(base) }}>지금 영상대로</button>
+            )}
             <button
               type="button" className="layout-edit-btn is-primary" disabled={!stage || !check.ok}
               onClick={() => { endText(); onApply(normalize(draft), base && screen ? changedScreen(base, screen) : null) }}
