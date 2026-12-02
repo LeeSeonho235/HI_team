@@ -125,12 +125,13 @@ def S(role, points, template, title, bullets, **extra) -> dict:
 def good_response() -> dict:
     """모든 핵심 내용을 담은 맞는 응답. S2.P1~P2 는 한 장면(표 대신 lines)으로 묶었다.
 
-    바로 이웃한 장면의 템플릿이 같은 곳이 없다 (fanout, lines, contrast, callout, lines, callout, flow, lines).
+    바로 이웃한 장면의 템플릿이 같은 곳이 없다 (fanout, flow, contrast, callout, lines, callout, flow, lines).
     같으면 이웃 반복 재요청(outline_to_scenes.mark_adjacent)이 생겨 호출 수가 달라진다.
+    배분 상한도 지킨다 (8장면: 어느 템플릿이든 3개 이하, explain_lines 2개 이하). 넘으면 배분 재요청(mark_overuse)이 생긴다.
     """
     return {"scenes": [
         S("intro", [], "explain_fanout", "모래시계소프트 보안 기본", ["계정과 비밀번호", "기기와 문서"], hub="보안 수칙", icons=["key-round", None]),
-        S("body", ["S1.P1"], "explain_lines", "비밀번호 만들기", ["12자 이상", "세 종류 이상"], icons=[None, None]),
+        S("body", ["S1.P1"], "explain_flow", "비밀번호 만들기", ["12자 이상", "세 종류 이상"], icons=[None, None]),
         S("body", ["S1.P2"], "explain_contrast", "비밀번호 바꾸기", ["모래톡으로 보낸다", "90일마다 바꾼다"]),
         S("body", ["S1.P3"], "explain_callout", "계정 잠김", ["5번 연속 틀리면 30분 동안 잠겨요"], badge="주의", tone="warn", marks=["30분"]),
         S("body", ["S2.P1", "S2.P2"], "explain_lines", "외부 기기 연결", ["USB는 노란 스티커가 붙은 것만", "방문객 기기는 MS-GUEST에만"],
@@ -208,13 +209,20 @@ def test_mock_structure(tmp_path, outline_path, sources_path):
 
 
 def test_mock_template_rules(tmp_path, outline_path, sources_path):
-    run(tmp_path, outline_path, sources_path)
+    plan = run(tmp_path, outline_path, sources_path)
     scenes, _ = read_out(tmp_path)
     body = scenes[1:-1]
-    assert [sc["template"] for sc in body] == ["explain_lines", "explain_callout", "explain_callout", "explain_lines",
-                                               "explain_lines", "explain_lines", "explain_callout"]  # fmt: skip
-    warn = body[1]
-    assert warn["badge"] == "주의" and warn["tone"] == "warn" and warn["marks"] == ["90일"]
+    rows = plan["scenes"][1:-1]
+    # 규칙으로 처음 고른 템플릿 (경고 낱말이면 callout, 아니면 lines). 바꾼 장면은 plan 행의 template_from 에 남는다
+    assert [r.get("template_from", r["template"]) for r in rows] == ["explain_lines", "explain_callout", "explain_callout", "explain_lines",
+                                                                    "explain_lines", "explain_lines", "explain_callout"]  # fmt: skip
+    # 배분(balance_templates) 뒤: 이웃 반복 없음 (도입 fanout, 정리 lines 사이)
+    assert [sc["template"] for sc in body] == ["explain_callout", "explain_lines", "explain_callout", "explain_lines",
+                                               "explain_callout", "explain_lines", "explain_callout"]  # fmt: skip
+    assert [w for w in plan["warnings"] if w["code"] == "template_adjacent"] == []
+    warn = body[1]  # 경고 장면(callout 주의)을 lines 로 바꾸면 tone 은 tones 로 남는다
+    assert warn["tones"] == ["warn"] and warn["marks"] == ["90일"] and "badge" not in warn and rows[1]["template_from"] == "explain_callout"
+    assert body[0]["badge"] == "핵심" and body[0]["tone"] == "info" and "icons" not in body[0]  # 경고 문장이 아니면 핵심 (마지막 수단)
     assert body[0]["bullets"] == ["비밀번호는 12자 이상으로 만들고 세 종류 이상의 문자를 섞는다"]  # 승인된 글 그대로
     assert body[0]["title"] == "비밀번호" and body[3]["title"] == "외부 USB"
     assert body[2]["title"] == "계정과 비밀번호"  # 주제어가 없으면 섹션 제목
@@ -347,7 +355,11 @@ def test_fallback_to_point_text_after_retry(tmp_path, outline_path, sources_path
     scenes, _ = read_out(tmp_path)
     assert len(llm.calls) == 2
     assert plan["scenes"][3]["origin"] == "fallback" and "fallback_ungrounded" in plan["scenes"][3]["warnings"]
-    assert scenes[3]["template"] == "explain_lines" and scenes[3]["bullets"] == ["비밀번호를 5번 연속 틀리면 30분 동안 계정이 잠긴다"]
+    assert scenes[3]["bullets"] == ["비밀번호를 5번 연속 틀리면 30분 동안 계정이 잠긴다"]
+    # 대신 쓴 explain_lines 가 뒤 장면(S2.P1~P2 lines)과 이웃해 글은 그대로 두고 callout 으로 바꿔 끼운다 (기록 남김)
+    assert scenes[3]["template"] == "explain_callout" and plan["scenes"][3]["template_from"] == "explain_lines"
+    assert [w for w in plan["warnings"] if w["code"] == "template_swapped"] == [{"scene": 4, "code": "template_swapped", "from": "explain_lines", "to": "explain_callout",
+                                                "reason": "adjacent"}]  # fmt: skip
 
 
 def test_retry_response_with_changed_points_falls_back(tmp_path, outline_path, sources_path):

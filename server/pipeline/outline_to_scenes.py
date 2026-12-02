@@ -13,7 +13,10 @@
 
 mock(결정적): 경고·금지 낱말이 있으면 explain_callout(주의), 아니면 explain_lines [핵심 내용 글]. 아이콘은 media/icon_pick.rule_icon.
 real: 덱 하나에 한 번 호출(prompts/scenes_from_outline.md). 문제 있는 장면만 모아 한 번 더 부른다. 응답이 형식에 안 맞으면 최대 3회까지 다시 부른다.
-  바로 이웃한 LLM 장면의 템플릿이 같으면 뒤 장면(3연속이면 가운데)도 함께 다시 요청한다. 그래도 남으면 경고(template_adjacent)만.
+  바로 이웃한 LLM 장면의 템플릿이 같으면 뒤 장면(3연속이면 가운데)도 함께 다시 요청한다.
+  배분 상한(어느 템플릿이든 40%, explain_lines 1/3, 내림)을 넘으면 넘친 개수만큼 본문 장면도 함께 다시 요청한다 (mark_overuse).
+템플릿 배분 (mock·real 공통, finalize): 그래도 남은 이웃 반복·배분 초과는 balance_templates 가 글을 바꾸지 않는 바꿔 끼우기(SWAPS)로 줄이고
+  plan 에 template_from 과 template_swapped 경고를 남긴다. 그래도 남으면 경고(template_adjacent, template_overuse)만.
 검증: 계약(media/explainer.check_explainer, 가장 작은 글자 단계로 들어가는지), 화면 글의 숫자·따옴표 낱말·영문이 근거 글에 있는지
   (pipeline.outline.grounding_check, 공백 무시). 재요청 뒤에도 남으면 그 장면만 explain_lines [핵심 내용 글]로 대신하고 경고.
   근거 글 = 그 장면이 인용한 조각 + 승인된 목차 글(핵심 내용, 섹션 제목). 도입·정리는 인용된 모든 조각 + 목차 전체.
@@ -65,6 +68,11 @@ MAX_TARGET_CHARS = 230
 MAX_POINTS_PER_SCENE = 3
 SOURCE_TEXT_MAX_CHARS = 1200  # 대본 프롬프트(약 1.9천 자) + 재요청분이 전체 상한 LLM_MAX_INPUT_CHARS(4천) 안에 들어가게
 REPEAT_LIMIT = 3  # 같은 템플릿이 이만큼 이어지면 경고만
+# 템플릿 배분 (prompts/scenes_from_outline.md "템플릿 배분" 과 같은 숫자, 내림): 어느 템플릿이든 전체 장면의 40% 이하, explain_lines 는 1/3 이하.
+# 도입·정리 장면도 센다. real 은 넘친 장면을 재요청에 넣고, 그래도 남으면(mock 포함) balance_templates 가 바꿀 수 있는 것만 바꾸고 나머지는 경고.
+SHARE_NUM, SHARE_DEN = 2, 5
+LINES_SHARE_DEN = 3
+SWAP_BADGE = "핵심"  # explain_lines -> explain_callout 으로 바꿀 때 경고 문장이 아니면 붙이는 라벨 (BADGE_WORDS 의 일반 낱말, 마지막 수단)
 WEAK_RATIO = 0.5
 THEME = EXPLAINER_DEFAULT_THEME
 EXPLAINER_NAMES = tuple(name for name, s in TEMPLATES.items() if s.explainer)
@@ -513,6 +521,7 @@ class Slot:
     warnings: list[dict] = field(default_factory=list)
     split_from: int | None = None  # 핵심 내용이 너무 많은 장면을 나눈 칸: 원래 핵심 내용 수 (재요청에 "둘로 나눌 것" 을 넣는다)
     repeat: dict | None = None  # 이웃과 같은 템플릿 {"template", "neighbors"} -> 재요청에 함께 넣는다 (violations 와 달리 장면은 버리지 않음)
+    overuse: dict | None = None  # 배분 상한을 넘은 템플릿 {"template", "count", "max", "total", "neighbors"} -> 재요청에 함께 넣는다 (장면은 버리지 않음)
 
 
 def mock_slots(ctx: Context) -> list[Slot]:
@@ -604,6 +613,7 @@ def finalize(ctx: Context, slots: list[Slot], fit_info: dict | None = None) -> t
             for sc, t in zip(scenes, fitted, strict=True):
                 sc["target_chars"] = t
             fit_info.update(info)
+    balance_templates(ctx, scenes, rows, warnings)
     templates = [sc["template"] for sc in scenes]
     for i in range(len(templates) - REPEAT_LIMIT + 1):  # mock·real 공통 (경고만)
         if len(set(templates[i : i + REPEAT_LIMIT])) == 1 and (i == 0 or templates[i - 1] != templates[i]):
@@ -612,6 +622,144 @@ def finalize(ctx: Context, slots: list[Slot], fit_info: dict | None = None) -> t
                 run += 1
             warnings.append({"scene": i + 1, "code": "template_repeat", "template": templates[i], "count": run})
     return scenes, rows, warnings
+
+
+# ---------------------------------------------------------------- 템플릿 배분: 바꿔 끼우기 (재요청 뒤에도 남은 것, mock 포함)
+
+ADJACENT_COST = 100  # 이웃 반복 한 곳의 비용 (바꾸기 비용보다 훨씬 커서 이웃 반복을 먼저 없앤다)
+SWAP_COST = 1
+LAST_RESORT_COST = 2  # explain_lines -> explain_callout(SWAP_BADGE): 다른 바꾸기로 안 될 때만
+# 바꿔 끼울 수 있는 템플릿 (원래 -> 후보). 글(title, bullets)은 그대로이고 추가 필드만 옮긴다. 역할·항목 수 조건은 swap_candidate.
+# fanout·table·contrast·flow 는 hub·칸·라벨·순서가 사라져 바꾸지 않는다. 도입은 fix_intro 결과라 바꾸지 않는다.
+SWAPS = {
+    "explain_lines": ("explain_callout", "explain_checklist"),
+    "explain_callout": ("explain_lines",),
+    "explain_checklist": ("explain_lines",),
+}
+
+
+def swap_candidate(scene: dict, to: str) -> tuple[dict, int] | None:
+    """최종 장면 scene 을 to 템플릿으로 바꾼 화면 후보 {template, title, bullets, 추가 필드}와 비용. 바꿀 수 없으면 None.
+
+    - explain_lines -> explain_callout: 본문, 항목 1~2개. marks 그대로. tones 에 warn 이 있으면 badge "주의"·tone warn,
+      없으면 badge SWAP_BADGE·tone info (마지막 수단, 비용 LAST_RESORT_COST). icons·tones 는 버린다.
+    - explain_callout -> explain_lines: 본문. marks 그대로, tone warn 이면 tones 를 모두 warn. badge 는 버린다.
+    - explain_lines -> explain_checklist: 정리(recap) 장면만 (본문 문장을 점검 항목으로 보이게 하지 않는다). 추가 필드는 버린다.
+    - explain_checklist -> explain_lines: 본문·정리. 추가 필드 없음.
+    항목 수 범위와 글 한도는 여기서 보지 않고 check_scene 이 본다."""
+    frm, role, n = scene["template"], scene.get("role"), len(scene["bullets"])
+    if to not in SWAPS.get(frm, ()):
+        return None
+    out: dict = {"template": to, "title": scene["title"], "bullets": list(scene["bullets"])}
+    cost = SWAP_COST
+    if frm == "explain_lines" and to == "explain_callout":
+        if role != "body" or n > 2:
+            return None
+        warn = "warn" in (scene.get("tones") or [])
+        out.update(badge=WARN_BADGE if warn else SWAP_BADGE, tone="warn" if warn else "info")
+        cost = SWAP_COST if warn else LAST_RESORT_COST
+        if scene.get("marks") is not None:
+            out["marks"] = list(scene["marks"])
+    elif frm == "explain_callout":
+        if role != "body":
+            return None
+        if scene.get("marks") is not None:
+            out["marks"] = list(scene["marks"])
+        if scene.get("tone") == "warn":
+            out["tones"] = ["warn"] * n
+    elif frm == "explain_lines" and to == "explain_checklist":
+        if role != "outro":
+            return None
+    elif role not in ("body", "outro"):  # explain_checklist -> explain_lines
+        return None
+    return out, cost
+
+
+def _swapped_scene(scene: dict, screen: dict) -> dict:
+    """scene 의 키 순서를 지키며 템플릿과 그 추가 필드만 screen(check_scene 이 정리한 화면) 것으로 바꾼다. preview 는 add_guide 가 다시 정한다."""
+    old = set(EXPLAINER_FIELDS[scene["template"]]) | {"preview"}
+    out: dict = {}
+    for k, v in scene.items():
+        if k == "template":
+            out[k] = screen["template"]
+        elif k == "bullets":
+            out[k] = screen["bullets"]
+            out.update({f: screen[f] for f in EXPLAINER_FIELDS[screen["template"]] if f in screen})
+        elif k not in old:
+            out[k] = v
+    return out
+
+
+def balance_templates(ctx: Context, scenes: list[dict], rows: list[dict], warnings: list[dict]) -> None:
+    """최종 장면의 이웃 반복과 배분 초과를 바꿔 끼우기(SWAPS)로 줄인다 (제자리에서 고친다, 외부 호출 없음, 결정적).
+
+    1) 장면마다 [원래 템플릿, 바꿀 수 있는 후보(check_scene 통과)] 중에서 (이웃 반복 수, 바꾸기 비용) 합이 가장 작은 조합을 고른다 (동적 계획법, 같으면 앞 후보).
+    2) 그래도 상한(template_cap)을 넘은 템플릿은 뒤쪽 장면부터, 새 이웃 반복과 다른 템플릿의 상한 초과를 만들지 않는 후보로 바꾼다.
+    바꾼 장면은 plan 행에 template_from(원래 템플릿)을 남기고 template_swapped 경고 {from, to, reason: adjacent|overuse|lines_share} 를 남긴다.
+    남은 이웃 반복·초과는 make_scenes 가 template_adjacent·template_overuse 경고로 남긴다."""
+    if not scenes:
+        return
+    by_id = {p.id: p for p in ctx.points}
+    opts: list[list[tuple[str, dict, int]]] = []
+    for sc, row in zip(scenes, rows, strict=True):
+        options = [(sc["template"], sc, 0)]
+        hay = None
+        for to in SWAPS.get(sc["template"], ()):
+            cand = swap_candidate(sc, to)
+            if cand is None:
+                continue
+            if hay is None:
+                hay = hay_for(ctx, sc["role"], [by_id[pid] for pid in row["points"] if pid in by_id])
+            chk = check_scene(cand[0], hay)
+            if chk.scene is not None:
+                options.append((to, _swapped_scene(sc, chk.scene), cand[1]))
+        opts.append(options)
+    # 1) 이웃 반복 최소 (비용 같으면 앞 후보: 원래 템플릿 우선)
+    table: list[list[tuple[int, int]]] = [[(c, -1) for _, _, c in opts[0]]]
+    for i in range(1, len(opts)):
+        row_costs = []
+        for t, _, c in opts[i]:
+            best: tuple[int, int] | None = None
+            for k, (pt, _, _) in enumerate(opts[i - 1]):
+                cost = table[i - 1][k][0] + c + (ADJACENT_COST if pt == t else 0)
+                if best is None or cost < best[0]:
+                    best = (cost, k)
+            row_costs.append(best)  # type: ignore[arg-type]
+        table.append(row_costs)
+    pick = [0] * len(opts)
+    pick[-1] = min(range(len(opts[-1])), key=lambda k: (table[-1][k][0], k))
+    for i in range(len(opts) - 1, 0, -1):
+        pick[i - 1] = table[i][pick[i]][1]
+    reasons = {i: "adjacent" for i, k in enumerate(pick) if k != 0}
+    # 2) 배분 초과 (뒤쪽 장면부터, 한 번에 하나씩)
+    total = len(opts)
+    for _ in range(total):
+        chosen = [opts[i][k][0] for i, k in enumerate(pick)]
+        counts = Counter(chosen)
+        over = {t for t, c in counts.items() if c > template_cap(t, total)}
+        moved = False
+        for i in range(total - 1, -1, -1):
+            if chosen[i] not in over:
+                continue
+            near = {chosen[j] for j in (i - 1, i + 1) if 0 <= j < total}
+            alts = sorted((c, k) for k, (t, _, c) in enumerate(opts[i]) if k != pick[i] and t not in near
+                          and counts[t] + 1 <= template_cap(t, total))  # fmt: skip
+            if alts:
+                pick[i] = alts[0][1]
+                reasons[i] = "lines_share" if chosen[i] == "explain_lines" else "overuse"
+                moved = True
+                break
+        if not moved:
+            break
+    for i, k in enumerate(pick):
+        if k == 0:
+            continue
+        frm, (to, new, _) = scenes[i]["template"], opts[i][k]
+        add_guide(new, ctx.section_titles)
+        scenes[i] = new
+        rows[i]["template"], rows[i]["icons"], rows[i]["template_from"] = to, new.get("icons"), frm
+        rows[i]["warnings"] = [*rows[i]["warnings"], "template_swapped"]
+        warnings.append({"scene": i + 1, "code": "template_swapped", "from": frm, "to": to, "reason": reasons[i]})
 
 
 def section_label(index: int, title: str, version: int | None = None) -> str | None:
@@ -762,9 +910,14 @@ def _describe(sec: dict[str, str], v: dict) -> str:
 
 
 def _describe_repeat(sec: dict[str, str], slot: Slot) -> list[str]:
-    if slot.repeat is None:
-        return []
-    return [_fill(sec["violation:repeat"], {"TEMPLATE": slot.repeat["template"], "NEIGHBORS": ", ".join(slot.repeat["neighbors"])})]
+    out = []
+    if slot.repeat is not None:
+        out.append(_fill(sec["violation:repeat"], {"TEMPLATE": slot.repeat["template"], "NEIGHBORS": ", ".join(slot.repeat["neighbors"])}))
+    if slot.overuse is not None:
+        o = slot.overuse
+        out.append(_fill(sec["violation:overuse"], {"TEMPLATE": o["template"], "TOTAL": str(o["total"]), "COUNT": str(o["count"]),
+                                                    "MAX": str(o["max"]), "NEIGHBORS": ", ".join(o["neighbors"]) or "-"}))  # fmt: skip
+    return out
 
 
 def build_retry_prompts(ctx: Context, problems: list[tuple[int, Slot]]) -> tuple[str, str]:
@@ -896,10 +1049,45 @@ def mark_adjacent(slots: list[Slot]) -> None:
             skip = False
 
 
+def template_cap(template: str, total: int) -> int:
+    """장면 total 개짜리 덱에서 template 을 쓸 수 있는 최대 개수 (내림). explain_lines 는 1/3, 나머지는 40%."""
+    return total // LINES_SHARE_DEN if template == "explain_lines" else total * SHARE_NUM // SHARE_DEN
+
+
+def mark_overuse(slots: list[Slot]) -> None:
+    """배분 상한(template_cap)을 넘은 템플릿마다 넘친 개수만큼 LLM 본문 칸에 overuse 표시 (재요청 대상).
+
+    고르는 순서: 이웃 반복 표시가 이미 있는 칸(어차피 재요청) 먼저, 그다음 뒤쪽 칸부터. 도입·정리와 규칙으로 채운 칸은 표시하지 않는다.
+    장면 수는 칸 수로 센다 (finalize 에서 대신 쓰는 장면이 나뉘면 달라질 수 있어 최종 검사는 balance_templates 가 다시 한다)."""
+    templates = [_template_of(s) for s in slots]
+    total = len(slots)
+    for t, count in Counter(x for x in templates if x).items():
+        cap = template_cap(t, total)
+        if count <= cap:
+            continue
+        cands = [i for i, s in enumerate(slots) if s.role == "body" and s.origin == "llm" and s.scene is not None and templates[i] == t]
+        cands.sort(key=lambda i: (slots[i].repeat is None, -i))
+        for i in cands[: count - cap]:
+            near = [templates[j] for j in (i - 1, i + 1) if 0 <= j < total]
+            slots[i].overuse = {"template": t, "count": count, "max": cap, "total": total,
+                                "neighbors": list(dict.fromkeys(x for x in near if x))}  # fmt: skip
+
+
 def adjacent_warnings(scenes: list[dict]) -> list[dict]:
-    """최종 장면에서 바로 이웃한 두 장면의 템플릿이 같은 곳 (real 만, 경고만 남기고 통과)."""
+    """최종 장면에서 바로 이웃한 두 장면의 템플릿이 같은 곳 (mock·real, 경고만 남기고 통과)."""
     return [{"scene": i + 1, "code": "template_adjacent", "template": scenes[i]["template"]}
             for i in range(1, len(scenes)) if scenes[i]["template"] == scenes[i - 1]["template"]]  # fmt: skip
+
+
+def overuse_warnings(scenes: list[dict]) -> list[dict]:
+    """최종 장면에서 배분 상한(template_cap)을 넘은 템플릿마다 template_overuse 경고 하나 (mock·real, 경고만)."""
+    total = len(scenes)
+    out = []
+    for t, count in sorted(Counter(sc["template"] for sc in scenes).items()):
+        cap = template_cap(t, total)
+        if count > cap:
+            out.append({"code": "template_overuse", "template": t, "count": count, "max": cap, "total": total})
+    return out
 
 
 @dataclass
@@ -945,7 +1133,8 @@ def generate(llm: LLMProvider, ctx: Context) -> GenResult:
                 s.violations = [{"code": "too_many_points", "total": s.split_from}, *s.violations]
                 s.scene = None
     mark_adjacent(slots)
-    problems = [(i + 1, s) for i, s in enumerate(slots) if s.raw is not None and (s.violations or s.repeat)]
+    mark_overuse(slots)
+    problems = [(i + 1, s) for i, s in enumerate(slots) if s.raw is not None and (s.violations or s.repeat or s.overuse)]
     if problems and calls < 2:
         system, user = build_retry_prompts(ctx, problems)
         calls += 1
@@ -966,7 +1155,7 @@ def generate(llm: LLMProvider, ctx: Context) -> GenResult:
             validate_slot(ctx, slot)
             if slot.scene is not None:
                 slot.origin = "llm_retry"
-            elif not first:  # 이웃 반복만 있던 멀쩡한 장면: 새 응답이 안 맞으면 원래 장면을 그대로 쓴다
+            elif not first:  # 이웃 반복·배분 초과만 있던 멀쩡한 장면: 새 응답이 안 맞으면 원래 장면을 그대로 쓴다
                 slot.raw, slot.scene, slot.warnings = kept
                 slot.violations = []
             elif not slot.violations:
@@ -1096,8 +1285,7 @@ def make_scenes(ctx: Context, llm: LLMProvider | None, model_label: str = "mock"
         slots, gen_warnings, llm_info = gen.slots, gen.warnings, {"mode": "real", "model": model_label, "calls": gen.calls}
     fit_info: dict | None = {} if llm is not None else None  # 목표 줄이기는 진짜 실행만 (mock 결과는 그대로)
     scenes, rows, warnings = finalize(ctx, slots, fit_info)
-    if llm is not None:  # mock 은 이 검사를 타지 않는다 (mock 결과 바이트 그대로)
-        warnings += adjacent_warnings(scenes)
+    warnings += adjacent_warnings(scenes) + overuse_warnings(scenes)  # balance_templates 뒤에도 남은 것 (mock·real 공통, 경고만)
     plan = build_plan(ctx, scenes, rows, gen_warnings + warnings, llm_info)
     if fit_info:  # 목표를 줄인 때만 (그렇지 않으면 plan 은 예전과 같다)
         plan["target_fit"] = fit_info
