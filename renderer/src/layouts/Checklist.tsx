@@ -40,7 +40,7 @@ export const Checklist = ({ title, bullets, audioSrc, durationInSeconds, cues, p
             감싸면 막대가 줄지 않아 안 옮긴 장면도 모습이 달라진다. 그래서 화면 배치의 "제목"은 제목 글만 옮긴다 */}
         <div style={{ width: 120, height: 10, backgroundColor: theme.primary, marginBottom: 40 }} />
         <Placed id="title" placement={placement}>
-        <h1 style={{ fontSize: 96, fontWeight: 700, color: theme.primary, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
+        <h1 data-slot="title" style={{ fontSize: 96, fontWeight: 700, color: theme.primary, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
         </Placed>
         <Placed id="body" placement={placement}>
         <div style={{ marginTop: 60, width: CONTENT_W }}>
@@ -64,7 +64,7 @@ export const Checklist = ({ title, bullets, audioSrc, durationInSeconds, cues, p
                 }}
               >
                 <CheckBox progress={tick} size={BOX} />
-                <div
+                <div data-slot={`bullets.${i}`}
                   style={{
                     minWidth: 0,
                     fontSize: itemFontSize(text.length, n),

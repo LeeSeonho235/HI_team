@@ -103,7 +103,7 @@ export const ExplainFlow = ({ title, label, bullets, icons, tones, audioSrc, dur
                   <Icon name={iconAt(i)} size={EX.iconBox} color={color} strokePx={EX.iconStrokePx} />
                 </div>
               ) : null}
-              <div
+              <div data-slot={`bullets.${i}`}
                 style={{
                   flex: 1,
                   width: "100%",

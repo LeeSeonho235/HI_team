@@ -28,7 +28,7 @@ export const TitleBulletsV2 = ({ title, bullets, audioSrc, durationInSeconds, cu
       <div style={blockStyle}>
         <Placed id="title" placement={placement}>
         <div style={{ width: 120, height: 10, backgroundColor: theme.accent, marginBottom: 40 }} />
-        <h1 style={{ fontSize: 96, fontWeight: 700, color: theme.accent, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
+        <h1 data-slot="title" style={{ fontSize: 96, fontWeight: 700, color: theme.accent, margin: 0, ...fadeUp(frame, 0) }}>{title}</h1>
         </Placed>
         <Placed id="body" placement={placement}>
         <ul style={{ listStyle: "none", padding: 0, margin: `${LIST_MARGIN_TOP}px 0 0`, display: "flex", flexDirection: "column", gap: GAP_BY_COUNT[n] ?? 44 }}>
@@ -51,7 +51,7 @@ export const TitleBulletsV2 = ({ title, bullets, audioSrc, durationInSeconds, cu
                 }}
               >
                 <span style={{ color: theme.accent, marginRight: 24 }}>●</span>
-                {text}
+                <span data-slot={`bullets.${i}`}>{text}</span>
               </li>
             );
           })}

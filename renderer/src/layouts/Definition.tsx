@@ -43,7 +43,7 @@ export const Definition = ({ title, bullets, audioSrc, durationInSeconds, cues, 
           flexShrink: 0,
         }}
       >
-        <div
+        <div data-slot="bullets.0"
           style={{
             minWidth: 0,
             fontSize: termFontSize(term.length),
@@ -73,7 +73,7 @@ export const Definition = ({ title, bullets, audioSrc, durationInSeconds, cues, 
       >
         <Placed id="title" placement={placement}>
         <div style={{ width: 120, height: 10, backgroundColor: theme.primary, marginBottom: 32 }} />
-        <h1
+        <h1 data-slot="title"
           style={{
             fontSize: titleFontSize(title.length),
             fontWeight: 700,
@@ -108,7 +108,7 @@ export const Definition = ({ title, bullets, audioSrc, durationInSeconds, cues, 
                 backgroundColor: interpolateColors(hD, [0, 1], [theme.border, theme.accent]),
               }}
             />
-            <div
+            <div data-slot="bullets.1"
               style={{
                 minWidth: 0,
                 fontSize: definitionFontSize(definition.length),

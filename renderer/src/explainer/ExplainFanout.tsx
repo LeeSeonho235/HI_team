@@ -59,7 +59,7 @@ export const ExplainFanout = ({ title, label, hub, bullets, icons, tones, audioS
       <ExTitle title={title} frame={frame} point={theme.primary} v3={v3} label={label} placement={placement} />
       {/* 글상자: 제목 아래 본문 묶음 전체를 화면 전체 틀로 감싼다 (안쪽 좌표 그대로, 기준점은 묶음 왼쪽 위) */}
       <Placed id="body" placement={placement} fill origin={[EX.padX, Math.min(CENTER_Y - hubH / 2, rowY(0) - ROW_H / 2 - (v3 ? ITEM_CARD_Y : 0))]}>
-      <div
+      <div data-slot="hub"
         style={{
           position: "absolute",
           left: EX.padX,
@@ -133,7 +133,7 @@ export const ExplainFanout = ({ title, label, hub, bullets, icons, tones, audioS
                 <Icon name={iconAt(i)} size={EX.iconBox} color={color} strokePx={EX.iconStrokePx} />
               </div>
             ) : null}
-            <div
+            <div data-slot={`bullets.${i}`}
               style={{
                 minWidth: 0,
                 fontSize: item.size,

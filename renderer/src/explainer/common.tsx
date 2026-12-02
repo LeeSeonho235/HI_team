@@ -47,7 +47,7 @@ const ExTitleBody = ({ title, point, enter, label }: { title: string; point: str
     ) : (
       <div style={{ width: EX.titleBarW, height: EX.titleBarH, borderRadius: EX.titleBarH / 2, backgroundColor: point, marginBottom: EX.titleBarGap }} />
     )}
-    <h1
+    <h1 data-slot="title"
       style={{
         fontSize: EX.titleSize,
         lineHeight: `${EX.titleLineH}px`,

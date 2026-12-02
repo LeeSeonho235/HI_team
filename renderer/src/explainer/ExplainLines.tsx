@@ -53,7 +53,7 @@ export const ExplainLines = ({ title, label, bullets, icons, marks, tones, audio
                 <Icon name={iconAt(i)} size={EX.iconBox} color={color} strokePx={EX.iconStrokePx} />
               </div>
             ) : null}
-            <div
+            <div data-slot={`bullets.${i}`}
               style={{
                 width: TEXT_W.lines,
                 fontSize,
