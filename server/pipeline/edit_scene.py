@@ -54,7 +54,7 @@ HISTORY_VERSION = 1
 APPLIED_FILE = "glossary_applied.json"  # 읽는 법을 저장만 했을 때(rebuild 안 함) 아직 안 만든 씬들이 만들어진 때의 용어집 (없으면 모든 씬이 지금 용어집)
 MAX_SCRIPT_BYTES = 8192  # --script-file 크기 상한
 MAX_LENGTH_RATIO = 2.0  # 마커를 뺀 글자 수가 목표의 이 배수를 넘으면 거절 (그 아래 분량 위반은 경고만)
-CHANGE_KINDS = ("script", "subtitle", "no_cue", "placement")
+CHANGE_KINDS = ("script", "subtitle", "no_cue", "placement", "screen")
 # 사용자가 고친 대본의 강조 마커 순서 규칙 (마커 id 는 항목 번호 그대로, 위치만 바뀐다. 큐는 id 로 항목에 붙는다).
 #   free: 순서 자유 (ANY_ORDER_TEMPLATES: title_bullets, cards. 항목이 처음부터 다 보이고 말하는 항목만 강조된다)
 #   warn: 경고만 하고 저장 (steps·checklist·definition·설명형 explain_*: 말하는 순서대로 나타나거나 진행 표시가 붙어 화면 흐름이 어색할 수 있다)
@@ -329,6 +329,31 @@ def placement_change(changes: dict, cur: dict) -> tuple[dict | None, dict | None
         raise EditError(e.code, str(e)) from None
 
 
+SCREEN_KEYS = ("title", "bullets", "columns", "texts", "hub", "badge", "labels", "marks")  # 화면 글 고치기로 바뀔 수 있는 장면 키
+INPUT_PENDING = "scenes_input.pending.json"  # 화면 글을 고치는 동안 scenes_input.json 의 원본 (서버가 끊겨도 되돌린다. api/scene_assist 의 PENDING_INPUT 과 같은 파일)
+
+
+def screen_change(changes: dict, cur: dict) -> dict | None:
+    """보낸 화면 글 (바뀐 칸 {title?, bullets?, …}). 내용 검사는 호출하는 쪽(api/scene_text.py)이 이미 했다. 여기서는 모양만 본다."""
+    texts = changes.get("screen")
+    if texts is None:
+        return None
+    if not isinstance(texts, dict) or set(texts) - set(SCREEN_KEYS):
+        raise EditError("screen_invalid", "화면 글은 title·bullets·columns·texts·hub·badge·labels·marks 만 고칠 수 있습니다")
+    if "bullets" in texts and len(texts["bullets"]) != len(cur.get("bullets") or []):
+        raise EditError("screen_invalid", "화면 글의 개수는 바꿀 수 없습니다")
+    return {k: v for k, v in texts.items() if cur.get(k) != v} or None
+
+
+def recover_input(rd: ResultDir) -> None:
+    """화면 글을 고치다 서버가 끊겨 scenes_input.json 이 새 것인 채 남았으면 원본으로 되돌린다 (아무 수정도 돌고 있지 않을 때 부른다)."""
+    pending = rd.edits / INPUT_PENDING
+    if pending.is_symlink() or not pending.is_file():
+        return
+    _write_bytes_atomic(rd.scenes_input, pending.read_bytes())
+    pending.unlink(missing_ok=True)
+
+
 def _new_scene(scene: dict, script: str, subtitle: tuple[int, int] | None, no_cue: object = None, placement: object = _SAME) -> dict:
     """고친 장면. subtitle 이 _KEEP(None)이면 대본만 바꾼다 (지금과 같은 바이트). (크기, 위치)가 (100, 0)이면 "subtitle" 키를 지운다.
     no_cue: _KEEP(None)이면 그대로, 목록이면 바꾼다 ([] 이면 키를 지운다).
@@ -440,7 +465,7 @@ def apply_scene_edit(
     _check_on_fail(on_fail)
     unknown = sorted(set(changes) - set(CHANGE_KINDS))
     if unknown or not changes:
-        raise EditError("unsupported_change", f"지금은 대본(script)·자막 크기(subtitle)·강조 빼기(no_cue)·화면 배치(placement)만 고칠 수 있습니다 (받은 것: {', '.join(unknown) or '없음'})")
+        raise EditError("unsupported_change", f"지금은 대본(script)·자막 크기(subtitle)·강조 빼기(no_cue)·화면 배치(placement)·화면 글(screen)만 고칠 수 있습니다 (받은 것: {', '.join(unknown) or '없음'})")
     script = changes.get("script")  # 자막 크기만 바꾸면 None (아래에서 지금 대본으로)
     if "script" in changes and (not isinstance(script, str) or not script.strip()):
         raise EditError("script_empty", "대본이 비어 있습니다")
@@ -466,10 +491,13 @@ def apply_scene_edit(
         raise EditError("result_invalid", f"씬 {scene}의 템플릿이 2_scenes 와 3_script 에서 다릅니다")
     style = subtitle_change(rd, changes, cur)  # 자막 ((크기, 위치) 고치기 전, 고친 뒤). 보내지 않았으면 None (지금과 같은 대본 수정)
     placed = placement_change(changes, cur)  # 화면 배치 (고치기 전, 고친 뒤). 보내지 않았으면 None
+    texts = screen_change(changes, cur)  # 화면 글 (바뀐 칸만). 보내지 않았거나 같으면 None
+    if texts:  # 검사·보정은 고친 화면 글 기준 (대본과 화면 글의 항목 개수는 그대로)
+        cur_in = {**cur_in, **{k: v for k, v in texts.items() if k != "marks" or "marks" in cur_in}}
     if script is None:
         script = cur["script"]  # 자막 크기만: 대본은 그대로 (음성 글자가 같아 음성은 캐시에서 나온다)
     no_cue = changes.get("no_cue", _KEEP)
-    target = with_no_cue(cur, no_cue)  # 검사·보정에 쓰는 장면 (바꾼 no_cue)
+    target = with_no_cue({**cur, **(texts or {})}, no_cue)  # 검사·보정에 쓰는 장면 (바꾼 no_cue, 고친 화면 글)
     no_cue_changed = target.get("no_cue") != cur.get("no_cue")
     if script != cur["script"] or no_cue_changed:
         script = normalize_for_save(script, target)  # 중복은 첫 것만, no_cue 마커는 빼고, 그 밖에 빠진 마커는 넣는다
@@ -479,7 +507,7 @@ def apply_scene_edit(
         raise EditError("edits_out_of_sync", "3_script/scenes.json 이 마지막 수정 뒤에 바뀌었습니다 (대본 단계가 다시 돌았나요?). "
                         "새 결과 폴더에서 고치세요")  # fmt: skip
 
-    only_look = (style is not None or placed is not None) and script == cur["script"] and not no_cue_changed  # 자막·배치만: 대본 검사 없음
+    only_look = (style is not None or placed is not None or "screen" in changes) and script == cur["script"] and not no_cue_changed  # 자막·배치·화면 글만: 대본 검사 없음
     checked = check_script(script, cur_in, target) if not only_look else {"hard": [], "warnings": [], "soft": []}
     for v in checked["hard"]:
         say(f"  거절: 씬 {scene} {describe(v)}")
@@ -504,7 +532,9 @@ def apply_scene_edit(
     placement_moved = placed is not None and placed[0] != placed[1]
     if placement_moved:  # 화면 배치: 바뀐 상자 수만 (대본이 그대로면 kind 도 placement)
         entry = {**entry, **({"kind": "placement"} if script == cur["script"] else {}), "placement": {"boxes": moved_boxes(*placed)}}
-    if script == cur["script"] and not no_cue_changed and (style is None or style[0] == style[1]) and not placement_moved:
+    if texts:  # 화면 글: 바뀐 칸 수만 (대본이 그대로면 kind 도 screen_text)
+        entry = {**entry, **({"kind": "screen_text"} if script == cur["script"] else {}), "screen_text": {"fields": len([k for k in texts if k != "marks"]) or 1}}
+    if script == cur["script"] and not no_cue_changed and (style is None or style[0] == style[1]) and not placement_moved and not texts:
         say(f"씬 {scene}: 대본이 그대로라 다시 만들지 않습니다")
         return {**entry, "changed": False}
     if real and script != cur["script"]:  # 숫자만 남긴다 (새로 부를 음성 글자 = 캐시에 없는 씬의 음성 글자 합계). 자막 크기만이면 음성 수정이 아니다
@@ -524,32 +554,51 @@ def apply_scene_edit(
     try:
         return _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice,
                              subtitle=style[1] if style is not None else _KEEP, on_fail=on_fail, no_cue=no_cue,
-                             placement=placed[1] if placement_moved else _SAME)  # fmt: skip
+                             placement=placed[1] if placement_moved else _SAME, screen=texts)  # fmt: skip
     finally:
         rd.lock.unlink(missing_ok=True)
 
 
-def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice=None, subtitle=None, on_fail="failed", no_cue=None, placement=_SAME) -> dict:  # noqa: ANN001
+def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, render, probe, concat, say, voice=None, subtitle=None, on_fail="failed", no_cue=None, placement=_SAME, screen=None) -> dict:  # noqa: ANN001
     if not rd.original.exists():  # 첫 수정 전 대본 (덮어쓰지 않는다)
         _write_bytes_atomic(rd.original, scenes_bytes)
     if history is None:
         history = {"version": HISTORY_VERSION, "original_sha256": _sha256(rd.original.read_bytes()), "edits": []}
     n = len(history["edits"]) + 1
-    new_scenes = [*scenes[: scene - 1], _new_scene(scenes[scene - 1], script, subtitle, no_cue, placement), *scenes[scene:]]
+    new_scenes = [*scenes[: scene - 1], {**_new_scene(scenes[scene - 1], script, subtitle, no_cue, placement), **(screen or {})}, *scenes[scene:]]
     new_bytes = (json.dumps({"scenes": new_scenes}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     entry = {"n": n, **entry, "at": _now(), "finished_at": None, "state": "running", "error": None,
              "scenes_sha_before": _sha256(scenes_bytes), "scenes_sha_after": _sha256(new_bytes)}  # fmt: skip
     scripts_dir = rd.edits / "scripts"
     scripts_dir.mkdir(exist_ok=True)
-    _write_json_atomic(scripts_dir / f"{n:04d}.json", {"scene": scene, "before": scenes[scene - 1]["script"], "after": script})
+    body = {"scene": scene, "before": scenes[scene - 1]["script"], "after": script}
+    if screen:  # 화면 글 본문은 기록(history)이 아니라 여기에만 (대본 본문과 같은 곳)
+        body["screen"] = {"before": {k: scenes[scene - 1].get(k) for k in screen}, "after": screen}
+    _write_json_atomic(scripts_dir / f"{n:04d}.json", body)
+
+    input_bytes = None
+    pending = rd.edits / INPUT_PENDING
+    if screen:  # 화면 글은 입력 장면(2_scenes/scenes_input.json)에도 같이 넣는다 (도우미 [적용]과 같은 두 파일)
+        input_bytes = rd.scenes_input.read_bytes()
+        inputs = json.loads(input_bytes.decode("utf-8"))
+        cur_in = inputs["scenes"][scene - 1]
+        inputs["scenes"][scene - 1] = {**cur_in, **{k: v for k, v in screen.items() if k != "marks" or "marks" in cur_in}}
+        _write_bytes_atomic(pending, input_bytes)  # 서버가 끊겨도 입력 원본을 되돌릴 수 있게
+        _write_bytes_atomic(rd.scenes_input, (json.dumps(inputs, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
 
     _write_bytes_atomic(rd.scenes, new_bytes)
 
-    def restore() -> None:  # 대본은 고치기 전으로 (4_lecture 는 일부 바뀌었을 수 있다)
+    def restore() -> None:  # 대본(과 화면 글)은 고치기 전으로 (4_lecture 는 일부 바뀌었을 수 있다)
         _write_bytes_atomic(rd.scenes, scenes_bytes)
+        if input_bytes is not None:
+            _write_bytes_atomic(rd.scenes_input, input_bytes)
+            pending.unlink(missing_ok=True)
 
-    return _relecture(rd, entry, history, new_scenes, restore, {"scene": scene}, f"씬 {scene}",
-                      tts, render, probe, concat, voice, job_lexicon(rd.out), scene_lexicon_for(rd, new_scenes, {scene}), on_fail)  # fmt: skip
+    res = _relecture(rd, entry, history, new_scenes, restore, {"scene": scene}, f"씬 {scene}",
+                     tts, render, probe, concat, voice, job_lexicon(rd.out), scene_lexicon_for(rd, new_scenes, {scene}), on_fail)  # fmt: skip
+    if input_bytes is not None:
+        pending.unlink(missing_ok=True)
+    return res
 
 
 def _relecture(rd, entry, history, scenes, restore, edit_info, label, tts, render, probe, concat, voice, lexicon, lexicon_for=None, on_fail: str = "failed") -> dict:  # noqa: ANN001

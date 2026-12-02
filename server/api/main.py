@@ -579,11 +579,11 @@ def create_app(
     async def edit_scene(request: Request, job_id: str, n: str):
         """[저장하고 이 씬 다시 만들기]: 검사를 통과하면 202 를 돌려주고 뒤에서 그 씬만 다시 만든다. 진행은 GET /api/jobs/{id} 의 edit."""
         # subtitle: 선택 자막 크기, no_cue: 일부러 뺀 강조, placement: 선택 화면 배치 (모두 없으면 지금과 같다)
-        script, subtitle, no_cue, placement = await read_script(request, scene_layout.parse_edit)
+        script, subtitle, no_cue, placement, screen = await read_script(request, scene_layout.parse_edit)  # screen: 화면 글 (api/scene_text.py)
 
         def work() -> dict:
             with approve_lock:  # 같은 작업의 다른 수정, 목차 저장과 겹치지 않게
-                return scene_edit.start_edit(job_id, n, script, manager, usage, subtitle=subtitle, no_cue=no_cue, placement=placement)
+                return scene_edit.start_edit(job_id, n, script, manager, usage, subtitle=subtitle, no_cue=no_cue, placement=placement, screen=screen)
 
         res = await run_in_threadpool(work)
         if res["state"] == "done":  # 바뀐 게 없어 다시 만들지 않았다 (202 대신 200)

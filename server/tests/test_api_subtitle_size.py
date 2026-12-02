@@ -202,12 +202,12 @@ def test_same_size_with_a_new_script_is_a_plain_script_edit(burn):
     ({"subtitle": {"scale": 100, "lift": "10"}}, 400, "bad_subtitle"),
     ({"subtitle": {"scale": 120}, "tts": "real"}, 400, "bad_request"),
     ({"subtitle": {"scale": 120}, "allow_real": True}, 400, "bad_request"),
-    ({"subtitle": {"scale": 120}, "title": "새 제목"}, 400, "bad_request"),
+    ({"subtitle": {"scale": 120}, "color": "red"}, 400, "bad_request"),  # 화면 글(title 등)은 받는다 (test_api_scene_text)
     ({"subtitle": {"scale": 120}, "script": 5}, 400, "bad_request"),
     ({"subtitle": {"scale": 120}, "script": ""}, 422, "script_invalid"),
     ({"script": "x", "tts": "real"}, 400, "bad_request"),
     ({"script": "x", "allow_real": True}, 400, "bad_request"),
-    ({"script": "x", "title": "새 제목"}, 400, "bad_request"),
+    ({"script": "x", "color": "red"}, 400, "bad_request"),
     ({}, 400, "bad_request"),
 ])  # fmt: skip
 def test_bad_bodies_are_refused_without_writing(burn, body, status, code):
