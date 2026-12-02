@@ -13,6 +13,8 @@ const PLACEABLE = {
   title_bullets: ['title', 'body'], image_focus: ['title', 'image', 'body'], slide_image: [], steps: ['title', 'body'], cards: ['title', 'body'],
   section_title: ['title'], big_statement: ['title', 'body'], definition: ['title', 'body'], checklist: ['title', 'body'],
 }
+// 화면 글 고치기: 기본 템플릿의 칸별 글자 수 (서버 media/templates.py 의 item_chars. 샘플 장면의 템플릿만)
+const ITEM_CHARS = { checklist: [24, 24, 24, 24], big_statement: [40], definition: [15, 45] }
 data.scenes.forEach((s) => { s.placeable = (PLACEABLE[s.template] || ['title', 'body']).filter((b) => b !== 'body' || s.items.some((x) => x !== '그림')) })
 if (FAKE_VIDEO) data.lectures.forEach((l) => { l.video_url = FAKE_VIDEO })
 let edit = null // {state, scene, error} — 서버의 GET /api/jobs/{id} 의 edit 필드 흉내
@@ -82,6 +84,7 @@ export async function getStage(_jobId, n) {
     },
     placeable: scene.placeable,
     subtitle_line: first,
+    text_rules: { title_chars: 40, explainer: false, item_chars: bullets.map((_, i) => ITEM_CHARS[scene.template]?.[i] ?? 15) }, // 서버 max_item_chars 와 같은 표
   }
 }
 

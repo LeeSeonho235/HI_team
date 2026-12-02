@@ -151,15 +151,16 @@ export const checkScene = (jobId, n, script, noCue) => (SCENE_EDIT_FAKE
 // [저장하고 이 씬 다시 만들기]: 202 {job_id, state: running}. 진행은 getEditState 로 본다
 // subtitle(선택): 자막 크기 {scale}. 없으면 본문이 지금과 같은 {script}, 있으면 {script?, subtitle} (script 가 없으면 크기만 바꾼다)
 // placement(선택): 화면 배치 {title|body|image: {dx, dy, s}} ({} 이면 기본 자리로). 있으면 본문에 더한다 (script 가 없으면 배치만 바꾼다)
-export const editScene = (jobId, n, script, subtitle, noCue, placement) => (SCENE_EDIT_FAKE
+// screen(선택): 화면 글 {title?, bullets?, columns?, texts?, hub?, badge?, labels?} (바뀐 칸만). 본문에 그대로 펼친다
+export const editScene = (jobId, n, script, subtitle, noCue, placement, screen) => (SCENE_EDIT_FAKE
   ? fake().then((f) => f.editScene(jobId, n, script)).catch(rethrow)
-  : subtitle === undefined && placement === undefined ? postScript(sceneUrl(jobId, n, 'edit'), script, noCue)
-    : postEdit(sceneUrl(jobId, n, 'edit'), script, subtitle, noCue, placement))
-const postEdit = (url, script, subtitle, noCue, placement) => request(url, {
+  : subtitle === undefined && placement === undefined && !screen ? postScript(sceneUrl(jobId, n, 'edit'), script, noCue)
+    : postEdit(sceneUrl(jobId, n, 'edit'), script, subtitle, noCue, placement, screen))
+const postEdit = (url, script, subtitle, noCue, placement, screen) => request(url, {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
     ...(script !== undefined ? { script } : {}), ...(subtitle !== undefined ? { subtitle } : {}),
-    ...(noCue !== undefined ? { no_cue: noCue } : {}), ...(placement !== undefined ? { placement } : {}),
+    ...(noCue !== undefined ? { no_cue: noCue } : {}), ...(placement !== undefined ? { placement } : {}), ...screen,
   }),
 })
 // [화면 배치] 편집 화면: 렌더러 Scene 에 넘길 props(소리·강조 시각 없음)와 가장 넓은 자막 한 줄 {props, placeable, subtitle_line}
