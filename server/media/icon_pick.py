@@ -1,6 +1,6 @@
 """설명형 장면 항목의 아이콘 고르기. 이름은 renderer/src/icons/catalog.json(허용 목록) 안에서만 고른다.
 
-규칙(mock, 결정적): 항목의 머리(콜론·대시·여는 괄호 앞, 없으면 전체)에 카탈로그의 뜻(ko)이 낱말 시작으로 나오거나, 영어 이름이 항목의 영어 낱말과 같으면 후보다.
+규칙(mock, 결정적): 항목의 머리(콜론·대시·여는 괄호 앞, 없으면 전체. 머리에 후보가 없으면 괄호 덧붙임을 지우고 다시)에 카탈로그의 뜻(ko)이 낱말 시작으로 나오거나, 영어 이름이 항목의 영어 낱말과 같으면 후보다.
 다른 후보 안에 들어 있는 짧은 후보(예: "사람들" 안의 "사람")는 버리고, 남은 후보가 정확히 하나일 때만 고른다.
 뜻이 너무 넓은 낱말(AMBIGUOUS_KO)은 규칙으로 고르지 않는다. 확실하지 않으면 null 이다.
 LLM(real): 덱 하나에 한 번 호출해 모든 항목을 고르게 하고, 목록 밖 이름은 null 로 바꾼다 (프롬프트 server/prompts/icons.md).
@@ -27,6 +27,9 @@ AMBIGUOUS_KO = frozenset({
 # 항목의 머리와 설명을 나누는 기호. 설명 부분의 낱말은 그 항목의 뜻이 아닐 때가 많다 ("공개 금지 — 코드·문서에 ...")
 _HEAD_SPLIT = re.compile(r"\s*(?:[:：(（]|\s[—–-]\s|[—–])")
 _EN_WORD = re.compile(r"[a-z]+")
+# 괄호 덧붙임 ("모래시계소프트(가상) 정보 보안 수칙"의 "(가상)"). 머리에 후보가 없을 때만 지우고 머리를 다시 찾는다.
+# 괄호 뒤가 띄어쓰기·글 끝일 때만 덧붙임으로 본다 ("…(가상)의 임직원, … 회사 정보" 처럼 조사가 붙은 긴 설명 문장은 그대로)
+_PAREN_NOTE = re.compile(r"\s*[(（][^()（）]*[)）](?=\s|$)")
 EN_BASE = 1_000_000
 
 
@@ -80,8 +83,14 @@ def head(text: str) -> str:
 
 
 def rule_icon(text: str) -> str | None:
-    """항목 글 하나의 아이콘 (확실할 때만, 아니면 None)."""
+    """항목 글 하나의 아이콘 (확실할 때만, 아니면 None).
+
+    머리에 후보가 없고 글에 괄호 덧붙임(뒤가 띄어쓰기·글 끝)이 있으면, 괄호를 지운 글의 머리로 한 번 더 찾는다
+    (머리가 회사 이름 같은 고유명사라 빈칸이 되던 항목. 머리에서 찾던 항목과 콜론·대시 뒤 설명은 그대로 보지 않는다).
+    """
     ms = _matches(head(text))
+    if not ms and (plain := _PAREN_NOTE.sub("", text)) != text:
+        ms = _matches(head(plain))
     kept = [m for m in ms if not any(o is not m and o[0] <= m[0] and m[1] <= o[1] and (o[1] - o[0]) > (m[1] - m[0]) for o in ms)]
     names = {m[2] for m in kept}
     return next(iter(names)) if len(names) == 1 else None
