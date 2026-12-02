@@ -24,6 +24,7 @@ import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
 import VideoPlayer from './VideoPlayer'
 import { lecturePreview } from '../lib/playerPreview'
+import { URL_REFRESH_MS, expiresSoon, urlExpiry, withFreshLectures } from '../lib/signedUrl'
 import BackIcon from './BackIcon'
 
 // [화면 배치] 편집 화면: 렌더러(@remotion/player)를 함께 불러오므로 누를 때만 따로 받는다 (평소 페이지 크기는 그대로)
@@ -504,6 +505,21 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     .catch((e) => alive.current && setLoadError(errorText(e.code))), [jobId, showScene])
 
   useEffect(() => { load(null) }, [load])
+
+  // 영상·미리보기·자막 주소만 새로 받는다 (로그인이 켜진 서버의 서명 주소는 1시간 뒤 만료된다). 장면·고쳐 둔 것은 그대로.
+  // 같은 영상이면 VideoPlayer 가 <video> 를 새로 만들지 않고 주소만 바꿔 재생 위치를 이어 간다. 실패하면 다음 기회에 (오류 표시는 그대로)
+  const refreshUrls = useCallback(() => getScenes(jobId)
+    .then((fresh) => { if (alive.current) setData((d) => withFreshLectures(d, fresh)) })
+    .catch(() => {}), [jobId])
+  // 화면을 열어 두는 동안: 만료되기 전에 주기적으로 (결과 화면의 App 과 같은 간격). 서명이 없는 주소(로그인이 꺼진 서버)는 받지 않는다
+  const rebuildingRef = useRef(false) // 다시 만드는 중에는 주소를 새로 받지 않는다 (끝나면 load 가 새로 읽는다)
+  rebuildingRef.current = Boolean(rebuilding)
+  const signed = Boolean(data && (data.lectures || []).some((l) => urlExpiry(l.video_url) !== null))
+  useEffect(() => {
+    if (!signed) return undefined
+    const timer = setInterval(() => { if (!rebuildingRef.current) refreshUrls() }, URL_REFRESH_MS)
+    return () => clearInterval(timer)
+  }, [signed, refreshUrls])
   const checkPron = useCallback((entries) => checkPronunciation(jobId, entries, true), [jobId]) // 발음 교정의 [검사] (입력마다 새로 만들지 않게)
 
   // 다시 만드는 진행: 작업 상태의 edit 필드를 폴링한다 (작업 전체 state 도 running 이 되므로 App 은 끝난 뒤에 새로 읽는다)
@@ -725,7 +741,12 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     setPhotoNotice(null)
     setLayoutOpen({ pick })
   }
+  // 화면 배치를 닫으면 숨겨 두었던 영상이 다시 보인다: 그사이 주소가 만료됐(거나 곧 만료되)면 새 주소로 바꾼다
+  function refreshIfExpired() {
+    if (lecture && expiresSoon(lecture.video_url)) refreshUrls()
+  }
   function applyLayout(placement, texts) {
+    refreshIfExpired()
     const n = scene.n
     setLayoutDrafts((d) => ({ ...d, [n]: placement }))
     setTextDrafts((d) => { const { [n]: _old, ...rest } = d; return texts ? { ...rest, [n]: texts } : rest })
@@ -735,6 +756,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
       : `장면 ${n}에 적용했어요. [이대로 만들기]를 누르면 이 장면만 다시 만들어요${texts ? '. 화면 글만 바뀌고 대본(목소리)은 그대로예요' : ''}`)
   }
   function closeLayout(discarded) {
+    refreshIfExpired()
     setLayoutOpen(null)
     if (discarded) showToast('적용하지 않은 것은 버렸어요')
   }
@@ -1250,6 +1272,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               videoKey={videoKey} videoRef={videoRef}
               min={scene.start_sec} max={scene.start_sec + scene.duration_sec - SCENE_END_EARLY - 0.1}
               src={lecture.video_url}
+              onRetry={refreshUrls} // [다시 불러오기]: 새 서명 주소를 받아 온다 (만료된 같은 주소로 다시 부르지 않게)
               chapters={lecture.chapters} preview={lecturePreview(lecture)}
               subtitle={{ open: sizeOpen, controls: 'subtitle-size', onToggle: () => setSizeOpen((o) => !o) }}
               layout={{ open: editingLayout, blocked: layoutBlocked, controls: 'layout-edit', onToggle: () => openLayout() }}
