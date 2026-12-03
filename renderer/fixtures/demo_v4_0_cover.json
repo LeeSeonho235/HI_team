@@ -1,0 +1,27 @@
+{
+  "template": "section_title",
+  "layoutVersion": 4,
+  "v4": "cover",
+  "transition": "fade",
+  "brand": "EduStudio",
+  "title": "교육용 영상 스튜디오 사용 제한 안내",
+  "titleLines": [
+    "교육용 영상 스튜디오",
+    "사용 제한 안내"
+  ],
+  "subtitle": "지금의 제한, 기업 도입 후 달라지는 점, 상업 이용 조건",
+  "bullets": [],
+  "cues": [],
+  "slideIn": false,
+  "subtitles": [
+    {
+      "start": 0.3,
+      "end": 4.6,
+      "lines": [
+        "교육용 영상 스튜디오의 사용 제한을 안내합니다"
+      ]
+    }
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5
+}

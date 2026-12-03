@@ -1,0 +1,26 @@
+{
+  "template": "section_title",
+  "layoutVersion": 4,
+  "v4": "callout",
+  "transition": "zoom-soft",
+  "chip": "핵심 안내",
+  "title": "바꾼 장면만 다시 그려요",
+  "calloutLines": [
+    "수정이 필요할 때는",
+    "바꾼 장면만 다시 그려요"
+  ],
+  "subtitle": "전체 영상을 처음부터 다시 만들지 않아도 바로 반영됩니다",
+  "bullets": [],
+  "cues": [],
+  "subtitles": [
+    {
+      "start": 0.3,
+      "end": 4.6,
+      "lines": [
+        "수정이 필요하면 전체가 아니라 바꾼 장면만 다시 그려 이어 붙여요"
+      ]
+    }
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5
+}

@@ -1,0 +1,28 @@
+{
+  "template": "explain_lines",
+  "layoutVersion": 4,
+  "v4": "bento",
+  "transition": "fade",
+  "chip": "사용 안내",
+  "title": "사용할 때 알아 둘 점",
+  "bullets": [
+    "한 번에 한 명만 영상을 만들 수 있어요",
+    "영상 한 편은 최대 12장면까지예요",
+    "수정은 다섯 번까지 할 수 있어요",
+    "하루에 세 편까지 만들 수 있어요"
+  ],
+  "cues": [
+    { "t": 0.7, "target": "e1", "action": "highlight" },
+    { "t": 1.7, "target": "e2", "action": "highlight" },
+    { "t": 2.7, "target": "e3", "action": "highlight" },
+    { "t": 3.7, "target": "e4", "action": "highlight" }
+  ],
+  "subtitles": [
+    { "start": 0.3, "end": 1.6, "lines": ["한 번에 한 명만 영상을 만들 수 있어요"] },
+    { "start": 1.7, "end": 2.6, "lines": ["영상 한 편은 최대 12장면까지 만들어요"] },
+    { "start": 2.7, "end": 3.6, "lines": ["수정은 다섯 번까지 할 수 있어요"] },
+    { "start": 3.7, "end": 4.7, "lines": ["하루에 세 편까지 만들 수 있어요"] }
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5
+}
