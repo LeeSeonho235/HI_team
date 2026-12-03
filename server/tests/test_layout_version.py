@@ -24,7 +24,7 @@ def test_doc_flow_new_job_has_layout_version_doc_end_to_end(tmp_path, outline_pa
     out = tmp_path / "out"
     scenes_in = json.loads((out / "1_scenes" / "scenes_input.json").read_text())["scenes"]
     script = json.loads((out / "2_script" / "scenes.json").read_text())["scenes"]
-    assert LAYOUT_VERSION_DOC == 3
+    assert LAYOUT_VERSION_DOC == 4
     assert all(s["layout_version"] == LAYOUT_VERSION_DOC for s in scenes_in + script)
     props = props_of(out / "3_lecture")
     assert props and all(p["layoutVersion"] == LAYOUT_VERSION_DOC for p in props if p["template"] in EXPLAINER)

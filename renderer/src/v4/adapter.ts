@@ -5,9 +5,98 @@ import type {
   ExplainFlowProps,
   ExplainLinesProps,
   ExplainSlideProps,
+  ExplainTableProps,
   SceneProps,
 } from "../types";
-import type { V4Props } from "./common";
+import type { V4BarItem, V4Props } from "./common";
+
+const METRIC_RE = /(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(장면|편|번|회|분|초|시간|일|주|개월|명|개|건|단계|가지|배|%|만원|억원|천원|원|MB|GB|KB|TB|px|점)/g;
+const YEAR_RE = /\b(19|20)\d{2}\s*년/;
+
+type MetricHit = { num: string; value: number; unit: string; caption: string };
+
+const cleanCaption = (raw: string): string =>
+  raw
+    .replace(/^[\s:：\-—·]+/, "")
+    .replace(/[\s:：\-—·.,!?]+$/, "")
+    .replace(/\s*(까지|이상|이하|이내|안팎|정도)?\s*(만들어요|할 수 있어요|가능해요|걸려요|필요해요|예요|이에요|입니다|됩니다|돼요)\s*$/u, "")
+    .replace(/\s*(최대|약|총)\s*$/u, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+const extractMetric = (text: string): MetricHit | null => {
+  if (YEAR_RE.test(text)) return null;
+  const matches = Array.from(text.matchAll(METRIC_RE));
+  if (matches.length !== 1) return null;
+  const m = matches[0];
+  const num = m[1];
+  const unit = m[2];
+  const value = Number(num.replace(/,/g, ""));
+  if (!Number.isFinite(value) || value <= 0) return null;
+
+  let caption = "";
+  for (const sep of [" — ", " - ", ": ", "："]) {
+    const idx = text.indexOf(sep);
+    if (idx > 0) {
+      const left = text.slice(0, idx).trim();
+      const right = text.slice(idx + sep.length).trim();
+      if (right.includes(m[0]) && !left.includes(m[0])) {
+        caption = cleanCaption(left);
+        break;
+      }
+    }
+  }
+  if (!caption) {
+    const before = text.slice(0, m.index ?? 0);
+    const after = text.slice((m.index ?? 0) + m[0].length);
+    caption = cleanCaption(`${before} ${after}`);
+  }
+  if (caption.length < 2 || caption.length > 22) return null;
+  return { num, value, unit, caption };
+};
+
+const extractTableBars = (ex: ExplainTableProps): V4BarItem[] | null => {
+  if (!ex.texts || ex.texts.length < 2 || ex.texts.length > 4) return null;
+  if (ex.bullets.length !== ex.texts.length) return null;
+  // 2열 수치 표(columns 2개: 항목 + 값 -> texts 각 행 1칸 또는 2칸)에서 같은 단위 수치를 감지한다.
+  const valueIdx = ex.texts[0]?.length === 1 ? 0 : ex.texts[0]?.length === 2 ? 1 : -1;
+  if (valueIdx < 0) return null;
+
+  const parsed: { label: string; note?: string; value: number; unit: string }[] = [];
+  for (let i = 0; i < ex.bullets.length; i += 1) {
+    const cell = ex.texts[i]?.[valueIdx] ?? "";
+    const matches = Array.from(cell.matchAll(METRIC_RE));
+    if (matches.length !== 1) return null;
+    const value = Number(matches[0][1].replace(/,/g, ""));
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const note = valueIdx === 1 ? ex.texts[i]?.[0]?.trim() : undefined;
+    parsed.push({ label: ex.bullets[i], note: note && note !== ex.bullets[i] ? note : undefined, value, unit: matches[0][2] });
+  }
+  const unit = parsed[0].unit;
+  if (!parsed.every((p) => p.unit === unit)) return null;
+  if (new Set(parsed.map((p) => p.value)).size < 2) return null;
+  const max = Math.max(...parsed.map((p) => p.value));
+  return parsed.map((p) => ({ label: p.label, note: p.note, value: p.value, max, unit: p.unit }));
+};
+
+const splitTitleLines = (title: string): string[] => {
+  const t = title.trim();
+  if (t.length <= 12 || !t.includes(" ")) return [t];
+  const mid = Math.floor(t.length / 2);
+  let best = -1;
+  let bestDist = Infinity;
+  for (let i = 1; i < t.length - 1; i += 1) {
+    if (t[i] === " ") {
+      const d = Math.abs(i - mid);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    }
+  }
+  if (best < 0) return [t];
+  return [t.slice(0, best).trim(), t.slice(best + 1).trim()];
+};
 
 const splitStep = (raw: string): { title: string; desc: string } => {
   for (const sep of [" — ", " - ", ": "]) {
@@ -19,8 +108,8 @@ const splitStep = (raw: string): { title: string; desc: string } => {
   return { title: raw, desc: "" };
 };
 
-// 서버가 보내는 기존 설명형 SceneProps(layoutVersion: 4, v4 키 없음)를 v4 벤토 컴포넌트용 V4Props 로 변환한다.
-// 표(explain_table)·방사형(explain_fanout)처럼 전용 구조가 필요한 템플릿은 null 을 돌려 기존 v3 로 안전하게 폴백한다.
+// 서버가 보내는 기존 SceneProps(layoutVersion: 4, v4 키 없음)를 v4 벤토 컴포넌트 10종으로 자동 변환한다.
+// 일반 글 표(explain_table)·방사형(explain_fanout)처럼 전용 구조가 필요한 경우 null 을 돌려 기존 v3 로 안전하게 폴백한다.
 export const adaptToV4 = (p: SceneProps): V4Props | null => {
   const raw = p as unknown as Partial<V4Props> & ExplainSlideProps;
   if (raw.v4) return raw as V4Props;
@@ -35,17 +124,46 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
   };
 
   switch (p.template) {
+    case "section_title":
+      return {
+        ...base,
+        v4: "cover",
+        brand: "EduStudio",
+        titleLines: splitTitleLines(p.title),
+        subtitle: raw.label,
+        slideIn: raw.slideIn ?? false,
+      };
+
     case "explain_lines": {
       const ex = p as ExplainLinesProps;
       const n = ex.bullets.length;
       if (n === 1) {
-        return {
-          ...base,
-          v4: "callout",
-          chip: raw.label ?? "핵심 안내",
-          calloutLines: [p.title],
-          subtitle: ex.bullets[0],
-        };
+        return { ...base, v4: "columns", bullets: ex.bullets };
+      }
+      // 수치 항목 자동 감지: 같은 단위 비교 -> 가로 막대 그래프, 서로 다른 단위 2~3개 -> 큰 숫자
+      if (n >= 2 && n <= 4 && !ex.preview) {
+        const hits = ex.bullets.map(extractMetric);
+        if (hits.every((h): h is MetricHit => h !== null)) {
+          const sameUnit = hits.every((h) => h.unit === hits[0].unit);
+          const distinctValues = new Set(hits.map((h) => h.value)).size >= 2;
+          if (sameUnit && distinctValues) {
+            const max = Math.max(...hits.map((h) => h.value));
+            return {
+              ...base,
+              v4: "bar_chart",
+              bullets: ex.bullets,
+              bars: hits.map((h) => ({ label: h.caption, value: h.value, max, unit: h.unit })),
+            };
+          }
+          if (n <= 3 && !sameUnit) {
+            return {
+              ...base,
+              v4: "big_numbers",
+              bullets: ex.bullets,
+              numbers: hits.map((h) => ({ num: h.num, unit: h.unit, caption: h.caption })),
+            };
+          }
+        }
       }
       if (n === 2 || ex.preview || ex.tones?.includes("warn")) {
         return { ...base, v4: "list_red", bullets: ex.bullets };
@@ -54,6 +172,14 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
         return { ...base, v4: "columns", bullets: ex.bullets };
       }
       return { ...base, v4: "bento", bullets: ex.bullets };
+    }
+
+    case "explain_table": {
+      const bars = extractTableBars(p as ExplainTableProps);
+      if (bars) {
+        return { ...base, v4: "bar_chart", bullets: (p as ExplainTableProps).bullets, bars };
+      }
+      return null;
     }
 
     case "explain_flow": {
