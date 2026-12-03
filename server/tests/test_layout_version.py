@@ -54,12 +54,12 @@ def test_scene_edit_keeps_layout_version(tmp_path, outline_path, sources_path): 
 BASE = {"title": "제목", "script": "{{e1}}가나다 라마바.", "template": "explain_lines", "bullets": ["가나다"]}
 
 
-@pytest.mark.parametrize("value", [1, 2, 3, None])
+@pytest.mark.parametrize("value", [1, 2, 3, 4, None])
 def test_layout_version_accepted(value):
     validate_input({**BASE, **({} if value is None else {"layout_version": value})})
 
 
-@pytest.mark.parametrize("value", [0, 4, "2", True, 2.0])
+@pytest.mark.parametrize("value", [0, 5, "2", True, 2.0])
 def test_layout_version_rejected(value):
     with pytest.raises(SceneInputError, match="layout_version"):
         validate_input({**BASE, "layout_version": value})

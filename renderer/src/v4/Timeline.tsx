@@ -94,8 +94,8 @@ export const Timeline = ({ title, chip, steps = [], cues, durationInSeconds, v4T
                     </div>
                   </div>
                   <div>
-                    <div style={{ fontSize: 38, lineHeight: "50px", fontWeight: W.bold, color: textOn(h), ...TEXT }}>{st.title}</div>
-                    <div style={{ marginTop: 14, fontSize: 28, lineHeight: "40px", fontWeight: W.medium, color: textOn(h, V4.sub, "rgba(255, 255, 255, 0.9)"), ...TEXT }}>{st.desc}</div>
+                    <div style={{ fontSize: st.desc ? 38 : 40, lineHeight: st.desc ? "50px" : "54px", fontWeight: W.bold, color: textOn(h), ...TEXT }}>{st.title}</div>
+                    {st.desc ? <div style={{ marginTop: 14, fontSize: 28, lineHeight: "40px", fontWeight: W.medium, color: textOn(h, V4.sub, "rgba(255, 255, 255, 0.9)"), ...TEXT }}>{st.desc}</div> : null}
                   </div>
                 </div>
               </V4Card>

@@ -1,6 +1,8 @@
 import type { ReactElement } from "react";
 import { AbsoluteFill } from "remotion";
-import type { SceneProps } from "../types";
+import { EXPLAINER_LAYOUTS } from "../explainer/layouts";
+import type { SceneProps, TemplateName } from "../types";
+import { adaptToV4 } from "./adapter";
 import { BarChart } from "./BarChart";
 import { Bento } from "./Bento";
 import { BigNumbers } from "./BigNumbers";
@@ -15,7 +17,9 @@ import { Timeline } from "./Timeline";
 import { V4, isLayoutV4 } from "./tokens";
 import { V4Transition, type V4TransitionKind } from "./transitions";
 
-// 배치 버전 4 (시연용): Scene.tsx 가 props.layoutVersion === 4 일 때만 이 표를 쓴다. 모습은 props.v4 로 고른다.
+// 배치 버전 4: Scene.tsx 가 props.layoutVersion === 4 일 때 이 표를 쓴다.
+// v4 키가 있으면 시연·직접 지정 모드로, 없으면 adapter.ts 로 기존 서버 템플릿을 자동 변환한다.
+// 변환 대상이 아닌 템플릿(explain_table·explain_fanout 등)은 기존 v3 렌더러로 안전하게 폴백한다.
 const KINDS: Record<V4Kind, (p: V4Props) => ReactElement> = {
   cover: Cover,
   list_red: ListRed,
@@ -42,11 +46,24 @@ const DEFAULT_TRANSITION: Record<V4Kind, V4TransitionKind> = {
   label_rows: "fade",
 };
 
+const fallbackV3 = (p: SceneProps) => {
+  const key = (p.template ?? "title_bullets") as TemplateName;
+  const layout = EXPLAINER_LAYOUTS[key];
+  if (!layout) return null;
+  const v3Props = { ...p, layoutVersion: 3 } as SceneProps;
+  return { layout, props: v3Props };
+};
+
 export const isV4Scene = (p: SceneProps) => isLayoutV4((p as { layoutVersion?: unknown }).layoutVersion);
 
 export const V4_LAYOUT = {
   render: (p: SceneProps) => {
-    const v = p as unknown as V4Props;
+    const v = adaptToV4(p);
+    if (!v) {
+      const fb = fallbackV3(p);
+      if (fb) return fb.layout.render(fb.props);
+      throw new Error(`배치 버전 4 에서 지원하지 않는 템플릿: ${String(p.template)}`);
+    }
     const Kind = KINDS[v.v4];
     if (!Kind) throw new Error(`배치 버전 4 에 없는 모습: ${String(v.v4)}`);
     const kind = v.transition ?? DEFAULT_TRANSITION[v.v4] ?? "slide-left";
@@ -62,5 +79,12 @@ export const V4_LAYOUT = {
     );
   },
   bg: () => V4.bg,
-  fadeOut: (p: SceneProps) => (p as unknown as V4Props).slideOut === false,
+  fadeOut: (p: SceneProps) => {
+    const v = adaptToV4(p);
+    if (!v) {
+      const fb = fallbackV3(p);
+      return fb?.layout.fadeOut ? fb.layout.fadeOut(fb.props) : true;
+    }
+    return v.slideOut === false;
+  },
 };

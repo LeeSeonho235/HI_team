@@ -90,7 +90,7 @@ EXPLAINER_DEFAULT_THEME = "navy"
 # 2: explain_lines·explain_checklist·explain_callout 본문 세로 배치 + 체크 표 폭 1600.
 # 3: 2 의 배치 + 영상미 (회백색 배경, 카드, 숫자 카운트업, 형광펜 등. renderer/src/explainer/v3.tsx). 글 폭·글자 크기 단계·한도는 그대로.
 # 문서 흐름 새 작업만 LAYOUT_VERSION_DOC 을 넣는다 (pipeline.outline_to_scenes). 되돌리기: LAYOUT_VERSION_DOC 을 2 로 (이미 3 인 작업은 계속 렌더·수정된다).
-LAYOUT_VERSIONS = (1, 2, 3)
+LAYOUT_VERSIONS = (1, 2, 3, 4)
 LAYOUT_VERSION_DOC = 3
 
 # 렌더러(renderer/src)에 실제로 구현된 템플릿. renderer/src/Scene.tsx 의 LAYOUTS 키와 같아야 한다 (테스트가 확인).
