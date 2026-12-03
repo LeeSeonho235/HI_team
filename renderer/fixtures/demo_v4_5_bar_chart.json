@@ -1,0 +1,30 @@
+{
+  "template": "explain_lines",
+  "layoutVersion": 4,
+  "v4": "bar_chart",
+  "transition": "slide-left",
+  "chip": "효과 비교",
+  "title": "기존 방식과 제작 시간 비교",
+  "bullets": [
+    "기존 수작업 180분",
+    "일반 영상 편집 60분",
+    "EduStudio 8분"
+  ],
+  "bars": [
+    { "label": "기존 수작업", "note": "기획·녹음·편집 직접 진행", "value": 180, "max": 180, "unit": "분" },
+    { "label": "일반 영상 편집", "note": "슬라이드 변환 후 수정", "value": 60, "max": 180, "unit": "분" },
+    { "label": "EduStudio", "note": "문서 업로드 후 자동 완성", "value": 8, "max": 180, "unit": "분" }
+  ],
+  "cues": [
+    { "t": 0.8, "target": "e1", "action": "highlight" },
+    { "t": 2.0, "target": "e2", "action": "highlight" },
+    { "t": 3.2, "target": "e3", "action": "highlight" }
+  ],
+  "subtitles": [
+    { "start": 0.3, "end": 1.9, "lines": ["직접 제작하면 한 편에 약 180분이 걸려요"] },
+    { "start": 2.0, "end": 3.1, "lines": ["일반 편집 도구를 써도 60분 안팎이 필요해요"] },
+    { "start": 3.2, "end": 4.7, "lines": ["EduStudio에서는 8분 만에 초안을 완성해요"] }
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5
+}

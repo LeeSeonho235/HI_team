@@ -1,0 +1,45 @@
+import { useCurrentFrame } from "remotion";
+import { TEXT, V4Card, V4Frame, V4Header, itemEnter, nn, textOn, useCueState, type V4Props } from "./common";
+import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
+
+// 벤토 격자: 왼쪽 큰 칸(첫 항목) + 오른쪽 작은 칸 세로. 지금 읽는 카드 1개만 강조 그라데이션 + 흰 글자.
+const BIG_W = 720;
+export const Bento = ({ title, chip, bullets = [], cues, durationInSeconds, v4Theme, enterStyle = "up", audioSrc }: V4Props) => {
+  const frame = useCurrentFrame();
+  const accent = resolveV4Accent(v4Theme);
+  const n = bullets.length;
+  const state = useCueState(n, cues, durationInSeconds);
+  const rest = bullets.slice(1);
+  const smallW = V4.innerW - BIG_W - V4.gap;
+  const smallH = Math.floor((CONTENT_H - (rest.length - 1) * V4.gap) / Math.max(rest.length, 1));
+  const e0 = itemEnter(frame, 0, enterStyle);
+  const h0 = state.highlight[0] ?? 0;
+  return (
+    <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
+      <V4Header chip={chip} title={title} accent={accent} />
+      <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop, display: "flex", gap: V4.gap }}>
+        <V4Card h={h0} accent={accent} style={{ width: BIG_W, height: CONTENT_H, ...e0 }}>
+          <div style={{ height: "100%", padding: "50px 48px 56px", boxSizing: "border-box", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+            <div style={{ fontSize: 88, lineHeight: "88px", fontWeight: W.light, letterSpacing: "-0.03em", color: textOn(h0, accent.main) }}>{nn(0)}</div>
+            <div style={{ fontSize: 44, lineHeight: "62px", fontWeight: h0 > 0.5 ? W.bold : W.medium, color: textOn(h0), ...TEXT }}>{bullets[0]}</div>
+          </div>
+        </V4Card>
+        <div style={{ display: "flex", flexDirection: "column", gap: V4.gap }}>
+          {rest.map((text, j) => {
+            const i = j + 1;
+            const e = itemEnter(frame, i, enterStyle);
+            const h = state.highlight[i] ?? 0;
+            return (
+              <V4Card key={i} h={h} accent={accent} style={{ width: smallW, height: smallH, ...e }}>
+                <div style={{ height: "100%", padding: "0 48px", display: "flex", alignItems: "center", gap: 32 }}>
+                  <div style={{ width: 72, flexShrink: 0, fontSize: 48, lineHeight: "48px", fontWeight: W.light, color: textOn(h, accent.main) }}>{nn(i)}</div>
+                  <div style={{ flex: 1, fontSize: 42, lineHeight: "56px", fontWeight: h > 0.5 ? W.bold : W.medium, color: textOn(h), ...TEXT }}>{text}</div>
+                </div>
+              </V4Card>
+            );
+          })}
+        </div>
+      </div>
+    </V4Frame>
+  );
+};

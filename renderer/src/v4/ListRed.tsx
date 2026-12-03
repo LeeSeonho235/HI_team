@@ -1,0 +1,34 @@
+import { useCurrentFrame } from "remotion";
+import { TEXT, V4Frame, V4Header, itemEnter, nn, useCueState, type V4Props } from "./common";
+import { CONTENT_H, V4, W, bgGradient, resolveV4Accent } from "./tokens";
+
+// 세로 목록 (강조 배경형): 바탕 전체 그라데이션, 흰 글자, 항목 사이 흰색 28% 선, 번호 "01" 얇게.
+// 지금 읽는 줄은 굵고 불투명하며 살짝 오른쪽으로 밀려 강조된다.
+export const ListRed = ({ title, chip, bullets = [], cues, durationInSeconds, v4Theme, enterStyle = "left", audioSrc }: V4Props) => {
+  const frame = useCurrentFrame();
+  const accent = resolveV4Accent(v4Theme);
+  const n = bullets.length;
+  const state = useCueState(n, cues, durationInSeconds);
+  const rowH = Math.floor(CONTENT_H / Math.max(n, 1));
+  return (
+    <V4Frame audioSrc={audioSrc} style={{ backgroundImage: bgGradient(accent) }}>
+      <V4Header chip={chip} title={title} onRed accent={accent} />
+      <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop, width: V4.innerW }}>
+        {bullets.map((text, i) => {
+          const e = itemEnter(frame, i, enterStyle);
+          const h = state.highlight[i];
+          const op = 1 - 0.42 * state.dim[i];
+          const nudge = h * 14;
+          const transform = `${e.transform ? `${e.transform} ` : ""}translate3d(${nudge.toFixed(1)}px, 0, 0)`;
+          return (
+            <div key={i} style={{ position: "relative", height: rowH, display: "flex", alignItems: "center", gap: 48, opacity: e.opacity * op, transform }}>
+              {i > 0 ? <div style={{ position: "absolute", left: 0, right: 0, top: 0, height: 2, backgroundColor: "rgba(255, 255, 255, 0.28)" }} /> : null}
+              <div style={{ width: 110, flexShrink: 0, fontSize: 64, lineHeight: "64px", fontWeight: W.light, color: V4.white, letterSpacing: "-0.02em" }}>{nn(i)}</div>
+              <div style={{ flex: 1, fontSize: 54, lineHeight: "68px", fontWeight: h > 0.5 ? W.bold : W.medium, color: V4.white, ...TEXT }}>{text}</div>
+            </div>
+          );
+        })}
+      </div>
+    </V4Frame>
+  );
+};

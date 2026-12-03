@@ -1,0 +1,25 @@
+{
+  "template": "explain_lines",
+  "layoutVersion": 4,
+  "v4": "columns",
+  "transition": "slide-up",
+  "chip": "제작 한도",
+  "title": "제작 한도는 세 가지예요",
+  "bullets": [
+    "영상 한 편은 최대 12장면까지 만들어요",
+    "수정은 한 영상에 다섯 번까지 할 수 있어요",
+    "하루에 세 편까지 만들 수 있어요"
+  ],
+  "cues": [
+    { "t": 0.8, "target": "e1", "action": "highlight" },
+    { "t": 2.0, "target": "e2", "action": "highlight" },
+    { "t": 3.2, "target": "e3", "action": "highlight" }
+  ],
+  "subtitles": [
+    { "start": 0.3, "end": 1.9, "lines": ["영상 한 편은 최대 12장면까지 만들어요"] },
+    { "start": 2.0, "end": 3.1, "lines": ["수정은 한 영상에 다섯 번까지 할 수 있어요"] },
+    { "start": 3.2, "end": 4.7, "lines": ["하루에 세 편까지 만들 수 있어요"] }
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5
+}

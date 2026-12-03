@@ -1,0 +1,34 @@
+{
+  "template": "explain_lines",
+  "layoutVersion": 4,
+  "v4": "timeline",
+  "transition": "slide-up",
+  "chip": "제작 흐름",
+  "title": "영상은 네 단계로 완성돼요",
+  "bullets": [
+    "자료 올리기",
+    "대본 확인",
+    "영상 생성",
+    "부분 수정"
+  ],
+  "steps": [
+    { "step": "STEP 01", "title": "자료 올리기", "desc": "문서나 PPT를 바로 넣어요", "icon": "upload" },
+    { "step": "STEP 02", "title": "대본 확인", "desc": "장면별 설명을 다듬어요", "icon": "edit" },
+    { "step": "STEP 03", "title": "영상 생성", "desc": "음성과 화면을 합쳐요", "icon": "play" },
+    { "step": "STEP 04", "title": "부분 수정", "desc": "고칠 장면만 다시 그려요", "icon": "refresh" }
+  ],
+  "cues": [
+    { "t": 0.7, "target": "e1", "action": "highlight" },
+    { "t": 1.7, "target": "e2", "action": "highlight" },
+    { "t": 2.7, "target": "e3", "action": "highlight" },
+    { "t": 3.7, "target": "e4", "action": "highlight" }
+  ],
+  "subtitles": [
+    { "start": 0.3, "end": 1.6, "lines": ["먼저 문서나 PPT 자료를 올려 주세요"] },
+    { "start": 1.7, "end": 2.6, "lines": ["자동으로 만든 장면별 대본을 확인해요"] },
+    { "start": 2.7, "end": 3.6, "lines": ["음성과 화면을 합쳐 영상을 만들어요"] },
+    { "start": 3.7, "end": 4.7, "lines": ["완성 뒤에는 고칠 장면만 다시 그려요"] }
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5
+}

@@ -1,0 +1,42 @@
+{
+  "template": "explain_lines",
+  "layoutVersion": 4,
+  "v4": "compare",
+  "transition": "slide-left",
+  "chip": "도입 전 · 후 비교",
+  "title": "기업 도입 후 이렇게 달라져요",
+  "bullets": [
+    "지금 무료 체험",
+    "기업 도입 후"
+  ],
+  "compare": {
+    "left": {
+      "badge": "BEFORE",
+      "heading": "지금 체험 환경",
+      "items": [
+        "한 번에 한 명만 영상 생성",
+        "하루 최대 세 편까지 제작",
+        "영상 한 편당 최대 다섯 번 수정"
+      ]
+    },
+    "right": {
+      "badge": "AFTER",
+      "heading": "기업 도입 후",
+      "items": [
+        "팀원 여러 명이 동시에 제작",
+        "조직 규모에 맞춰 편수 확장",
+        "부서별 브랜드 색상·서식 적용"
+      ]
+    }
+  },
+  "cues": [
+    { "t": 0.7, "target": "e1", "action": "highlight" },
+    { "t": 2.5, "target": "e2", "action": "highlight" }
+  ],
+  "subtitles": [
+    { "start": 0.3, "end": 2.4, "lines": ["체험 환경에서는 동시 제작과 하루 편수에 제한이 있어요"] },
+    { "start": 2.5, "end": 4.7, "lines": ["기업에 도입하면 동시 제작과 한도를 조직에 맞게 확장해요"] }
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5
+}

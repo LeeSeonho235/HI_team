@@ -10,6 +10,7 @@ import { SlideImage } from "./layouts/SlideImage";
 import { Steps } from "./layouts/Steps";
 import { TitleBulletsV2 } from "./layouts/TitleBulletsV2";
 import { EXPLAINER_LAYOUTS } from "./explainer/layouts";
+import { V4_LAYOUT, isV4Scene } from "./v4/layout";
 import { Subtitle } from "./subtitle/Subtitle";
 import { ThemeProvider } from "./theme/ThemeContext";
 import { resolveTheme, type Theme } from "./theme/palettes";
@@ -61,7 +62,8 @@ const FadeOut = ({ bg }: { bg: string }) => {
 
 export const Scene = (props: SceneProps) => {
   const name: TemplateName = props.template ?? "title_bullets";
-  const layout = LAYOUTS[name] ?? EXPLAINER_LAYOUTS[name]; // 설명형은 임시로 별도 표 (explainer/layouts.tsx, 서버 PR 에서 LAYOUTS 로 합친다)
+  // 배치 버전 4(시연용, layoutVersion === 4)만 v4/layout.tsx 로 간다. 서버는 1~3 만 보내므로 기존 장면은 아래 줄 그대로.
+  const layout = isV4Scene(props) ? V4_LAYOUT : LAYOUTS[name] ?? EXPLAINER_LAYOUTS[name]; // 설명형은 임시로 별도 표 (explainer/layouts.tsx, 서버 PR 에서 LAYOUTS 로 합친다)
   if (!layout) throw new Error(`렌더러에 아직 없는 템플릿: ${props.template}`);
   const theme = resolveTheme(props.theme);
   return (

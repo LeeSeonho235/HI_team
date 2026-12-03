@@ -1,0 +1,31 @@
+{
+  "template": "explain_lines",
+  "layoutVersion": 4,
+  "v4": "label_rows",
+  "transition": "fade",
+  "chip": "정리",
+  "title": "오늘의 정리",
+  "labels": [
+    "지금",
+    "기업 도입 후",
+    "상업 이용"
+  ],
+  "bullets": [
+    "한 번에 한 명",
+    "확장과 조정",
+    "유료 조건 확인"
+  ],
+  "cues": [
+    { "t": 0.8, "target": "e1", "action": "highlight" },
+    { "t": 2.0, "target": "e2", "action": "highlight" },
+    { "t": 3.2, "target": "e3", "action": "highlight" }
+  ],
+  "slideOut": false,
+  "subtitles": [
+    { "start": 0.3, "end": 1.9, "lines": ["지금은 한 번에 한 명만 영상을 만들 수 있어요"] },
+    { "start": 2.0, "end": 3.1, "lines": ["기업에 도입하면 한도를 유연하게 확장할 수 있어요"] },
+    { "start": 3.2, "end": 4.7, "lines": ["상업 이용 전에는 유료 조건을 먼저 확인해 주세요"] }
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5
+}

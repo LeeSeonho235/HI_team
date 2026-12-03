@@ -1,0 +1,167 @@
+import type { CSSProperties, ReactNode } from "react";
+import { AbsoluteFill, Audio, Easing, interpolate, interpolateColors, useCurrentFrame } from "remotion";
+import { cueState, resolveAudio, validCues } from "../layouts/TitleBullets";
+import { ENTER, enterV3 } from "../explainer/v3";
+import type { Cue, SceneBaseProps } from "../types";
+import { V4_FONT, ensureV4Fonts } from "./fonts";
+import type { V4IconName } from "./icons";
+import { V4, W, cardGradient, resolveV4Accent, type V4Accent } from "./tokens";
+import { useV4ImmediateHeader, type V4TransitionKind } from "./transitions";
+
+// 시연 fixture 가 넘기는 props (서버 계약 밖). template 은 기존 이름(section_title·explain_lines)을 쓰고, 모습은 v4 로 고른다.
+export type V4Kind = "cover" | "list_red" | "columns" | "bento" | "big_numbers" | "bar_chart" | "callout" | "timeline" | "compare" | "label_rows";
+export type V4EnterStyle = "up" | "left" | "scale";
+
+export type V4BarItem = { label: string; value: number; max?: number; unit: string; note?: string };
+export type V4StepItem = { step: string; title: string; desc: string; icon?: V4IconName };
+export type V4CompareSide = { badge: string; heading: string; items: string[] };
+
+export type V4Props = SceneBaseProps & {
+  template?: string;
+  layoutVersion: 4;
+  v4: V4Kind;
+  v4Theme?: string; // 선택 테마 ID ("lg_red" | "navy" | "teal" | "orange" | "burgundy")
+  transition?: V4TransitionKind;
+  enterStyle?: V4EnterStyle;
+  slideIn?: boolean;
+  slideOut?: boolean;
+  chip?: string; // 머리 알약 칩 글 ("제작 한도")
+  brand?: string; // 표지 좌상단 브랜드명 ("EduStudio")
+  bullets?: string[]; // 항목 (e1..eN)
+  titleLines?: string[]; // 표지 제목 줄
+  calloutLines?: string[]; // 핵심 1문장 배너 줄
+  subtitle?: string; // 표지·배너 부제
+  numbers?: { num: string; unit: string; caption: string }[]; // 큰 숫자 (bullets 와 같은 순서)
+  bars?: V4BarItem[]; // 가로 막대 그래프
+  steps?: V4StepItem[]; // 단계 흐름 타임라인
+  compare?: { left: V4CompareSide; right: V4CompareSide }; // 좌우 비교
+  labels?: string[]; // 라벨 알약 (bullets 와 같은 순서)
+};
+
+// 항목이 나타나는 프레임: 말하는 시각과 상관없이 처음에 차례로 (큐는 강조만 정한다).
+export const ENTER_BASE = 10;
+export const ENTER_STAGGER = 6;
+
+export const itemEnter = (frame: number, i: number, style: V4EnterStyle = "up"): { opacity: number; transform?: string } => {
+  const start = ENTER_BASE + i * ENTER_STAGGER;
+  if (style === "up") return enterV3(frame, start);
+  const p = interpolate(frame, [start, start + ENTER.frames], [0, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+    easing: Easing.out(Easing.cubic),
+  });
+  if (style === "left") {
+    return { opacity: p, transform: `translate3d(${((1 - p) * -44).toFixed(1)}px, 0, 0)` };
+  }
+  return { opacity: p, transform: `scale(${(0.93 + 0.07 * p).toFixed(4)})` };
+};
+
+// 큐 강조도 (0~1). cueState(9프레임 전환)를 그대로 쓴다: 지금 읽는 항목 highlight, 나머지 dim.
+export const useCueState = (n: number, cues: Cue[] | undefined, durationInSeconds: number) => {
+  const frame = useCurrentFrame();
+  return cueState(frame, n, validCues(cues, n, durationInSeconds));
+};
+
+export const textOn = (h: number, from: string = V4.text, to: string = V4.white) => interpolateColors(h, [0, 1], [from, to]);
+
+const keepAll: CSSProperties = { wordBreak: "keep-all", overflowWrap: "break-word", textWrap: "balance" };
+export const TEXT = keepAll;
+
+// 장면 바탕 + 오디오 + 글꼴. children 은 1920x1080 절대 배치.
+export const V4Frame = ({ audioSrc, children, style }: { audioSrc: string; children: ReactNode; style?: CSSProperties }) => {
+  ensureV4Fonts();
+  return (
+    <AbsoluteFill style={{ fontFamily: V4_FONT, color: V4.text, ...style }}>
+      <Audio src={resolveAudio(audioSrc)} />
+      {children}
+    </AbsoluteFill>
+  );
+};
+
+// 머리: y 96 알약 칩 + 아래 제목 76px Medium. onRed 면 반투명 흰 칩으로 자연스럽게 어우러진다.
+export const V4Header = ({ chip, title, onRed, accent }: { chip?: string; title: string; onRed?: boolean; accent?: V4Accent }) => {
+  const frame = useCurrentFrame();
+  const a = accent ?? resolveV4Accent();
+  const enter = enterV3(frame, useV4ImmediateHeader() ? -ENTER.frames : 0);
+  return (
+    <div style={{ position: "absolute", left: V4.padX, top: V4.chipTop, width: V4.innerW, ...enter }}>
+      {chip ? (
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 12,
+            height: V4.chipH,
+            boxSizing: "border-box",
+            padding: "0 24px 0 20px",
+            borderRadius: V4.chipH / 2,
+            backgroundColor: onRed ? "rgba(255, 255, 255, 0.16)" : V4.white,
+            border: onRed ? "1.5px solid rgba(255, 255, 255, 0.34)" : `1.5px solid ${V4.line}`,
+            fontSize: V4.chipText,
+            fontWeight: W.medium,
+            color: onRed ? V4.white : V4.text,
+            whiteSpace: "nowrap",
+          }}
+        >
+          <span style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: onRed ? V4.white : a.main }} />
+          {chip}
+        </div>
+      ) : null}
+      <h1
+        style={{
+          margin: `${V4.titleGap}px 0 0`,
+          fontSize: V4.titleSize,
+          lineHeight: `${V4.titleLineH}px`,
+          fontWeight: W.medium,
+          letterSpacing: "-0.02em",
+          color: onRed ? V4.white : V4.text,
+          ...keepAll,
+        }}
+      >
+        {title}
+      </h1>
+    </div>
+  );
+};
+
+// 카드: 흰색, 모서리 34. h(0~1)만큼 강조 그라데이션 층이 덮이고 살짝 떠오른다.
+export const V4Card = ({
+  h,
+  accent,
+  lift = true,
+  style,
+  children,
+}: {
+  h: number;
+  accent?: V4Accent;
+  lift?: boolean;
+  style?: CSSProperties;
+  children: ReactNode;
+}) => {
+  const a = accent ?? resolveV4Accent();
+  const liftY = lift ? -6 * h : 0;
+  const baseTransform = style?.transform;
+  const combinedTransform =
+    liftY !== 0 ? `${baseTransform ? `${baseTransform} ` : ""}translate3d(0, ${liftY.toFixed(1)}px, 0)` : baseTransform;
+  const boxShadow = h > 0.01 ? `0 20px 44px rgba(${a.shadowRgb}, ${(0.22 * h).toFixed(3)})` : "0 2px 10px rgba(15, 23, 42, 0.03)";
+  return (
+    <div
+      style={{
+        position: "relative",
+        boxSizing: "border-box",
+        borderRadius: V4.radius,
+        backgroundColor: V4.white,
+        overflow: "hidden",
+        boxShadow,
+        ...style,
+        transform: combinedTransform,
+      }}
+    >
+      {h > 0 ? <div style={{ position: "absolute", inset: 0, backgroundImage: cardGradient(a), opacity: h }} /> : null}
+      <div style={{ position: "relative", height: "100%", boxSizing: "border-box" }}>{children}</div>
+    </div>
+  );
+};
+
+// "01", "02" …
+export const nn = (i: number) => String(i + 1).padStart(2, "0");
