@@ -13,7 +13,8 @@ export const BigNumbers = ({ title, chip, numbers = [], cues, durationInSeconds,
   const accent = resolveV4Accent(v4Theme);
   const n = numbers.length;
   const state = useCueState(n, cues, durationInSeconds);
-  const smallW = Math.floor((V4.innerW - BIG_W - (n - 1) * V4.gap) / Math.max(n - 1, 1));
+  const bigW = n === 2 ? Math.floor((V4.innerW - V4.gap) / 2) : BIG_W;
+  const smallW = n === 2 ? bigW : Math.floor((V4.innerW - BIG_W - (n - 1) * V4.gap) / Math.max(n - 1, 1));
   const countP = (i: number) => progress(frame, ENTER_BASE + i * ENTER_STAGGER, COUNT.frames);
   return (
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
@@ -25,7 +26,7 @@ export const BigNumbers = ({ title, chip, numbers = [], cues, durationInSeconds,
           const e = itemEnter(frame, i, enterStyle);
           const size = big ? 260 : 200;
           return (
-            <V4Card key={i} h={h} accent={accent} style={{ width: big ? BIG_W : smallW, height: CONTENT_H, ...e }}>
+            <V4Card key={i} h={h} accent={accent} style={{ width: big ? bigW : smallW, height: CONTENT_H, ...e }}>
               <div style={{ height: "100%", padding: big ? "56px 56px 48px" : "56px 48px 48px", boxSizing: "border-box", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
                 <div style={{ fontSize: 42, lineHeight: "56px", fontWeight: W.medium, color: textOn(h, V4.sub, "rgba(255, 255, 255, 0.88)"), ...TEXT }}>{it.caption}</div>
                 <div style={{ display: "flex", alignItems: "baseline", gap: 16, whiteSpace: "nowrap" }}>

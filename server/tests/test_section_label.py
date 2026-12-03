@@ -28,7 +28,7 @@ def test_section_label_off_below_version_3():
 
 
 def test_doc_flow_body_scenes_have_section_label(tmp_path, outline_path, sources_path):  # noqa: F811
-    assert LAYOUT_VERSION_DOC == 3
+    assert LAYOUT_VERSION_DOC == 4
     run(tmp_path, outline_path, sources_path)
     out = tmp_path / "out"
     scenes = json.loads((out / "1_scenes" / "scenes_input.json").read_text())["scenes"]

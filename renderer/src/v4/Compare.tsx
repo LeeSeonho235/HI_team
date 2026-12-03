@@ -57,7 +57,7 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
 
                 <div style={{ marginTop: 32, height: 2, backgroundColor: h > 0.5 ? "rgba(255, 255, 255, 0.24)" : V4.line }} />
 
-                <div style={{ marginTop: 30, flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+                <div style={{ marginTop: 30, flex: 1, display: "flex", flexDirection: "column", justifyContent: side.items.length === 1 ? "center" : "space-between" }}>
                   {side.items.map((text, j) => (
                     <div key={j} style={{ display: "flex", alignItems: "center", gap: 20 }}>
                       <div
@@ -74,7 +74,18 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
                       >
                         <V4Icon name={isRight ? "check" : "minus"} size={22} color={iconColor} strokeWidth={2.5} />
                       </div>
-                      <div style={{ flex: 1, fontSize: 36, lineHeight: "48px", fontWeight: h > 0.5 ? W.bold : W.medium, color: itemColor, ...TEXT }}>{text}</div>
+                      <div
+                        style={{
+                          flex: 1,
+                          fontSize: side.items.length === 1 ? 42 : 36,
+                          lineHeight: side.items.length === 1 ? "60px" : "48px",
+                          fontWeight: h > 0.5 ? W.bold : W.medium,
+                          color: itemColor,
+                          ...TEXT,
+                        }}
+                      >
+                        {text}
+                      </div>
                     </div>
                   ))}
                 </div>
