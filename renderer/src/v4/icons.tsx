@@ -1,6 +1,23 @@
 import type { CSSProperties } from "react";
 
-export type V4IconName = "upload" | "edit" | "play" | "refresh" | "check" | "minus" | "arrow-right" | "sparkles" | "layers" | "clock";
+export type V4IconName =
+  | "upload"
+  | "download"
+  | "edit"
+  | "play"
+  | "refresh"
+  | "check"
+  | "x"
+  | "minus"
+  | "arrow-right"
+  | "sparkles"
+  | "layers"
+  | "clock"
+  | "mic"
+  | "file"
+  | "move"
+  | "sliders"
+  | "list";
 
 // v4 전용 단색 선형 아이콘 (외부 의존성 없음, 24x24 기준 2px 선)
 export const V4Icon = ({
@@ -37,6 +54,14 @@ export const V4Icon = ({
           <line x1="12" y1="3" x2="12" y2="15" />
         </svg>
       );
+    case "download":
+      return (
+        <svg {...common}>
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+      );
     case "edit":
       return (
         <svg {...common}>
@@ -64,6 +89,13 @@ export const V4Icon = ({
       return (
         <svg {...common}>
           <polyline points="20 6 9 17 4 12" />
+        </svg>
+      );
+    case "x":
+      return (
+        <svg {...common}>
+          <line x1="18" y1="6" x2="6" y2="18" />
+          <line x1="6" y1="6" x2="18" y2="18" />
         </svg>
       );
     case "minus":
@@ -98,6 +130,60 @@ export const V4Icon = ({
         <svg {...common}>
           <circle cx="12" cy="12" r="9" />
           <polyline points="12 7 12 12 15 14" />
+        </svg>
+      );
+    case "mic":
+      return (
+        <svg {...common}>
+          <rect x="9" y="2" width="6" height="12" rx="3" />
+          <path d="M5 10a7 7 0 0 0 14 0" />
+          <line x1="12" y1="17" x2="12" y2="21" />
+          <line x1="8" y1="21" x2="16" y2="21" />
+        </svg>
+      );
+    case "file":
+      return (
+        <svg {...common}>
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="8" y1="13" x2="16" y2="13" />
+          <line x1="8" y1="17" x2="13" y2="17" />
+        </svg>
+      );
+    case "move":
+      return (
+        <svg {...common}>
+          <polyline points="5 9 2 12 5 15" />
+          <polyline points="9 5 12 2 15 5" />
+          <polyline points="15 19 12 22 9 19" />
+          <polyline points="19 9 22 12 19 15" />
+          <line x1="2" y1="12" x2="22" y2="12" />
+          <line x1="12" y1="2" x2="12" y2="22" />
+        </svg>
+      );
+    case "sliders":
+      return (
+        <svg {...common}>
+          <line x1="4" y1="21" x2="4" y2="14" />
+          <line x1="4" y1="10" x2="4" y2="3" />
+          <line x1="12" y1="21" x2="12" y2="12" />
+          <line x1="12" y1="8" x2="12" y2="3" />
+          <line x1="20" y1="21" x2="20" y2="16" />
+          <line x1="20" y1="12" x2="20" y2="3" />
+          <line x1="2" y1="14" x2="6" y2="14" />
+          <line x1="10" y1="8" x2="14" y2="8" />
+          <line x1="18" y1="16" x2="22" y2="16" />
+        </svg>
+      );
+    case "list":
+      return (
+        <svg {...common}>
+          <line x1="9" y1="6" x2="20" y2="6" />
+          <line x1="9" y1="12" x2="20" y2="12" />
+          <line x1="9" y1="18" x2="20" y2="18" />
+          <circle cx="4.5" cy="6" r="1.2" fill={color} stroke="none" />
+          <circle cx="4.5" cy="12" r="1.2" fill={color} stroke="none" />
+          <circle cx="4.5" cy="18" r="1.2" fill={color} stroke="none" />
         </svg>
       );
   }

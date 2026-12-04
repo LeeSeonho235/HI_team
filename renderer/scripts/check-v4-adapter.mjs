@@ -53,8 +53,8 @@ const bars2 = adaptToV4({
 });
 check("explain_table(수치 표) -> bar_chart", bars2?.v4 === "bar_chart" && bars2?.bars?.length === 3 && bars2.bars[1].value === 60);
 
-// 5. explain_table (체크 표) -> null (v3 폴백)
-const tbl = adaptToV4({
+// 5. explain_table (체크 표 / 일반 글 표) -> v4 table
+const tblCheck = adaptToV4({
   ...base,
   template: "explain_table",
   title: "기능 비교",
@@ -62,7 +62,18 @@ const tbl = adaptToV4({
   bullets: ["동시 제작", "브랜드 색"],
   cells: [["x", "check"], ["x", "check"]],
 });
-check("explain_table(체크 표) -> v3 fallback(null)", tbl === null);
+check("explain_table(체크 표) -> v4 table", tblCheck?.v4 === "table" && tblCheck?.table?.cells?.length === 2);
+
+const tblText = adaptToV4({
+  ...base,
+  template: "explain_table",
+  title: "목소리와 자막은 이렇게 만듭니다",
+  label: "02 · 화면과 목소리",
+  columns: ["만드는 방법", "직접 바꾸기"],
+  bullets: ["목소리", "자막"],
+  texts: [["ElevenLabs AI", "읽는 법 교정"], ["자동 생성", "크기·위치 조절"]],
+});
+check("explain_table(일반 글 표) -> v4 table", tblText?.v4 === "table" && tblText?.table?.texts?.length === 2);
 
 // 6. explain_lines (연도 포함) -> 숫자로 오인하지 않고 columns 유지
 const yr = adaptToV4({
@@ -73,30 +84,44 @@ const yr = adaptToV4({
 });
 check("explain_lines(연도 문장) -> columns (수치 오인 없음)", yr?.v4 === "columns");
 
-// 7. explain_lines (4개) -> bento, (1개) -> columns(밝은 단일 카드, explain_callout 다크와 대비), (2개) -> list_red
+// 7. explain_lines (3항목 섹션별 분산)
+check("explain_lines(3항목 01섹션) -> columns", adaptToV4({ ...base, template: "explain_lines", label: "01 · 도입", title: "셋", bullets: ["가", "나", "다"] })?.v4 === "columns");
+check("explain_lines(3항목 02섹션) -> bento", adaptToV4({ ...base, template: "explain_lines", label: "02 · 기능", title: "셋", bullets: ["가", "나", "다"] })?.v4 === "bento");
+check("explain_lines(3항목 03섹션) -> list_red", adaptToV4({ ...base, template: "explain_lines", label: "03 · 정리", title: "셋", bullets: ["가", "나", "다"] })?.v4 === "list_red");
+
+// 8. explain_lines (4개/1개/2개)
 check("explain_lines(4개) -> bento", adaptToV4({ ...base, template: "explain_lines", title: "넷", bullets: ["가", "나", "다", "라"] })?.v4 === "bento");
 check("explain_lines(1개) -> columns", adaptToV4({ ...base, template: "explain_lines", title: "핵심", bullets: ["한 문장 설명"] })?.v4 === "columns");
 check("explain_lines(2개) -> list_red", adaptToV4({ ...base, template: "explain_lines", title: "둘", bullets: ["하나", "둘"] })?.v4 === "list_red");
 
-// 8. flow / contrast / callout / checklist / fanout
-check("explain_flow -> timeline", adaptToV4({ ...base, template: "explain_flow", title: "흐름", bullets: ["1단계", "2단계", "3단계"] })?.v4 === "timeline");
-check("explain_contrast -> compare", adaptToV4({ ...base, template: "explain_contrast", title: "비교", bullets: ["전", "후"] })?.v4 === "compare");
+// 9. explain_flow 섹션별 방향 변주 + 내용별 아이콘
+const flow1 = adaptToV4({ ...base, template: "explain_flow", label: "01 · 시작", title: "흐름", bullets: ["자료 올리기", "영상 만들기", "영상 받기"] });
+const flow2 = adaptToV4({ ...base, template: "explain_flow", label: "02 · 고치기", title: "흐름", bullets: ["화면 배치 누르기", "끌어 옮기기", "글 두 번 눌러 고치기"] });
+check("explain_flow(01섹션) -> horizontal + 아이콘 매칭", flow1?.v4 === "timeline" && flow1?.timelineVariant === "horizontal" && flow1?.steps?.[2]?.icon === "download");
+check("explain_flow(02섹션) -> vertical + 아이콘 매칭", flow2?.v4 === "timeline" && flow2?.timelineVariant === "vertical" && flow2?.steps?.[1]?.icon === "move" && flow2?.steps?.[2]?.icon === "edit");
+
+// 10. explain_fanout 도입(left) vs 본문(top) 변주 + 목록 아이콘 매칭
+const fanIntro = adaptToV4({ ...base, template: "explain_fanout", title: "이 강의에서 다룰 내용", hub: "교육 영상 만들기", bullets: ["자료만 넣으면 영상", "화면과 목소리, 고치기"] });
+const fanBody = adaptToV4({ ...base, template: "explain_fanout", label: "02 · 화면과 목소리", title: "슬라이드가 아닌 새 설명 화면", hub: "설명 화면", bullets: ["목록", "단계 흐름", "비교 표"] });
+check("explain_fanout(도입) -> fanout left", fanIntro?.v4 === "fanout" && fanIntro?.fanout?.variant === "left");
+check("explain_fanout(본문) -> fanout top + 목록 아이콘(list)", fanBody?.v4 === "fanout" && fanBody?.fanout?.variant === "top" && fanBody?.fanout?.branches?.[0]?.icon === "list");
+
+// 11. callout / checklist
 check("explain_callout -> callout", adaptToV4({ ...base, template: "explain_callout", title: "주의", badge: "중요", bullets: ["확인하세요"] })?.v4 === "callout");
 check("explain_checklist -> label_rows", adaptToV4({ ...base, template: "explain_checklist", title: "체크", bullets: ["하나", "둘", "셋"] })?.v4 === "label_rows");
-check("explain_fanout -> v3 fallback(null)", adaptToV4({ ...base, template: "explain_fanout", title: "구조", hub: "중심", bullets: ["가", "나"] }) === null);
 
-// 9. 좌우 비교의 모양: 짝 라벨(전/후, 나쁜 예/좋은 예 …)일 때만 꼬리표·화살표, 나란한 두 가지는 같은 모양
+// 12. 좌우 비교의 모양 (PR #284 보존 확인)
 const cmp = (labels) => adaptToV4({ ...base, template: "explain_contrast", title: "비교", bullets: ["왼쪽", "오른쪽"], labels })?.compare;
 const cases = [
   [["도입 전", "도입 후"], "change", "BEFORE"],
   [["Before", "After"], "change", "BEFORE"],
   [["잘못된 예", "올바른 예"], "right_wrong", "BAD"],
-  [undefined, "right_wrong", "BAD"], // 라벨 없음 -> 서버 기본 라벨(잘못된 예/올바른 예)
+  [undefined, "right_wrong", "BAD"],
   [["하지 말아야 할 것", "해야 할 것"], "right_wrong", "DON'T"],
   [["사용 금지", "사용 허용"], "right_wrong", "DON'T"],
   [["PPT로 만들기", "문서로 만들기"], "parallel", ""],
   [["기본", "전체 공개"], "parallel", ""],
-  [["도입 후", "도입 전"], "parallel", ""], // 거꾸로 놓인 짝은 방향을 단정하지 않는다
+  [["도입 후", "도입 전"], "parallel", ""],
 ];
 for (const [labels, mode, badge] of cases) {
   const c = cmp(labels);

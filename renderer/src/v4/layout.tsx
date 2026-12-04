@@ -11,15 +11,16 @@ import { Columns } from "./Columns";
 import { Compare } from "./Compare";
 import type { V4Kind, V4Props } from "./common";
 import { Cover } from "./Cover";
+import { FanoutV4 } from "./FanoutV4";
 import { LabelRows } from "./LabelRows";
 import { ListRed } from "./ListRed";
+import { TableV4 } from "./TableV4";
 import { Timeline } from "./Timeline";
 import { V4, isLayoutV4 } from "./tokens";
 import { V4Transition, type V4TransitionKind } from "./transitions";
 
 // 배치 버전 4: Scene.tsx 가 props.layoutVersion === 4 일 때 이 표를 쓴다.
 // v4 키가 있으면 시연·직접 지정 모드로, 없으면 adapter.ts 로 기존 서버 템플릿을 자동 변환한다.
-// 변환 대상이 아닌 템플릿(explain_table·explain_fanout 등)은 기존 v3 렌더러로 안전하게 폴백한다.
 const KINDS: Record<V4Kind, (p: V4Props) => ReactElement> = {
   cover: Cover,
   list_red: ListRed,
@@ -31,6 +32,8 @@ const KINDS: Record<V4Kind, (p: V4Props) => ReactElement> = {
   timeline: Timeline,
   compare: Compare,
   label_rows: LabelRows,
+  fanout: FanoutV4,
+  table: TableV4,
 };
 
 const DEFAULT_TRANSITION: Record<V4Kind, V4TransitionKind> = {
@@ -44,6 +47,8 @@ const DEFAULT_TRANSITION: Record<V4Kind, V4TransitionKind> = {
   timeline: "slide-up",
   compare: "slide-left",
   label_rows: "fade",
+  fanout: "fade",
+  table: "slide-up",
 };
 
 const fallbackV3 = (p: SceneProps) => {
