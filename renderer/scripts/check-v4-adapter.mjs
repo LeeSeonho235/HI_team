@@ -139,7 +139,7 @@ const SHAPES = {
   lines_3_sec2: ["bento"],
   lines_3_sec3: ["list_red"],
   lines_4: ["bento"],
-  lines_warn_3: ["list_red"],
+  lines_warn_3: ["columns"], // warn 은 모양을 바꾸지 않고 경고 표시만
   lines_preview_3: ["list_red"],
   lines_bars_3: ["bar_chart"],
   lines_numbers_3: ["big_numbers"],
@@ -157,7 +157,7 @@ const SHAPES = {
   contrast_parallel_2: ["compare", "parallel"],
   checklist_4: ["label_rows"],
   lines_4_long: ["bento"],
-  lines_warn_4_long: ["list_red"],
+  lines_warn_4_long: ["bento"],
   checklist_3_long: ["label_rows"],
   table_text_3_long: ["table"],
   callout_long_2: ["callout"],
@@ -173,6 +173,14 @@ for (const name of files) {
   const [kind, variant] = SHAPES[name] ?? [];
   const ok = props.layoutVersion === 4 && !("v4" in props) && v?.v4 === kind && (variant === undefined || variantOf(v) === variant);
   check(`v4_adapter/${name} -> ${kind}${variant ? ` ${variant}` : ""}`, ok, `got ${v?.v4} ${variantOf(v) ?? ""}`);
+}
+
+// 16. warn: 서버 tones·tone 이 v4 컴포넌트까지 그대로 간다 (경고 표시는 컴포넌트가 그린다)
+for (const name of files) {
+  const props = JSON.parse(readFileSync(resolve(fixDir, `${name}.json`), "utf8"));
+  if (!props.tones && !props.tone) continue;
+  const v = adaptToV4(props);
+  check(`v4_adapter/${name}: tones·tone 전달`, JSON.stringify(v.tones) === JSON.stringify(props.tones) && v.tone === props.tone);
 }
 
 // 15. 글 한도: 서버 계약(v3 한도)을 통과한 샘플은 모두 v4 칸에 들어가야 한다 (필요하면 글자를 줄여서, textBudget.ts 의 v4*Step).

@@ -1,5 +1,5 @@
 import { Easing, interpolate, interpolateColors, useCurrentFrame } from "remotion";
-import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, itemEnter, nn, textOn, useCueState, type V4Props } from "./common";
+import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, type V4Props } from "./common";
 import { V4Icon, type V4IconName } from "./icons";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
 import { V4_STEPS, v4TimelineStep } from "../explainer/textBudget";
@@ -9,7 +9,7 @@ const DEFAULT_ICONS: V4IconName[] = ["upload", "edit", "play", "refresh"];
 // 단계 흐름 타임라인:
 // - timelineVariant="horizontal" (기본): 위쪽 진행선 + 가로 단계 카드
 // - timelineVariant="vertical"   (변주): 왼쪽 세로 진행선 + 오른쪽 넓은 계단 카드 (한 영상에 흐름 장면이 2번 나올 때 반복 방지)
-export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizontal", cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
+export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizontal", tones, cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const n = steps.length;
@@ -94,6 +94,7 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
               const iconName = st.icon ?? DEFAULT_ICONS[i % DEFAULT_ICONS.length];
               const iconBg = interpolateColors(h, [0, 1], [accent.tint, "rgba(255, 255, 255, 0.20)"]);
               const iconColor = textOn(h, accent.main);
+              const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
               return (
                 <V4Card key={i} h={h} lift={false} accent={accent} style={{ width: cardW, height: rowH, opacity: e.opacity, transform: combinedT }}>
                   <div style={{ height: "100%", padding: "0 48px", boxSizing: "border-box", display: "flex", alignItems: "center", gap: 36 }}>
@@ -108,9 +109,13 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
                         </div>
                       ) : null}
                     </div>
-                    <div style={{ width: 58, height: 58, borderRadius: 18, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                      <V4Icon name={iconName} size={28} color={iconColor} />
-                    </div>
+                    {warn ? (
+                      <WarnMark size={58} radius={18} icon={28} />
+                    ) : (
+                      <div style={{ width: 58, height: 58, borderRadius: 18, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <V4Icon name={iconName} size={28} color={iconColor} />
+                      </div>
+                    )}
                   </div>
                 </V4Card>
               );
@@ -183,14 +188,19 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
             const iconName = st.icon ?? DEFAULT_ICONS[i % DEFAULT_ICONS.length];
             const iconBg = interpolateColors(h, [0, 1], [accent.tint, "rgba(255, 255, 255, 0.20)"]);
             const iconColor = textOn(h, accent.main);
+              const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
             return (
               <V4Card key={i} h={h} accent={accent} style={{ width: cardW, height: cardH, ...e }}>
                 <div style={{ height: "100%", padding: "32px 34px 36px", boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 28 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                     <div style={{ fontSize: V4.labelText, fontWeight: W.bold, letterSpacing: "0.04em", color: textOn(h, accent.main, "rgba(255, 255, 255, 0.85)") }}>{st.step}</div>
-                    <div style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                      <V4Icon name={iconName} size={26} color={iconColor} />
-                    </div>
+                    {warn ? (
+                      <WarnMark size={52} radius={16} icon={26} />
+                    ) : (
+                      <div style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                        <V4Icon name={iconName} size={26} color={iconColor} />
+                      </div>
+                    )}
                   </div>
                   <div>
                     <div style={{ fontSize: hTitle(st.desc).size, lineHeight: `${hTitle(st.desc).lineH}px`, fontWeight: W.bold, color: textOn(h), ...TEXT }}>{st.title}</div>

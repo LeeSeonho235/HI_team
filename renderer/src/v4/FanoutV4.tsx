@@ -1,6 +1,6 @@
 import { Easing, interpolate, interpolateColors, useCurrentFrame } from "remotion";
 import { enterV3 } from "../explainer/v3";
-import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, itemEnter, nn, textOn, useCueState, type V4Props } from "./common";
+import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, type V4Props } from "./common";
 import { V4Icon, type V4IconName } from "./icons";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
 import { FANOUT_SHORT_CHARS, v4FanoutStep } from "../explainer/textBudget";
@@ -10,7 +10,7 @@ const FALLBACK_ICONS: V4IconName[] = ["list", "layers", "file", "sliders"];
 // v4 벤토 방사형(explain_fanout 전용):
 // - variant="left": 풀블리드 42:58 스플릿 스크린 (왼쪽 진한 다크-테마 그라데이션 + 오른쪽 밝은 갈래 카드) -> 첫 장면 구도 혁신
 // - variant="top" : 상단 허브 배너 + 트리 분기선 + 하단 대형 워터마크 숫자 카드 -> 구조적 연결감·밀도 보강
-export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
+export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const hub = fanout?.hub ?? title;
@@ -111,6 +111,7 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
               const iconName = br.icon ?? FALLBACK_ICONS[i % FALLBACK_ICONS.length];
               const iconBg = interpolateColors(h, [0, 1], [accent.tint, "rgba(255, 255, 255, 0.20)"]);
               const iconColor = textOn(h, accent.main);
+              const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
               const shortText = Array.from(br.text).length <= FANOUT_SHORT_CHARS;
               return (
                 <V4Card key={i} h={h} accent={accent} style={{ width: cardW, height: cardH, ...e }}>
@@ -132,9 +133,13 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
                     {nn(i)}
                   </div>
                   <div style={{ position: "relative", height: "100%", padding: "36px 40px 42px", boxSizing: "border-box", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-                    <div style={{ width: 60, height: 60, borderRadius: 18, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                      <V4Icon name={iconName} size={28} color={iconColor} />
-                    </div>
+                    {warn ? (
+                      <WarnMark size={60} radius={18} icon={28} />
+                    ) : (
+                      <div style={{ width: 60, height: 60, borderRadius: 18, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                        <V4Icon name={iconName} size={28} color={iconColor} />
+                      </div>
+                    )}
                     <div
                       style={{
                         fontSize: shortText ? 52 : fit.size,
@@ -248,12 +253,17 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
           const iconName = br.icon ?? FALLBACK_ICONS[i % FALLBACK_ICONS.length];
           const iconBg = interpolateColors(h, [0, 1], [accent.tint, "rgba(255, 255, 255, 0.20)"]);
           const iconColor = textOn(h, accent.main);
+              const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
           return (
             <V4Card key={i} h={h} accent={accent} style={{ width: rightW, height: cardH, ...e }}>
               <div style={{ height: "100%", padding: "0 48px", display: "flex", alignItems: "center", gap: 32 }}>
-                <div style={{ width: 68, height: 68, borderRadius: 20, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                  <V4Icon name={iconName} size={30} color={iconColor} />
-                </div>
+                {warn ? (
+                  <WarnMark size={68} radius={20} icon={30} />
+                ) : (
+                  <div style={{ width: 68, height: 68, borderRadius: 20, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                    <V4Icon name={iconName} size={30} color={iconColor} />
+                  </div>
+                )}
                 <div style={{ flex: 1, fontSize: fit.size, lineHeight: `${fit.lineH}px`, fontWeight: W.bold, color: textOn(h), ...TEXT }}>
                   {br.text}
                 </div>

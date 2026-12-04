@@ -242,7 +242,8 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
           }
         }
       }
-      if (n === 2 || ex.preview || ex.tones?.includes("warn")) {
+      // warn 항목은 모양을 바꾸지 않고 항목에 경고 표시를 붙인다 (예전: list_red 로 바꿈 → 강조색 바탕에서 빨강이 안 보였다)
+      if (n === 2 || ex.preview) {
         return { ...base, v4: "list_red", bullets: ex.bullets };
       }
       if (n === 3) {
