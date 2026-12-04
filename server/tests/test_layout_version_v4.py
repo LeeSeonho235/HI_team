@@ -3,7 +3,7 @@
 import json
 import pytest
 
-from media.templates import LAYOUT_VERSIONS, LAYOUT_VERSION_DOC
+from media.templates import LAYOUT_VERSIONS, LAYOUT_VERSION_DOC, LAYOUT_VERSION_PPT
 from pipeline.scene import run_scene, validate_input
 from pipeline.script_gen import build_prompts, validate_slides
 
@@ -55,3 +55,43 @@ def test_script_gen_accepts_layout_version_4_and_keeps_prompt_identical():
     v4 = validate_slides({"scenes": [{**raw, "layout_version": 4}]})[0]
     assert v4["layout_version"] == 4
     assert build_prompts(base) == build_prompts(v4)
+
+
+def test_ppt_explainer_flow_uses_layout_version_ppt_and_keeps_image_scenes(tmp_path):
+    """PPT 설명형(--style explainer) 흐름은 v4 배치를 적용하고, 원본 그림(slide_image·image_focus)은 건드리지 않으며, 편집 후에도 유지된다."""
+    from pipeline.edit_scene import LAYOUT_DECK, apply_scene_edit
+    from tests.test_deck_to_video import FakeRender, run as run_deck
+
+    assert LAYOUT_VERSION_PPT == 4
+    run_deck(tmp_path, style="explainer")
+    out = tmp_path / "out"
+    for name in ("2_scenes/scenes_input.json", "3_script/scenes.json"):
+        scenes = json.loads((out / name).read_text(encoding="utf-8"))["scenes"]
+        assert scenes and all(s.get("layout_version") == LAYOUT_VERSION_PPT for s in scenes)
+
+    props = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((out / "4_lecture").glob("scenes/*/props.json"))]
+    assert props
+    v4_templates = {"section_title", "explain_lines", "explain_fanout", "explain_table", "explain_flow", "explain_callout", "explain_contrast", "explain_checklist"}
+    for p in props:
+        if p["template"] in v4_templates:
+            assert p.get("layoutVersion") == LAYOUT_VERSION_PPT
+        else:
+            assert "layoutVersion" not in p
+
+    # 대본 수정 후에도 layout_version 유지
+    scenes = json.loads((out / "3_script/scenes.json").read_text(encoding="utf-8"))["scenes"]
+    target_idx = next(i for i, s in enumerate(scenes, 1) if s["template"] in v4_templates and s["template"] != "section_title")
+    cur = scenes[target_idx - 1]["script"]
+    render = FakeRender()
+    apply_scene_edit(
+        out,
+        target_idx,
+        {"script": cur.replace("요.", "요!", 1) if "요." in cur else cur + " "},
+        render=render,
+        probe=render.probe,
+        concat=render.concat,
+        say=lambda m: None,
+        layout=LAYOUT_DECK,
+    )
+    edited_props = json.loads((out / "4_lecture" / "scenes" / f"{target_idx:02d}" / "props.json").read_text(encoding="utf-8"))
+    assert edited_props["layoutVersion"] == LAYOUT_VERSION_PPT
