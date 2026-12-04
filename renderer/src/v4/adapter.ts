@@ -205,8 +205,7 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
     case "section_title":
       return {
         ...base,
-        v4: "cover",
-        brand: "EduStudio",
+        v4: "cover", // brand(좌상단 글)는 넣지 않는다: 원문에 없는 글 (시연 fixture 만 v4 키로 직접 지정)
         titleLines: splitTitleLines(p.title),
         subtitle: raw.label,
         slideIn: raw.slideIn ?? false,
@@ -334,7 +333,7 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
       return {
         ...base,
         v4: "callout",
-        chip: ex.badge || raw.label || "핵심 안내",
+        chip: ex.badge || raw.label || undefined, // 둘 다 없으면 칩 없음 (원문에 없는 기본 글을 넣지 않는다)
         calloutLines: ex.bullets.length > 0 ? ex.bullets : [p.title],
         subtitle: ex.bullets.length > 0 ? p.title : undefined,
       };

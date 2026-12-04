@@ -169,6 +169,48 @@ for (const name of files) {
   check(`v4_adapter/${name} -> ${kind}${variant ? ` ${variant}` : ""}`, ok, `got ${v?.v4} ${variantOf(v) ?? ""}`);
 }
 
+// 14. 원문에 없는 글을 화면에 넣지 않는다 (CLAUDE.md 규칙 8).
+// (가) 컴포넌트에 박아 둔 기본 글이 다시 생기지 않는지 (주석 줄은 빼고 본다)
+const srcDir = resolve(here, "../src/v4");
+const BANNED = /가지 구성|가지 핵심|강의 개요|핵심 안내|EduStudio/;
+for (const f of readdirSync(srcDir).filter((x) => /\.tsx?$/.test(x))) {
+  const hits = readFileSync(resolve(srcDir, f), "utf8")
+    .split("\n")
+    .map((line, i) => [i + 1, line])
+    .filter(([, line]) => BANNED.test(line) && !/^\s*(\/\/|\{\/\*|\*)/.test(line));
+  check(`src/v4/${f}: 원문에 없는 기본 글 없음`, hits.length === 0, hits.map(([n, l]) => `${n}: ${l.trim()}`).join(" | "));
+}
+// (나) adapter 가 만든 화면 글은 모두 서버 props 의 글(제목·라벨·항목·허브·배지·열·칸·칸 라벨)에서 온다.
+// 번호 라벨(STEP nn, CHECK nn)과 비교 꼬리표(BEFORE/AFTER 등)는 결정에 따라 남기는 라벨이라 보지 않는다.
+const CONTRAST_DEFAULTS = ["잘못된 예", "올바른 예"]; // 서버 CONTRAST_DEFAULT_LABELS (labels 가 없을 때 서버·PPT 도 쓰는 글)
+const sourceText = (p) =>
+  [p.title, p.label, p.hub, p.badge, ...(p.bullets ?? []), ...(p.columns ?? []), ...(p.labels ?? []), ...(p.texts ?? []).flat(), ...CONTRAST_DEFAULTS]
+    .filter((s) => typeof s === "string")
+    .join("\n");
+const shownText = (v) => [
+  v.chip,
+  v.brand,
+  v.subtitle,
+  ...(v.titleLines ?? []),
+  ...(v.calloutLines ?? []),
+  ...(v.bullets ?? []),
+  v.fanout?.hub,
+  ...(v.fanout?.branches ?? []).map((b) => b.text),
+  ...(v.steps ?? []).flatMap((s) => [s.title, s.desc]),
+  ...(v.table?.columns ?? []),
+  ...(v.table?.rows ?? []),
+  ...(v.table?.texts ?? []).flat(),
+  ...[v.compare?.left, v.compare?.right].flatMap((s) => (s ? [s.heading, ...s.items] : [])),
+  ...(v.numbers ?? []).flatMap((x) => [x.caption]),
+  ...(v.bars ?? []).flatMap((x) => [x.label, x.note]),
+];
+for (const name of files) {
+  const props = JSON.parse(readFileSync(resolve(fixDir, `${name}.json`), "utf8"));
+  const src = sourceText(props);
+  const extra = shownText(adaptToV4(props) ?? {}).filter((s) => typeof s === "string" && s.trim() && !src.includes(s.trim()));
+  check(`v4_adapter/${name}: 화면 글이 모두 원문에 있음`, extra.length === 0, `원문에 없음: ${JSON.stringify(extra)}`);
+}
+
 if (failed > 0) {
   console.error(`\n${failed} failed`);
   process.exit(1);

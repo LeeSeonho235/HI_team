@@ -51,7 +51,7 @@ export type V4Props = SceneBaseProps & {
   slideIn?: boolean;
   slideOut?: boolean;
   chip?: string; // 머리 알약 칩 글 ("제작 한도")
-  brand?: string; // 표지 좌상단 브랜드명 ("EduStudio")
+  brand?: string; // 표지 좌상단 글 (시연 fixture 가 직접 지정할 때만. 서버 props 변환은 넣지 않는다)
   bullets?: string[]; // 항목 (e1..eN)
   titleLines?: string[]; // 표지 제목 줄
   calloutLines?: string[]; // 핵심 1문장 배너 줄
