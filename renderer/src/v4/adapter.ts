@@ -2,6 +2,7 @@ import type {
   ExplainCalloutProps,
   ExplainChecklistProps,
   ExplainContrastProps,
+  ExplainFanoutProps,
   ExplainFlowProps,
   ExplainLinesProps,
   ExplainSlideProps,
@@ -9,6 +10,7 @@ import type {
   SceneProps,
 } from "../types";
 import type { V4BarItem, V4CompareMode, V4Props } from "./common";
+import type { V4IconName } from "./icons";
 
 // 좌우 비교 칸 라벨의 짝 낱말 (서버 server/pipeline/outline.py 의 PAIR_WORDS 와 같은 묶음). [왼쪽 낱말, 오른쪽 낱말]
 // 왼쪽·오른쪽이 같은 묶음의 제 쪽이면 방향이 있는 비교로 본다 (거꾸로 놓였거나 다른 라벨이면 나란한 비교).
@@ -40,6 +42,50 @@ export const contrastMode = (left: string, right: string): { mode: V4CompareMode
     if (pairSide(left, pair.sides) === 0 && pairSide(right, pair.sides) === 1) return { mode: pair.mode, badges: pair.badges };
   }
   return { mode: "parallel", badges: ["", ""] };
+};
+
+// 섹션 라벨("01 · ...", "02 · ...")의 앞 번호와 제목으로 결정적 변주 인덱스를 만든다 (무작위 없음).
+const sectionNumber = (label?: string): number => {
+  if (!label) return 0;
+  const m = label.match(/\d+/);
+  return m ? Number(m[0]) : 0;
+};
+
+const ICON_RULES: [RegExp, V4IconName][] = [
+  [/목록|리스트|항목|요약|정리/, "list"],
+  [/받기|다운|내려받|저장|내보내/, "download"],
+  [/올리|업로드|넣기|입력|첨부/, "upload"],
+  [/끌어|옮기|이동|드래그|위치/, "move"],
+  [/고치|수정|편집|다듬|교정|바꾸/, "edit"],
+  [/목소리|음성|발음|녹음|소리|읽/, "mic"],
+  [/영상|재생|만들기|생성|그리/, "play"],
+  [/다시|반복|갱신|새로|업데이트/, "refresh"],
+  [/문서|자료|슬라이드|목차|ppt|파일|원문|표/i, "file"],
+  [/확인|점검|체크|비교|검토|완료/, "check"],
+  [/시간|분|초|일정|기간|속도/, "clock"],
+  [/설정|조정|옵션|규칙|한도/, "sliders"],
+  [/화면|카드|구성|계층|단계|흐름|배치/, "layers"],
+];
+const ICON_POOL: V4IconName[] = ["list", "layers", "file", "play", "edit", "upload", "download", "mic", "move", "check", "refresh", "sliders", "clock"];
+
+const pickIconsForItems = (items: string[]): V4IconName[] => {
+  const used = new Set<V4IconName>();
+  return items.map((text, i) => {
+    for (const [re, icon] of ICON_RULES) {
+      if (re.test(text) && !used.has(icon)) {
+        used.add(icon);
+        return icon;
+      }
+    }
+    for (let k = 0; k < ICON_POOL.length; k += 1) {
+      const cand = ICON_POOL[(i + k) % ICON_POOL.length];
+      if (!used.has(cand)) {
+        used.add(cand);
+        return cand;
+      }
+    }
+    return ICON_POOL[i % ICON_POOL.length];
+  });
 };
 
 const METRIC_RE = /(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(장면|편|번|회|분|초|시간|일|주|개월|명|개|건|단계|가지|배|%|만원|억원|천원|원|MB|GB|KB|TB|px|점)/g;
@@ -140,12 +186,12 @@ const splitStep = (raw: string): { title: string; desc: string } => {
   return { title: raw, desc: "" };
 };
 
-// 서버가 보내는 기존 SceneProps(layoutVersion: 4, v4 키 없음)를 v4 벤토 컴포넌트 10종으로 자동 변환한다.
-// 일반 글 표(explain_table)·방사형(explain_fanout)처럼 전용 구조가 필요한 경우 null 을 돌려 기존 v3 로 안전하게 폴백한다.
+// 서버가 보내는 기존 SceneProps(layoutVersion: 4, v4 키 없음)를 v4 벤토 컴포넌트 12종(+레이아웃 변형)으로 자동 변환한다.
 export const adaptToV4 = (p: SceneProps): V4Props | null => {
   const raw = p as unknown as Partial<V4Props> & ExplainSlideProps;
   if (raw.v4) return raw as V4Props;
 
+  const sec = sectionNumber(raw.label);
   const base = {
     ...p,
     layoutVersion: 4 as const,
@@ -201,27 +247,64 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
         return { ...base, v4: "list_red", bullets: ex.bullets };
       }
       if (n === 3) {
+        // 섹션에 따라 가로 3칸 / 비대칭 벤토(1+2) / 전면 강조 목록을 분산해 반복을 줄인다.
+        if (sec > 0 && sec % 3 === 2) {
+          return { ...base, v4: "bento", transition: "fade", bullets: ex.bullets };
+        }
+        if (sec > 0 && sec % 3 === 0) {
+          return { ...base, v4: "list_red", transition: "slide-left", bullets: ex.bullets };
+        }
         return { ...base, v4: "columns", bullets: ex.bullets };
       }
       return { ...base, v4: "bento", bullets: ex.bullets };
     }
 
     case "explain_table": {
-      const bars = extractTableBars(p as ExplainTableProps);
+      const ex = p as ExplainTableProps;
+      const bars = extractTableBars(ex);
       if (bars) {
-        return { ...base, v4: "bar_chart", bullets: (p as ExplainTableProps).bullets, bars };
+        return { ...base, v4: "bar_chart", bullets: ex.bullets, bars };
       }
-      return null;
+      return {
+        ...base,
+        v4: "table",
+        bullets: ex.bullets,
+        table: { columns: ex.columns, rows: ex.bullets, texts: ex.texts, cells: ex.cells },
+      };
+    }
+
+    case "explain_fanout": {
+      const ex = p as ExplainFanoutProps;
+      const icons = pickIconsForItems(ex.bullets);
+      // 도입(라벨 없음)은 좌->우 허브형, 본문(짝수 섹션 또는 항목 3개 이상 본문)은 상단 허브형으로 변주해 1번·4번 겹침 해소
+      const variant = raw.label && (sec % 2 === 0 || ex.bullets.length >= 3) ? "top" : "left";
+      return {
+        ...base,
+        v4: "fanout",
+        transition: variant === "top" ? "slide-up" : "fade",
+        bullets: ex.bullets,
+        fanout: {
+          hub: ex.hub,
+          variant,
+          branches: ex.bullets.map((text, i) => ({ text, icon: icons[i] })),
+        },
+      };
     }
 
     case "explain_flow": {
       const ex = p as ExplainFlowProps;
+      const icons = pickIconsForItems(ex.bullets);
+      // 짝수 섹션(02 · ...)의 단계 흐름은 세로 스텝 카드로 변주해 가로 타임라인 반복을 방지한다.
+      const timelineVariant = sec > 0 && sec % 2 === 0 ? "vertical" : "horizontal";
       return {
         ...base,
         v4: "timeline",
+        timelineVariant,
+        transition: timelineVariant === "vertical" ? "slide-left" : "slide-up",
         bullets: ex.bullets,
         steps: ex.bullets.map((b, i) => ({
           step: `STEP ${String(i + 1).padStart(2, "0")}`,
+          icon: icons[i],
           ...splitStep(b),
         })),
       };
