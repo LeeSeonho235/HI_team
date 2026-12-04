@@ -1,5 +1,6 @@
 import { interpolateColors, useCurrentFrame } from "remotion";
-import { TEXT, V4Frame, V4Header, itemEnter, textOn, useCueState, type V4Props } from "./common";
+import { TEXT, V4Frame, V4Header, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { revealAt } from "./motion";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
 import { v4LabelRowsStep } from "../explainer/textBudget";
 
@@ -11,6 +12,7 @@ export const LabelRows = ({ title, chip, labels = [], bullets = [], cues, durati
   const accent = resolveV4Accent(v4Theme);
   const n = bullets.length;
   const state = useCueState(n, cues, durationInSeconds);
+  const starts = useAppear(n, cues, durationInSeconds); // 항목 글이 나타나는 프레임 (말하는 시각, motion.ts)
   const padY = n >= 5 ? 16 : 24;
   const pillW = n >= 4 ? 260 : 300;
   const pillH = n >= 5 ? 54 : n === 4 ? 64 : 76;
@@ -65,7 +67,7 @@ export const LabelRows = ({ title, chip, labels = [], bullets = [], cues, durati
                 {h > 0 ? <div style={{ position: "absolute", inset: 0, backgroundImage: cardGradient(accent), opacity: h }} /> : null}
                 <span style={{ position: "relative", fontSize: pillFont, fontWeight: W.bold, color: textOn(h, accent.main), whiteSpace: "nowrap" }}>{labels[i] ?? ""}</span>
               </div>
-              <div style={{ flex: 1, fontSize: textFont, lineHeight: textLine, fontWeight: h > 0.5 ? W.bold : W.medium, color: rowTextColor, ...TEXT }}>{text}</div>
+              <div style={{ flex: 1, fontSize: textFont, lineHeight: textLine, fontWeight: h > 0.5 ? W.bold : W.medium, color: rowTextColor, ...TEXT, opacity: revealAt(frame, starts[i]) }}>{text}</div>
             </div>
           );
         })}

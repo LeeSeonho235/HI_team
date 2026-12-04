@@ -1,5 +1,6 @@
 import { interpolateColors, useCurrentFrame } from "remotion";
-import { TEXT, V4Card, V4Frame, V4Header, isWarnAt, itemEnter, textOn, useCueState, type V4Props } from "./common";
+import { TEXT, V4Card, V4Frame, V4Header, isWarnAt, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { revealAt } from "./motion";
 import { V4Icon } from "./icons";
 import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
 import { v4TableStep } from "../explainer/textBudget";
@@ -16,6 +17,7 @@ export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4
   const n = rows.length;
   const nCols = columns.length;
   const state = useCueState(n, cues, durationInSeconds);
+  const starts = useAppear(n, cues, durationInSeconds); // 항목 글이 나타나는 프레임 (말하는 시각, motion.ts)
 
   const headerH = 54;
   const gapY = n >= 4 ? 16 : 22;
@@ -71,7 +73,7 @@ export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4
             const valColor = h > 0.01 ? textOn(h, V4.text) : interpolateColors(dim, [0, 1], [V4.text, V4.muted]);
 
             return (
-              <V4Card key={i} h={h} accent={accent} style={{ width: V4.innerW, height: rowH, borderRadius: 28, ...e }}>
+              <V4Card key={i} h={h} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: V4.innerW, height: rowH, borderRadius: 28, ...e }}>
                 <div style={{ height: "100%", padding: "0 48px", display: "flex", alignItems: "center", gap: 28 }}>
                   <div style={{ width: rowLabelW, flexShrink: 0, display: "flex", alignItems: "center", gap: 18 }}>
                     <span

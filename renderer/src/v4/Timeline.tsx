@@ -1,5 +1,6 @@
-import { Easing, interpolate, interpolateColors, useCurrentFrame } from "remotion";
-import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, type V4Props } from "./common";
+import { interpolate, interpolateColors, useCurrentFrame } from "remotion";
+import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { lineReach, revealAt } from "./motion";
 import { V4Icon, type V4IconName } from "./icons";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
 import { V4_STEPS, v4TimelineStep } from "../explainer/textBudget";
@@ -14,16 +15,13 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
   const accent = resolveV4Accent(v4Theme);
   const n = steps.length;
   const state = useCueState(n, cues, durationInSeconds);
+  const starts = useAppear(n, cues, durationInSeconds); // 항목 글이 나타나는 프레임 (말하는 시각, motion.ts)
   // 제목 글자 크기: 넘치면 한 단계씩 줄인다 (textBudget.ts). 줄일 필요가 없으면 가로형은 지금처럼 단계마다 설명 유무로 38/40
   const fit = v4TimelineStep(steps.map((s) => s.title), steps.map((s) => s.desc), timelineVariant);
   const firstH = (steps.some((s) => s.desc.trim()) ? V4_STEPS.stepTitleDesc : V4_STEPS.stepTitle)[0].size;
   const hTitle = (desc: string) => (fit.size < firstH ? { size: fit.size, lineH: fit.lineH } : desc ? { size: 38, lineH: 50 } : { size: 40, lineH: 54 });
 
-  const lineP = interpolate(frame, [ENTER_BASE + 12, ENTER_BASE + 36], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: Easing.out(Easing.cubic),
-  });
+  const lineP = lineReach(frame, starts); // 진행선은 그 단계를 말할 때 그 단계까지 그려진다 (motion.ts)
   const trackOp = interpolate(frame, [ENTER_BASE + 10, ENTER_BASE + 20], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -96,7 +94,7 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
               const iconColor = textOn(h, accent.main);
               const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
               return (
-                <V4Card key={i} h={h} lift={false} accent={accent} style={{ width: cardW, height: rowH, opacity: e.opacity, transform: combinedT }}>
+                <V4Card key={i} h={h} lift={false} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: cardW, height: rowH, opacity: e.opacity, transform: combinedT }}>
                   <div style={{ height: "100%", padding: "0 48px", boxSizing: "border-box", display: "flex", alignItems: "center", gap: 36 }}>
                     <div style={{ fontSize: V4.labelText, fontWeight: W.bold, letterSpacing: "0.05em", color: textOn(h, accent.main, "rgba(255, 255, 255, 0.85)"), width: 124, flexShrink: 0 }}>
                       {st.step}
@@ -190,7 +188,7 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
             const iconColor = textOn(h, accent.main);
               const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
             return (
-              <V4Card key={i} h={h} accent={accent} style={{ width: cardW, height: cardH, ...e }}>
+              <V4Card key={i} h={h} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: cardW, height: cardH, ...e }}>
                 <div style={{ height: "100%", padding: "32px 34px 36px", boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 28 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                     <div style={{ fontSize: V4.labelText, fontWeight: W.bold, letterSpacing: "0.04em", color: textOn(h, accent.main, "rgba(255, 255, 255, 0.85)") }}>{st.step}</div>

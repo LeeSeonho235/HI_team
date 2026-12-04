@@ -1,15 +1,17 @@
 import { useCurrentFrame } from "remotion";
-import { TEXT, V4Card, V4Frame, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, type V4Props } from "./common";
+import { TEXT, V4Card, V4Frame, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { revealAt } from "./motion";
 import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
 import { v4BentoStep } from "../explainer/textBudget";
 
 // 벤토 격자: 왼쪽 큰 칸(첫 항목) + 오른쪽 작은 칸 세로. 지금 읽는 카드 1개만 강조 그라데이션 + 흰 글자.
 const BIG_W = 720;
-export const Bento = ({ title, chip, bullets = [], tones, cues, durationInSeconds, v4Theme, enterStyle = "up", audioSrc }: V4Props) => {
+export const Bento = ({ title, chip, bullets = [], tones, preview, cues, durationInSeconds, v4Theme, enterStyle = "up", audioSrc }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const n = bullets.length;
   const state = useCueState(n, cues, durationInSeconds);
+  const starts = useAppear(n, cues, durationInSeconds, preview); // 항목 글이 나타나는 프레임 (말하는 시각, motion.ts)
   const fit = v4BentoStep(bullets); // 큰 칸·작은 칸 각각, 넘치면 글자 한 단계씩 줄인다 (textBudget.ts)
   const rest = bullets.slice(1);
   const smallW = V4.innerW - BIG_W - V4.gap;
@@ -20,7 +22,7 @@ export const Bento = ({ title, chip, bullets = [], tones, cues, durationInSecond
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
       <V4Header chip={chip} title={title} accent={accent} />
       <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop, display: "flex", gap: V4.gap }}>
-        <V4Card h={h0} accent={accent} style={{ width: BIG_W, height: CONTENT_H, ...e0 }}>
+        <V4Card h={h0} accent={accent} reveal={revealAt(frame, starts[0])} style={{ width: BIG_W, height: CONTENT_H, ...e0 }}>
           <div style={{ height: "100%", padding: "50px 48px 56px", boxSizing: "border-box", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <div style={{ fontSize: 88, lineHeight: "88px", fontWeight: W.light, letterSpacing: "-0.03em", color: textOn(h0, accent.main) }}>{nn(0)}</div>
@@ -35,7 +37,7 @@ export const Bento = ({ title, chip, bullets = [], tones, cues, durationInSecond
             const e = itemEnter(frame, i, enterStyle);
             const h = state.highlight[i] ?? 0;
             return (
-              <V4Card key={i} h={h} accent={accent} style={{ width: smallW, height: smallH, ...e }}>
+              <V4Card key={i} h={h} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: smallW, height: smallH, ...e }}>
                 <div style={{ height: "100%", padding: "0 48px", display: "flex", alignItems: "center", gap: 32 }}>
                   {isWarnAt(tones, i) ? (
                     <div style={{ width: 72, flexShrink: 0 }}>
