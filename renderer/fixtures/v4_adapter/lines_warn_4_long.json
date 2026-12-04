@@ -1,0 +1,45 @@
+{
+  "template": "explain_lines",
+  "title": "올리기 전에 확인하세요",
+  "label": "01 · 자료 준비",
+  "theme": "navy",
+  "bullets": [
+    "글꼴이 깨지지 않았는지 화면 미리 보기에서 장면마다 한 번씩 꼭 확인해 주세요",
+    "그림이 흐리지 않은지",
+    "표가 잘리지 않았는지",
+    "개인정보가 들어 있지 않은지"
+  ],
+  "tones": [
+    "normal",
+    "normal",
+    "normal",
+    "warn"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.4,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.6,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

@@ -356,6 +356,153 @@ def checklist_step(bullets: list[str]) -> dict:
 def title_fits(title: str) -> bool:
     return estimate_lines(title, _cap(TEXT_W["title"], LIMITS["title"]["size"])) <= LIMITS["title"]["maxLines"]
 
+# ---------------------------------------------------------------------------------------------------------------
+# 배치 버전 4 (renderer/src/v4) 글 한도: textBudget.ts 의 v4*Step 을 그대로 옮긴 것.
+# 모양마다 글 칸 폭(px)과 높이(px) 안에 들어가는 가장 큰 글자 단계. 첫 단계 = 지금 컴포넌트의 글자 크기, 넘치면 한 단계씩 줄인다.
+# 가장 작은 단계에서도 넘치면 ok False (렌더러는 자르지 않고 그 크기로 그린다). 서버 계약(위의 v3 한도)은 바꾸지 않는다.
+def _v(size: int, line_h: int) -> dict:
+    return {"size": size, "lineH": line_h}
+
+
+V4_INNER_W = 1680
+V4_GAP = 28
+V4_CONTENT_H = 500
+
+
+def _even_w(n: int, gap: int = V4_GAP) -> int:
+    return (V4_INNER_W - (n - 1) * gap) // max(n, 1)
+
+
+V4_STEPS = {
+    "columns": [_v(40, 54), _v(36, 48), _v(32, 44), _v(28, 38)],
+    "bentoBig": [_v(44, 62), _v(40, 56), _v(36, 50), _v(32, 46), _v(28, 40)],
+    "bentoSmall": [_v(42, 56), _v(38, 52), _v(34, 46), _v(30, 42), _v(28, 38)],
+    "listRed": [_v(54, 68), _v(48, 60), _v(42, 54), _v(36, 48), _v(30, 40)],
+    "labelRows3": [_v(54, 68), _v(48, 60), _v(42, 54), _v(36, 48)],
+    "labelRows4": [_v(44, 56), _v(40, 52), _v(36, 46), _v(32, 42), _v(28, 38)],
+    "labelRows5": [_v(36, 46), _v(32, 42), _v(28, 38)],
+    "fanoutTop3": [_v(42, 56), _v(38, 50), _v(34, 46), _v(30, 40), _v(28, 38)],
+    "fanoutTop4": [_v(36, 48), _v(32, 44), _v(28, 38)],
+    "fanoutLeft3": [_v(46, 60), _v(42, 56), _v(38, 50), _v(34, 46), _v(30, 40)],
+    "fanoutLeft4": [_v(38, 50), _v(34, 46), _v(30, 40), _v(28, 38)],
+    "stepTitle": [_v(40, 54), _v(36, 48), _v(32, 44), _v(28, 38)],
+    "stepTitleDesc": [_v(38, 50), _v(34, 46), _v(30, 40), _v(28, 38)],
+    "stepRow3": [_v(42, 54), _v(38, 50), _v(34, 46), _v(30, 40), _v(28, 38)],
+    "stepRow4": [_v(34, 44), _v(30, 40), _v(28, 38)],
+    "compare": [_v(42, 60), _v(38, 54), _v(34, 48), _v(30, 42), _v(28, 40)],
+    "callout": [_v(88, 114), _v(76, 98), _v(64, 84), _v(56, 74), _v(48, 64)],
+    "cover": [_v(120, 140), _v(104, 122), _v(88, 104), _v(76, 90)],
+}
+V4_TABLE_CELL = {"wide": [36, 32, 28], "dense": [28]}
+FANOUT_SHORT_CHARS = 8
+
+
+def _v4_fit_each(texts: list[str], text_w: float, steps: list[dict], height: float) -> dict:
+    for s in steps:
+        if all(estimate_lines(t, _cap(text_w, s["size"])) * s["lineH"] <= height for t in texts):
+            return {"size": s["size"], "lineH": s["lineH"], "ok": True}
+    s = steps[-1]
+    return {"size": s["size"], "lineH": s["lineH"], "ok": False}
+
+
+def v4_columns_step(bullets: list[str]) -> dict:
+    return _v4_fit_each(bullets, _even_w(len(bullets)) - 76, V4_STEPS["columns"], 312)
+
+
+def v4_bento_step(bullets: list[str]) -> dict:
+    big = _v4_fit_each(bullets[:1], 624, V4_STEPS["bentoBig"], 306)
+    rest = bullets[1:]
+    small = _v4_fit_each(rest, 732, V4_STEPS["bentoSmall"], (V4_CONTENT_H - (len(rest) - 1) * V4_GAP) // max(len(rest), 1))
+    return {"big": {"size": big["size"], "lineH": big["lineH"]}, "small": {"size": small["size"], "lineH": small["lineH"]},
+            "ok": big["ok"] and small["ok"]}  # fmt: skip
+
+
+def v4_list_red_step(bullets: list[str]) -> dict:
+    return _v4_fit_each(bullets, 1508, V4_STEPS["listRed"], V4_CONTENT_H // max(len(bullets), 1))
+
+
+def v4_label_rows_step(bullets: list[str]) -> dict:
+    n = len(bullets)
+    text_w = V4_INNER_W - 112 - (260 if n >= 4 else 300) - (40 if n >= 4 else 56)
+    row_h = (V4_CONTENT_H - 2 * (16 if n >= 5 else 24)) // max(n, 1)
+    steps = V4_STEPS["labelRows5"] if n >= 5 else V4_STEPS["labelRows4"] if n == 4 else V4_STEPS["labelRows3"]
+    return _v4_fit_each(bullets, text_w, steps, row_h)
+
+
+def v4_fanout_step(items: list[str], variant: str) -> dict:
+    n = len(items)
+    long = [t for t in items if len(t) > FANOUT_SHORT_CHARS]
+    if variant == "top":
+        return _v4_fit_each(long, _even_w(n) - 80, V4_STEPS["fanoutTop4"] if n >= 4 else V4_STEPS["fanoutTop3"], 196)
+    card_h = min(248, (680 - (n - 1) * (22 if n >= 4 else 30)) // max(n, 1))
+    return _v4_fit_each(long, 658, V4_STEPS["fanoutLeft4"] if n >= 4 else V4_STEPS["fanoutLeft3"], card_h - 32)
+
+
+def v4_timeline_step(titles: list[str], descs: list[str], variant: str) -> dict:
+    n = len(titles)
+    has_desc = any(d.strip() != "" for d in descs)
+    vertical = variant == "vertical"
+    text_w = 1210 if vertical else _even_w(n) - 68
+    height = (V4_CONTENT_H - (n - 1) * (18 if n >= 4 else 26)) // max(n, 1) - 8 if vertical else 240
+    desc_lh = 38 if vertical else 40
+    desc_gap = 4 if vertical else 14
+    if vertical:
+        steps = V4_STEPS["stepRow4"] if n >= 4 else V4_STEPS["stepRow3"]
+    else:
+        steps = V4_STEPS["stepTitleDesc"] if has_desc else V4_STEPS["stepTitle"]
+
+    def need(s: dict, i: int) -> float:
+        d = descs[i] if i < len(descs) else ""
+        return estimate_lines(titles[i], _cap(text_w, s["size"])) * s["lineH"] + (
+            desc_gap + estimate_lines(d, _cap(text_w, 28)) * desc_lh if d.strip() else 0)  # fmt: skip
+
+    for s in steps:
+        if all(need(s, i) <= height for i in range(n)):
+            return {"size": s["size"], "lineH": s["lineH"], "ok": True}
+    s = steps[-1]
+    return {"size": s["size"], "lineH": s["lineH"], "ok": False}
+
+
+def v4_table_step(rows: list[str], columns: list[str], texts: object = None) -> dict:
+    n, k = len(rows), len(columns)
+    label_w = 320 if k >= 4 else 380 if k == 3 else 420
+    col_w = (1584 - label_w - 28 * k) / max(k, 1)
+    row_h = min(168, (430 - (n - 1) * (16 if n >= 4 else 22)) // max(n, 1))
+    sizes = V4_TABLE_CELL["dense"] if n >= 4 or k >= 4 else V4_TABLE_CELL["wide"]
+    cells = [t for r in texts for t in r if isinstance(t, str) and t.strip() != ""] if isinstance(texts, list) else []
+
+    def fits(c: int) -> bool:
+        return all(estimate_lines(r, _cap(label_w - 28, c + 4)) * (c + 16) <= row_h for r in rows) and all(
+            estimate_lines(t, _cap(col_w, c)) * (c + 12) <= row_h for t in cells)  # fmt: skip
+
+    for c in sizes:
+        if fits(c):
+            return {"size": c, "labelSize": c + 4, "ok": True}
+    c = sizes[-1]
+    return {"size": c, "labelSize": c + 4, "ok": False}
+
+
+def v4_compare_step(items: list[str]) -> dict:
+    return _v4_fit_each(items, 652, V4_STEPS["compare"], 298)
+
+
+def v4_callout_step(lines: list[str], has_subtitle: bool) -> dict:
+    height = 386 if has_subtitle else 440
+    for s in V4_STEPS["callout"]:
+        if sum(estimate_lines(t, _cap(V4_INNER_W, s["size"])) for t in lines) * s["lineH"] <= height:
+            return {"size": s["size"], "lineH": s["lineH"], "ok": True}
+    s = V4_STEPS["callout"][-1]
+    return {"size": s["size"], "lineH": s["lineH"], "ok": False}
+
+
+def v4_cover_step(title_lines: list[str]) -> dict:
+    for s in V4_STEPS["cover"]:
+        if all(estimate_lines(t, _cap(1180, s["size"])) <= 1 for t in title_lines):
+            return {"size": s["size"], "lineH": s["lineH"], "ok": True}
+    s = V4_STEPS["cover"][-1]
+    return {"size": s["size"], "lineH": s["lineH"], "ok": False}
+
+
 
 # 공용 기대값 파일의 함수 이름(TS 이름) -> 구현
 BY_TS_NAME = {
@@ -374,4 +521,14 @@ BY_TS_NAME = {
     "contrastLabelStep": contrast_label_step,
     "checklistStep": checklist_step,
     "titleFits": title_fits,
+    "v4ColumnsStep": v4_columns_step,
+    "v4BentoStep": v4_bento_step,
+    "v4ListRedStep": v4_list_red_step,
+    "v4LabelRowsStep": v4_label_rows_step,
+    "v4FanoutStep": v4_fanout_step,
+    "v4TimelineStep": v4_timeline_step,
+    "v4TableStep": v4_table_step,
+    "v4CompareStep": v4_compare_step,
+    "v4CalloutStep": v4_callout_step,
+    "v4CoverStep": v4_cover_step,
 }

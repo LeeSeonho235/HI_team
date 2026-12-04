@@ -2,6 +2,7 @@ import { interpolateColors, useCurrentFrame } from "remotion";
 import { TEXT, V4Card, V4Frame, V4Header, itemEnter, textOn, useCueState, type V4Props } from "./common";
 import { V4Icon } from "./icons";
 import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
+import { v4CompareStep } from "../explainer/textBudget";
 
 // 좌우 비교형: 2개 큰 벤토 카드. 큐에 맞춰 왼쪽과 오른쪽이 차례로 강조된다.
 // mode (adapter 가 칸 라벨로 정한다): change = Before vs After (꼬리표 + 가운데 화살표 + 오른쪽 강조·항목 아이콘 −/✓),
@@ -14,6 +15,7 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
   const mode = compare?.mode ?? "change";
   const ranked = mode !== "parallel"; // 오른쪽이 나은 쪽 (오른쪽 강조색·−/✓ 아이콘)
   const state = useCueState(sides.length, cues, durationInSeconds);
+  const fit = v4CompareStep(sides.map((s) => s.items[0] ?? "")); // 칸마다 항목 1개일 때 글자 크기, 넘치면 한 단계씩 줄인다 (textBudget.ts)
   const gap = 56;
   const cardW = Math.floor((V4.innerW - gap) / 2);
 
@@ -85,8 +87,8 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
                       <div
                         style={{
                           flex: 1,
-                          fontSize: side.items.length === 1 ? 42 : 36,
-                          lineHeight: side.items.length === 1 ? "60px" : "48px",
+                          fontSize: side.items.length === 1 ? fit.size : 36,
+                          lineHeight: side.items.length === 1 ? `${fit.lineH}px` : "48px",
                           fontWeight: h > 0.5 ? W.bold : W.medium,
                           color: itemColor,
                           ...TEXT,

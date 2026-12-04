@@ -1,6 +1,7 @@
 import { interpolateColors, useCurrentFrame } from "remotion";
 import { TEXT, V4Frame, V4Header, itemEnter, textOn, useCueState, type V4Props } from "./common";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
+import { v4LabelRowsStep } from "../explainer/textBudget";
 
 // 라벨 + 한 줄 요약: 흰 카드 하나 안에 n줄, 줄 사이 연회색 선.
 // 지금 읽는 줄은 진한 알약 + 진한 검정 글자, 나머지 줄은 부드럽게 톤을 낮춰 대비를 분명히 한다.
@@ -14,8 +15,9 @@ export const LabelRows = ({ title, chip, labels = [], bullets = [], cues, durati
   const pillW = n >= 4 ? 260 : 300;
   const pillH = n >= 5 ? 54 : n === 4 ? 64 : 76;
   const pillFont = n >= 5 ? 28 : n === 4 ? 32 : 36;
-  const textFont = n >= 5 ? 36 : n === 4 ? 44 : 54;
-  const textLine = n >= 5 ? "46px" : n === 4 ? "56px" : "68px";
+  const fit = v4LabelRowsStep(bullets); // 시작 크기 5개 36 / 4개 44 / 3개 54, 넘치면 한 단계씩 줄인다 (textBudget.ts)
+  const textFont = fit.size;
+  const textLine = `${fit.lineH}px`;
   const rowH = Math.floor((CONTENT_H - 2 * padY) / Math.max(n, 1));
   const cardE = itemEnter(frame, 0, "up");
   return (

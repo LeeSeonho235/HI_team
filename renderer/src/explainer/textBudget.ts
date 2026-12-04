@@ -299,3 +299,141 @@ export const checklistStep = (bullets: string[]) => {
 };
 
 export const titleFits = (title: string) => estimateLines(title, cap(TEXT_W.title, LIMITS.title.size)) <= LIMITS.title.maxLines;
+
+// ---------------------------------------------------------------------------------------------------------------
+// 배치 버전 4 (src/v4) 글 한도. 모양마다 글 칸 폭(px)과 높이(px) 안에 들어가는 가장 큰 글자 단계를 고른다.
+// 첫 단계 = 지금 컴포넌트의 글자 크기(한도 안의 글은 화면이 그대로), 넘치면 한 단계씩 줄인다 (본문 최소 28).
+// 가장 작은 단계에서도 넘치면 ok: false (자르지 않고 그 크기로 그린다). 서버 계약(v3 한도)은 그대로이고,
+// 이 함수들은 렌더러가 글자 크기를 고를 때와 서버(text_budget.py, 같은 사례 파일)가 넘침을 미리 볼 때 쓴다.
+// 폭·높이 값은 src/v4/*.tsx 의 배치와 같아야 한다 (근거는 각 함수 주석, docs/Architecture.md 7장 "배치 버전 4").
+type V4Step = { size: number; lineH: number };
+const v = (size: number, lineH: number): V4Step => ({ size, lineH });
+const V4_INNER_W = 1680; // 1920 - 120 x 2
+const V4_GAP = 28;
+const V4_CONTENT_H = 500; // 380 ~ 880
+const evenW = (n: number, gap = V4_GAP) => Math.floor((V4_INNER_W - (n - 1) * gap) / Math.max(n, 1));
+export const V4_STEPS = {
+  columns: [v(40, 54), v(36, 48), v(32, 44), v(28, 38)],
+  bentoBig: [v(44, 62), v(40, 56), v(36, 50), v(32, 46), v(28, 40)],
+  bentoSmall: [v(42, 56), v(38, 52), v(34, 46), v(30, 42), v(28, 38)],
+  listRed: [v(54, 68), v(48, 60), v(42, 54), v(36, 48), v(30, 40)],
+  labelRows3: [v(54, 68), v(48, 60), v(42, 54), v(36, 48)],
+  labelRows4: [v(44, 56), v(40, 52), v(36, 46), v(32, 42), v(28, 38)],
+  labelRows5: [v(36, 46), v(32, 42), v(28, 38)],
+  fanoutTop3: [v(42, 56), v(38, 50), v(34, 46), v(30, 40), v(28, 38)],
+  fanoutTop4: [v(36, 48), v(32, 44), v(28, 38)],
+  fanoutLeft3: [v(46, 60), v(42, 56), v(38, 50), v(34, 46), v(30, 40)],
+  fanoutLeft4: [v(38, 50), v(34, 46), v(30, 40), v(28, 38)],
+  stepTitle: [v(40, 54), v(36, 48), v(32, 44), v(28, 38)], // 가로 단계, 설명 없음
+  stepTitleDesc: [v(38, 50), v(34, 46), v(30, 40), v(28, 38)], // 가로 단계, 설명 있음
+  stepRow3: [v(42, 54), v(38, 50), v(34, 46), v(30, 40), v(28, 38)], // 세로 단계 2~3개
+  stepRow4: [v(34, 44), v(30, 40), v(28, 38)], // 세로 단계 4개
+  compare: [v(42, 60), v(38, 54), v(34, 48), v(30, 42), v(28, 40)],
+  callout: [v(88, 114), v(76, 98), v(64, 84), v(56, 74), v(48, 64)],
+  cover: [v(120, 140), v(104, 122), v(88, 104), v(76, 90)],
+} as const;
+export const V4_TABLE_CELL = { wide: [36, 32, 28], dense: [28] } as const; // 칸 글 크기 (행 이름은 +4, 줄 높이 칸 +12·행 이름 +16)
+
+// 글마다 (줄 수 x 줄 높이) <= height 인 가장 큰 단계
+const v4FitEach = (texts: string[], textW: number, steps: readonly V4Step[], height: number) => {
+  for (const s of steps) {
+    if (texts.every((t) => estimateLines(t, cap(textW, s.size)) * s.lineH <= height)) return { size: s.size, lineH: s.lineH, ok: true };
+  }
+  const s = steps[steps.length - 1];
+  return { size: s.size, lineH: s.lineH, ok: false };
+};
+
+// columns: 칸 폭 evenW(n) - 안쪽 여백 38 x 2, 글 높이 = 500 - 위아래 여백 48 + 52 - 번호 88 = 312
+export const v4ColumnsStep = (bullets: string[]) => v4FitEach(bullets, evenW(bullets.length) - 76, V4_STEPS.columns, 312);
+
+// bento: 큰 칸(첫 항목) 폭 720 - 96 = 624, 높이 500 - 106 - 번호 88 = 306.
+// 작은 칸(나머지 m 개) 폭 1680 - 720 - 28 - 여백 96 - 번호 72 - 간격 32 = 732, 높이 floor((500 - (m - 1) x 28) / m)
+export const v4BentoStep = (bullets: string[]) => {
+  const big = v4FitEach(bullets.slice(0, 1), 624, V4_STEPS.bentoBig, 306);
+  const rest = bullets.slice(1);
+  const small = v4FitEach(rest, 732, V4_STEPS.bentoSmall, Math.floor((V4_CONTENT_H - (rest.length - 1) * V4_GAP) / Math.max(rest.length, 1)));
+  return { big: { size: big.size, lineH: big.lineH }, small: { size: small.size, lineH: small.lineH }, ok: big.ok && small.ok };
+};
+
+// list_red: 글 폭 1680 - 번호 110 - 간격 48 - 강조 밀기 14 = 1508, 줄 높이 floor(500 / n)
+export const v4ListRedStep = (bullets: string[]) => v4FitEach(bullets, 1508, V4_STEPS.listRed, Math.floor(V4_CONTENT_H / Math.max(bullets.length, 1)));
+
+// label_rows: 글 폭 1680 - 안쪽 여백 56 x 2 - 알약(4개 이상 260, 아니면 300) - 간격(4개 이상 40, 아니면 56),
+// 줄 높이 floor((500 - 위아래 여백 x 2) / n) (여백 5개 16, 아니면 24)
+export const v4LabelRowsStep = (bullets: string[]) => {
+  const n = bullets.length;
+  const textW = V4_INNER_W - 112 - (n >= 4 ? 260 : 300) - (n >= 4 ? 40 : 56);
+  const rowH = Math.floor((V4_CONTENT_H - 2 * (n >= 5 ? 16 : 24)) / Math.max(n, 1));
+  return v4FitEach(bullets, textW, n >= 5 ? V4_STEPS.labelRows5 : n === 4 ? V4_STEPS.labelRows4 : V4_STEPS.labelRows3, rowH);
+};
+
+// fanout: 8자 이하 항목은 크게(52) 그리므로 9자 이상 항목만 본다.
+// top: 카드 폭 evenW(n) - 안쪽 여백 80, 글 높이 334 - 위아래 여백 78 - 아이콘 60 = 196.
+// left: 글 폭 942 - 여백 96 - 아이콘 68 - 간격 32 x 2 - 번호 56 = 658, 카드 높이 min(248, floor((680 - (n - 1) x 간격) / n)) - 32
+export const FANOUT_SHORT_CHARS = 8;
+export const v4FanoutStep = (items: string[], variant: string) => {
+  const n = items.length;
+  const long = items.filter((t) => Array.from(t).length > FANOUT_SHORT_CHARS);
+  if (variant === "top") return v4FitEach(long, evenW(n) - 80, n >= 4 ? V4_STEPS.fanoutTop4 : V4_STEPS.fanoutTop3, 196);
+  const cardH = Math.min(248, Math.floor((680 - (n - 1) * (n >= 4 ? 22 : 30)) / Math.max(n, 1)));
+  return v4FitEach(long, 658, n >= 4 ? V4_STEPS.fanoutLeft4 : V4_STEPS.fanoutLeft3, cardH - 32);
+};
+
+// timeline: 단계마다 제목 줄 x 줄 높이 + (설명이 있으면 간격 + 설명 줄 x 설명 줄 높이) <= 높이. 설명은 본문 최소(28)라 줄이지 않는다.
+// horizontal: 글 폭 evenW(n) - 안쪽 여백 68, 높이 388 - 여백 68 - STEP 줄 52 - 간격 28 = 240, 설명 28/40·간격 14.
+// vertical: 글 폭 1560 - 여백 96 - STEP 124 - 간격 36 x 2 - 아이콘 58 = 1210, 높이 floor((500 - (n - 1) x 간격) / n) - 8, 설명 28/38·간격 4.
+export const v4TimelineStep = (titles: string[], descs: string[], variant: string) => {
+  const n = titles.length;
+  const hasDesc = descs.some((d) => d.trim() !== "");
+  const vertical = variant === "vertical";
+  const textW = vertical ? 1210 : evenW(n) - 68;
+  const height = vertical ? Math.floor((V4_CONTENT_H - (n - 1) * (n >= 4 ? 18 : 26)) / Math.max(n, 1)) - 8 : 240;
+  const descLH = vertical ? 38 : 40;
+  const descGap = vertical ? 4 : 14;
+  const steps = vertical ? (n >= 4 ? V4_STEPS.stepRow4 : V4_STEPS.stepRow3) : hasDesc ? V4_STEPS.stepTitleDesc : V4_STEPS.stepTitle;
+  const need = (s: V4Step, i: number) => {
+    const d = descs[i] ?? "";
+    return estimateLines(titles[i], cap(textW, s.size)) * s.lineH + (d.trim() ? descGap + estimateLines(d, cap(textW, 28)) * descLH : 0);
+  };
+  for (const s of steps) if (titles.every((_, i) => need(s, i) <= height)) return { size: s.size, lineH: s.lineH, ok: true };
+  const s = steps[steps.length - 1];
+  return { size: s.size, lineH: s.lineH, ok: false };
+};
+
+// table: 행 이름 칸 = 4열 320 / 3열 380 / 2열 420 (글 폭은 막대·간격 28 을 뺀 값), 열 칸 = (1584 - 행 이름 칸 - 28 x 열 수) / 열 수.
+// 행 높이 min(168, floor((430 - (n - 1) x 간격) / n)) (행 카드는 위아래 여백 없이 가운데 정렬, 간격 4행 이상 16, 아니면 22). 칸 글 크기 c: 행 이름 c+4 (줄 높이 c+16), 칸 c (줄 높이 c+12).
+// 시작 크기는 4행 또는 4열이면 28, 아니면 36. texts 가 없으면(체크 표) 행 이름만 본다.
+export const v4TableStep = (rows: string[], columns: string[], texts?: string[][] | null) => {
+  const n = rows.length;
+  const k = columns.length;
+  const labelW = k >= 4 ? 320 : k === 3 ? 380 : 420;
+  const colW = (1584 - labelW - 28 * k) / Math.max(k, 1);
+  const rowH = Math.min(168, Math.floor((430 - (n - 1) * (n >= 4 ? 16 : 22)) / Math.max(n, 1)));
+  const sizes = n >= 4 || k >= 4 ? V4_TABLE_CELL.dense : V4_TABLE_CELL.wide;
+  const cells = Array.isArray(texts) ? texts.flat().filter((t) => typeof t === "string" && t.trim() !== "") : [];
+  const fits = (c: number) =>
+    rows.every((r) => estimateLines(r, cap(labelW - 28, c + 4)) * (c + 16) <= rowH) && cells.every((t) => estimateLines(t, cap(colW, c)) * (c + 12) <= rowH);
+  for (const c of sizes) if (fits(c)) return { size: c, labelSize: c + 4, ok: true };
+  const c = sizes[sizes.length - 1];
+  return { size: c, labelSize: c + 4, ok: false };
+};
+
+// compare: 칸 폭 (1680 - 56) / 2 = 812 - 여백 96 - 아이콘 44 - 간격 20 = 652, 항목 높이 500 - 여백 92 - 머리 46 - 32 - 선 2 - 30 = 298
+export const v4CompareStep = (items: string[]) => v4FitEach(items, 652, V4_STEPS.compare, 298);
+
+// callout: 글 폭 1680 (가운데 정렬), 문장 줄 합계 x 줄 높이 <= 386 (부제 있음) / 440 (부제 없음)
+export const v4CalloutStep = (lines: string[], hasSubtitle: boolean) => {
+  const height = hasSubtitle ? 386 : 440;
+  for (const s of V4_STEPS.callout) {
+    if (lines.reduce((sum, t) => sum + estimateLines(t, cap(V4_INNER_W, s.size)), 0) * s.lineH <= height) return { size: s.size, lineH: s.lineH, ok: true };
+  }
+  const s = V4_STEPS.callout[V4_STEPS.callout.length - 1];
+  return { size: s.size, lineH: s.lineH, ok: false };
+};
+
+// cover: 제목 줄(adapter 가 둘로 나눈 것)마다 폭 1180 안에 한 줄
+export const v4CoverStep = (titleLines: string[]) => {
+  for (const s of V4_STEPS.cover) if (titleLines.every((t) => estimateLines(t, cap(1180, s.size)) <= 1)) return { size: s.size, lineH: s.lineH, ok: true };
+  const s = V4_STEPS.cover[V4_STEPS.cover.length - 1];
+  return { size: s.size, lineH: s.lineH, ok: false };
+};

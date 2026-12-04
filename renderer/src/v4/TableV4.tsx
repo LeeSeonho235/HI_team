@@ -2,6 +2,7 @@ import { interpolateColors, useCurrentFrame } from "remotion";
 import { TEXT, V4Card, V4Frame, V4Header, itemEnter, textOn, useCueState, type V4Props } from "./common";
 import { V4Icon } from "./icons";
 import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
+import { v4TableStep } from "../explainer/textBudget";
 
 // v4 플로팅 행 카드 표 (일반 글 표·체크 표 전용, 수치 표는 bar_chart 로 자동 전환).
 // 밋밋한 격자 대신 상단 열 이름 아래에 행마다 독립된 둥근 벤토 카드를 띄우고, 지금 읽는 행 카드 전체가 강조 색으로 떠오른다.
@@ -24,7 +25,7 @@ export const TableV4 = ({ title, chip, table, cues, durationInSeconds, v4Theme, 
   const topOffset = Math.max(0, Math.round((CONTENT_H - totalBlockH) / 2));
 
   const rowLabelW = nCols >= 4 ? 320 : nCols === 3 ? 380 : 420;
-  const cellFont = n >= 4 || nCols >= 4 ? V4.minBody : 36; // 본문 최소 28 (행 이름은 +4)
+  const cellFont = v4TableStep(rows, columns, texts).size; // 시작 36 (4행·4열 28), 넘치면 한 단계씩 줄인다 (textBudget.ts, 본문 최소 28, 행 이름은 +4)
   const headE = itemEnter(frame, 0, "up");
 
   return (
