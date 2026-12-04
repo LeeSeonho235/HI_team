@@ -34,6 +34,7 @@ from media import text_budget as tb
 from media.cue_align import target_words
 from media.explainer import check_explainer, is_explainer
 from media.images import ALLOWED_EXTS, ImageRefError, copy_into, resolve_in
+from media import v4_shape
 from media.templates import (
     DEFAULT_TEMPLATE,
     EXPLAINER_DEFAULT_THEME,
@@ -2512,6 +2513,7 @@ def convert_deck(
             sc["theme"] = EXPLAINER_DEFAULT_THEME
             if LAYOUT_VERSION_PPT >= 2:
                 sc["layout_version"] = LAYOUT_VERSION_PPT
+        v4_shape.assign_shapes(scenes)  # v4 모양: 이웃과 같은 모양이 이어지지 않게 (배치 버전 4 설명형·표지만, media/v4_shape.py)
     for oc in outcomes:
         if oc.cover_text:  # 표지 title 이 너무 길어 씬이 되지 못한 경우: 첫 씬 source_text 앞에 합친다
             if scenes:
@@ -2676,6 +2678,7 @@ def build_plan(outcomes: list[SlideOutcome], scenes: list[dict], llm_info: dict,
     if trailing:
         warnings.append({"code": "trailing_divider_skipped", "count": trailing})
     warnings.extend(template_runs(scenes))
+    warnings.extend({"code": "v4_shape_repeat", **r} for r in v4_shape.shape_repeats(scenes))  # 피할 수 없던 v4 모양 이웃 반복
     plan = {
         "constants": {
             "skip_empty_shape_threshold": SKIP_EMPTY_SHAPE_THRESHOLD,

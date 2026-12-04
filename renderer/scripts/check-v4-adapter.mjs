@@ -131,38 +131,8 @@ for (const [labels, mode, badge] of cases) {
 
 // 13. 서버 props 모양 샘플(fixtures/v4_adapter/*.json, 전/후 비교 입력)이 지금 어떤 모양으로 바뀌는지.
 // 모양 규칙을 바꾸는 PR 은 이 표를 같이 고친다 (표에 없는 샘플이 생기거나 샘플이 빠져도 실패).
-const SHAPES = {
-  cover_label: ["cover"],
-  lines_1: ["columns"],
-  lines_2: ["list_red"],
-  lines_3_sec1: ["columns"],
-  lines_3_sec2: ["bento"],
-  lines_3_sec3: ["list_red"],
-  lines_4: ["bento"],
-  lines_warn_3: ["columns"], // warn 은 모양을 바꾸지 않고 경고 표시만
-  lines_preview_3: ["list_red"],
-  lines_bars_3: ["bar_chart"],
-  lines_numbers_3: ["big_numbers"],
-  table_check_3: ["table"],
-  table_text_3: ["table"],
-  table_bars_3: ["bar_chart"],
-  fanout_intro_2: ["fanout", "left"],
-  fanout_sec1_2: ["fanout", "left"],
-  fanout_body_3_warn: ["fanout", "top"],
-  flow_sec1_3: ["timeline", "horizontal"],
-  flow_sec2_4: ["timeline", "vertical"],
-  callout_info_1: ["callout"],
-  callout_warn_2: ["callout"],
-  contrast_change_2: ["compare", "change"],
-  contrast_parallel_2: ["compare", "parallel"],
-  checklist_4: ["label_rows"],
-  lines_4_long: ["bento"],
-  lines_warn_4_long: ["bento"],
-  checklist_3_long: ["label_rows"],
-  table_text_3_long: ["table"],
-  callout_long_2: ["callout"],
-  cover_long: ["cover"],
-};
+const SHAPE_CASES = JSON.parse(readFileSync(resolve(here, "../../shared/v4_shape_cases.json"), "utf8"));
+const SHAPES = SHAPE_CASES.fixtures; // 서버 media/v4_shape.py 와 같은 표 (tests/test_v4_shape.py 가 같은 파일을 읽는다)
 const variantOf = (v) => v?.fanout?.variant ?? v?.timelineVariant ?? v?.compare?.mode;
 const fixDir = resolve(here, "../fixtures/v4_adapter");
 const files = readdirSync(fixDir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort();
@@ -278,6 +248,27 @@ for (const name of files) {
   const extra = shownText(adaptToV4(props) ?? {}).filter((s) => typeof s === "string" && s.trim() && !src.includes(s.trim()));
   check(`v4_adapter/${name}: 화면 글이 모두 원문에 있음`, extra.length === 0, `원문에 없음: ${JSON.stringify(extra)}`);
 }
+
+// 18. 서버 모양 (shared/v4_shape_cases.json cases, server/media/v4_shape.py candidates 첫 후보와 같아야 한다)
+const variantOf2 = (v) => v?.fanout?.variant ?? v?.timelineVariant;
+for (const c of SHAPE_CASES.cases) {
+  const v = adaptToV4({ ...base, title: "제목", ...c.scene });
+  const [kind, variant] = c.expect;
+  check(`v4 모양 사례 ${c.id} -> ${c.expect.join(" ")}`, v?.v4 === kind && (variant === undefined || variantOf2(v) === variant), `got ${v?.v4} ${variantOf2(v) ?? ""}`);
+}
+// 19. props.v4Shape (서버가 정한 모양): 그릴 수 있으면 그대로, 아니면 예전 규칙
+const three = { ...base, template: "explain_lines", label: "01 · 가", title: "셋", bullets: ["가", "나", "다"] };
+check("v4Shape bento -> bento", adaptToV4({ ...three, v4Shape: { kind: "bento" } })?.v4 === "bento");
+check("v4Shape list_red -> list_red", adaptToV4({ ...three, v4Shape: { kind: "list_red" } })?.v4 === "list_red");
+check("v4Shape bar_chart (수치 없음) -> 무시, columns", adaptToV4({ ...three, v4Shape: { kind: "bar_chart" } })?.v4 === "columns");
+check("v4Shape 모르는 값 -> 무시", adaptToV4({ ...three, v4Shape: { kind: "nope" } })?.v4 === "columns" && adaptToV4({ ...three, v4Shape: "bento" })?.v4 === "columns");
+const fan = { ...base, template: "explain_fanout", label: "02 · 가", title: "갈래", hub: "가", bullets: ["가", "나", "다"] };
+check("v4Shape fanout left -> left", adaptToV4({ ...fan, v4Shape: { kind: "fanout", variant: "left" } })?.fanout?.variant === "left");
+check("v4Shape fanout 틀린 변형 -> 규칙(top)", adaptToV4({ ...fan, v4Shape: { kind: "fanout", variant: "x" } })?.fanout?.variant === "top");
+const flow = { ...base, template: "explain_flow", label: "01 · 가", title: "흐름", bullets: ["가", "나"] };
+check("v4Shape timeline vertical -> vertical", adaptToV4({ ...flow, v4Shape: { kind: "timeline", variant: "vertical" } })?.timelineVariant === "vertical");
+const tb2 = { ...base, template: "explain_table", label: "01 · 가", title: "표", bullets: ["가", "나"], columns: ["설명", "값"], texts: [["x", "10개"], ["y", "20개"]] };
+check("v4Shape table (수치 표) -> table", adaptToV4({ ...tb2, v4Shape: { kind: "table" } })?.v4 === "table" && adaptToV4(tb2)?.v4 === "bar_chart");
 
 // 17. 움직임 (motion.ts): 글은 말하는 시각에, 큐가 없으면 예전처럼, 촘촘하면 간격, 끝 직전은 당김. 프레임·큐로만 정한다.
 const mo = await import(resolve(here, "../src/v4/motion.ts"));

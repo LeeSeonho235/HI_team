@@ -28,6 +28,7 @@ from media.cues import CueMarkerError, parse_markers
 from media.speech import GLOSSARY_FILE, Lexicon, PronunciationError, build_lexicon, check_glossary, job_lexicon, load_glossary, to_speech
 from media.explainer import is_explainer
 from media.placement import PlacementError, check_placement, moved_boxes, scene_placement
+from media import v4_shape
 from media.subtitles import SubtitleStyleError, check_subtitle, scene_subtitle, subtitle_scene_value
 from providers.base import TTSProvider
 from providers.tts.elevenlabs import TTSError
@@ -566,6 +567,8 @@ def _apply_locked(rd, scene, script, scenes, scenes_bytes, entry, history, tts, 
         history = {"version": HISTORY_VERSION, "original_sha256": _sha256(rd.original.read_bytes()), "edits": []}
     n = len(history["edits"]) + 1
     new_scenes = [*scenes[: scene - 1], {**_new_scene(scenes[scene - 1], script, subtitle, no_cue, placement), **(screen or {})}, *scenes[scene:]]
+    if screen and v4_shape.FIELD in new_scenes[scene - 1]:  # 화면 글이 바뀌어 저장된 v4 모양을 그릴 수 없으면 이 장면만 다시 고른다 (이웃 고정)
+        v4_shape.refit_shape(new_scenes, scene - 1)
     new_bytes = (json.dumps({"scenes": new_scenes}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     entry = {"n": n, **entry, "at": _now(), "finished_at": None, "state": "running", "error": None,
              "scenes_sha_before": _sha256(scenes_bytes), "scenes_sha_after": _sha256(new_bytes)}  # fmt: skip

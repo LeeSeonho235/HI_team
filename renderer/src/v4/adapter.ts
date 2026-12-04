@@ -186,12 +186,22 @@ const splitStep = (raw: string): { title: string; desc: string } => {
   return { title: raw, desc: "" };
 };
 
+const V4_KINDS = new Set(["cover", "list_red", "columns", "bento", "big_numbers", "bar_chart", "callout", "timeline", "compare", "label_rows", "fanout", "table"]);
+const validShape = (v: unknown): { kind: string; variant?: string } | null => {
+  if (!v || typeof v !== "object") return null;
+  const o = v as { kind?: unknown; variant?: unknown };
+  if (typeof o.kind !== "string" || !V4_KINDS.has(o.kind)) return null;
+  return { kind: o.kind, variant: typeof o.variant === "string" ? o.variant : undefined };
+};
+
 // 서버가 보내는 기존 SceneProps(layoutVersion: 4, v4 키 없음)를 v4 벤토 컴포넌트 12종(+레이아웃 변형)으로 자동 변환한다.
 export const adaptToV4 = (p: SceneProps): V4Props | null => {
   const raw = p as unknown as Partial<V4Props> & ExplainSlideProps;
   if (raw.v4) return raw as V4Props;
 
   const sec = sectionNumber(raw.label);
+  // 서버가 이웃 장면을 보고 정한 모양 (server/media/v4_shape.py, 같은 모양 연속 금지). 틀린 값·없는 값은 무시하고 아래 규칙대로
+  const want = validShape(raw.v4Shape);
   const base = {
     ...p,
     layoutVersion: 4 as const,
@@ -214,10 +224,9 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
     case "explain_lines": {
       const ex = p as ExplainLinesProps;
       const n = ex.bullets.length;
-      if (n === 1) {
-        return { ...base, v4: "columns", bullets: ex.bullets };
-      }
       // 수치 항목 자동 감지: 같은 단위 비교 -> 가로 막대 그래프, 서로 다른 단위 2~3개 -> 큰 숫자
+      let barShape: V4Props | null = null;
+      let bigShape: V4Props | null = null;
       if (n >= 2 && n <= 4 && !ex.preview) {
         const hits = ex.bullets.map(extractMetric);
         if (hits.every((h): h is MetricHit => h !== null)) {
@@ -225,23 +234,20 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
           const distinctValues = new Set(hits.map((h) => h.value)).size >= 2;
           if (sameUnit && distinctValues) {
             const max = Math.max(...hits.map((h) => h.value));
-            return {
-              ...base,
-              v4: "bar_chart",
-              bullets: ex.bullets,
-              bars: hits.map((h) => ({ label: h.caption, value: h.value, max, unit: h.unit })),
-            };
-          }
-          if (n <= 3 && !sameUnit) {
-            return {
-              ...base,
-              v4: "big_numbers",
-              bullets: ex.bullets,
-              numbers: hits.map((h) => ({ num: h.num, unit: h.unit, caption: h.caption })),
-            };
+            barShape = { ...base, v4: "bar_chart", bullets: ex.bullets, bars: hits.map((h) => ({ label: h.caption, value: h.value, max, unit: h.unit })) };
+          } else if (n <= 3 && !sameUnit) {
+            bigShape = { ...base, v4: "big_numbers", bullets: ex.bullets, numbers: hits.map((h) => ({ num: h.num, unit: h.unit, caption: h.caption })) };
           }
         }
       }
+      // 서버가 정한 모양 (scenes.json v4_shape -> props.v4Shape): 이 장면에 그릴 수 있으면 그대로 쓴다
+      if (want?.kind === "bar_chart" && barShape) return barShape;
+      if (want?.kind === "big_numbers" && bigShape) return bigShape;
+      if (want && (want.kind === "columns" || want.kind === "bento" || want.kind === "list_red")) return { ...base, v4: want.kind, bullets: ex.bullets };
+      // 서버 값이 없거나 그릴 수 없으면 예전 규칙 (server/media/v4_shape.py candidates 의 첫 후보와 같다)
+      if (n === 1) return { ...base, v4: "columns", bullets: ex.bullets };
+      if (barShape) return barShape;
+      if (bigShape) return bigShape;
       // warn 항목은 모양을 바꾸지 않고 항목에 경고 표시를 붙인다 (예전: list_red 로 바꿈 → 강조색 바탕에서 빨강이 안 보였다)
       if (n === 2 || ex.preview) {
         return { ...base, v4: "list_red", bullets: ex.bullets };
@@ -262,7 +268,7 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
     case "explain_table": {
       const ex = p as ExplainTableProps;
       const bars = extractTableBars(ex);
-      if (bars) {
+      if (bars && want?.kind !== "table") {
         return { ...base, v4: "bar_chart", bullets: ex.bullets, bars };
       }
       return {
@@ -277,7 +283,7 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
       const ex = p as ExplainFanoutProps;
       const icons = pickIconsForItems(ex.bullets);
       // 도입(라벨 없음)은 좌->우 허브형, 본문(짝수 섹션 또는 항목 3개 이상 본문)은 상단 허브형으로 변주해 1번·4번 겹침 해소
-      const variant = raw.label && (sec % 2 === 0 || ex.bullets.length >= 3) ? "top" : "left";
+      const variant = want?.kind === "fanout" && (want.variant === "top" || want.variant === "left") ? want.variant : raw.label && (sec % 2 === 0 || ex.bullets.length >= 3) ? "top" : "left";
       return {
         ...base,
         v4: "fanout",
@@ -295,7 +301,7 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
       const ex = p as ExplainFlowProps;
       const icons = pickIconsForItems(ex.bullets);
       // 짝수 섹션(02 · ...)의 단계 흐름은 세로 스텝 카드로 변주해 가로 타임라인 반복을 방지한다.
-      const timelineVariant = sec > 0 && sec % 2 === 0 ? "vertical" : "horizontal";
+      const timelineVariant = want?.kind === "timeline" && (want.variant === "vertical" || want.variant === "horizontal") ? want.variant : sec > 0 && sec % 2 === 0 ? "vertical" : "horizontal";
       return {
         ...base,
         v4: "timeline",

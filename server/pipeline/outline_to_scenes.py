@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from core import proc
 from core.config import Settings, get_settings
-from media import icon_pick
+from media import icon_pick, v4_shape
 from media import text_budget as tb
 from media.explainer import check_explainer
 from media.templates import EXPLAINER_DEFAULT_THEME, EXPLAINER_FIELDS, LAYOUT_VERSION_DOC, MAX_LABEL_CHARS, TEMPLATES
@@ -614,6 +614,12 @@ def finalize(ctx: Context, slots: list[Slot], fit_info: dict | None = None) -> t
                 sc["target_chars"] = t
             fit_info.update(info)
     balance_templates(ctx, scenes, rows, warnings)
+    # v4 모양: 이웃과 같은 모양이 이어지지 않게 장면마다 정한다 (배치 버전 4 만, media/v4_shape.py). 피할 수 없으면 경고만
+    for r in v4_shape.assign_shapes(scenes):
+        warnings.append({"scene": r["scene"], "code": "v4_shape_repeat", "shape": r["shape"]})
+    for sc, row in zip(scenes, rows, strict=True):
+        if v4_shape.FIELD in sc:
+            row[v4_shape.FIELD] = dict(sc[v4_shape.FIELD])
     templates = [sc["template"] for sc in scenes]
     for i in range(len(templates) - REPEAT_LIMIT + 1):  # mock·real 공통 (경고만)
         if len(set(templates[i : i + REPEAT_LIMIT])) == 1 and (i == 0 or templates[i - 1] != templates[i]):
