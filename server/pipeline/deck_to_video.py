@@ -37,6 +37,7 @@ from pipeline.lecture import (
 from pipeline.scene import PADDING_SEC, Renderer, RenderError, SceneInputError, remotion_render
 from pipeline.script_gen import ScriptGenError, ScriptInputError, ScriptLimitError, run_script_gen, script_warning_count
 from pipeline.slide_timeline import write_timeline
+from media.templates import LAYOUT_VERSION_PPT
 from pipeline.slides_to_scenes import (
     STYLES,
     SlidesInputError,
@@ -495,7 +496,11 @@ def run_deck_to_video(
         raise DeckParamError("bad_glossary", f"결과 폴더의 {GLOSSARY_FILE}: {e}") from None
 
     keys = {"import": _key(input_sha)}
-    keys["scenes"] = _key(keys["import"], "rules", "explainer") if explainer else _key(keys["import"], "rules")
+    keys["scenes"] = (
+        _key(keys["import"], "rules", "explainer", *([f"lv{LAYOUT_VERSION_PPT}"] if LAYOUT_VERSION_PPT >= 2 else []))
+        if explainer
+        else _key(keys["import"], "rules")
+    )
     keys["script"] = _key(keys["scenes"], llm_mode, model if llm_mode == "real" else "", allow_length_warning,
                          *([json.dumps(display, sort_keys=True, ensure_ascii=False)] if display else []))  # 표시 글자가 있을 때만 키에 더한다 (없으면 예전과 같다)
     keys["lecture"] = _key(keys["script"], tts_mode, voice if tts_mode == "real" else "",

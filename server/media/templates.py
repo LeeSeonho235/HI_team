@@ -92,6 +92,7 @@ EXPLAINER_DEFAULT_THEME = "navy"
 # 문서 흐름 새 작업만 LAYOUT_VERSION_DOC 을 넣는다 (pipeline.outline_to_scenes). 되돌리기: LAYOUT_VERSION_DOC 을 2 로 (이미 3 인 작업은 계속 렌더·수정된다).
 LAYOUT_VERSIONS = (1, 2, 3, 4)
 LAYOUT_VERSION_DOC = 4
+LAYOUT_VERSION_PPT = 4  # PPT 설명형 흐름(--style explainer)의 기본 배치 버전. 되돌리기: 1 또는 3
 
 # 렌더러(renderer/src)에 실제로 구현된 템플릿. renderer/src/Scene.tsx 의 LAYOUTS 키와 같아야 한다 (테스트가 확인).
 # 새 템플릿은 TEMPLATES, 렌더러 구현, 여기를 함께 추가한다.

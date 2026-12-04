@@ -38,6 +38,7 @@ from media.templates import (
     DEFAULT_TEMPLATE,
     EXPLAINER_DEFAULT_THEME,
     EXPLAINER_FIELDS,
+    LAYOUT_VERSION_PPT,
     MAX_ITEMS,
     MAX_LABEL_CHARS,
     PALETTE_IDS,
@@ -2506,9 +2507,11 @@ def convert_deck(
     normalize_sections(scenes, owner)
     label_dividers(scenes, owner)
     assign_themes(scenes, owner)
-    if style == "explainer":  # 강의 전체(표지, 구분 씬 포함)에 색 하나
+    if style == "explainer":  # 강의 전체(표지, 구분 씬 포함)에 색 하나 + v4 벤토 배치
         for sc in scenes:
             sc["theme"] = EXPLAINER_DEFAULT_THEME
+            if LAYOUT_VERSION_PPT >= 2:
+                sc["layout_version"] = LAYOUT_VERSION_PPT
     for oc in outcomes:
         if oc.cover_text:  # 표지 title 이 너무 길어 씬이 되지 못한 경우: 첫 씬 source_text 앞에 합친다
             if scenes:
