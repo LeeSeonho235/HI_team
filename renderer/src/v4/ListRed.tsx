@@ -1,9 +1,9 @@
 import { useCurrentFrame } from "remotion";
 import { TEXT, V4Frame, V4Header, itemEnter, nn, useCueState, type V4Props } from "./common";
-import { CONTENT_H, V4, W, bgGradient, resolveV4Accent } from "./tokens";
+import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
 import { v4ListRedStep } from "../explainer/textBudget";
 
-// 세로 목록 (강조 배경형): 바탕 전체 그라데이션, 흰 글자, 항목 사이 흰색 28% 선, 번호 "01" 얇게.
+// 세로 목록 (강조 배경형): 바탕 전체 강조색 단색 + 왼쪽 강조선, 흰 글자, 항목 사이 흰색 28% 선, 번호 "01" 얇게.
 // 지금 읽는 줄은 굵고 불투명하며 살짝 오른쪽으로 밀려 강조된다.
 export const ListRed = ({ title, chip, bullets = [], cues, durationInSeconds, v4Theme, enterStyle = "left", audioSrc }: V4Props) => {
   const frame = useCurrentFrame();
@@ -13,7 +13,9 @@ export const ListRed = ({ title, chip, bullets = [], cues, durationInSeconds, v4
   const fit = v4ListRedStep(bullets); // 넘치면 글자 한 단계씩 줄인다 (textBudget.ts)
   const rowH = Math.floor(CONTENT_H / Math.max(n, 1));
   return (
-    <V4Frame audioSrc={audioSrc} style={{ backgroundImage: bgGradient(accent) }}>
+    <V4Frame audioSrc={audioSrc} style={{ backgroundColor: accent.main }}>
+      {/* 넓은 면은 단색 + 왼쪽 얇은 강조선 (전면 그라데이션은 x264 에서 사선 띠가 보였다) */}
+      <div style={{ position: "absolute", left: 0, top: 0, width: V4.edge, height: 1080, backgroundColor: accent.end }} />
       <V4Header chip={chip} title={title} onRed accent={accent} />
       <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop, width: V4.innerW }}>
         {bullets.map((text, i) => {

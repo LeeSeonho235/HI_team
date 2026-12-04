@@ -421,11 +421,15 @@ export const v4TableStep = (rows: string[], columns: string[], texts?: string[][
 // compare: 칸 폭 (1680 - 56) / 2 = 812 - 여백 96 - 아이콘 44 - 간격 20 = 652, 항목 높이 500 - 여백 92 - 머리 46 - 32 - 선 2 - 30 = 298
 export const v4CompareStep = (items: string[]) => v4FitEach(items, 652, V4_STEPS.compare, 298);
 
-// callout: 글 폭 1680 (가운데 정렬), 문장 줄 합계 x 줄 높이 <= 386 (부제 있음) / 440 (부제 없음)
+// callout: 밝은 바탕 가운데 강조색 카드 (src/v4/Callout.tsx 가 이 배치값을 그대로 쓴다). 글 폭 = 1680 - 안쪽 여백 x 2 = 1520.
+// 문장 줄 합계 x 줄 높이 <= 카드 높이 - 위아래 여백 - 칩 - 칩 간격 - 선 간격 - 선 (- 부제 간격 - 부제 한 줄) = 336 (부제 있음) / 422 (부제 없음)
+export const V4_CALLOUT = { top: 180, height: 680, padY: 64, padX: 80, line: 8, chipH: 52, chipGap: 40, barGap: 32, barH: 6, subtitleH: 54 } as const;
 export const v4CalloutStep = (lines: string[], hasSubtitle: boolean) => {
-  const height = hasSubtitle ? 386 : 440;
+  const C = V4_CALLOUT;
+  const textW = V4_INNER_W - 2 * C.padX;
+  const height = C.height - 2 * C.padY - C.chipH - C.chipGap - C.barGap - C.barH - (hasSubtitle ? C.barGap + C.subtitleH : 0);
   for (const s of V4_STEPS.callout) {
-    if (lines.reduce((sum, t) => sum + estimateLines(t, cap(V4_INNER_W, s.size)), 0) * s.lineH <= height) return { size: s.size, lineH: s.lineH, ok: true };
+    if (lines.reduce((sum, t) => sum + estimateLines(t, cap(textW, s.size)), 0) * s.lineH <= height) return { size: s.size, lineH: s.lineH, ok: true };
   }
   const s = V4_STEPS.callout[V4_STEPS.callout.length - 1];
   return { size: s.size, lineH: s.lineH, ok: false };

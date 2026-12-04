@@ -2376,8 +2376,8 @@
     true
    ],
    "expect": {
-    "size": 56,
-    "lineH": 74,
+    "size": 48,
+    "lineH": 64,
     "ok": true
    }
   },

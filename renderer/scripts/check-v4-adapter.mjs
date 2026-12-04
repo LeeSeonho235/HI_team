@@ -232,6 +232,14 @@ for (const f of readdirSync(srcDir).filter((x) => x.endsWith(".tsx"))) {
     });
   check(`src/v4/${f}: 글자 크기 본문 ${MIN_BODY}px·라벨 토큰`, small.length === 0, small.join(" | "));
 }
+// (라) 색: 색 값(#RRGGBB)은 tokens.ts 에만, blur 광원·전면 그라데이션(bgGradient) 금지 (mp4 x264 에서 동심원·사선 계단 무늬가 보였다, 2026-12-04)
+for (const f of readdirSync(srcDir).filter((x) => /\.tsx?$/.test(x) && x !== "tokens.ts")) {
+  const bad = readFileSync(resolve(srcDir, f), "utf8")
+    .split("\n")
+    .map((line, i) => [i + 1, line])
+    .filter(([, line]) => !/^\s*(\/\/|\{\/\*|\*)/.test(line) && (/#[0-9A-Fa-f]{6}\b/.test(line) || /blur\(/.test(line) || /bgGradient\(/.test(line)));
+  check(`src/v4/${f}: 색은 토큰만, blur·전면 그라데이션 없음`, bad.length === 0, bad.map(([n, l]) => `${n}: ${l.trim()}`).join(" | "));
+}
 // (나) adapter 가 만든 화면 글은 모두 서버 props 의 글(제목·라벨·항목·허브·배지·열·칸·칸 라벨)에서 온다.
 // 번호 라벨(STEP nn, CHECK nn)과 비교 꼬리표(BEFORE/AFTER 등)는 결정에 따라 남기는 라벨이라 보지 않는다.
 const CONTRAST_DEFAULTS = ["잘못된 예", "올바른 예"]; // 서버 CONTRAST_DEFAULT_LABELS (labels 가 없을 때 서버·PPT 도 쓰는 글)

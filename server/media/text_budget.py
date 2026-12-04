@@ -486,10 +486,17 @@ def v4_compare_step(items: list[str]) -> dict:
     return _v4_fit_each(items, 652, V4_STEPS["compare"], 298)
 
 
+V4_CALLOUT = {"top": 180, "height": 680, "padY": 64, "padX": 80, "line": 8, "chipH": 52, "chipGap": 40, "barGap": 32, "barH": 6,
+              "subtitleH": 54}  # fmt: skip
+
+
 def v4_callout_step(lines: list[str], has_subtitle: bool) -> dict:
-    height = 386 if has_subtitle else 440
+    c = V4_CALLOUT
+    text_w = V4_INNER_W - 2 * c["padX"]
+    height = c["height"] - 2 * c["padY"] - c["chipH"] - c["chipGap"] - c["barGap"] - c["barH"] - (
+        c["barGap"] + c["subtitleH"] if has_subtitle else 0)  # fmt: skip
     for s in V4_STEPS["callout"]:
-        if sum(estimate_lines(t, _cap(V4_INNER_W, s["size"])) for t in lines) * s["lineH"] <= height:
+        if sum(estimate_lines(t, _cap(text_w, s["size"])) for t in lines) * s["lineH"] <= height:
             return {"size": s["size"], "lineH": s["lineH"], "ok": True}
     s = V4_STEPS["callout"][-1]
     return {"size": s["size"], "lineH": s["lineH"], "ok": False}

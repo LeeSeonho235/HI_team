@@ -38,6 +38,9 @@ export const V4 = {
   muted: "#94A3B8",
   line: "#E5E7EB",
   barTrack: "#E2E8F0",
+  track: "#CBD5E1", // 막대 빈 칸·갈래선 (강조 전)
+  soft: "#F1F5F9", // 옅은 회색 칸 (비교 왼쪽 꼬리표·표의 엑스 바탕)
+  edge: 8, // 넓은 강조색 면의 얇은 강조선 굵기 (단색 면 + 선, 그라데이션 대신)
   bg: "#F2F3F7",
   white: "#FFFFFF",
   // 배치

@@ -68,7 +68,7 @@ export const BarChart = ({ title, chip, bars = [], cues, durationInSeconds, v4Th
                     bottom: 0,
                     width: `${widthPct}%`,
                     borderRadius: 26,
-                    backgroundColor: "#CBD5E1",
+                    backgroundColor: V4.track,
                   }}
                 />
                 <div
