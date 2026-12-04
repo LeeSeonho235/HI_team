@@ -85,6 +85,24 @@ check("explain_callout -> callout", adaptToV4({ ...base, template: "explain_call
 check("explain_checklist -> label_rows", adaptToV4({ ...base, template: "explain_checklist", title: "체크", bullets: ["하나", "둘", "셋"] })?.v4 === "label_rows");
 check("explain_fanout -> v3 fallback(null)", adaptToV4({ ...base, template: "explain_fanout", title: "구조", hub: "중심", bullets: ["가", "나"] }) === null);
 
+// 9. 좌우 비교의 모양: 짝 라벨(전/후, 나쁜 예/좋은 예 …)일 때만 꼬리표·화살표, 나란한 두 가지는 같은 모양
+const cmp = (labels) => adaptToV4({ ...base, template: "explain_contrast", title: "비교", bullets: ["왼쪽", "오른쪽"], labels })?.compare;
+const cases = [
+  [["도입 전", "도입 후"], "change", "BEFORE"],
+  [["Before", "After"], "change", "BEFORE"],
+  [["잘못된 예", "올바른 예"], "right_wrong", "BAD"],
+  [undefined, "right_wrong", "BAD"], // 라벨 없음 -> 서버 기본 라벨(잘못된 예/올바른 예)
+  [["하지 말아야 할 것", "해야 할 것"], "right_wrong", "DON'T"],
+  [["사용 금지", "사용 허용"], "right_wrong", "DON'T"],
+  [["PPT로 만들기", "문서로 만들기"], "parallel", ""],
+  [["기본", "전체 공개"], "parallel", ""],
+  [["도입 후", "도입 전"], "parallel", ""], // 거꾸로 놓인 짝은 방향을 단정하지 않는다
+];
+for (const [labels, mode, badge] of cases) {
+  const c = cmp(labels);
+  check(`explain_contrast ${JSON.stringify(labels)} -> ${mode}`, c?.mode === mode && c?.left.badge === badge, `got ${c?.mode} ${c?.left.badge}`);
+}
+
 if (failed > 0) {
   console.error(`\n${failed} failed`);
   process.exit(1);
