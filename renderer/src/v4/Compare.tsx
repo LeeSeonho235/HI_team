@@ -50,7 +50,7 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
                       borderRadius: 23,
                       backgroundColor: badgeBg,
                       color: badgeColor,
-                      fontSize: 24,
+                      fontSize: V4.labelText,
                       fontWeight: W.bold,
                       whiteSpace: "nowrap",
                     }}

@@ -72,7 +72,7 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
                     }}
                   >
                     {h > 0 ? <div style={{ position: "absolute", inset: 0, backgroundImage: cardGradient(accent), opacity: h }} /> : null}
-                    <span style={{ position: "relative", fontSize: 26, fontWeight: W.bold, color: textOn(h, accent.main) }}>{nn(i)}</span>
+                    <span style={{ position: "relative", fontSize: 28, fontWeight: W.bold, color: textOn(h, accent.main) }}>{nn(i)}</span>
                   </div>
                 </div>
               );
@@ -92,13 +92,13 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
               return (
                 <V4Card key={i} h={h} lift={false} accent={accent} style={{ width: cardW, height: rowH, opacity: e.opacity, transform: combinedT }}>
                   <div style={{ height: "100%", padding: "0 48px", boxSizing: "border-box", display: "flex", alignItems: "center", gap: 36 }}>
-                    <div style={{ fontSize: 22, fontWeight: W.bold, letterSpacing: "0.05em", color: textOn(h, accent.main, "rgba(255, 255, 255, 0.85)"), width: 112, flexShrink: 0 }}>
+                    <div style={{ fontSize: V4.labelText, fontWeight: W.bold, letterSpacing: "0.05em", color: textOn(h, accent.main, "rgba(255, 255, 255, 0.85)"), width: 124, flexShrink: 0 }}>
                       {st.step}
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: n >= 4 ? 36 : 42, lineHeight: n >= 4 ? "46px" : "54px", fontWeight: W.bold, color: textOn(h), ...TEXT }}>{st.title}</div>
+                      <div style={{ fontSize: n >= 4 ? 34 : 42, lineHeight: n >= 4 ? "44px" : "54px", fontWeight: W.bold, color: textOn(h), ...TEXT }}>{st.title}</div>
                       {st.desc ? (
-                        <div style={{ marginTop: 4, fontSize: 26, lineHeight: "36px", fontWeight: W.medium, color: textOn(h, V4.sub, "rgba(255, 255, 255, 0.88)"), ...TEXT }}>
+                        <div style={{ marginTop: 4, fontSize: 28, lineHeight: "38px", fontWeight: W.medium, color: textOn(h, V4.sub, "rgba(255, 255, 255, 0.88)"), ...TEXT }}>
                           {st.desc}
                         </div>
                       ) : null}
@@ -180,9 +180,9 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
             const iconColor = textOn(h, accent.main);
             return (
               <V4Card key={i} h={h} accent={accent} style={{ width: cardW, height: cardH, ...e }}>
-                <div style={{ height: "100%", padding: "32px 34px 36px", boxSizing: "border-box", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+                <div style={{ height: "100%", padding: "32px 34px 36px", boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 28 }}>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                    <div style={{ fontSize: 22, fontWeight: W.bold, letterSpacing: "0.04em", color: textOn(h, accent.main, "rgba(255, 255, 255, 0.85)") }}>{st.step}</div>
+                    <div style={{ fontSize: V4.labelText, fontWeight: W.bold, letterSpacing: "0.04em", color: textOn(h, accent.main, "rgba(255, 255, 255, 0.85)") }}>{st.step}</div>
                     <div style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center" }}>
                       <V4Icon name={iconName} size={26} color={iconColor} />
                     </div>

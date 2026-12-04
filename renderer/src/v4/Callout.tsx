@@ -64,7 +64,7 @@ export const Callout = ({ chip, calloutLines, subtitle, v4Theme, audioSrc }: V4P
               backgroundColor: "rgba(255, 255, 255, 0.10)",
               border: "1.5px solid rgba(255, 255, 255, 0.20)",
               color: V4.white,
-              fontSize: 26,
+              fontSize: V4.chipText,
               fontWeight: W.medium,
               ...enterV3(frame, 2),
             }}

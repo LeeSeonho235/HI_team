@@ -46,6 +46,9 @@ export const V4 = {
   chipTop: 96,
   chipH: 52,
   chipText: 26,
+  labelText: 24, // 번호 라벨(STEP 01, CHECK 01, 꼬리표)·작은 칩. 라벨 최소
+  minLabel: 24, // 라벨 최소 글자 크기 (칩·STEP·CHECK·번호)
+  minBody: 28, // 본문 최소 글자 크기 (CLAUDE.md, 1080p 기준)
   titleGap: 28,
   titleSize: 76,
   titleLineH: 92,

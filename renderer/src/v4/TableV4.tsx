@@ -24,7 +24,7 @@ export const TableV4 = ({ title, chip, table, cues, durationInSeconds, v4Theme, 
   const topOffset = Math.max(0, Math.round((CONTENT_H - totalBlockH) / 2));
 
   const rowLabelW = nCols >= 4 ? 320 : nCols === 3 ? 380 : 420;
-  const cellFont = n >= 4 ? 26 : nCols >= 4 ? 28 : 36;
+  const cellFont = n >= 4 || nCols >= 4 ? V4.minBody : 36; // 본문 최소 28 (행 이름은 +4)
   const headE = itemEnter(frame, 0, "up");
 
   return (
