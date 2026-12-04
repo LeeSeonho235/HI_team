@@ -154,6 +154,7 @@ export function stillFrame(durationInFrames, explainer = false) {
 export function layoutBlockedReason(scene) {
   if (!scene) return '장면을 불러오는 중이에요'
   if (scene.template === 'slide_image') return '원본 슬라이드 그림 장면은 배치를 바꿀 수 없어요'
+  if (scene.placeable_reason === 'v4_pending') return '새 디자인(v4) 장면은 화면 배치를 준비 중이에요' // 서버 media/placement.py PENDING_REASON
   if (!scene.placeable || !scene.placeable.length) return '이 장면은 옮길 상자가 없어요'
   return null
 }

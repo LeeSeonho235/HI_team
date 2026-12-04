@@ -109,7 +109,19 @@ def test_same_text_is_not_rebuilt(burn):
     assert r.status_code == 200 and r.json()["changed"] is False and burn.render.scenes == []
 
 
-def test_text_with_placement_and_script_together(burn):
+
+@pytest.fixture
+def layout_v3(monkeypatch):
+    """화면 배치를 함께 보내는 테스트는 배치 버전 3 작업으로 (v4 설명형·표지는 화면 배치 준비 중, media/placement.py)."""
+    import pipeline.deck_to_video as d2v
+    import pipeline.outline_to_scenes as o2s
+    import pipeline.slides_to_scenes as s2s
+
+    monkeypatch.setattr(o2s, "LAYOUT_VERSION_DOC", 3)
+    monkeypatch.setattr(s2s, "LAYOUT_VERSION_PPT", 3)
+    monkeypatch.setattr(d2v, "LAYOUT_VERSION_PPT", 3)
+
+def test_text_with_placement_and_script_together(layout_v3, burn):
     n = burn.first(not_template="image_focus")
     r = burn.edit(n, {"title": "함께 고친 제목", "placement": {"title": {"dx": 0, "dy": 20, "s": 1}}})
     assert r.status_code == 202 and burn.wait_edit()["edit"]["state"] == "done"
@@ -130,7 +142,7 @@ def test_failure_restores_both_files(burn):
     burn.render.fail = False
 
 
-def test_interrupted_input_is_recovered_before_the_next_edit(burn):
+def test_interrupted_input_is_recovered_before_the_next_edit(layout_v3, burn):
     """화면 글을 고치다 서버가 끊겨 입력 장면이 새 것인 채 남았으면, 다음 수정 전에 원본으로 되돌린다."""
     n = burn.first(not_template="image_focus")
     rd = es.ResultDir(burn.out)
