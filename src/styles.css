@@ -4797,19 +4797,20 @@ button.chip.assist-sync:focus-visible { background: var(--color-surface-pressed)
 .layout-edit-handle {
   position: absolute;
   box-sizing: border-box;
-  width: 20px;
-  height: 20px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: var(--color-canvas);
-  border: 3px solid var(--color-primary);
+  border: 2px solid var(--color-primary);
   z-index: 1;
 }
 
-/* 손잡이 가운데가 상자 모서리 (상자가 화면 끝에 붙어도 안쪽 절반은 잡힌다). 손잡이 20 + 테두리 3 */
-.layout-edit-handle.is-nw { left: -10px; top: -10px; cursor: nwse-resize; }
-.layout-edit-handle.is-ne { right: -10px; top: -10px; cursor: nesw-resize; }
-.layout-edit-handle.is-sw { left: -10px; bottom: -10px; cursor: nesw-resize; }
-.layout-edit-handle.is-se { right: -10px; bottom: -10px; cursor: nwse-resize; }
+/* 손잡이 가운데가 상자 모서리 (상자가 화면 끝에 붙어도 안쪽 절반은 잡힌다). 손잡이 14 + 테두리 2.
+   고른 상자 테두리는 상자 밖 4px 띄워 3px 로 그려서(가운데 5.5px 밖) 손잡이도 그만큼 밖으로: 7 + 5.5 */
+.layout-edit-handle.is-nw { left: -12.5px; top: -12.5px; cursor: nwse-resize; }
+.layout-edit-handle.is-ne { right: -12.5px; top: -12.5px; cursor: nesw-resize; }
+.layout-edit-handle.is-sw { left: -12.5px; bottom: -12.5px; cursor: nesw-resize; }
+.layout-edit-handle.is-se { right: -12.5px; bottom: -12.5px; cursor: nwse-resize; }
 
 /* 자막 띠: 보기만 (누르면 안내). 상자와 겹치면 빨간 테두리 */
 .layout-edit-band {
@@ -4834,6 +4835,7 @@ button.chip.assist-sync:focus-visible { background: var(--color-surface-pressed)
 
 /* 편집 막대 (자막 칸 .subtitle-size-bar 와 같은 어두운 칸) */
 .layout-edit-bar {
+  position: relative; /* 닫기(×)를 오른쪽 위 모서리에 */
   margin-top: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius);
@@ -4866,11 +4868,23 @@ button.chip.assist-sync:focus-visible { background: var(--color-surface-pressed)
   flex: 1;
 }
 
+.layout-edit-row:first-child {
+  padding-right: 28px; /* 오른쪽 위 닫기(×) 자리 */
+}
+
 .layout-edit-x {
-  flex: 0 0 auto;
+  position: absolute;
+  top: 6px;
+  right: 6px;
   width: 32px;
   height: 32px;
-  margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) calc(-1 * var(--space-1)) 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
   border: 0;
   border-radius: 50%;
   background: none;
@@ -4908,7 +4922,8 @@ button.chip.assist-sync:focus-visible { background: var(--color-surface-pressed)
 }
 
 .layout-edit-btn {
-  height: 36px;
+  height: 34px;
+  min-height: 0; /* 기본 버튼 높이(48) 대신 34 */
   padding: 0 var(--space-4);
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in srgb, var(--color-on-dark) 35%, transparent);
@@ -5026,15 +5041,17 @@ button.chip.assist-sync:focus-visible { background: var(--color-surface-pressed)
   transform: translateX(-50%);
   display: flex;
   gap: var(--space-1);
-  padding: var(--space-1);
+  padding: 0;
   border-radius: var(--radius-pill);
   background: var(--color-canvas);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
 }
 
 .layout-edit-fbtn {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
+  min-width: 0;
+  min-height: 0; /* 기본 버튼 높이(48)가 끼면 동그라미가 아니라 길쭉해진다 */
   padding: 0;
   display: inline-flex;
   align-items: center;
