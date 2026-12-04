@@ -15,6 +15,10 @@ export type V4EnterStyle = "up" | "left" | "scale";
 export type V4BarItem = { label: string; value: number; max?: number; unit: string; note?: string };
 export type V4StepItem = { step: string; title: string; desc: string; icon?: V4IconName };
 export type V4CompareSide = { badge: string; heading: string; items: string[] };
+// 좌우 비교의 모양 (adapter 가 칸 라벨로 정한다. 없으면 change):
+// change = 전 -> 후 (꼬리표·가운데 화살표·오른쪽 강조), right_wrong = 나쁜 예/좋은 예 (꼬리표·오른쪽 강조, 화살표 없음),
+// parallel = 나란한 두 가지 (꼬리표·화살표 없이 두 칸을 같은 모양으로)
+export type V4CompareMode = "change" | "right_wrong" | "parallel";
 
 export type V4Props = SceneBaseProps & {
   template?: string;
@@ -34,7 +38,7 @@ export type V4Props = SceneBaseProps & {
   numbers?: { num: string; unit: string; caption: string }[]; // 큰 숫자 (bullets 와 같은 순서)
   bars?: V4BarItem[]; // 가로 막대 그래프
   steps?: V4StepItem[]; // 단계 흐름 타임라인
-  compare?: { left: V4CompareSide; right: V4CompareSide }; // 좌우 비교
+  compare?: { left: V4CompareSide; right: V4CompareSide; mode?: V4CompareMode }; // 좌우 비교
   labels?: string[]; // 라벨 알약 (bullets 와 같은 순서)
 };
 

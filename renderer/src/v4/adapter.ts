@@ -8,7 +8,39 @@ import type {
   ExplainTableProps,
   SceneProps,
 } from "../types";
-import type { V4BarItem, V4Props } from "./common";
+import type { V4BarItem, V4CompareMode, V4Props } from "./common";
+
+// 좌우 비교 칸 라벨의 짝 낱말 (서버 server/pipeline/outline.py 의 PAIR_WORDS 와 같은 묶음). [왼쪽 낱말, 오른쪽 낱말]
+// 왼쪽·오른쪽이 같은 묶음의 제 쪽이면 방향이 있는 비교로 본다 (거꾸로 놓였거나 다른 라벨이면 나란한 비교).
+const CONTRAST_PAIRS: { mode: Exclude<V4CompareMode, "parallel">; badges: [string, string]; sides: [string[], string[]] }[] = [
+  { mode: "change", badges: ["BEFORE", "AFTER"], sides: [["바꾸기 전", "고치기 전", "전", "before"], ["바꾼 뒤", "바꾼 후", "고친 뒤", "고친 후", "후", "after"]] },
+  { mode: "right_wrong", badges: ["BAD", "GOOD"], sides: [["나쁜 예", "잘못된 예", "틀린 예"], ["좋은 예", "올바른 예", "바른 예"]] },
+  { mode: "right_wrong", badges: ["DON'T", "DO"], sides: [["하지 말 것", "하지 말아야 할 것"], ["할 것", "해야 할 것"]] },
+  { mode: "right_wrong", badges: ["DON'T", "DO"], sides: [["금지"], ["허용"]] },
+];
+// 한두 글자 낱말("전", "후", "금지", "허용")은 라벨 끝에 올 때만 ("도입 전" 은 맞고 "전체 공개" 는 아니다)
+const pairSide = (label: string, sides: [string[], string[]]): number => {
+  const t = label.trim().toLowerCase().replace(/\s+/g, " ");
+  let best = -1;
+  let bestLen = 0;
+  sides.forEach((words, side) => {
+    for (const w of words) {
+      const hit = w.length <= 2 ? t === w || t.endsWith(w) : t.includes(w);
+      if (hit && w.length > bestLen) {
+        best = side;
+        bestLen = w.length;
+      }
+    }
+  });
+  return best;
+};
+
+export const contrastMode = (left: string, right: string): { mode: V4CompareMode; badges: [string, string] } => {
+  for (const pair of CONTRAST_PAIRS) {
+    if (pairSide(left, pair.sides) === 0 && pairSide(right, pair.sides) === 1) return { mode: pair.mode, badges: pair.badges };
+  }
+  return { mode: "parallel", badges: ["", ""] };
+};
 
 const METRIC_RE = /(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(장면|편|번|회|분|초|시간|일|주|개월|명|개|건|단계|가지|배|%|만원|억원|천원|원|MB|GB|KB|TB|px|점)/g;
 const YEAR_RE = /\b(19|20)\d{2}\s*년/;
@@ -197,15 +229,19 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
 
     case "explain_contrast": {
       const ex = p as ExplainContrastProps;
-      const leftLabel = ex.labels?.[0] ?? "잘못된 예";
-      const rightLabel = ex.labels?.[1] ?? "올바른 예";
+      // 라벨이 없으면 서버 기본 라벨(잘못된 예 / 올바른 예, server/media/templates.py CONTRAST_DEFAULT_LABELS)
+      const leftLabel = ex.labels?.[0]?.trim() || "잘못된 예";
+      const rightLabel = ex.labels?.[1]?.trim() || "올바른 예";
+      // 전/후·나쁜 예/좋은 예 같은 짝일 때만 꼬리표와 오른쪽 강조. "PPT로 만들기 / 문서로 만들기" 같은 나란한 두 가지는 같은 모양으로
+      const { mode, badges } = contrastMode(leftLabel, rightLabel);
       return {
         ...base,
         v4: "compare",
         bullets: ex.bullets,
         compare: {
-          left: { badge: "BEFORE", heading: leftLabel, items: [ex.bullets[0] ?? ""] },
-          right: { badge: "AFTER", heading: rightLabel, items: [ex.bullets[1] ?? ""] },
+          mode,
+          left: { badge: badges[0], heading: leftLabel, items: [ex.bullets[0] ?? ""] },
+          right: { badge: badges[1], heading: rightLabel, items: [ex.bullets[1] ?? ""] },
         },
       };
     }
