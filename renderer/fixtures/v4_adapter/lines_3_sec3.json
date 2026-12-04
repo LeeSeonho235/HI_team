@@ -1,0 +1,38 @@
+{
+  "template": "explain_lines",
+  "title": "내보내기 전에 볼 것",
+  "label": "03 · 고치고 내보내기",
+  "theme": "navy",
+  "bullets": [
+    "자막 위치 확인",
+    "장면 길이 확인",
+    "공개 범위 확인"
+  ],
+  "icons": [
+    "check",
+    "clock",
+    "layers"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.4,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

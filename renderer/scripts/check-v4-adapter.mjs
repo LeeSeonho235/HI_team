@@ -1,5 +1,6 @@
 // 배치 버전 4 어댑터(src/v4/adapter.ts) 매핑 확인.
-// 사용 (renderer 폴더에서): node scripts/check-v4-adapter.mjs
+// 사용 (renderer 폴더에서): node scripts/check-v4-adapter.mjs (루트 npm test 에도 들어 있다)
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -126,6 +127,46 @@ const cases = [
 for (const [labels, mode, badge] of cases) {
   const c = cmp(labels);
   check(`explain_contrast ${JSON.stringify(labels)} -> ${mode}`, c?.mode === mode && c?.left.badge === badge, `got ${c?.mode} ${c?.left.badge}`);
+}
+
+// 13. 서버 props 모양 샘플(fixtures/v4_adapter/*.json, 전/후 비교 입력)이 지금 어떤 모양으로 바뀌는지.
+// 모양 규칙을 바꾸는 PR 은 이 표를 같이 고친다 (표에 없는 샘플이 생기거나 샘플이 빠져도 실패).
+const SHAPES = {
+  cover_label: ["cover"],
+  lines_1: ["columns"],
+  lines_2: ["list_red"],
+  lines_3_sec1: ["columns"],
+  lines_3_sec2: ["bento"],
+  lines_3_sec3: ["list_red"],
+  lines_4: ["bento"],
+  lines_warn_3: ["list_red"],
+  lines_preview_3: ["list_red"],
+  lines_bars_3: ["bar_chart"],
+  lines_numbers_3: ["big_numbers"],
+  table_check_3: ["table"],
+  table_text_3: ["table"],
+  table_bars_3: ["bar_chart"],
+  fanout_intro_2: ["fanout", "left"],
+  fanout_sec1_2: ["fanout", "left"],
+  fanout_body_3_warn: ["fanout", "top"],
+  flow_sec1_3: ["timeline", "horizontal"],
+  flow_sec2_4: ["timeline", "vertical"],
+  callout_info_1: ["callout"],
+  callout_warn_2: ["callout"],
+  contrast_change_2: ["compare", "change"],
+  contrast_parallel_2: ["compare", "parallel"],
+  checklist_4: ["label_rows"],
+};
+const variantOf = (v) => v?.fanout?.variant ?? v?.timelineVariant ?? v?.compare?.mode;
+const fixDir = resolve(here, "../fixtures/v4_adapter");
+const files = readdirSync(fixDir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort();
+check("v4_adapter 샘플 목록 = SHAPES 표", JSON.stringify(files) === JSON.stringify(Object.keys(SHAPES).sort()), `files ${files.join(",")}`);
+for (const name of files) {
+  const props = JSON.parse(readFileSync(resolve(fixDir, `${name}.json`), "utf8"));
+  const v = adaptToV4(props);
+  const [kind, variant] = SHAPES[name] ?? [];
+  const ok = props.layoutVersion === 4 && !("v4" in props) && v?.v4 === kind && (variant === undefined || variantOf(v) === variant);
+  check(`v4_adapter/${name} -> ${kind}${variant ? ` ${variant}` : ""}`, ok, `got ${v?.v4} ${variantOf(v) ?? ""}`);
 }
 
 if (failed > 0) {

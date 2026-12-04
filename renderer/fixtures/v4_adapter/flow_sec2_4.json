@@ -1,0 +1,51 @@
+{
+  "template": "explain_flow",
+  "title": "목소리를 고치는 순서",
+  "label": "02 · 화면과 목소리",
+  "theme": "navy",
+  "bullets": [
+    "낱말 고르기",
+    "발음 적기",
+    "들어 보기",
+    "적용하기"
+  ],
+  "icons": [
+    "pencil",
+    "mic",
+    "circle-check",
+    "refresh-cw"
+  ],
+  "tones": [
+    "normal",
+    "normal",
+    "normal",
+    "warn"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.4,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.6,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

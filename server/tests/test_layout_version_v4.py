@@ -1,16 +1,21 @@
-"""배치 버전 4 (v4 벤토 어댑터) 서버 계약 허용 검증. 기본값 LAYOUT_VERSION_DOC 은 3 그대로 유지하며 실제 API 호출 없음."""
+"""배치 버전 4 (v4 벤토 어댑터) 서버 계약 허용 검증. 기본값 LAYOUT_VERSION_DOC·LAYOUT_VERSION_PPT 는 4. 실제 API 호출 없음."""
 
 import json
+from pathlib import Path
+
 import pytest
 
-from media.templates import LAYOUT_VERSIONS, LAYOUT_VERSION_DOC, LAYOUT_VERSION_PPT
+from media.explainer import check_explainer
+from media.screen_text import check_screen_text
+from media.templates import EXPLAINER_FIELDS, LAYOUT_VERSIONS, LAYOUT_VERSION_DOC, LAYOUT_VERSION_PPT
 from pipeline.scene import run_scene, validate_input
 from pipeline.script_gen import build_prompts, validate_slides
 
 
-def test_layout_version_4_is_registered_without_changing_default():
+def test_layout_version_4_is_registered_and_default():
     assert 4 in LAYOUT_VERSIONS
     assert LAYOUT_VERSION_DOC == 4
+    assert LAYOUT_VERSION_PPT == 4
 
 
 @pytest.mark.parametrize(
@@ -95,3 +100,26 @@ def test_ppt_explainer_flow_uses_layout_version_ppt_and_keeps_image_scenes(tmp_p
     )
     edited_props = json.loads((out / "4_lecture" / "scenes" / f"{target_idx:02d}" / "props.json").read_text(encoding="utf-8"))
     assert edited_props["layoutVersion"] == LAYOUT_VERSION_PPT
+
+
+V4_ADAPTER_FIXTURES = sorted((Path(__file__).resolve().parents[2] / "renderer" / "fixtures" / "v4_adapter").glob("*.json"))
+
+
+def test_v4_adapter_fixtures_exist():
+    assert len(V4_ADAPTER_FIXTURES) >= 20
+
+
+@pytest.mark.parametrize("path", V4_ADAPTER_FIXTURES, ids=lambda p: p.stem)
+def test_v4_adapter_fixtures_are_valid_server_props(path):
+    """renderer/fixtures/v4_adapter/*.json 은 서버가 실제로 보낼 수 있는 props 다 (v4 키 없이 adapter.ts 를 거친다).
+
+    설명형은 계약 검사(check_explainer)와 화면 글 한도(check_screen_text)를 경고 없이 통과해야 한다. 전/후 비교 입력으로 쓴다."""
+    p = json.loads(path.read_text(encoding="utf-8"))
+    assert p["layoutVersion"] == 4 and "v4" not in p
+    if p["template"] == "section_title":
+        assert p["bullets"] == []
+        return
+    chk = check_explainer(p["template"], p)
+    assert chk.error is None and not chk.warnings, (chk.error, chk.warnings)
+    fields = {k: p[k] for k in EXPLAINER_FIELDS[p["template"]] if k in p}
+    assert check_screen_text(p["template"], p["title"], p["bullets"], fields, has_image=False).ok

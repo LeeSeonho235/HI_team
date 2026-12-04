@@ -1,0 +1,30 @@
+{
+  "template": "explain_lines",
+  "title": "핵심은 하나입니다",
+  "label": "01 · 자료 준비",
+  "theme": "navy",
+  "bullets": [
+    "자료만 올리면 영상 초안이 나와요"
+  ],
+  "icons": [
+    "upload"
+  ],
+  "marks": [
+    "영상 초안"
+  ],
+  "tones": [
+    "normal"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    }
+  ]
+}

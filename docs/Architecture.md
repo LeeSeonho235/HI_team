@@ -497,6 +497,34 @@ erDiagram
 - 새 요소가 props 에 들어가는 변경은 props.json 이 달라지는 장면의 지문만 바뀐다(epoch 와 무관).
 - 올릴지 말지는 **프레임 해시 회귀 확인**(위 방식, 편집 전후 기준 프레임 비교)으로 정한다: 기존 fixture 의 프레임이 하나라도 바뀌면 올린다. 올리는 것을 깜빡하면 옛 모습의 클립이 남는다.
 - 전환: epoch 가 1 일 때에 한해, 저장된 지문이 "지금 `renderer/src` 기준 옛 방식 지문"이면 맞는 것으로 보고 새 지문으로 고쳐 쓴다(`fingerprint_matches`). 옛 지문이 아직 남아 있는 클립은 `renderer/src`가 바뀌기 전에 한 번 열어 두어야(수정·다시 만들기) 새 지문이 된다. epoch 가 2 이상이면 옛 지문은 받지 않는다.
+- epoch 는 **모든 배치 버전 공용**이다. 올리면 v1~v3 작업도 첫 수정 때 전 장면이 다시 렌더된다(모습은 같고 시간만 든다).
+- **병합 직전에 다시 맞춘다**: 두 PR 이 각각 같은 값(예: 2 → 3)으로 올리면 git 은 충돌 없이 합쳐 두 번째 PR 의 무효화가 사라진다. 병합 직전에 브랜치를 main 에 맞추고 `RENDER_EPOCH = main 값 + 1` 인지 확인한다.
+- **되돌릴 때도 +1**: 모습을 바꾼 PR 을 revert 해도 epoch 는 내리지 않고 main 값 + 1 로 둔다 (내리면 뒤 PR 과 충돌하거나 다른 모습의 클립과 지문이 겹칠 수 있다).
+- 기록: 1 → 2 (2026-12-04, `chore/seonho-v4-epoch-docs`) PR #285 가 v4 모습(표·방사형의 v4 전환, 3항목 목록·단계 흐름 변주, 아이콘)을 바꾸고 올리지 않은 것을 보정.
+
+#### 배치 버전 4 (v4 벤토, `renderer/src/v4/`, 2026-12-04 기준)
+
+- **누가 쓰나**: 서버 기본값 `LAYOUT_VERSION_DOC = LAYOUT_VERSION_PPT = 4` (`server/media/templates.py`). 서버는 **설명형 7종과 표지(`section_title`)에만** `props.layoutVersion` 을 넣는다(`pipeline/scene.py`). 그 밖의 템플릿(PPT 흐름의 `image_focus`·`slide_image`, 설명형으로 바꾸지 못한 옛 템플릿)은 v1 배치로 그려진다.
+- **경로**: `Scene.tsx` → `isV4Scene` 이면 `v4/layout.tsx` 의 `V4_LAYOUT`. props 에 `v4` 키가 있으면 그대로(시연 fixture `renderer/fixtures/demo_v4_*.json`), 없으면 `v4/adapter.ts` 의 `adaptToV4` 가 서버 props 를 v4 모양으로 바꾼다. `adaptToV4` 가 null 이면 v3 설명형으로 대신 그린다(서버 데이터로는 지금 일어나지 않는다).
+- **모양 12종** (`V4Kind`): `cover`, `list_red`, `columns`, `bento`, `big_numbers`, `bar_chart`, `callout`, `timeline`(가로·세로), `compare`, `label_rows`, `fanout`(left·top), `table`.
+- **adapter 변환표**:
+
+| 서버 템플릿 | v4 모양 |
+|---|---|
+| `section_title` | `cover` (label 은 부제) |
+| `explain_lines` | 1개 `columns` · 수치 2~4개 같은 단위 `bar_chart`, 다른 단위 2~3개 `big_numbers` · 2개·preview·warn 있음 `list_red` · 3개는 섹션 번호 % 3 에 따라 `columns`/`bento`/`list_red` · 4개 `bento` |
+| `explain_table` | 2열 같은 단위 수치 `bar_chart`, 그 밖 `table` |
+| `explain_fanout` | label 있고 (짝수 섹션 또는 항목 3개 이상) `fanout` top, 그 밖 left |
+| `explain_flow` | 짝수 섹션 `timeline` 세로, 그 밖 가로 |
+| `explain_contrast` | `compare` (칸 라벨 짝으로 change/right_wrong/parallel) |
+| `explain_callout` | `callout` |
+| `explain_checklist` | `label_rows` |
+
+- 섹션 번호는 label(`"02 · 이름"`)의 첫 숫자다. 문서 흐름의 도입·정리 장면과 PPT 흐름의 본문은 label 이 없어 0 이다.
+- **아직 v4 에서 쓰지 않는 서버 필드** (개선 계획 진행 중): `tones`/`tone`(warn 빨강), `marks`(밑줄), `icons`(adapter 가 글로 다시 고른다), `placement`(화면 배치). 항목은 말하는 시각과 상관없이 처음에 차례로 나오고 cue 는 강조에만 쓴다.
+- **PPT 내보내기**(`pipeline/scenes_to_pptx.py`)는 `layout_version` 을 보지 않는다 (v1~v3 설명형 배치를 따른다).
+- **변경 규칙**: v4 는 새 배치 버전을 만들지 않고 v4 안에서 고친다(되돌리기는 PR 단위 revert). 모습이 바뀌면 위 체크리스트대로 `RENDER_EPOCH` +1.
+- **확인**: `node renderer/scripts/check-v4-adapter.mjs` (루트 `npm test` 에 포함). 모양별 확인 입력은 `renderer/fixtures/demo_v4_*.json`(v4 키 직접 지정)과 `renderer/fixtures/v4_adapter/*.json`(서버 props 모양, adapter 경유).
 
 ```
 renderer/                      # Node + Remotion

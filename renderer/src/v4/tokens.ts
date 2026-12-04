@@ -1,5 +1,6 @@
-// 배치 버전 4 (시연용, props.layoutVersion === 4): 벤토 박스 스타일. 서버 계약(templates.py LAYOUT_VERSIONS = 1·2·3)에는 없어
-// 지금은 renderer/fixtures/demo_v4_*.json 에서만 쓴다. 버전 1~3 은 이 폴더의 어떤 값도 쓰지 않는다.
+// 배치 버전 4 (props.layoutVersion === 4): 벤토 박스 스타일. 서버 기본값(templates.py LAYOUT_VERSION_DOC·LAYOUT_VERSION_PPT = 4)이라
+// 새 설명형 장면은 모두 여기로 온다 (서버 props 는 adapter.ts 가 변환, renderer/fixtures/demo_v4_*.json 은 v4 키로 직접 지정).
+// 버전 1~3 은 이 폴더의 어떤 값도 쓰지 않는다. 모습이 바뀌면 renderer/RENDER_EPOCH 를 +1 (docs/Architecture.md 7장 "배치 버전 4").
 // 모든 값은 프레임 번호와 props 로만 정한다 (무작위·시간 의존 없음).
 export const isLayoutV4 = (v: unknown): boolean => v === 4;
 

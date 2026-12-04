@@ -1,0 +1,60 @@
+{
+  "template": "explain_table",
+  "layoutVersion": 4,
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "v4": "table",
+  "chip": "02 · 화면과 목소리",
+  "title": "자료에 따라 읽는 내용",
+  "bullets": [
+    "PPT",
+    "PDF",
+    "문서"
+  ],
+  "table": {
+    "columns": [
+      "화면",
+      "대본",
+      "자막"
+    ],
+    "rows": [
+      "PPT",
+      "PDF",
+      "문서"
+    ],
+    "texts": [
+      [
+        "슬라이드 그림",
+        "발표자 노트",
+        "대본 그대로"
+      ],
+      [
+        "쪽 그림",
+        "본문 요약",
+        "대본 그대로"
+      ],
+      [
+        "새로 그림",
+        "본문 요약",
+        "대본 그대로"
+      ]
+    ]
+  },
+  "cues": [
+    {
+      "t": 0.7,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.7,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 2.7,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

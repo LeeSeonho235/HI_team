@@ -1,0 +1,60 @@
+{
+  "template": "explain_table",
+  "title": "형식별로 되는 일",
+  "label": "01 · 자료 준비",
+  "theme": "navy",
+  "bullets": [
+    "PPT",
+    "PDF",
+    "문서"
+  ],
+  "columns": [
+    "그림 추출",
+    "글 추출",
+    "노트 읽기"
+  ],
+  "cells": [
+    [
+      "check",
+      "check",
+      "check"
+    ],
+    [
+      "check",
+      "check",
+      "x"
+    ],
+    [
+      "x",
+      "check",
+      "x"
+    ]
+  ],
+  "tones": [
+    "normal",
+    "normal",
+    "warn"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.4,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

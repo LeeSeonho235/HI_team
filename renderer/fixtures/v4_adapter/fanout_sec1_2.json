@@ -1,0 +1,32 @@
+{
+  "template": "explain_fanout",
+  "title": "영상이 되는 두 재료",
+  "label": "01 · 자료 준비",
+  "theme": "navy",
+  "bullets": [
+    "화면 장면",
+    "목소리 대본"
+  ],
+  "hub": "강의 영상",
+  "icons": [
+    "layers",
+    "mic"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

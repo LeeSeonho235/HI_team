@@ -1,0 +1,39 @@
+{
+  "template": "explain_fanout",
+  "layoutVersion": 4,
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "v4": "fanout",
+  "transition": "fade",
+  "title": "이 강의에서 다룰 내용",
+  "bullets": [
+    "자료만 넣으면 영상",
+    "화면과 목소리 고치기"
+  ],
+  "fanout": {
+    "hub": "교육 영상 만들기",
+    "variant": "left",
+    "branches": [
+      {
+        "text": "자료만 넣으면 영상",
+        "icon": "upload"
+      },
+      {
+        "text": "화면과 목소리 고치기",
+        "icon": "edit"
+      }
+    ]
+  },
+  "cues": [
+    {
+      "t": 0.7,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.7,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

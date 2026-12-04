@@ -1,0 +1,31 @@
+{
+  "template": "explain_contrast",
+  "title": "두 가지 방법으로 시작해요",
+  "label": "01 · 자료 준비",
+  "theme": "navy",
+  "bullets": [
+    "발표 자료를 그대로 영상으로",
+    "문서를 읽고 새 화면으로"
+  ],
+  "labels": [
+    "PPT로 만들기",
+    "문서로 만들기"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

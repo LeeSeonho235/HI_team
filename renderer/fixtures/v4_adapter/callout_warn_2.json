@@ -1,0 +1,33 @@
+{
+  "template": "explain_callout",
+  "title": "공개 전에 꼭 확인하세요",
+  "label": "03 · 고치고 내보내기",
+  "theme": "navy",
+  "bullets": [
+    "영상은 기본으로 비공개예요",
+    "공유 링크는 받은 사람만 열 수 있어요"
+  ],
+  "badge": "주의",
+  "tone": "warn",
+  "marks": [
+    "비공개",
+    null
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

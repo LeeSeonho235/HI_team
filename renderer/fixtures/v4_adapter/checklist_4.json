@@ -1,0 +1,38 @@
+{
+  "template": "explain_checklist",
+  "title": "학습 내용 확인",
+  "theme": "navy",
+  "bullets": [
+    "자료 형식을 고를 수 있다",
+    "목소리를 바꿀 수 있다",
+    "장면 하나만 고칠 수 있다",
+    "공개 범위를 정할 수 있다"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.4,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.6,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

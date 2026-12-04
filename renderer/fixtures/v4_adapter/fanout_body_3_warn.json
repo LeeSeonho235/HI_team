@@ -1,0 +1,44 @@
+{
+  "template": "explain_fanout",
+  "title": "새 설명 화면의 종류",
+  "label": "02 · 화면과 목소리",
+  "theme": "navy",
+  "bullets": [
+    "목록",
+    "단계 흐름",
+    "비교 표"
+  ],
+  "hub": "설명 화면",
+  "icons": [
+    "layers",
+    "refresh-cw",
+    "check"
+  ],
+  "tones": [
+    "normal",
+    "normal",
+    "warn"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.4,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}
