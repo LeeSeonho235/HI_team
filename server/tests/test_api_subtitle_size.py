@@ -108,7 +108,7 @@ def test_view_adds_subtitle_size_only_for_burned_jobs(burn):
     body = burn.scenes()
     assert set(body) == {"job_id", "editable", "reason", "lectures", "scenes", "edits", "limits"}  # 응답 최상위 키는 그대로
     for s in body["scenes"]:
-        assert set(s) == VIEW_KEYS | {"subtitle"}
+        assert set(s) - {"placeable_reason"} == VIEW_KEYS | {"subtitle"}  # placeable_reason: v4 설명형·표지만
         top = 100 if s["template"] == "image_focus" else 140
         lift_max = {str(k): 0 if s["template"] == "image_focus" else LIFT_MAX[k] for k in range(80, top + 1, 5)}
         assert s["subtitle"] == {"scale": 100, "min": 80, "max": top, "step": 5, "default": 100, "lift": 0, "lift_max": lift_max, "lift_step": 5}
@@ -120,7 +120,7 @@ def test_view_is_unchanged_without_burned_subtitles(tmp_path, mode):
     app, manager, settings, render = build_mock(tmp_path)
     with TestClient(app) as c:
         job = deck_job(tmp_path, c, manager, settings, render, subtitles=mode)
-        assert all(set(s) == VIEW_KEYS for s in job.scenes()["scenes"])
+        assert all(set(s) - {"placeable_reason"} == VIEW_KEYS for s in job.scenes()["scenes"])  # placeable_reason: v4 설명형·표지만
         n = job.first(not_template="image_focus")
         before = job.files()
         r = job.edit(n, {"subtitle": {"scale": 120}})

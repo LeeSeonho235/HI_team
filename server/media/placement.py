@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import math
 
+from media.templates import TEMPLATES
+
 BOXES = ("title", "body", "image")
 SCALE_MIN = 0.4
 SCALE_MAX = 1.6
@@ -43,8 +45,23 @@ class PlacementError(ValueError):
     code = "bad_placement"
 
 
+# 배치 버전 4(v4) 설명형·표지는 렌더러(renderer/src/v4)가 아직 <Placed> 로 그리지 않는다 (준비 중).
+# 이런 장면은 옮길 상자가 없고(웹 [화면 배치] 버튼은 숨기지 않고 비활성 + 이유), 저장된 배치·보낸 배치도 쓰지 않는다
+# (예전에 저장해 둔 배치가 있어도 렌더를 막지 않는다: v4 는 원래 배치를 그리지 않았으므로 화면은 같다).
+PENDING_REASON = "v4_pending"
+
+
+def placement_pending(scene: dict) -> bool:
+    """배치 버전 4 의 설명형·표지 장면이면 True (pipeline/scene.py 가 props.layoutVersion 4 를 넣는 장면과 같은 조건)."""
+    template = scene.get("template") or "title_bullets"
+    spec = TEMPLATES.get(template)
+    return scene.get("layout_version") == 4 and (bool(spec and spec.explainer) or template == "section_title")
+
+
 def placeable(scene: dict) -> tuple[str, ...]:
-    """이 장면에서 옮길 수 있는 상자 이름 (모르는 템플릿이면 없음)."""
+    """이 장면에서 옮길 수 있는 상자 이름 (모르는 템플릿, 배치 준비 중인 v4 장면이면 없음)."""
+    if placement_pending(scene):
+        return ()
     boxes = PLACEABLE.get(scene.get("template") or "title_bullets", ())
     if scene.get("template") == "image_focus" and not scene.get("bullets"):
         boxes = tuple(b for b in boxes if b != "body")
@@ -63,6 +80,8 @@ def check_placement(value: object, scene: dict) -> dict | None:
     """
     if not isinstance(value, dict):
         raise PlacementError("placement 는 객체여야 합니다")
+    if placement_pending(scene):
+        return None  # v4 설명형·표지: 배치를 쓰지 않는다 (저장된 값이 있어도 렌더를 막지 않는다)
     allowed = placeable(scene)
     out: dict[str, dict] = {}
     for box, v in value.items():

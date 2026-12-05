@@ -23,6 +23,21 @@ pytestmark = pytest.mark.skipif(not GOOD.exists() or not MD.exists(), reason="sa
 MOVE = {"title": {"dx": 40, "dy": -20, "s": 0.9}}
 
 
+@pytest.fixture(autouse=True)
+def _layout_v3(request, monkeypatch):
+    """화면 배치는 배치 버전 1~3 장면에서만 된다 (v4 설명형·표지는 준비 중, media/placement.py placement_pending).
+    배치 기능은 버전 3 작업으로 시험하고, 이름에 v4 가 든 테스트만 기본값(v4) 작업을 쓴다."""
+    if "v4" in request.node.name:
+        return
+    import pipeline.deck_to_video as d2v
+    import pipeline.outline_to_scenes as o2s
+    import pipeline.slides_to_scenes as s2s
+
+    monkeypatch.setattr(o2s, "LAYOUT_VERSION_DOC", 3)
+    monkeypatch.setattr(s2s, "LAYOUT_VERSION_PPT", 3)
+    monkeypatch.setattr(d2v, "LAYOUT_VERSION_PPT", 3)
+
+
 @pytest.fixture
 def burn(tmp_path):
     app, manager, settings, render = build_mock(tmp_path)
@@ -214,3 +229,25 @@ def test_real_placement_only_reserves_nothing_and_sends_nothing(real):  # noqa: 
     assert real.render.scenes == [n] and real.audio() == audio
     entry = real.history()[-1]
     assert entry["kind"] == "placement" and "tts_mode" not in entry
+
+
+# ---------------------------------------------------------------- v4 장면: 화면 배치 준비 중
+
+
+def test_v4_scenes_are_pending_with_reason(tmp_path):
+    """기본값(배치 버전 4) 작업: 설명형·표지 장면은 옮길 상자가 없고 이유(v4_pending)를 준다. 웹은 버튼을 숨기지 않고 비활성."""
+    app, manager, settings, render = build_mock(tmp_path)
+    with TestClient(app) as c:
+        job = deck_job(tmp_path, c, manager, settings, render)
+        cur = scenes_json(job)
+        body = job.scenes()
+        pending = [s for s, sc in zip(body["scenes"], cur, strict=True) if sc.get("layout_version") == 4 and sc["template"] in PLACEABLE
+                   and (sc["template"].startswith("explain_") or sc["template"] == "section_title")]  # fmt: skip
+        assert pending, "v4 설명형·표지 장면이 있어야 한다"
+        for s in pending:
+            assert s["placeable"] == [] and s["placeable_reason"] == "v4_pending"
+        others = [s for s in body["scenes"] if s not in pending]
+        assert all("placeable_reason" not in s for s in others)
+        stage = c.get(f"/api/jobs/{job.job_id}/scenes/{pending[0]['n']}/stage")
+        assert stage.status_code == 200 and stage.json()["placeable"] == [] and stage.json()["placeable_reason"] == "v4_pending"
+        assert manager.wait_idle()
