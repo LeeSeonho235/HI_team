@@ -56,7 +56,7 @@ export const BarChart = ({ title, chip, bars = [], cues, durationInSeconds, v4Th
             <div key={i} style={{ height: rowH, display: "flex", alignItems: "center", gap: 40 }}>
               <div style={{ width: 320, flexShrink: 0 }}>
                 <div style={{ fontSize: 40, lineHeight: "52px", fontWeight: h > 0.5 ? W.bold : W.medium, color: labelColor, ...TEXT }}>{bar.label}</div>
-                {bar.note ? <div style={{ marginTop: 4, fontSize: 26, lineHeight: "34px", fontWeight: W.medium, color: V4.muted, ...TEXT }}>{bar.note}</div> : null}
+                {bar.note ? <div style={{ marginTop: 4, fontSize: 28, lineHeight: "36px", fontWeight: W.medium, color: V4.muted, ...TEXT }}>{bar.note}</div> : null}
               </div>
 
               <div style={{ flex: 1, height: 52, borderRadius: 26, backgroundColor: V4.barTrack, overflow: "hidden", position: "relative" }}>

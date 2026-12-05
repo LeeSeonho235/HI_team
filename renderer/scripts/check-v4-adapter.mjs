@@ -180,6 +180,29 @@ for (const f of readdirSync(srcDir).filter((x) => /\.tsx?$/.test(x))) {
     .filter(([, line]) => BANNED.test(line) && !/^\s*(\/\/|\{\/\*|\*)/.test(line));
   check(`src/v4/${f}: 원문에 없는 기본 글 없음`, hits.length === 0, hits.map(([n, l]) => `${n}: ${l.trim()}`).join(" | "));
 }
+// (다) 글자 크기: fontSize 에 직접 적은 숫자와 *Font 상수의 숫자는 본문 최소(28) 이상. 라벨은 토큰(V4.labelText·V4.chipText, 24 이상)으로만.
+// 값 자리(식의 처음·? 뒤·: 뒤·( 뒤)의 숫자만 본다 ("cellFont + 4", "n >= 4" 의 숫자는 보지 않는다).
+const { V4 } = await import(resolve(here, "../src/v4/tokens.ts"));
+const MIN_BODY = Math.max(28, V4.minBody ?? 0); // 토큰이 없어도 CLAUDE.md 의 28 로 본다
+check("tokens: 라벨 토큰이 라벨 최소 이상", V4.labelText >= V4.minLabel && V4.chipText >= V4.minLabel && V4.minLabel >= 24 && V4.minBody >= 28);
+for (const f of readdirSync(srcDir).filter((x) => x.endsWith(".tsx"))) {
+  const small = [];
+  readFileSync(resolve(srcDir, f), "utf8")
+    .split("\n")
+    .forEach((line, i) => {
+      const exprs = [...line.matchAll(/fontSize:\s*([^,}]+)/g)].map((m) => m[1]);
+      const decl = line.match(/const \w*Font\s*=\s*([^;]+)/);
+      if (decl) exprs.push(decl[1]);
+      for (const e of exprs) {
+        // 값 자리의 숫자만 (식의 처음, ? 뒤, : 뒤, ( 뒤). 비교식(n >= 4)·덧셈(+ 4)의 숫자는 보지 않는다
+        for (const m of e.matchAll(/(?:^|[?:(])\s*(\d+(?:\.\d+)?)\b/g)) {
+          const n = Number(m[1]);
+          if (n < MIN_BODY) small.push(`${i + 1}: ${e.trim()}`);
+        }
+      }
+    });
+  check(`src/v4/${f}: 글자 크기 본문 ${MIN_BODY}px·라벨 토큰`, small.length === 0, small.join(" | "));
+}
 // (나) adapter 가 만든 화면 글은 모두 서버 props 의 글(제목·라벨·항목·허브·배지·열·칸·칸 라벨)에서 온다.
 // 번호 라벨(STEP nn, CHECK nn)과 비교 꼬리표(BEFORE/AFTER 등)는 결정에 따라 남기는 라벨이라 보지 않는다.
 const CONTRAST_DEFAULTS = ["잘못된 예", "올바른 예"]; // 서버 CONTRAST_DEFAULT_LABELS (labels 가 없을 때 서버·PPT 도 쓰는 글)

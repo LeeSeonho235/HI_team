@@ -502,6 +502,7 @@ erDiagram
 - **되돌릴 때도 +1**: 모습을 바꾼 PR 을 revert 해도 epoch 는 내리지 않고 main 값 + 1 로 둔다 (내리면 뒤 PR 과 충돌하거나 다른 모습의 클립과 지문이 겹칠 수 있다).
 - 기록: 1 → 2 (2026-12-04, `chore/seonho-v4-epoch-docs`) PR #285 가 v4 모습(표·방사형의 v4 전환, 3항목 목록·단계 흐름 변주, 아이콘)을 바꾸고 올리지 않은 것을 보정.
 - 기록: 2 → 3 (2026-12-04, `fix/seonho-v4-no-invented-text`) v4 화면에서 원문에 없는 글("n가지 구성", "n가지 핵심 내용", "강의 개요", "핵심 안내", 표지 "EduStudio")을 뺌.
+- 기록: 3 → 4 (2026-12-04, `fix/seonho-v4-chip-font`) 칩이 없어도 제목 위치 고정, 글자 크기(본문 28·라벨 24 이상), 가로 단계 카드 위쪽 정렬, 세로 단계 4개 제목 34.
 
 #### 배치 버전 4 (v4 벤토, `renderer/src/v4/`, 2026-12-04 기준)
 
@@ -522,6 +523,7 @@ erDiagram
 | `explain_checklist` | `label_rows` |
 
 - 섹션 번호는 label(`"02 · 이름"`)의 첫 숫자다. 문서 흐름의 도입·정리 장면과 PPT 흐름의 본문은 label 이 없어 0 이다.
+- **글자 크기**: 본문 최소 `V4.minBody`(28), 라벨(칩·STEP·CHECK·번호·꼬리표)은 토큰 `V4.labelText`(24)·`V4.chipText`(26)만 쓴다. `check-v4-adapter.mjs` 가 `fontSize` 값 자리의 숫자가 28 이상인지 확인한다.
 - **원문에 없는 글 금지**: v4 컴포넌트·adapter 는 기본 글을 지어내지 않는다 (칩은 label·badge 가 있을 때만). 남기는 것은 번호 라벨(`STEP 01`, `CHECK 01`, `01`)과 비교 꼬리표. `check-v4-adapter.mjs` 가 금지 글과 샘플의 화면 글 출처를 확인한다.
 - **아직 v4 에서 쓰지 않는 서버 필드** (개선 계획 진행 중): `tones`/`tone`(warn 빨강), `marks`(밑줄), `icons`(adapter 가 글로 다시 고른다), `placement`(화면 배치). 항목은 말하는 시각과 상관없이 처음에 차례로 나오고 cue 는 강조에만 쓴다.
 - **PPT 내보내기**(`pipeline/scenes_to_pptx.py`)는 `layout_version` 을 보지 않는다 (v1~v3 설명형 배치를 따른다).

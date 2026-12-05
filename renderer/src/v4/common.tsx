@@ -134,7 +134,9 @@ export const V4Header = ({ chip, title, onRed, accent }: { chip?: string; title:
           <span style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: onRed ? V4.white : a.main }} />
           {chip}
         </div>
-      ) : null}
+      ) : (
+        <div style={{ height: V4.chipH }} /> // 칩이 없어도(label 없음) 제목 위치가 같게 자리만 남긴다
+      )}
       <h1
         style={{
           margin: `${V4.titleGap}px 0 0`,

@@ -215,7 +215,7 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
                 backgroundColor: "rgba(255, 255, 255, 0.12)",
                 border: "1.5px solid rgba(255, 255, 255, 0.24)",
                 color: V4.white,
-                fontSize: 24,
+                fontSize: V4.labelText,
                 fontWeight: W.medium,
                 ...enterV3(frame, 2),
               }}
