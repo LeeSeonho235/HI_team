@@ -3,6 +3,7 @@ import { AbsoluteFill, Audio, Easing, interpolate, interpolateColors, useCurrent
 import { cueState, resolveAudio, validCues } from "../layouts/TitleBullets";
 import { ENTER, enterV3 } from "../explainer/v3";
 import type { Cue, ExplainCell, SceneBaseProps } from "../types";
+import { Icon } from "../icons/Icon";
 import { V4_FONT, ensureV4Fonts } from "./fonts";
 import type { V4IconName } from "./icons";
 import { V4, W, cardGradient, resolveV4Accent, type V4Accent } from "./tokens";
@@ -64,6 +65,8 @@ export type V4Props = SceneBaseProps & {
   labels?: string[]; // 라벨 알약 (bullets 와 같은 순서)
   fanout?: { hub: string; branches: V4FanoutBranch[]; variant?: V4FanoutVariant }; // 방사형 허브+갈래
   table?: V4TableData; // 일반 글·체크 표
+  tones?: ("normal" | "warn")[]; // 서버 설명형 tones (bullets 와 같은 순서). warn 이면 그 항목에 경고 표시
+  tone?: "warn" | "info"; // 서버 explain_callout tone. warn 이면 경고 카드
 };
 
 // 항목이 나타나는 프레임: 말하는 시각과 상관없이 처음에 차례로 (큐는 강조만 정한다).
@@ -195,3 +198,25 @@ export const V4Card = ({
 
 // "01", "02" …
 export const nn = (i: number) => String(i + 1).padStart(2, "0");
+
+// 서버 tones 의 i 번째가 warn 인지 (없거나 모르는 값이면 아니다)
+export const isWarnAt = (tones: unknown, i: number) => Array.isArray(tones) && tones[i] === "warn";
+
+// 경고 표시: 빨간 칸 + 흰 ⚠ (lucide triangle-alert) + 흰 테두리. 강조 중이어도 같은 모양이라 어떤 강조색(빨강 계열 테마 포함) 위에서도 보인다.
+export const WarnMark = ({ size, radius, icon }: { size: number; radius: number; icon: number }) => (
+  <div
+    style={{
+      width: size,
+      height: size,
+      borderRadius: radius,
+      backgroundColor: V4.warn,
+      boxShadow: "0 0 0 3px rgba(255, 255, 255, 0.92)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+    }}
+  >
+    <Icon name="triangle-alert" size={icon} color={V4.white} strokePx={2.6} />
+  </div>
+);

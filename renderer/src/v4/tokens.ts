@@ -39,6 +39,9 @@ export const V4 = {
   line: "#E5E7EB",
   barTrack: "#E2E8F0",
   track: "#CBD5E1", // 막대 빈 칸·갈래선 (강조 전)
+  warn: "#C81E1E", // 경고 빨강 (v3 EX.warn 과 같은 값). 경고 아이콘 칸·경고 Callout 카드·표의 경고 행 엑스
+  warnLine: "#E5484D", // 경고 카드 위쪽 얇은 강조선
+  warnTint: "#FBE9E9", // 경고 행 엑스 바탕
   soft: "#F1F5F9", // 옅은 회색 칸 (비교 왼쪽 꼬리표·표의 엑스 바탕)
   edge: 8, // 넓은 강조색 면의 얇은 강조선 굵기 (단색 면 + 선, 그라데이션 대신)
   bg: "#F2F3F7",

@@ -1,12 +1,12 @@
 import { interpolateColors, useCurrentFrame } from "remotion";
-import { TEXT, V4Card, V4Frame, V4Header, itemEnter, textOn, useCueState, type V4Props } from "./common";
+import { TEXT, V4Card, V4Frame, V4Header, isWarnAt, itemEnter, textOn, useCueState, type V4Props } from "./common";
 import { V4Icon } from "./icons";
 import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
 import { v4TableStep } from "../explainer/textBudget";
 
 // v4 플로팅 행 카드 표 (일반 글 표·체크 표 전용, 수치 표는 bar_chart 로 자동 전환).
 // 밋밋한 격자 대신 상단 열 이름 아래에 행마다 독립된 둥근 벤토 카드를 띄우고, 지금 읽는 행 카드 전체가 강조 색으로 떠오른다.
-export const TableV4 = ({ title, chip, table, cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
+export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const columns = table?.columns ?? [];
@@ -129,13 +129,13 @@ export const TableV4 = ({ title, chip, table, cues, durationInSeconds, v4Theme, 
                               width: 50,
                               height: 50,
                               borderRadius: 25,
-                              backgroundColor: h > 0.5 ? "rgba(255, 255, 255, 0.14)" : V4.soft,
+                              backgroundColor: h > 0.5 ? "rgba(255, 255, 255, 0.14)" : isWarnAt(tones, i) ? V4.warnTint : V4.soft, // 서버 tones: warn 행의 엑스는 빨강
                               display: "flex",
                               alignItems: "center",
                               justifyContent: "center",
                             }}
                           >
-                            <V4Icon name="x" size={22} color={h > 0.5 ? "rgba(255, 255, 255, 0.7)" : V4.muted} strokeWidth={2.5} />
+                            <V4Icon name="x" size={22} color={h > 0.5 ? "rgba(255, 255, 255, 0.7)" : isWarnAt(tones, i) ? V4.warn : V4.muted} strokeWidth={2.5} />
                           </div>
                         ) : (
                           <span style={{ fontSize: 28, color: h > 0.5 ? "rgba(255, 255, 255, 0.6)" : V4.muted }}>—</span>
