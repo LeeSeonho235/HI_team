@@ -1,5 +1,6 @@
 import { interpolateColors, useCurrentFrame } from "remotion";
-import { TEXT, V4Card, V4Frame, V4Header, itemEnter, textOn, useCueState, type V4Props } from "./common";
+import { TEXT, V4Card, V4Frame, V4Header, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { revealAt } from "./motion";
 import { V4Icon } from "./icons";
 import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
 import { v4CompareStep } from "../explainer/textBudget";
@@ -15,6 +16,7 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
   const mode = compare?.mode ?? "change";
   const ranked = mode !== "parallel"; // 오른쪽이 나은 쪽 (오른쪽 강조색·−/✓ 아이콘)
   const state = useCueState(sides.length, cues, durationInSeconds);
+  const starts = useAppear(sides.length, cues, durationInSeconds); // 왼쪽 -> 오른쪽, 말하는 시각 (motion.ts)
   const fit = v4CompareStep(sides.map((s) => s.items[0] ?? "")); // 칸마다 항목 1개일 때 글자 크기, 넘치면 한 단계씩 줄인다 (textBudget.ts)
   const gap = 56;
   const cardW = Math.floor((V4.innerW - gap) / 2);
@@ -39,7 +41,7 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
           const iconColor = isRight ? textOn(h, accent.main) : textOn(h, V4.sub);
 
           return (
-            <V4Card key={i} h={h} accent={accent} style={{ width: cardW, height: CONTENT_H, ...e }}>
+            <V4Card key={i} h={h} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: cardW, height: CONTENT_H, ...e }}>
               <div style={{ height: "100%", padding: "44px 48px 48px", boxSizing: "border-box", display: "flex", flexDirection: "column" }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                   {side.badge && (
@@ -124,6 +126,7 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
             justifyContent: "center",
             zIndex: 3,
             ...itemEnter(frame, 1, "scale"),
+            opacity: revealAt(frame, starts[1] ?? 0), // 가운데 화살표는 오른쪽 칸을 말할 때
           }}
         >
           <V4Icon name="arrow-right" size={30} color={accent.main} strokeWidth={2.5} />

@@ -1,6 +1,7 @@
 import { Easing, interpolate, interpolateColors, useCurrentFrame } from "remotion";
 import { enterV3 } from "../explainer/v3";
-import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, type V4Props } from "./common";
+import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { MOTION, easeOutCubic, progress01, revealAt } from "./motion";
 import { V4Icon, type V4IconName } from "./icons";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
 import { FANOUT_SHORT_CHARS, v4FanoutStep } from "../explainer/textBudget";
@@ -18,6 +19,7 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
   const variant = fanout?.variant ?? "left";
   const n = branches.length;
   const state = useCueState(n, cues, durationInSeconds);
+  const starts = useAppear(n, cues, durationInSeconds); // 항목 글이 나타나는 프레임 (말하는 시각, motion.ts)
   const fit = v4FanoutStep(branches.map((b) => b.text), variant); // 9자 이상 항목의 글자 크기, 넘치면 한 단계씩 줄인다 (textBudget.ts)
 
   if (variant === "top") {
@@ -97,6 +99,9 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
                   strokeWidth={active ? 3.5 : 2.5}
                   strokeLinecap="round"
                   strokeLinejoin="round"
+                  pathLength={1}
+                  strokeDasharray={1}
+                  strokeDashoffset={1 - easeOutCubic(progress01(frame, starts[i], MOTION.lineDraw))} // 갈래선은 그 항목을 말할 때 그려진다 (motion.ts)
                 />
               );
             })}
@@ -114,7 +119,7 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
               const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
               const shortText = Array.from(br.text).length <= FANOUT_SHORT_CHARS;
               return (
-                <V4Card key={i} h={h} accent={accent} style={{ width: cardW, height: cardH, ...e }}>
+                <V4Card key={i} h={h} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: cardW, height: cardH, ...e }}>
                   {/* 은은한 배경 워터마크 숫자 */}
                   <div
                     style={{
@@ -255,7 +260,7 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
           const iconColor = textOn(h, accent.main);
               const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
           return (
-            <V4Card key={i} h={h} accent={accent} style={{ width: rightW, height: cardH, ...e }}>
+            <V4Card key={i} h={h} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: rightW, height: cardH, ...e }}>
               <div style={{ height: "100%", padding: "0 48px", display: "flex", alignItems: "center", gap: 32 }}>
                 {warn ? (
                   <WarnMark size={68} radius={20} icon={30} />

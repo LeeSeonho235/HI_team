@@ -1,6 +1,7 @@
 import { Easing, interpolate, useCurrentFrame } from "remotion";
 import { enterV3 } from "../explainer/v3";
-import { TEXT, V4Frame, type V4Props } from "./common";
+import { TEXT, V4Frame, useAppear, type V4Props } from "./common";
+import { MOTION, revealAt } from "./motion";
 import { Icon } from "../icons/Icon";
 import { V4Icon } from "./icons";
 import { V4, W, resolveV4Accent } from "./tokens";
@@ -8,7 +9,7 @@ import { V4_CALLOUT, v4CalloutStep } from "../explainer/textBudget";
 
 // 핵심 1문장 / 주의 배너: 밝은 바탕(V4.bg) 가운데 강조색 단색 카드 + 위쪽 얇은 강조선 (넓은 면 그라데이션·blur 광원 없음, x264 계단 무늬 방지).
 // 카드 배치값(위치·크기·안쪽 여백)은 글 한도와 같이 textBudget.ts 의 V4_CALLOUT 에 있다.
-export const Callout = ({ chip, calloutLines, subtitle, tone, v4Theme, audioSrc }: V4Props) => {
+export const Callout = ({ chip, calloutLines, subtitle, tone, cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const lines = calloutLines ?? [];
@@ -19,6 +20,7 @@ export const Callout = ({ chip, calloutLines, subtitle, tone, v4Theme, audioSrc 
     easing: Easing.out(Easing.cubic),
   });
   const card = enterV3(frame, 0);
+  const starts = useAppear(lines.length, cues, durationInSeconds); // 문장 i 를 말하는 시각 (문장 = e1..eN, motion.ts)
   const warn = tone === "warn"; // 서버 explain_callout tone: warn 이면 경고 빨강 카드 + ⚠ 칩
 
   return (
@@ -81,6 +83,7 @@ export const Callout = ({ chip, calloutLines, subtitle, tone, v4Theme, audioSrc 
                 color: V4.white,
                 ...TEXT,
                 ...enterV3(frame, 8 + i * 7),
+                opacity: (MOTION.reveal.placeholder + (1 - MOTION.reveal.placeholder) * revealAt(frame, starts[i])) * enterV3(frame, 8 + i * 7).opacity, // 말하기 전에는 옅게
               }}
             >
               {line}
