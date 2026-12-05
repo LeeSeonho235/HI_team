@@ -12,7 +12,8 @@ from media.placement import (
     check_placement,
     moved_boxes,
     placeable,
-    placement_pending,
+    PLACEABLE_V4,
+    is_v4,
     scene_placement,
 )
 from media.templates import TEMPLATES
@@ -98,20 +99,51 @@ def test_renderer_wraps_the_same_boxes():
         assert ids == set(PLACEABLE[template]), template
 
 
-def test_v4_explainer_and_cover_are_pending():
-    """배치 버전 4 설명형·표지: 옮길 상자 없음, 저장된·보낸 배치는 쓰지 않음(렌더를 막지 않음). v4 작업의 그림 장면·버전 3 은 그대로."""
+def test_v4_explainer_and_cover_are_placeable():
+    """배치 버전 4 설명형·표지도 화면 배치를 쓴다: 머리 = title, 본문 덩어리 = body (강조 카드는 body 하나, 표지는 title 하나)."""
     move = {"title": {"dx": 40, "dy": -20, "s": 0.9}}
-    for template in ("explain_lines", "explain_callout", "section_title"):
-        sc = {"template": template, "layout_version": 4, "bullets": ["가"], "placement": move}
-        assert placement_pending(sc) and placeable(sc) == ()
-        assert check_placement(move, sc) is None and scene_placement(sc) is None
-    v3 = {"template": "explain_lines", "layout_version": 3, "bullets": ["가"]}
-    assert not placement_pending(v3) and placeable(v3) == PLACEABLE["explain_lines"]
+    lines = {"template": "explain_lines", "layout_version": 4, "bullets": ["가"]}
+    assert is_v4(lines) and placeable(lines) == ("title", "body")
+    assert check_placement(move, lines) == move
+    cover = {"template": "section_title", "layout_version": 4, "bullets": []}
+    assert placeable(cover) == ("title",)
+    callout = {"template": "explain_callout", "layout_version": 4, "bullets": ["가"]}
+    assert placeable(callout) == PLACEABLE_V4["explain_callout"] == ("body",)
+    with pytest.raises(PlacementError):
+        check_placement(move, callout)  # 지금 보내는 값은 표 밖 상자를 거절한다
+    v3 = {"template": "explain_callout", "layout_version": 3, "bullets": ["가"]}
+    assert not is_v4(v3) and placeable(v3) == PLACEABLE["explain_callout"]
     img = {"template": "image_focus", "layout_version": 4, "bullets": ["가"]}
-    assert not placement_pending(img) and placeable(img) == PLACEABLE["image_focus"]
+    assert not is_v4(img) and placeable(img) == PLACEABLE["image_focus"]
 
 
-def test_renderer_v4_still_has_no_placed():
-    """v4 렌더러가 <Placed> 를 쓰기 시작하면(화면 배치 지원) placement_pending 을 같이 고친다."""
-    v4 = Path(__file__).resolve().parents[2] / "renderer" / "src" / "v4"
-    assert not any("<Placed" in f.read_text(encoding="utf-8") for f in v4.glob("*.tsx"))
+def test_v4_saved_value_outside_boxes_is_dropped():
+    """v4 화면 배치 준비 중이던 때 저장된 값(그때는 그리지 않았다)에 지금 없는 상자가 있어도 다시 만들기를 막지 않는다."""
+    body = {"dx": 0, "dy": 30, "s": 1}
+    callout = {"template": "explain_callout", "layout_version": 4, "bullets": ["가"],
+               "placement": {"title": {"dx": 40, "dy": 0, "s": 1}, "body": body}}  # fmt: skip
+    assert scene_placement(callout) == {"body": {"dx": 0, "dy": 30, "s": 1}}
+    only_title = {**callout, "placement": {"title": {"dx": 40, "dy": 0, "s": 1}}}
+    assert scene_placement(only_title) is None
+    v3 = {**callout, "layout_version": 3}
+    assert scene_placement(v3) == {"title": {"dx": 40, "dy": 0, "s": 1}, "body": body}
+
+
+def test_renderer_v4_boxes_match_server():
+    """v4 렌더러가 상자를 서버 표와 같게 감싼다: 머리(V4Header)에 placement 를 넘기면 title, 본문 덩어리(V4Body)는 body."""
+    v4 = RENDERER / "v4"
+    common = (v4 / "common.tsx").read_text(encoding="utf-8")
+    assert '<Placed id="title"' in common and '<Placed id="body"' in common and 'data-slot="title"' in common
+    for f in v4.glob("*.tsx"):
+        text = f.read_text(encoding="utf-8")
+        if "<V4Frame" not in text:
+            continue
+        ids = set(re.findall(r'<Placed id="(\w+)"', text))
+        if re.search(r"<V4Header [^>]*placement=\{placement\}", text):
+            ids.add("title")
+        if "<V4Body placement={placement}" in text:
+            ids.add("body")
+        if "<V4Header" in text:
+            assert len(re.findall(r"<V4Header ", text)) == len(re.findall(r"<V4Header [^>]*placement=\{placement\}", text)), f.name
+        want = {"Callout.tsx": {"body"}, "Cover.tsx": {"title"}}.get(f.name, {"title", "body"})
+        assert ids == want, f.name

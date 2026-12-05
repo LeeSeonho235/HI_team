@@ -41,28 +41,28 @@ PLACEABLE: dict[str, tuple[str, ...]] = {
 }
 
 
+# 배치 버전 4(v4) 설명형·표지에서 위 표와 다른 것 (renderer/src/v4: 머리(V4Header)가 "title", 본문 덩어리(V4Body)가 "body").
+# v4 강조(Callout)는 칩·문장·부제가 카드 한 장이라 카드 전체가 "body" 하나다 (제목 상자가 따로 없다).
+PLACEABLE_V4: dict[str, tuple[str, ...]] = {
+    "explain_callout": ("body",),
+}
+
+
 class PlacementError(ValueError):
     code = "bad_placement"
 
 
-# 배치 버전 4(v4) 설명형·표지는 렌더러(renderer/src/v4)가 아직 <Placed> 로 그리지 않는다 (준비 중).
-# 이런 장면은 옮길 상자가 없고(웹 [화면 배치] 버튼은 숨기지 않고 비활성 + 이유), 저장된 배치·보낸 배치도 쓰지 않는다
-# (예전에 저장해 둔 배치가 있어도 렌더를 막지 않는다: v4 는 원래 배치를 그리지 않았으므로 화면은 같다).
-PENDING_REASON = "v4_pending"
-
-
-def placement_pending(scene: dict) -> bool:
-    """배치 버전 4 의 설명형·표지 장면이면 True (pipeline/scene.py 가 props.layoutVersion 4 를 넣는 장면과 같은 조건)."""
+def is_v4(scene: dict) -> bool:
+    """배치 버전 4 로 그리는 설명형·표지 장면 (pipeline/scene.py 가 props.layoutVersion 4 를 넣는 장면과 같은 조건)."""
     template = scene.get("template") or "title_bullets"
     spec = TEMPLATES.get(template)
     return scene.get("layout_version") == 4 and (bool(spec and spec.explainer) or template == "section_title")
 
 
 def placeable(scene: dict) -> tuple[str, ...]:
-    """이 장면에서 옮길 수 있는 상자 이름 (모르는 템플릿, 배치 준비 중인 v4 장면이면 없음)."""
-    if placement_pending(scene):
-        return ()
-    boxes = PLACEABLE.get(scene.get("template") or "title_bullets", ())
+    """이 장면에서 옮길 수 있는 상자 이름 (모르는 템플릿이면 없음)."""
+    template = scene.get("template") or "title_bullets"
+    boxes = PLACEABLE_V4.get(template, PLACEABLE.get(template, ())) if is_v4(scene) else PLACEABLE.get(template, ())
     if scene.get("template") == "image_focus" and not scene.get("bullets"):
         boxes = tuple(b for b in boxes if b != "body")
     return boxes
@@ -80,8 +80,6 @@ def check_placement(value: object, scene: dict) -> dict | None:
     """
     if not isinstance(value, dict):
         raise PlacementError("placement 는 객체여야 합니다")
-    if placement_pending(scene):
-        return None  # v4 설명형·표지: 배치를 쓰지 않는다 (저장된 값이 있어도 렌더를 막지 않는다)
     allowed = placeable(scene)
     out: dict[str, dict] = {}
     for box, v in value.items():
@@ -102,10 +100,16 @@ def check_placement(value: object, scene: dict) -> dict | None:
 
 
 def scene_placement(scene: dict) -> dict | None:
-    """장면에 저장된 배치 (없으면 None). 손으로 고친 틀린 값은 PlacementError."""
+    """장면에 저장된 배치 (없으면 None). 손으로 고친 틀린 값은 PlacementError.
+    v4 장면은 지금 옮길 수 없는 상자의 저장값을 버린다: v4 화면 배치가 준비 중이던 때(그때는 그리지 않았다) 저장된 값이
+    지금 상자 표(PLACEABLE_V4)와 달라도 다시 만들기를 막지 않는다."""
     if "placement" not in scene:
         return None
-    return check_placement(scene["placement"], scene)
+    value = scene["placement"]
+    if is_v4(scene) and isinstance(value, dict):
+        allowed = placeable(scene)
+        value = {k: v for k, v in value.items() if k in allowed}
+    return check_placement(value, scene)
 
 
 def moved_boxes(before: dict | None, after: dict | None) -> int:

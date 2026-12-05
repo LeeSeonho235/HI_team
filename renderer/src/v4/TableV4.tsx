@@ -1,5 +1,5 @@
 import { interpolateColors, useCurrentFrame } from "remotion";
-import { TEXT, V4Card, V4Frame, V4Header, isWarnAt, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { TEXT, V4Card, V4Frame, V4Body, V4Header, isWarnAt, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
 import { revealAt } from "./motion";
 import { V4Icon } from "./icons";
 import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
@@ -7,7 +7,7 @@ import { v4TableStep } from "../explainer/textBudget";
 
 // v4 플로팅 행 카드 표 (일반 글 표·체크 표 전용, 수치 표는 bar_chart 로 자동 전환).
 // 밋밋한 격자 대신 상단 열 이름 아래에 행마다 독립된 둥근 벤토 카드를 띄우고, 지금 읽는 행 카드 전체가 강조 색으로 떠오른다.
-export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
+export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4Theme, audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const columns = table?.columns ?? [];
@@ -32,7 +32,8 @@ export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4
 
   return (
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
-      <V4Header chip={chip} title={title} accent={accent} />
+      <V4Header chip={chip} title={title} accent={accent}  placement={placement} />
+      <V4Body placement={placement}>
       <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop + topOffset, width: V4.innerW }}>
         {/* 열 머리 라벨 (배경 없이 깔끔하게) */}
         <div
@@ -151,6 +152,7 @@ export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4
           })}
         </div>
       </div>
+      </V4Body>
     </V4Frame>
   );
 };

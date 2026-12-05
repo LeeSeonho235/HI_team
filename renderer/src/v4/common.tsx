@@ -4,6 +4,7 @@ import { cueState, resolveAudio, validCues } from "../layouts/TitleBullets";
 import { ENTER, enterV3 } from "../explainer/v3";
 import type { Cue, ExplainCell, SceneBaseProps } from "../types";
 import { Icon } from "../icons/Icon";
+import { Placed } from "../placement";
 import { V4_FONT, ensureV4Fonts } from "./fonts";
 import { MOTION, appearStarts, skeletonStart } from "./motion";
 import type { V4IconName } from "./icons";
@@ -121,11 +122,13 @@ export const V4Frame = ({ audioSrc, children, style }: { audioSrc: string; child
 };
 
 // 머리: y 96 알약 칩 + 아래 제목 76px Medium. onRed 면 반투명 흰 칩으로 자연스럽게 어우러진다.
-export const V4Header = ({ chip, title, onRed, accent }: { chip?: string; title: string; onRed?: boolean; accent?: V4Accent }) => {
+// placement: 화면 배치 (../placement.tsx). 칩 + 제목을 한 덩어리("title" 상자)로 옮기고 키운다. 제목 글 칸은 data-slot="title" (화면 글 고치기).
+export const V4Header = ({ chip, title, onRed, accent, placement }: { chip?: string; title: string; onRed?: boolean; accent?: V4Accent; placement?: unknown }) => {
   const frame = useCurrentFrame();
   const a = accent ?? resolveV4Accent();
   const enter = enterV3(frame, useV4ImmediateHeader() ? -ENTER.frames : 0);
   return (
+    <Placed id="title" placement={placement} fill origin={[V4.padX, V4.chipTop]}>
     <div style={{ position: "absolute", left: V4.padX, top: V4.chipTop, width: V4.innerW, ...enter }}>
       {chip ? (
         <div
@@ -152,6 +155,7 @@ export const V4Header = ({ chip, title, onRed, accent }: { chip?: string; title:
         <div style={{ height: V4.chipH }} /> // 칩이 없어도(label 없음) 제목 위치가 같게 자리만 남긴다
       )}
       <h1
+        data-slot="title"
         style={{
           margin: `${V4.titleGap}px 0 0`,
           fontSize: V4.titleSize,
@@ -165,8 +169,17 @@ export const V4Header = ({ chip, title, onRed, accent }: { chip?: string; title:
         {title}
       </h1>
     </div>
+    </Placed>
   );
 };
+
+// 본문 덩어리 ("body" 상자): 템플릿이 이미 계산한 좌표 그대로 화면 전체 틀로 감싼다. 장식(가장자리 띠·배경 패널)은 감싸지 않는다.
+// origin: 그 덩어리의 왼쪽 위 (배율의 기준점). placement 가 없으면 감싸개 없이 예전과 같은 DOM.
+export const V4Body = ({ placement, origin, children }: { placement?: unknown; origin?: readonly [number, number]; children: ReactNode }) => (
+  <Placed id="body" placement={placement} fill origin={origin ?? [V4.padX, V4.contentTop]}>
+    {children}
+  </Placed>
+);
 
 // 카드: 흰색, 모서리 34. h(0~1)만큼 강조 그라데이션 층이 덮이고 살짝 떠오른다.
 export const V4Card = ({

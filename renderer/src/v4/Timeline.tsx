@@ -1,5 +1,5 @@
 import { interpolate, interpolateColors, useCurrentFrame } from "remotion";
-import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Body, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, useAppear, type V4Props } from "./common";
 import { lineReach, revealAt } from "./motion";
 import { V4Icon, type V4IconName } from "./icons";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
@@ -10,7 +10,7 @@ const DEFAULT_ICONS: V4IconName[] = ["upload", "edit", "play", "refresh"];
 // 단계 흐름 타임라인:
 // - timelineVariant="horizontal" (기본): 위쪽 진행선 + 가로 단계 카드
 // - timelineVariant="vertical"   (변주): 왼쪽 세로 진행선 + 오른쪽 넓은 계단 카드 (한 영상에 흐름 장면이 2번 나올 때 반복 방지)
-export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizontal", tones, cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
+export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizontal", tones, cues, durationInSeconds, v4Theme, audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const n = steps.length;
@@ -37,7 +37,8 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
 
     return (
       <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
-        <V4Header chip={chip} title={title} accent={accent} />
+        <V4Header chip={chip} title={title} accent={accent}  placement={placement} />
+        <V4Body placement={placement}>
         <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop, width: V4.innerW, height: CONTENT_H, display: "flex", gap: 28 }}>
           {/* 왼쪽 세로 진행선 + 단계 원 */}
           <div style={{ position: "relative", width: railW, height: CONTENT_H, flexShrink: 0, display: "flex", flexDirection: "column", gap: gapY }}>
@@ -120,6 +121,7 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
             })}
           </div>
         </div>
+        </V4Body>
       </V4Frame>
     );
   }
@@ -133,7 +135,8 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
 
   return (
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
-      <V4Header chip={chip} title={title} accent={accent} />
+      <V4Header chip={chip} title={title} accent={accent}  placement={placement} />
+      <V4Body placement={placement}>
       <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop, width: V4.innerW, height: CONTENT_H }}>
         {/* 위쪽 연결선 + 단계 원 */}
         <div style={{ position: "relative", height: trackH, display: "flex", alignItems: "center", gap: V4.gap }}>
@@ -210,6 +213,7 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
           })}
         </div>
       </div>
+      </V4Body>
     </V4Frame>
   );
 };
