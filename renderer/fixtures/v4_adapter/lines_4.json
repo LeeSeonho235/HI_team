@@ -1,0 +1,45 @@
+{
+  "template": "explain_lines",
+  "title": "화면에서 고칠 수 있는 것",
+  "label": "03 · 고치고 내보내기",
+  "theme": "navy",
+  "bullets": [
+    "제목 글",
+    "항목 글",
+    "자막 크기",
+    "장면 순서"
+  ],
+  "icons": [
+    "pencil",
+    "pencil",
+    "layers",
+    "refresh-cw"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.4,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.6,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "template": "explain_fanout",
+  "title": "이 강의에서 다룰 내용",
+  "theme": "navy",
+  "bullets": [
+    "자료만 넣으면 영상",
+    "화면과 목소리 고치기"
+  ],
+  "hub": "교육 영상 만들기",
+  "icons": [
+    "upload",
+    "pencil"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    }
+  ]
+}

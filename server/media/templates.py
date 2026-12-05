@@ -89,7 +89,10 @@ EXPLAINER_DEFAULT_THEME = "navy"
 # 키가 없으면 1(예전 배치)이고 props 에도 넣지 않아 이미 만든 영상의 props·렌더 지문이 바이트까지 같다.
 # 2: explain_lines·explain_checklist·explain_callout 본문 세로 배치 + 체크 표 폭 1600.
 # 3: 2 의 배치 + 영상미 (회백색 배경, 카드, 숫자 카운트업, 형광펜 등. renderer/src/explainer/v3.tsx). 글 폭·글자 크기 단계·한도는 그대로.
-# 문서 흐름 새 작업만 LAYOUT_VERSION_DOC 을 넣는다 (pipeline.outline_to_scenes). 되돌리기: LAYOUT_VERSION_DOC 을 2 로 (이미 3 인 작업은 계속 렌더·수정된다).
+# 4: v4 벤토 배치 (renderer/src/v4, 서버 props 를 adapter.ts 가 변환). 설명형과 표지(section_title)에만 props.layoutVersion 이 들어간다.
+#    v4 는 개선을 v4 안에서 이어 가고(새 버전 없음) 모습이 바뀌면 renderer/RENDER_EPOCH 를 +1 한다 (docs/Architecture.md 7장 "배치 버전 4").
+# 새 작업만 LAYOUT_VERSION_DOC(문서 흐름, pipeline.outline_to_scenes)·LAYOUT_VERSION_PPT(PPT 설명형 흐름)를 넣는다.
+# 되돌리기: 값을 3 으로 (이미 4 인 작업은 계속 렌더·수정된다).
 LAYOUT_VERSIONS = (1, 2, 3, 4)
 LAYOUT_VERSION_DOC = 4
 LAYOUT_VERSION_PPT = 4  # PPT 설명형 흐름(--style explainer)의 기본 배치 버전. 되돌리기: 1 또는 3

@@ -1,0 +1,65 @@
+{
+  "template": "explain_flow",
+  "layoutVersion": 4,
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "v4": "timeline",
+  "timelineVariant": "vertical",
+  "transition": "slide-left",
+  "chip": "02 · 화면과 목소리",
+  "title": "목소리를 고치는 순서",
+  "bullets": [
+    "낱말 고르기",
+    "발음 적기",
+    "들어 보기",
+    "적용하기"
+  ],
+  "steps": [
+    {
+      "step": "STEP 01",
+      "title": "낱말 고르기",
+      "desc": "",
+      "icon": "edit"
+    },
+    {
+      "step": "STEP 02",
+      "title": "발음 적기",
+      "desc": "",
+      "icon": "mic"
+    },
+    {
+      "step": "STEP 03",
+      "title": "들어 보기",
+      "desc": "",
+      "icon": "play"
+    },
+    {
+      "step": "STEP 04",
+      "title": "적용하기",
+      "desc": "",
+      "icon": "refresh"
+    }
+  ],
+  "cues": [
+    {
+      "t": 0.7,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 1.7,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 2.7,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 3.7,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}

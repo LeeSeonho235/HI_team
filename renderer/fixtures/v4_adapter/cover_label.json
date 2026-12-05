@@ -1,0 +1,11 @@
+{
+  "template": "section_title",
+  "title": "교육 영상 만들기 입문",
+  "label": "SECTION 1 · 시작하기",
+  "theme": "navy",
+  "bullets": [],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "layoutVersion": 4,
+  "cues": []
+}

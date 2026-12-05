@@ -1,0 +1,38 @@
+{
+  "template": "explain_flow",
+  "title": "영상은 세 단계로 나와요",
+  "label": "01 · 자료 준비",
+  "theme": "navy",
+  "bullets": [
+    "자료 올리기",
+    "목차 확인",
+    "영상 받기"
+  ],
+  "icons": [
+    "upload",
+    "check",
+    "download"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.4,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}
