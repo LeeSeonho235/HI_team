@@ -614,9 +614,8 @@ def finalize(ctx: Context, slots: list[Slot], fit_info: dict | None = None) -> t
                 sc["target_chars"] = t
             fit_info.update(info)
     balance_templates(ctx, scenes, rows, warnings)
-    # v4 모양: 이웃과 같은 모양이 이어지지 않게 장면마다 정한다 (배치 버전 4 만, media/v4_shape.py). 피할 수 없으면 경고만
-    for r in v4_shape.assign_shapes(scenes):
-        warnings.append({"scene": r["scene"], "code": "v4_shape_repeat", "shape": r["shape"]})
+    # v4 모양: 이웃과 같은 생김새 그룹·같은 모양이 이어지지 않게 장면마다 정한다 (배치 버전 4 만, media/v4_shape.py). 피할 수 없으면 경고만
+    warnings.extend(v4_shape.assign_shapes(scenes))  # code: v4_shape_repeat(같은 모양) | v4_group_repeat(같은 그룹)
     for sc, row in zip(scenes, rows, strict=True):
         if v4_shape.FIELD in sc:
             row[v4_shape.FIELD] = dict(sc[v4_shape.FIELD])

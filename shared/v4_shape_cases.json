@@ -1,5 +1,5 @@
 {
- "note": "배치 버전 4 장면 모양: 서버(server/media/v4_shape.py 의 candidates 첫 후보)와 렌더러(renderer/src/v4/adapter.ts, v4Shape 없을 때)가 같은 모양을 골라야 한다. fixtures 는 renderer/fixtures/v4_adapter/<이름>.json 의 기대 모양 [kind, variant 또는 compare mode], cases 는 장면 입력과 기대 모양. 확인: server 의 tests/test_v4_shape.py, node renderer/scripts/check-v4-adapter.mjs.",
+ "note": "배치 버전 4 장면 모양: 서버(server/media/v4_shape.py 의 candidates 첫 후보)와 렌더러(renderer/src/v4/adapter.ts, v4Shape 없을 때)가 같은 모양을 골라야 한다. fixtures 는 renderer/fixtures/v4_adapter/<이름>.json 의 기대 모양 [kind, variant 또는 compare mode], cases 는 장면 입력과 기대 모양. 확인: server 의 tests/test_v4_shape.py, node renderer/scripts/check-v4-adapter.mjs. group_cases 는 덱 순서의 장면 묶음(모두 layout_version 4)을 서버 assign_shapes 로 배정한 기대 모양과 남는 경고 [장면(1부터), code]: 생김새 그룹(server/media/v4_shape.py SHAPE_GROUP)이 이웃에 이어지지 않아야 한다 (서버만 확인).",
  "fixtures": {
   "cover_label": [
    "cover"
@@ -392,6 +392,314 @@
    "expect": [
     "bar_chart"
    ]
+  }
+ ],
+ "group_cases": [
+  {
+   "id": "table_then_checklist_unavoidable",
+   "scenes": [
+    {
+     "template": "explain_table",
+     "label": "01 · 가",
+     "bullets": [
+      "가",
+      "나"
+     ],
+     "columns": [
+      "항목",
+      "설명"
+     ],
+     "texts": [
+      [
+       "가",
+       "설명 가"
+      ],
+      [
+       "나",
+       "설명 나"
+      ]
+     ]
+    },
+    {
+     "template": "explain_checklist",
+     "label": "01 · 가",
+     "bullets": [
+      "가",
+      "나",
+      "다"
+     ]
+    }
+   ],
+   "expect": [
+    [
+     "table"
+    ],
+    [
+     "label_rows"
+    ]
+   ],
+   "warnings": [
+    [
+     2,
+     "v4_group_repeat"
+    ]
+   ]
+  },
+  {
+   "id": "lines_before_compare_becomes_rows",
+   "scenes": [
+    {
+     "template": "explain_lines",
+     "label": "01 · 가",
+     "bullets": [
+      "항목 0",
+      "항목 1",
+      "항목 2"
+     ]
+    },
+    {
+     "template": "explain_contrast",
+     "label": "01 · 가",
+     "bullets": [
+      "가",
+      "나"
+     ]
+    }
+   ],
+   "expect": [
+    [
+     "list_red"
+    ],
+    [
+     "compare"
+    ]
+   ],
+   "warnings": []
+  },
+  {
+   "id": "flow_vertical_after_table_becomes_horizontal",
+   "scenes": [
+    {
+     "template": "explain_table",
+     "label": "02 · 가",
+     "bullets": [
+      "가",
+      "나"
+     ],
+     "columns": [
+      "항목",
+      "설명"
+     ],
+     "texts": [
+      [
+       "가",
+       "설명 가"
+      ],
+      [
+       "나",
+       "설명 나"
+      ]
+     ]
+    },
+    {
+     "template": "explain_flow",
+     "label": "02 · 가",
+     "bullets": [
+      "가",
+      "나",
+      "다"
+     ]
+    }
+   ],
+   "expect": [
+    [
+     "table"
+    ],
+    [
+     "timeline",
+     "horizontal"
+    ]
+   ],
+   "warnings": []
+  },
+  {
+   "id": "fanout_left_after_list_becomes_top",
+   "scenes": [
+    {
+     "template": "explain_lines",
+     "label": "03 · 가",
+     "bullets": [
+      "항목 0",
+      "항목 1",
+      "항목 2"
+     ]
+    },
+    {
+     "template": "explain_fanout",
+     "bullets": [
+      "가",
+      "나"
+     ],
+     "hub": "가"
+    }
+   ],
+   "expect": [
+    [
+     "list_red"
+    ],
+    [
+     "fanout",
+     "top"
+    ]
+   ],
+   "warnings": []
+  },
+  {
+   "id": "cover_has_no_group",
+   "scenes": [
+    {
+     "template": "explain_lines",
+     "label": "01 · 가",
+     "bullets": [
+      "항목 0",
+      "항목 1",
+      "항목 2"
+     ]
+    },
+    {
+     "template": "section_title",
+     "label": "02 · 나"
+    },
+    {
+     "template": "explain_lines",
+     "label": "02 · 나",
+     "bullets": [
+      "항목 0",
+      "항목 1",
+      "항목 2"
+     ]
+    }
+   ],
+   "expect": [
+    [
+     "columns"
+    ],
+    [
+     "cover"
+    ],
+    [
+     "bento"
+    ]
+   ],
+   "warnings": []
+  },
+  {
+   "id": "callout_twice_unavoidable",
+   "scenes": [
+    {
+     "template": "explain_callout",
+     "bullets": [
+      "가"
+     ],
+     "badge": "핵심"
+    },
+    {
+     "template": "explain_callout",
+     "bullets": [
+      "나"
+     ],
+     "badge": "핵심"
+    }
+   ],
+   "expect": [
+    [
+     "callout"
+    ],
+    [
+     "callout"
+    ]
+   ],
+   "warnings": [
+    [
+     2,
+     "v4_shape_repeat"
+    ]
+   ]
+  },
+  {
+   "id": "three_lines_alternate_groups",
+   "scenes": [
+    {
+     "template": "explain_lines",
+     "label": "01 · 가",
+     "bullets": [
+      "항목 0",
+      "항목 1",
+      "항목 2"
+     ]
+    },
+    {
+     "template": "explain_lines",
+     "label": "01 · 가",
+     "bullets": [
+      "항목 0",
+      "항목 1",
+      "항목 2"
+     ]
+    },
+    {
+     "template": "explain_lines",
+     "label": "01 · 가",
+     "bullets": [
+      "항목 0",
+      "항목 1",
+      "항목 2"
+     ]
+    }
+   ],
+   "expect": [
+    [
+     "columns"
+    ],
+    [
+     "list_red"
+    ],
+    [
+     "columns"
+    ]
+   ],
+   "warnings": []
+  },
+  {
+   "id": "numbers_then_columns_avoided",
+   "scenes": [
+    {
+     "template": "explain_lines",
+     "label": "01 · 가",
+     "bullets": [
+      "영상 3분",
+      "장면 5장면"
+     ]
+    },
+    {
+     "template": "explain_lines",
+     "label": "01 · 가",
+     "bullets": [
+      "항목 0",
+      "항목 1",
+      "항목 2"
+     ]
+    }
+   ],
+   "expect": [
+    [
+     "big_numbers"
+    ],
+    [
+     "list_red"
+    ]
+   ],
+   "warnings": []
   }
  ]
 }

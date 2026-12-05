@@ -3,9 +3,12 @@
 - 후보(candidates): 장면 하나에 그릴 수 있는 v4 모양을 선호 순서로. 첫 후보 = renderer/src/v4/adapter.ts 가 v4_shape 없이 고르는 모양
   (규칙을 그대로 옮겼다: 수치 감지 METRIC_RE·연도 YEAR_RE·캡션 정리, 3항목 섹션 변주, fanout·flow 변형).
   두 구현이 같은지는 shared/v4_shape_cases.json 을 tests/test_v4_shape.py 와 renderer/scripts/check-v4-adapter.mjs 가 함께 읽어 확인한다.
-- 배정(assign_shapes): 덱 순서로 이웃(앞 장면)과 같은 모양(kind + variant)이 이어지지 않게, 후보 순서 비용 + 이웃 반복 비용이
-  가장 작은 조합을 고른다 (동적 계획법, 같으면 앞 후보, 무작위 없음). 피할 수 없으면 v4_shape_repeat 경고.
-- 장면 하나 편집(refit_shape): 저장된 모양을 더 그릴 수 없을 때만(항목 수·글이 바뀜) 그 장면만 다시 고른다. 이웃의 저장된 모양은 그대로 피한다.
+- 생김새 그룹(GROUPS·SHAPE_GROUP, 이 파일 한 곳): 이름(kind)이 달라도 생김새가 비슷한 모양 묶음 (줄 목록형·카드 나란히형·가운데 강조형·그래프형).
+  표지(cover)는 그룹 없음 (그룹 규칙 제외).
+- 배정(assign_shapes): 덱 순서로 이웃(앞 장면)과 같은 그룹이 이어지지 않게(먼저), 그다음 같은 모양(kind + variant)이 이어지지 않게,
+  후보 순서 비용 + 이웃 반복 비용이 가장 작은 조합을 고른다 (동적 계획법, 같으면 앞 후보, 무작위 없음).
+  피할 수 없으면 경고만: 같은 모양이면 v4_shape_repeat, 모양은 다르고 그룹이 같으면 v4_group_repeat.
+- 장면 하나 편집(refit_shape): 저장된 모양을 더 그릴 수 없을 때만(항목 수·글이 바뀜) 그 장면만 다시 고른다. 이웃의 저장된 그룹·모양은 그대로 피한다.
 - 렌더러는 props.v4Shape 가 있고 그 장면에 그릴 수 있으면 그 모양, 아니면 지금 adapter 규칙 (되돌리기·옛 작업 대비: 모르는 값은 무시).
 대상: layout_version 4 의 설명형·표지 (pipeline/scene.py 가 props.layoutVersion 을 넣는 장면과 같은 조건).
 """
@@ -21,7 +24,19 @@ FIELD = "v4_shape"
 KINDS = ("cover", "list_red", "columns", "bento", "big_numbers", "bar_chart", "callout", "timeline", "compare", "label_rows",
          "fanout", "table")  # fmt: skip
 VARIANTS = {"fanout": ("left", "top"), "timeline": ("horizontal", "vertical")}
-ADJACENT_COST = 100  # 이웃 반복 한 곳 (후보 순서 비용보다 훨씬 커서 반복을 먼저 없앤다)
+ADJACENT_COST = 100  # 같은 모양 이웃 한 곳 (후보 순서 비용보다 훨씬 커서 반복을 먼저 없앤다)
+GROUP_COST = 10_000  # 같은 생김새 그룹 이웃 한 곳 (같은 모양 비용보다 우선: 그룹 반복을 먼저 없앤다)
+
+# 생김새 그룹: 이름이 달라도 영상에서 비슷해 보이는 모양 묶음. 이웃에 같은 그룹이 오면 같은 장면이 반복되는 것처럼 보인다
+GROUPS = {"rows": "줄 목록형", "cards": "카드 나란히형", "center": "가운데 강조형", "chart": "그래프형"}
+SHAPE_GROUP: dict[tuple[str, str | None], str] = {
+    ("table", None): "rows", ("label_rows", None): "rows", ("timeline", "vertical"): "rows", ("list_red", None): "rows",
+    ("fanout", "left"): "rows",
+    ("columns", None): "cards", ("bento", None): "cards", ("timeline", "horizontal"): "cards", ("fanout", "top"): "cards",
+    ("big_numbers", None): "cards", ("compare", None): "cards",
+    ("callout", None): "center",
+    ("bar_chart", None): "chart",
+}  # fmt: skip  # cover(표지)는 그룹 없음 = 그룹 규칙 제외
 
 # adapter.ts METRIC_RE·YEAR_RE (JS 정규식은 \d·\b 가 ASCII 라 re.ASCII 로 맞춘다)
 METRIC_RE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(장면|편|번|회|분|초|시간|일|주|개월|명|개|건|단계|가지|배|%|만원|억원|천원|원|MB|GB|KB|TB|px|점)",
@@ -158,21 +173,46 @@ def _key(shape: dict | None) -> tuple | None:
     return (shape["kind"], shape.get("variant")) if shape else None
 
 
+def group(shape: object) -> str | None:
+    """모양의 생김새 그룹 (GROUPS 의 키). 표지·틀린 값·변형이 없는 fanout/timeline 은 None (그룹 규칙 제외)."""
+    return SHAPE_GROUP.get(_key(shape)) if valid(shape) else None  # type: ignore[arg-type]
+
+
+def _adj(a: dict | None, b: dict | None) -> int:
+    """이웃 두 모양의 반복 비용: 같은 그룹 GROUP_COST + 같은 모양 ADJACENT_COST (어느 쪽이 v4 모양이 아니면 0)."""
+    if not a or not b:
+        return 0
+    ga = group(a)
+    return (GROUP_COST if ga and ga == group(b) else 0) + (ADJACENT_COST if _key(a) == _key(b) else 0)
+
+
+def _repeat(i: int, a: dict | None, b: dict | None) -> dict | None:
+    """장면 i (0부터) 와 앞 장면의 반복 경고 {scene(1부터), code, shape, group?}. 반복이 아니면 None."""
+    if not valid(a) or not valid(b):
+        return None
+    g = group(b)
+    same_group = g is not None and g == group(a)
+    if _key(a) == _key(b):
+        return {"scene": i + 1, "code": "v4_shape_repeat", "shape": dict(b), **({"group": g} if same_group else {})}  # type: ignore[arg-type]
+    if same_group:
+        return {"scene": i + 1, "code": "v4_group_repeat", "shape": dict(b), "group": g, "prev": dict(a)}  # type: ignore[arg-type]
+    return None
+
+
 def assign_shapes(scenes: list[dict]) -> list[dict]:
-    """장면마다 v4_shape 를 넣는다 (제자리). 대상이 아닌 장면은 키를 빼고 이웃 계산에서 끊는다. 남은 이웃 반복 [{scene, shape}]."""
+    """장면마다 v4_shape 를 넣는다 (제자리). 대상이 아닌 장면은 키를 빼고 이웃 계산에서 끊는다.
+    남은(피할 수 없던) 이웃 반복 [{scene, code, shape, group?, prev?}] (shape_repeats 와 같은 모양)."""
     opts: list[list[dict | None]] = []
     for sc in scenes:
         cands = candidates(sc) if applies(sc) else []
         opts.append(cands or [None])
-    # 동적 계획법 (뒤에서 앞으로 남은 비용을 구하고 앞에서부터 고른다): 비용 = 후보 순서 + 이웃(둘 다 v4 모양)이 같으면 ADJACENT_COST.
-    # 비용이 같으면 앞 장면부터 앞 후보 (= 렌더러 규칙 그대로인 장면이 앞쪽에 많다)
-    def adj(a: dict | None, b: dict | None) -> int:
-        return ADJACENT_COST if a and b and _key(a) == _key(b) else 0
+    # 동적 계획법 (뒤에서 앞으로 남은 비용을 구하고 앞에서부터 고른다): 비용 = 후보 순서 + 이웃(둘 다 v4 모양) 반복 비용 _adj
+    # (같은 그룹 GROUP_COST > 같은 모양 ADJACENT_COST). 비용이 같으면 앞 장면부터 앞 후보 (= 렌더러 규칙 그대로인 장면이 앞쪽에 많다)
 
     rest: list[list[int]] = [[0] * len(o) for o in opts]  # rest[i][k] = 장면 i 에서 k 를 골랐을 때 i 부터 끝까지 최소 비용
     for i in range(len(opts) - 1, -1, -1):
         for k, cur in enumerate(opts[i]):
-            tail = 0 if i == len(opts) - 1 else min(adj(cur, nxt) + rest[i + 1][j] for j, nxt in enumerate(opts[i + 1]))
+            tail = 0 if i == len(opts) - 1 else min(_adj(cur, nxt) + rest[i + 1][j] for j, nxt in enumerate(opts[i + 1]))
             rest[i][k] = k + tail
     pick: list[int] = []
     for i in range(len(opts)):
@@ -180,17 +220,14 @@ def assign_shapes(scenes: list[dict]) -> list[dict]:
             pick.append(min(range(len(opts[0])), key=lambda k: (rest[0][k], k)))
         else:
             prev = opts[i - 1][pick[-1]]
-            pick.append(min(range(len(opts[i])), key=lambda k: (adj(prev, opts[i][k]) + rest[i][k], k)))
-    repeats = []
+            pick.append(min(range(len(opts[i])), key=lambda k: (_adj(prev, opts[i][k]) + rest[i][k], k)))
     for i, sc in enumerate(scenes):
         shape = opts[i][pick[i]]
         if shape is None:
             sc.pop(FIELD, None)
         else:
             sc[FIELD] = dict(shape)
-            if i > 0 and _key(opts[i - 1][pick[i - 1]]) == _key(shape):
-                repeats.append({"scene": i + 1, "shape": dict(shape)})
-    return repeats
+    return shape_repeats(scenes)
 
 
 def refit_shape(scenes: list[dict], i: int) -> bool:
@@ -204,8 +241,9 @@ def refit_shape(scenes: list[dict], i: int) -> bool:
     cur = sc.get(FIELD)
     if valid(cur) and any(_key(c) == _key(cur) for c in cands):
         return False
-    near = {_key(scenes[j].get(FIELD)) for j in (i - 1, i + 1) if 0 <= j < len(scenes) and valid(scenes[j].get(FIELD))}
-    pick = next((c for c in cands if _key(c) not in near), cands[0] if cands else None)
+    near = [scenes[j][FIELD] for j in (i - 1, i + 1) if 0 <= j < len(scenes) and valid(scenes[j].get(FIELD))]
+    # 이웃과 다른 그룹 > 다른 모양 > 앞 후보 (assign_shapes 와 같은 비용)
+    pick = min(cands, key=lambda c: (sum(_adj(n, c) for n in near) + cands.index(c))) if cands else None
     if pick is None:
         changed = FIELD in sc
         sc.pop(FIELD, None)
@@ -215,10 +253,11 @@ def refit_shape(scenes: list[dict], i: int) -> bool:
 
 
 def shape_repeats(scenes: list[dict]) -> list[dict]:
-    """저장된 v4_shape 가 바로 앞 장면과 같은 곳 [{scene(1부터), shape}] (plan.json 경고용, 바꾸지 않는다)."""
+    """저장된 v4_shape 가 바로 앞 장면과 같은 모양·같은 그룹인 곳 (plan.json 경고용, 바꾸지 않는다).
+    [{scene(1부터), code: v4_shape_repeat | v4_group_repeat, shape, group?, prev?}]"""
     out = []
     for i in range(1, len(scenes)):
-        a, b = scenes[i - 1].get(FIELD), scenes[i].get(FIELD)
-        if valid(a) and valid(b) and _key(a) == _key(b):
-            out.append({"scene": i + 1, "shape": dict(b)})
+        r = _repeat(i, scenes[i - 1].get(FIELD), scenes[i].get(FIELD))
+        if r:
+            out.append(r)
     return out

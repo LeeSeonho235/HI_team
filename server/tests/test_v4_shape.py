@@ -37,6 +37,54 @@ def test_first_candidate_matches_renderer_for_cases(case):
     assert _first(case["scene"]) == _want(case["expect"])
 
 
+def _shape_list(sc: dict) -> list:
+    v = sc["v4_shape"]
+    return [v["kind"], *([v["variant"]] if "variant" in v else [])]
+
+
+@pytest.mark.parametrize("case", CASES["group_cases"], ids=[c["id"] for c in CASES["group_cases"]])
+def test_group_cases_from_shared_table(case):
+    scenes = [{**sc, "layout_version": 4} for sc in case["scenes"]]
+    warns = vs.assign_shapes(scenes)
+    assert [_shape_list(sc) for sc in scenes] == case["expect"]
+    assert [[w["scene"], w["code"]] for w in warns] == case["warnings"]
+
+
+def test_every_shape_has_a_group_except_cover():
+    shapes = [(k, v) for k in vs.KINDS for v in (vs.VARIANTS.get(k) or (None,))]
+    assert {s for s in shapes if s[0] != "cover"} == set(vs.SHAPE_GROUP)
+    assert set(vs.SHAPE_GROUP.values()) == set(vs.GROUPS)
+    assert vs.group({"kind": "cover"}) is None and vs.group({"kind": "timeline"}) is None and vs.group("bento") is None
+    assert vs.group({"kind": "fanout", "variant": "left"}) == "rows" and vs.group({"kind": "fanout", "variant": "top"}) == "cards"
+
+
+def test_group_rule_beats_same_kind_rule():
+    """같은 그룹 연속을 같은 모양 연속보다 먼저 피한다: 피할 수 없는 그룹 반복이면 그 안에서 다른 모양을 고른다."""
+    table = {"template": "explain_table", "label": "01 · 가", "bullets": ["가", "나"], "columns": ["항목", "설명"],
+             "texts": [["가", "설명 가"], ["나", "설명 나"]], "layout_version": 4}  # fmt: skip
+    scenes = [table, _lines(n=2), dict(table)]
+    warns = vs.assign_shapes(scenes)
+    assert [vs.group(sc["v4_shape"]) for sc in scenes] == ["rows", "cards", "rows"] and warns == []
+    flows = [{"template": "explain_flow", "label": "02 · 가", "bullets": ["가", "나"], "layout_version": 4}, dict(table)]
+    vs.assign_shapes(flows)
+    assert flows[0]["v4_shape"] == {"kind": "timeline", "variant": "horizontal"}  # 규칙은 vertical(줄)인데 표(줄) 앞이라 가로(카드)
+
+
+def test_refit_avoids_neighbor_groups():
+    table = {"template": "explain_table", "label": "01 · 가", "bullets": ["가", "나"], "columns": ["항목", "설명"],
+             "texts": [["가", "설명 가"], ["나", "설명 나"]], "layout_version": 4}  # fmt: skip
+    scenes = [table, _lines(), {"template": "explain_contrast", "label": "01 · 가", "bullets": ["가", "나"], "layout_version": 4}]
+    vs.assign_shapes(scenes)
+    scenes[1]["bullets"] = ["가", "나", "다", "라"]  # 4항목: 저장된 columns 는 아직 그릴 수 있다 -> 그대로
+    scenes[1]["v4_shape"] = {"kind": "nope"}  # 저장값이 틀려 다시 고른다
+    assert vs.refit_shape(scenes, 1) is True
+    assert scenes[1]["v4_shape"]["kind"] in ("bento", "columns", "list_red")  # 이웃이 줄(표)·카드(비교)라 어느 쪽이든 한쪽과 같은 그룹
+    scenes[2] = {"template": "explain_callout", "bullets": ["가"], "badge": "핵심", "layout_version": 4, "v4_shape": {"kind": "callout"}}
+    scenes[1]["v4_shape"] = {"kind": "nope"}
+    vs.refit_shape(scenes, 1)
+    assert vs.group(scenes[1]["v4_shape"]) == "cards"  # 이웃: 줄(표)·가운데(강조) -> 카드
+
+
 def _lines(label: str = "01 · 가", n: int = 3, lv: int = 4) -> dict:
     return {"template": "explain_lines", "label": label, "bullets": [f"항목 {i}" for i in range(n)], "layout_version": lv}
 
@@ -57,8 +105,9 @@ def test_assign_variants_and_unavoidable_repeat():
     vs.assign_shapes(flows)
     assert [sc["v4_shape"] for sc in flows] == [{"kind": "timeline", "variant": "horizontal"}, {"kind": "timeline", "variant": "vertical"}]
     callouts = [{"template": "explain_callout", "bullets": ["가"], "badge": "핵심", "layout_version": 4} for _ in range(2)]
-    assert vs.assign_shapes(callouts) == [{"scene": 2, "shape": {"kind": "callout"}}]  # 후보가 하나뿐이면 경고만
-    assert vs.shape_repeats(callouts) == [{"scene": 2, "shape": {"kind": "callout"}}]
+    want = [{"scene": 2, "code": "v4_shape_repeat", "shape": {"kind": "callout"}, "group": "center"}]
+    assert vs.assign_shapes(callouts) == want  # 후보가 하나뿐이면 경고만
+    assert vs.shape_repeats(callouts) == want
 
 
 def test_assign_skips_non_v4_and_breaks_adjacency():
