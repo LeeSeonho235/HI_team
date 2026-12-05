@@ -53,7 +53,7 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
                 width: 4,
                 height: lineH * lineP,
                 borderRadius: 2,
-                backgroundImage: cardGradient(accent),
+                backgroundColor: accent.main, // 단색 (4px 막대라 그라데이션이 필요 없다)
                 opacity: 0.5,
               }}
             />
@@ -144,7 +144,7 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
               width: lineW * lineP,
               height: 4,
               borderRadius: 2,
-              backgroundImage: cardGradient(accent),
+              backgroundColor: accent.main,
               opacity: 0.45,
             }}
           />

@@ -129,13 +129,13 @@ export const TableV4 = ({ title, chip, table, cues, durationInSeconds, v4Theme, 
                               width: 50,
                               height: 50,
                               borderRadius: 25,
-                              backgroundColor: h > 0.5 ? "rgba(255, 255, 255, 0.14)" : "#F1F5F9",
+                              backgroundColor: h > 0.5 ? "rgba(255, 255, 255, 0.14)" : V4.soft,
                               display: "flex",
                               alignItems: "center",
                               justifyContent: "center",
                             }}
                           >
-                            <V4Icon name="x" size={22} color={h > 0.5 ? "rgba(255, 255, 255, 0.7)" : "#94A3B8"} strokeWidth={2.5} />
+                            <V4Icon name="x" size={22} color={h > 0.5 ? "rgba(255, 255, 255, 0.7)" : V4.muted} strokeWidth={2.5} />
                           </div>
                         ) : (
                           <span style={{ fontSize: 28, color: h > 0.5 ? "rgba(255, 255, 255, 0.6)" : V4.muted }}>—</span>

@@ -93,7 +93,7 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
                   key={i}
                   d={d}
                   fill="none"
-                  stroke={active ? accent.main : "#CBD5E1"}
+                  stroke={active ? accent.main : V4.track}
                   strokeWidth={active ? 3.5 : 2.5}
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -167,7 +167,7 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
 
   return (
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
-      {/* 왼쪽 42% 풀블리드 다크-테마 패널 */}
+      {/* 왼쪽 42% 강조색 단색 패널 + 오른쪽 얇은 강조선 (넓은 면 그라데이션·blur 광원 없음: x264 계단 무늬) */}
       <div
         style={{
           position: "absolute",
@@ -175,23 +175,11 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
           top: 0,
           width: leftW,
           height: 1080,
-          backgroundImage: `linear-gradient(155deg, #0B1224 0%, ${accent.main} 125%)`,
+          backgroundColor: accent.main,
           overflow: "hidden",
         }}
       >
-        <div
-          style={{
-            position: "absolute",
-            left: -120,
-            bottom: -140,
-            width: 620,
-            height: 620,
-            borderRadius: "50%",
-            backgroundImage: cardGradient(accent),
-            filter: "blur(130px)",
-            opacity: 0.35,
-          }}
-        />
+        <div style={{ position: "absolute", right: 0, top: 0, width: V4.edge, height: 1080, backgroundColor: accent.end }} />
         <div
           style={{
             position: "relative",
@@ -244,7 +232,7 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
             >
               {hub}
             </div>
-            <div style={{ marginTop: 34, width: 92, height: 6, borderRadius: 3, backgroundImage: cardGradient(accent) }} />
+            <div style={{ marginTop: 34, width: 92, height: 6, borderRadius: 3, backgroundColor: accent.end }} />
           </div>
 
           {/* 아래 칸: 예전 "n가지 핵심 내용"(원문에 없는 글) 자리. 가운데 제목 블록 위치를 지키려고 빈 칸만 남긴다 */}

@@ -4,13 +4,13 @@ import { TEXT, V4Frame, type V4Props } from "./common";
 import { V4, W, resolveV4Accent } from "./tokens";
 import { v4CoverStep } from "../explainer/textBudget";
 
-// 표지: 좌상단 브랜드 표시 + 얇고 큰 제목 2줄 + 부제, 오른쪽 흐릿한 그라데이션 원 3개.
+// 표지: 얇고 큰 제목 2줄 + 부제, 오른쪽에 테마색 단색 원 3개 (그라데이션·blur 없음: x264 계단 무늬).
+// 원 색: 강조색 옅은 바탕(tint) / 밝은 강조색 / 강조색을 낮은 불투명도로 겹친다.
 const ORBS = [
-  { x: 1160, y: 130, d: 640, from: "#F49CB8", to: "#BAC8FF" },
-  { x: 1410, y: 450, d: 520, from: "#FF7B9B", to: "#FFC8D7" },
-  { x: 1030, y: 540, d: 460, from: "#C8D2FF", to: "#F7BBD1" },
-];
-const BLUR = 78;
+  { x: 1160, y: 130, d: 640, tone: "tint", alpha: 1 },
+  { x: 1410, y: 450, d: 520, tone: "end", alpha: 0.18 },
+  { x: 1030, y: 540, d: 460, tone: "main", alpha: 0.1 },
+] as const;
 
 export const Cover = ({ titleLines, subtitle, brand, v4Theme, audioSrc }: V4Props) => {
   const frame = useCurrentFrame();
@@ -31,9 +31,8 @@ export const Cover = ({ titleLines, subtitle, brand, v4Theme, audioSrc }: V4Prop
               width: o.d,
               height: o.d,
               borderRadius: "50%",
-              backgroundImage: `linear-gradient(135deg, ${o.from}, ${o.to})`,
-              filter: `blur(${BLUR}px)`,
-              opacity: 0.95 * e.opacity,
+              backgroundColor: accent[o.tone],
+              opacity: o.alpha * e.opacity,
             }}
           />
         );

@@ -97,7 +97,7 @@ uv run python -m pipeline.cli run samples/bad_deck.pptx --real   # 실제 API (�
 ## 다시 디자인 테마 기본값
 
 - 16:9, 1920×1080, 흰 배경 + 버건디 포인트
-- 표지·섹션·요약: 배치 버전 1~3 은 어두운 배경. **배치 버전 4(v4)는 밝은 배경**이고, 강조는 강조색 카드로 한다
+- 표지·섹션·요약: 배치 버전 1~3 은 어두운 배경. **배치 버전 4(v4)는 밝은 배경**이고, 강조는 강조색 카드로 한다 (넓은 면 그라데이션·blur 광원 없이)
 - 상단 라벨 `SECTION n · 이름`
 - 폰트 Pretendard (renderer에 로컬 포함), 본문 최소 28px (1080p 기준)
 - 한 화면 키워드 최대 5개, 키워드당 기본 15자 이내 (템플릿·위치별 한도는 `Architecture.md` 11-4 표: `big_statement` 40자, `definition` 용어 15·정의 45자, `checklist` 항목 24자)

@@ -30,12 +30,12 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
           const e = itemEnter(frame, i, i === 0 && ranked ? "left" : "scale");
           const badgeBg = isRight
             ? interpolateColors(h, [0, 1], [accent.tint, "rgba(255, 255, 255, 0.20)"])
-            : interpolateColors(h, [0, 1], ["#F1F5F9", "rgba(255, 255, 255, 0.20)"]);
+            : interpolateColors(h, [0, 1], [V4.soft, "rgba(255, 255, 255, 0.20)"]);
           const badgeColor = isRight ? textOn(h, accent.main) : textOn(h, V4.sub);
           const itemColor = h > 0.01 ? textOn(h, V4.text) : interpolateColors(dim, [0, 1], [V4.text, V4.sub]);
           const iconBg = isRight
             ? interpolateColors(h, [0, 1], [accent.tint, "rgba(255, 255, 255, 0.22)"])
-            : interpolateColors(h, [0, 1], ["#F1F5F9", "rgba(255, 255, 255, 0.22)"]);
+            : interpolateColors(h, [0, 1], [V4.soft, "rgba(255, 255, 255, 0.22)"]);
           const iconColor = isRight ? textOn(h, accent.main) : textOn(h, V4.sub);
 
           return (

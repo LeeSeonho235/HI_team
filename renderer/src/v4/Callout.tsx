@@ -2,10 +2,11 @@ import { Easing, interpolate, useCurrentFrame } from "remotion";
 import { enterV3 } from "../explainer/v3";
 import { TEXT, V4Frame, type V4Props } from "./common";
 import { V4Icon } from "./icons";
-import { V4, W, cardGradient, resolveV4Accent } from "./tokens";
-import { v4CalloutStep } from "../explainer/textBudget";
+import { V4, W, resolveV4Accent } from "./tokens";
+import { V4_CALLOUT, v4CalloutStep } from "../explainer/textBudget";
 
-// 핵심 1문장 / 주의 배너 (다크 배경 환기형): 밝은 벤토 장면 사이에 시각적 리듬(강약)을 주는 중앙 정렬 화면.
+// 핵심 1문장 / 주의 배너: 밝은 바탕(V4.bg) 가운데 강조색 단색 카드 + 위쪽 얇은 강조선 (넓은 면 그라데이션·blur 광원 없음, x264 계단 무늬 방지).
+// 카드 배치값(위치·크기·안쪽 여백)은 글 한도와 같이 textBudget.ts 의 V4_CALLOUT 에 있다.
 export const Callout = ({ chip, calloutLines, subtitle, v4Theme, audioSrc }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
@@ -16,67 +17,57 @@ export const Callout = ({ chip, calloutLines, subtitle, v4Theme, audioSrc }: V4P
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.cubic),
   });
+  const card = enterV3(frame, 0);
 
   return (
-    <V4Frame
-      audioSrc={audioSrc}
-      style={{
-        backgroundImage: "linear-gradient(135deg, #0B1224 0%, #162038 100%)",
-      }}
-    >
-      {/* 은은한 배경 포인트 광원 */}
-      <div
-        style={{
-          position: "absolute",
-          left: "50%",
-          top: 260,
-          width: 820,
-          height: 440,
-          marginLeft: -410,
-          borderRadius: "50%",
-          backgroundImage: cardGradient(accent),
-          filter: "blur(140px)",
-          opacity: 0.24,
-        }}
-      />
-
+    <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
       <div
         style={{
           position: "absolute",
           left: V4.padX,
-          top: 210,
+          top: V4_CALLOUT.top,
           width: V4.innerW,
-          height: 620,
+          height: V4_CALLOUT.height,
+          boxSizing: "border-box",
+          padding: `${V4_CALLOUT.padY}px ${V4_CALLOUT.padX}px`,
+          borderRadius: V4.radius,
+          backgroundColor: accent.main,
+          overflow: "hidden",
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
           textAlign: "center",
+          boxShadow: `0 20px 44px rgba(${accent.shadowRgb}, 0.18)`,
+          ...card,
         }}
       >
+        {/* 위쪽 얇은 강조선 (밝은 강조색 단색) */}
+        <div style={{ position: "absolute", left: 0, top: 0, width: "100%", height: V4_CALLOUT.line, backgroundColor: accent.end }} />
+
         {chip ? (
           <div
             style={{
               display: "inline-flex",
               alignItems: "center",
               gap: 10,
-              height: 52,
+              height: V4_CALLOUT.chipH,
               padding: "0 26px",
-              borderRadius: 26,
-              backgroundColor: "rgba(255, 255, 255, 0.10)",
-              border: "1.5px solid rgba(255, 255, 255, 0.20)",
+              borderRadius: V4_CALLOUT.chipH / 2,
+              backgroundColor: "rgba(255, 255, 255, 0.14)",
+              border: "1.5px solid rgba(255, 255, 255, 0.28)",
               color: V4.white,
               fontSize: V4.chipText,
               fontWeight: W.medium,
               ...enterV3(frame, 2),
             }}
           >
-            <V4Icon name="sparkles" size={22} color={accent.end} />
+            <V4Icon name="sparkles" size={22} color={V4.white} />
             {chip}
           </div>
         ) : null}
 
-        <div style={{ marginTop: 44 }}>
+        <div style={{ marginTop: chip ? V4_CALLOUT.chipGap : 0 }}>
           {lines.map((line, i) => (
             <div
               key={i}
@@ -97,23 +88,23 @@ export const Callout = ({ chip, calloutLines, subtitle, v4Theme, audioSrc }: V4P
 
         <div
           style={{
-            marginTop: 44,
+            marginTop: V4_CALLOUT.barGap,
             width: Math.round(140 * barP),
-            height: 6,
-            borderRadius: 3,
-            backgroundImage: cardGradient(accent),
+            height: V4_CALLOUT.barH,
+            borderRadius: V4_CALLOUT.barH / 2,
+            backgroundColor: "rgba(255, 255, 255, 0.6)",
           }}
         />
 
         {subtitle ? (
           <div
             style={{
-              marginTop: 34,
+              marginTop: V4_CALLOUT.barGap,
               maxWidth: 1120,
               fontSize: 38,
-              lineHeight: "54px",
+              lineHeight: `${V4_CALLOUT.subtitleH}px`,
               fontWeight: W.medium,
-              color: "rgba(255, 255, 255, 0.72)",
+              color: "rgba(255, 255, 255, 0.82)",
               ...TEXT,
               ...enterV3(frame, 20),
             }}
