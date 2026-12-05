@@ -5,7 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from media.placement import BOXES, PLACEABLE, PlacementError, check_placement, moved_boxes, placeable, scene_placement
+from media.placement import (
+    BOXES,
+    PLACEABLE,
+    PlacementError,
+    check_placement,
+    moved_boxes,
+    placeable,
+    placement_pending,
+    scene_placement,
+)
 from media.templates import TEMPLATES
 
 RENDERER = Path(__file__).resolve().parents[2] / "renderer" / "src"
@@ -87,3 +96,22 @@ def test_renderer_wraps_the_same_boxes():
         if "<ExTitle" in text and "placement={placement}" in text:
             ids.add("title")  # 설명형 공용 제목 (explainer/common.tsx 가 감싼다)
         assert ids == set(PLACEABLE[template]), template
+
+
+def test_v4_explainer_and_cover_are_pending():
+    """배치 버전 4 설명형·표지: 옮길 상자 없음, 저장된·보낸 배치는 쓰지 않음(렌더를 막지 않음). v4 작업의 그림 장면·버전 3 은 그대로."""
+    move = {"title": {"dx": 40, "dy": -20, "s": 0.9}}
+    for template in ("explain_lines", "explain_callout", "section_title"):
+        sc = {"template": template, "layout_version": 4, "bullets": ["가"], "placement": move}
+        assert placement_pending(sc) and placeable(sc) == ()
+        assert check_placement(move, sc) is None and scene_placement(sc) is None
+    v3 = {"template": "explain_lines", "layout_version": 3, "bullets": ["가"]}
+    assert not placement_pending(v3) and placeable(v3) == PLACEABLE["explain_lines"]
+    img = {"template": "image_focus", "layout_version": 4, "bullets": ["가"]}
+    assert not placement_pending(img) and placeable(img) == PLACEABLE["image_focus"]
+
+
+def test_renderer_v4_still_has_no_placed():
+    """v4 렌더러가 <Placed> 를 쓰기 시작하면(화면 배치 지원) placement_pending 을 같이 고친다."""
+    v4 = Path(__file__).resolve().parents[2] / "renderer" / "src" / "v4"
+    assert not any("<Placed" in f.read_text(encoding="utf-8") for f in v4.glob("*.tsx"))

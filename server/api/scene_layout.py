@@ -2,7 +2,8 @@
 
 - 수정은 POST .../scenes/{n}/edit 의 선택 필드 "placement" (split_placement 가 떼어 내고, 값 검사는 장면을 읽은 뒤 start_edit 가 한다).
   값 규칙은 media/placement.py. 틀리면 bad_placement (400). 대본이 그대로면 대본 검사·음성 예약 없이 그 장면만 다시 렌더한다.
-- GET .../scenes: 고칠 수 있는 작업이면 장면마다 "placeable"(옮길 수 있는 상자 이름 목록, slide_image 는 [])과
+- GET .../scenes: 고칠 수 있는 작업이면 장면마다 "placeable"(옮길 수 있는 상자 이름 목록, slide_image·v4 설명형·표지는 [])과
+  (v4 설명형·표지만) "placeable_reason": "v4_pending" (화면 배치 준비 중), 
   저장된 배치 "placement"(기본값이면 키 없음)를 더한다.
 - GET .../scenes/{n}/stage: 웹이 렌더러 Scene 을 @remotion/player 로 띄울 props. 마지막 렌더에 쓴 props.json 에서
   소리(audioSrc)·강조 시각(cues)·자막(subtitles)을 빼고, 사진 주소를 아래 image 경로로 바꾼다. 대본 본문은 들어 있지 않다.
@@ -20,7 +21,7 @@ from fastapi.responses import FileResponse
 from api import scene_edit, scene_text, subtitle_size
 from api.jobs import JobStore, read_json
 from api.uploads import ApiError
-from media.placement import PlacementError, placeable, scene_placement
+from media.placement import PENDING_REASON, PlacementError, placeable, placement_pending, scene_placement
 from media.screen_text import text_rules
 from media.text_budget import char_em
 from pipeline import edit_scene as es
@@ -68,6 +69,8 @@ def add_to_view(body: dict, store: JobStore, job_id: str) -> None:
         return
     for view, scene in zip(body["scenes"], cur, strict=True):
         view["placeable"] = list(placeable(scene))
+        if placement_pending(scene):
+            view["placeable_reason"] = PENDING_REASON  # v4 설명형·표지: 화면 배치 준비 중 (웹이 버튼을 비활성 + 이유)
         try:
             saved = scene_placement(scene)
         except PlacementError:
@@ -109,7 +112,7 @@ def stage(job_id: str, n: str, store: JobStore) -> dict:
     out = {k: v for k, v in props.items() if k not in STAGE_DROP}
     if isinstance(out.get("image"), dict):
         out["image"] = {**out["image"], "src": f"/api/jobs/{job_id}/scenes/{int(n)}/image"}
-    return {"props": out, "placeable": list(placeable(scene)), "subtitle_line": longest_subtitle_line(tracks), "text_rules": text_rules(scene)}
+    return {"props": out, "placeable": list(placeable(scene)), **({"placeable_reason": PENDING_REASON} if placement_pending(scene) else {}), "subtitle_line": longest_subtitle_line(tracks), "text_rules": text_rules(scene)}
 
 
 def image(job_id: str, n: str, store: JobStore) -> FileResponse:

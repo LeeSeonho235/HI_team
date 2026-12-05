@@ -147,6 +147,11 @@ test('stillFrame: 들어오기 끝, 나가기 전', () => {
   assert.equal(stillFrame(1), 0)
 })
 
+test('layoutBlockedReason: v4 장면은 준비 중이라 꺼짐 (버튼은 숨기지 않고 이유를 보여 준다)', () => {
+  assert.match(layoutBlockedReason({ template: 'explain_lines', placeable: [], placeable_reason: 'v4_pending' }), /준비 중/)
+  assert.equal(layoutBlockedReason({ template: 'explain_lines', placeable: ['title', 'body'] }), null)
+})
+
 test('layoutBlockedReason: 원본 슬라이드 그림 장면은 꺼짐', () => {
   assert.match(layoutBlockedReason({ template: 'slide_image', placeable: [] }), /원본 슬라이드 그림/)
   assert.equal(layoutBlockedReason({ template: 'cards', placeable: ['title', 'body'] }), null)
