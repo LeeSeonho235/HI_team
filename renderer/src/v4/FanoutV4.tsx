@@ -3,6 +3,7 @@ import { enterV3 } from "../explainer/v3";
 import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, itemEnter, nn, textOn, useCueState, type V4Props } from "./common";
 import { V4Icon, type V4IconName } from "./icons";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
+import { FANOUT_SHORT_CHARS, v4FanoutStep } from "../explainer/textBudget";
 
 const FALLBACK_ICONS: V4IconName[] = ["list", "layers", "file", "sliders"];
 
@@ -17,6 +18,7 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
   const variant = fanout?.variant ?? "left";
   const n = branches.length;
   const state = useCueState(n, cues, durationInSeconds);
+  const fit = v4FanoutStep(branches.map((b) => b.text), variant); // 9자 이상 항목의 글자 크기, 넘치면 한 단계씩 줄인다 (textBudget.ts)
 
   if (variant === "top") {
     const hubH = 112;
@@ -109,7 +111,7 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
               const iconName = br.icon ?? FALLBACK_ICONS[i % FALLBACK_ICONS.length];
               const iconBg = interpolateColors(h, [0, 1], [accent.tint, "rgba(255, 255, 255, 0.20)"]);
               const iconColor = textOn(h, accent.main);
-              const shortText = br.text.length <= 8;
+              const shortText = Array.from(br.text).length <= FANOUT_SHORT_CHARS;
               return (
                 <V4Card key={i} h={h} accent={accent} style={{ width: cardW, height: cardH, ...e }}>
                   {/* 은은한 배경 워터마크 숫자 */}
@@ -135,8 +137,8 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
                     </div>
                     <div
                       style={{
-                        fontSize: shortText ? 52 : n >= 4 ? 36 : 42,
-                        lineHeight: shortText ? "66px" : n >= 4 ? "48px" : "56px",
+                        fontSize: shortText ? 52 : fit.size,
+                        lineHeight: shortText ? "66px" : `${fit.lineH}px`,
                         fontWeight: W.bold,
                         color: textOn(h),
                         ...TEXT,
@@ -264,7 +266,7 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
                 <div style={{ width: 68, height: 68, borderRadius: 20, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                   <V4Icon name={iconName} size={30} color={iconColor} />
                 </div>
-                <div style={{ flex: 1, fontSize: n >= 4 ? 38 : 46, lineHeight: n >= 4 ? "50px" : "60px", fontWeight: W.bold, color: textOn(h), ...TEXT }}>
+                <div style={{ flex: 1, fontSize: fit.size, lineHeight: `${fit.lineH}px`, fontWeight: W.bold, color: textOn(h), ...TEXT }}>
                   {br.text}
                 </div>
                 <div style={{ fontSize: 44, fontWeight: W.light, letterSpacing: "-0.02em", color: textOn(h, V4.muted, "rgba(255, 255, 255, 0.85)"), flexShrink: 0 }}>

@@ -3,12 +3,14 @@ import { enterV3 } from "../explainer/v3";
 import { TEXT, V4Frame, type V4Props } from "./common";
 import { V4Icon } from "./icons";
 import { V4, W, cardGradient, resolveV4Accent } from "./tokens";
+import { v4CalloutStep } from "../explainer/textBudget";
 
 // 핵심 1문장 / 주의 배너 (다크 배경 환기형): 밝은 벤토 장면 사이에 시각적 리듬(강약)을 주는 중앙 정렬 화면.
 export const Callout = ({ chip, calloutLines, subtitle, v4Theme, audioSrc }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const lines = calloutLines ?? [];
+  const fit = v4CalloutStep(lines, Boolean(subtitle)); // 넘치면 글자 한 단계씩 줄인다 (textBudget.ts)
   const barP = interpolate(frame, [10, 30], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -79,8 +81,8 @@ export const Callout = ({ chip, calloutLines, subtitle, v4Theme, audioSrc }: V4P
             <div
               key={i}
               style={{
-                fontSize: 88,
-                lineHeight: "114px",
+                fontSize: fit.size,
+                lineHeight: `${fit.lineH}px`,
                 fontWeight: i === lines.length - 1 ? W.bold : W.light,
                 letterSpacing: "-0.03em",
                 color: V4.white,

@@ -156,6 +156,12 @@ const SHAPES = {
   contrast_change_2: ["compare", "change"],
   contrast_parallel_2: ["compare", "parallel"],
   checklist_4: ["label_rows"],
+  lines_4_long: ["bento"],
+  lines_warn_4_long: ["list_red"],
+  checklist_3_long: ["label_rows"],
+  table_text_3_long: ["table"],
+  callout_long_2: ["callout"],
+  cover_long: ["cover"],
 };
 const variantOf = (v) => v?.fanout?.variant ?? v?.timelineVariant ?? v?.compare?.mode;
 const fixDir = resolve(here, "../fixtures/v4_adapter");
@@ -167,6 +173,29 @@ for (const name of files) {
   const [kind, variant] = SHAPES[name] ?? [];
   const ok = props.layoutVersion === 4 && !("v4" in props) && v?.v4 === kind && (variant === undefined || variantOf(v) === variant);
   check(`v4_adapter/${name} -> ${kind}${variant ? ` ${variant}` : ""}`, ok, `got ${v?.v4} ${variantOf(v) ?? ""}`);
+}
+
+// 15. 글 한도: 서버 계약(v3 한도)을 통과한 샘플은 모두 v4 칸에 들어가야 한다 (필요하면 글자를 줄여서, textBudget.ts 의 v4*Step).
+const tb = await import(resolve(here, "../src/explainer/textBudget.ts"));
+const fitOf = (v) => {
+  switch (v.v4) {
+    case "columns": return tb.v4ColumnsStep(v.bullets);
+    case "bento": return tb.v4BentoStep(v.bullets);
+    case "list_red": return tb.v4ListRedStep(v.bullets);
+    case "label_rows": return tb.v4LabelRowsStep(v.bullets);
+    case "fanout": return tb.v4FanoutStep(v.fanout.branches.map((b) => b.text), v.fanout.variant);
+    case "timeline": return tb.v4TimelineStep(v.steps.map((s) => s.title), v.steps.map((s) => s.desc), v.timelineVariant);
+    case "table": return tb.v4TableStep(v.table.rows, v.table.columns, v.table.texts);
+    case "compare": return tb.v4CompareStep([v.compare.left.items[0], v.compare.right.items[0]]);
+    case "callout": return tb.v4CalloutStep(v.calloutLines, Boolean(v.subtitle));
+    case "cover": return tb.v4CoverStep(v.titleLines);
+    default: return { ok: true }; // big_numbers·bar_chart: 캡션은 adapter 가 22자 이하만 쓴다
+  }
+};
+for (const name of files) {
+  const v = adaptToV4(JSON.parse(readFileSync(resolve(fixDir, `${name}.json`), "utf8")));
+  const fit = fitOf(v);
+  check(`v4_adapter/${name}: v4 칸에 들어감`, fit.ok === true, JSON.stringify(fit));
 }
 
 // 14. 원문에 없는 글을 화면에 넣지 않는다 (CLAUDE.md 규칙 8).

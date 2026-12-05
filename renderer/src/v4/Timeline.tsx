@@ -2,6 +2,7 @@ import { Easing, interpolate, interpolateColors, useCurrentFrame } from "remotio
 import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, itemEnter, nn, textOn, useCueState, type V4Props } from "./common";
 import { V4Icon, type V4IconName } from "./icons";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
+import { V4_STEPS, v4TimelineStep } from "../explainer/textBudget";
 
 const DEFAULT_ICONS: V4IconName[] = ["upload", "edit", "play", "refresh"];
 
@@ -13,6 +14,10 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
   const accent = resolveV4Accent(v4Theme);
   const n = steps.length;
   const state = useCueState(n, cues, durationInSeconds);
+  // 제목 글자 크기: 넘치면 한 단계씩 줄인다 (textBudget.ts). 줄일 필요가 없으면 가로형은 지금처럼 단계마다 설명 유무로 38/40
+  const fit = v4TimelineStep(steps.map((s) => s.title), steps.map((s) => s.desc), timelineVariant);
+  const firstH = (steps.some((s) => s.desc.trim()) ? V4_STEPS.stepTitleDesc : V4_STEPS.stepTitle)[0].size;
+  const hTitle = (desc: string) => (fit.size < firstH ? { size: fit.size, lineH: fit.lineH } : desc ? { size: 38, lineH: 50 } : { size: 40, lineH: 54 });
 
   const lineP = interpolate(frame, [ENTER_BASE + 12, ENTER_BASE + 36], [0, 1], {
     extrapolateLeft: "clamp",
@@ -96,7 +101,7 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
                       {st.step}
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: n >= 4 ? 34 : 42, lineHeight: n >= 4 ? "44px" : "54px", fontWeight: W.bold, color: textOn(h), ...TEXT }}>{st.title}</div>
+                      <div style={{ fontSize: fit.size, lineHeight: `${fit.lineH}px`, fontWeight: W.bold, color: textOn(h), ...TEXT }}>{st.title}</div>
                       {st.desc ? (
                         <div style={{ marginTop: 4, fontSize: 28, lineHeight: "38px", fontWeight: W.medium, color: textOn(h, V4.sub, "rgba(255, 255, 255, 0.88)"), ...TEXT }}>
                           {st.desc}
@@ -188,7 +193,7 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
                     </div>
                   </div>
                   <div>
-                    <div style={{ fontSize: st.desc ? 38 : 40, lineHeight: st.desc ? "50px" : "54px", fontWeight: W.bold, color: textOn(h), ...TEXT }}>{st.title}</div>
+                    <div style={{ fontSize: hTitle(st.desc).size, lineHeight: `${hTitle(st.desc).lineH}px`, fontWeight: W.bold, color: textOn(h), ...TEXT }}>{st.title}</div>
                     {st.desc ? <div style={{ marginTop: 14, fontSize: 28, lineHeight: "40px", fontWeight: W.medium, color: textOn(h, V4.sub, "rgba(255, 255, 255, 0.9)"), ...TEXT }}>{st.desc}</div> : null}
                   </div>
                 </div>

@@ -1,0 +1,55 @@
+{
+  "template": "explain_table",
+  "title": "자료에 따라 읽는 내용",
+  "label": "02 · 화면과 목소리",
+  "theme": "navy",
+  "bullets": [
+    "PPT",
+    "PDF",
+    "문서"
+  ],
+  "columns": [
+    "화면",
+    "대본",
+    "자막"
+  ],
+  "texts": [
+    [
+      "슬라이드 그림을 장면마다 그대로 크게 가져옴",
+      "발표자 노트",
+      "대본 그대로"
+    ],
+    [
+      "쪽 그림",
+      "본문 요약",
+      "대본 그대로"
+    ],
+    [
+      "새로 그림",
+      "본문 요약",
+      "대본 그대로"
+    ]
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 1.0,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.2,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.4,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

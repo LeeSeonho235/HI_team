@@ -1,0 +1,11 @@
+{
+  "template": "section_title",
+  "title": "발표 자료로 교육 영상을 만드는 전체 과정 한눈에 보기",
+  "label": "SECTION 2 · 만들기",
+  "theme": "navy",
+  "bullets": [],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "layoutVersion": 4,
+  "cues": []
+}

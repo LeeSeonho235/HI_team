@@ -2,6 +2,7 @@ import { useCurrentFrame } from "remotion";
 import { enterV3 } from "../explainer/v3";
 import { TEXT, V4Frame, type V4Props } from "./common";
 import { V4, W, resolveV4Accent } from "./tokens";
+import { v4CoverStep } from "../explainer/textBudget";
 
 // 표지: 좌상단 브랜드 표시 + 얇고 큰 제목 2줄 + 부제, 오른쪽 흐릿한 그라데이션 원 3개.
 const ORBS = [
@@ -15,6 +16,7 @@ export const Cover = ({ titleLines, subtitle, brand, v4Theme, audioSrc }: V4Prop
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const lines = titleLines ?? [];
+  const fit = v4CoverStep(lines); // 제목 줄마다 한 줄, 넘치면 한 단계씩 줄인다 (textBudget.ts)
   return (
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
       {ORBS.map((o, i) => {
@@ -61,8 +63,8 @@ export const Cover = ({ titleLines, subtitle, brand, v4Theme, audioSrc }: V4Prop
           <div
             key={i}
             style={{
-              fontSize: 120,
-              lineHeight: "140px",
+              fontSize: fit.size,
+              lineHeight: `${fit.lineH}px`,
               fontWeight: W.light,
               letterSpacing: "-0.03em",
               color: V4.text,
