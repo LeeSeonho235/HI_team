@@ -506,6 +506,7 @@ erDiagram
 - 기록: 4 → 5 (2026-12-04, `feat/seonho-v4-text-budget`) v4 글 한도: 넘치는 글은 글자를 한 단계씩 줄인다 (기존 fixture 화면은 그대로, 넘치던 옛 장면만 바뀐다).
 - 기록: 5 → 6 (2026-12-04, `fix/seonho-v4-color-theme`) blur 광원 제거, Callout 밝은 바탕 + 강조색 카드, fanout 왼쪽 패널·list_red 바탕 단색 + 얇은 강조선, 표지 원 테마색 단색, 진행선 단색, 색 토큰.
 - 기록: 6 → 7 (2026-12-04, `feat/seonho-v4-warn`) warn 되살리기: 경고 Callout 빨강 카드, 항목·단계·갈래의 ⚠ 표시, 표 경고 행 빨간 엑스. warn 이면 list_red 로 바꾸던 adapter 규칙 제거.
+- 기록: 7 → 8 (2026-12-04, `feat/seonho-v4-motion-appear`) 장면 안 움직임: 자리표시 → 말하는 시각에 글, 진행선·갈래선이 그 항목까지, Callout 문장이 말할 때 진해짐, 등장이 끝나면 transform 제거.
 
 #### 배치 버전 4 (v4 벤토, `renderer/src/v4/`, 2026-12-04 기준)
 
@@ -531,7 +532,8 @@ erDiagram
 - **글 한도** (`renderer/src/explainer/textBudget.ts` 의 `v4*Step`, `server/media/text_budget.py` 의 `v4_*_step`, 같은 사례 `shared/explainer_text_budget_cases.json` 의 `v4_*`): 모양마다 글 칸 폭·높이 안에 들어가는 가장 큰 글자 단계를 고른다. 첫 단계는 지금 크기라 한도 안의 글은 화면이 그대로이고, 넘치면 한 단계씩 줄인다(본문 최소 28). 가장 작은 단계에서도 넘치면 `ok: false`이고 자르지 않고 그린다. 서버 계약(v3 한도)은 바꾸지 않았다(넘침 경고 `v4_text_over`·수정 화면 안내는 다음 PR). 폭·높이 값은 `src/v4/*.tsx` 배치와 같아야 하며, 배치를 바꾸는 PR 은 이 값과 사례를 같이 고친다. `check-v4-adapter.mjs` 가 `v4_adapter` 샘플(서버 계약 통과)이 모두 v4 칸에 들어가는지 확인한다.
 - **원문에 없는 글 금지**: v4 컴포넌트·adapter 는 기본 글을 지어내지 않는다 (칩은 label·badge 가 있을 때만). 남기는 것은 번호 라벨(`STEP 01`, `CHECK 01`, `01`)과 비교 꼬리표. `check-v4-adapter.mjs` 가 금지 글과 샘플의 화면 글 출처를 확인한다.
 - **경고(warn)**: 서버 `tones[i] = "warn"`(explain_lines·fanout·flow·table)·`tone = "warn"`(explain_callout)을 그대로 쓴다. 경고 빨강 `V4.warn`(#C81E1E, v3 와 같은 값). Callout 은 빨강 카드 + ⚠ 칩, columns·bento·list_red 는 번호 자리(또는 옆)에, fanout·timeline 은 아이콘 칸에 ⚠ 표시(`common.tsx` 의 `WarnMark`: 빨간 칸 + 흰 테두리 — 빨강 계열 강조색 위에서도 보인다), 표는 그 행의 엑스가 빨강. warn 이 있어도 모양은 바꾸지 않는다. 경고 표시는 기존 번호·아이콘 칸에 넣어 글 칸 폭은 같다.
-- **아직 v4 에서 쓰지 않는 서버 필드** (개선 계획 진행 중): `marks`(밑줄), `icons`(adapter 가 글로 다시 고른다), `placement`(화면 배치). 항목은 말하는 시각과 상관없이 처음에 차례로 나오고 cue 는 강조에만 쓴다.
+- **움직임** (`src/v4/motion.ts` 한 파일, 프레임·큐로만): 카드·행·단계 칸은 처음에 옅은 자리표시로 차례로(예전 등장 시각 10 + 6i), 글은 그 항목의 큐 `e{i+1}` 첫 시각에 나타난다(`appearStarts`, `revealAt`). 큐가 없거나 틀리면 예전처럼 처음에 차례로, `preview`(목차 미리 보기)도 처음에 차례로. 큐로 정한 항목은 앞 항목과 8프레임 이상 띄우고, 장면 끝 직전 큐는 끝 30프레임 전으로 당긴다. 진행선(timeline)·갈래선(fanout top)은 그 항목이 나타날 때 그 항목까지 그려진다(`lineReach`). Callout 문장은 말하기 전에는 옅게. 막대·숫자 카운트는 그 항목을 말할 때. 강조 이동(`cueState`)은 그대로. 등장이 끝나면 transform 을 뺀다(쓸모없는 합성 층 정리). 세로 단계 원 왼쪽 가장자리(x 133~136)가 같은 프레임을 여러 번 렌더하면 가끔 1~7 값이 다른 현상은 원래 있던 것으로 원인 미확인(transform 제거로는 그대로). 렌더 시간은 같은 10초 장면에서 차이 1% 안(2026-12-04 측정). `check-v4-adapter.mjs` 가 규칙을 시험한다.
+- **아직 v4 에서 쓰지 않는 서버 필드** (개선 계획 진행 중): `marks`(밑줄), `icons`(adapter 가 글로 다시 고른다), `placement`(화면 배치).
 - **PPT 내보내기**(`pipeline/scenes_to_pptx.py`)는 `layout_version` 을 보지 않는다 (v1~v3 설명형 배치를 따른다).
 - **변경 규칙**: v4 는 새 배치 버전을 만들지 않고 v4 안에서 고친다(되돌리기는 PR 단위 revert). 모습이 바뀌면 위 체크리스트대로 `RENDER_EPOCH` +1.
 - **확인**: `node renderer/scripts/check-v4-adapter.mjs` (루트 `npm test` 에 포함). 모양별 확인 입력은 `renderer/fixtures/demo_v4_*.json`(v4 키 직접 지정)과 `renderer/fixtures/v4_adapter/*.json`(서버 props 모양, adapter 경유).

@@ -5,6 +5,7 @@ import { ENTER, enterV3 } from "../explainer/v3";
 import type { Cue, ExplainCell, SceneBaseProps } from "../types";
 import { Icon } from "../icons/Icon";
 import { V4_FONT, ensureV4Fonts } from "./fonts";
+import { MOTION, appearStarts, skeletonStart } from "./motion";
 import type { V4IconName } from "./icons";
 import { V4, W, cardGradient, resolveV4Accent, type V4Accent } from "./tokens";
 import { useV4ImmediateHeader, type V4TransitionKind } from "./transitions";
@@ -67,14 +68,16 @@ export type V4Props = SceneBaseProps & {
   table?: V4TableData; // 일반 글·체크 표
   tones?: ("normal" | "warn")[]; // 서버 설명형 tones (bullets 와 같은 순서). warn 이면 그 항목에 경고 표시
   tone?: "warn" | "info"; // 서버 explain_callout tone. warn 이면 경고 카드
+  preview?: boolean; // 서버 explain_lines preview (목차 미리 보기): 항목이 처음부터 차례로 나온다
 };
 
-// 항목이 나타나는 프레임: 말하는 시각과 상관없이 처음에 차례로 (큐는 강조만 정한다).
-export const ENTER_BASE = 10;
-export const ENTER_STAGGER = 6;
+// 등장: 자리표시(카드 틀)는 처음에 차례로(skeletonStart), 글은 말하는 시각에(useAppear + revealAt). 크기·속도는 motion.ts.
+// 등장이 끝나면 transform 을 뺀다 (예전: scale(1.0000)·translate3d(0px) 가 장면 끝까지 남아 합성 층이 생겼다).
+export const ENTER_BASE = MOTION.fallback.base;
+export const ENTER_STAGGER = MOTION.fallback.stagger;
 
-export const itemEnter = (frame: number, i: number, style: V4EnterStyle = "up"): { opacity: number; transform?: string } => {
-  const start = ENTER_BASE + i * ENTER_STAGGER;
+export const enterAt = (frame: number, start: number, style: V4EnterStyle = "up"): { opacity: number; transform?: string } => {
+  if (frame >= start + ENTER.frames) return { opacity: 1 };
   if (style === "up") return enterV3(frame, start);
   const p = interpolate(frame, [start, start + ENTER.frames], [0, 1], {
     extrapolateLeft: "clamp",
@@ -86,6 +89,13 @@ export const itemEnter = (frame: number, i: number, style: V4EnterStyle = "up"):
   }
   return { opacity: p, transform: `scale(${(0.93 + 0.07 * p).toFixed(4)})` };
 };
+
+// 항목 i 의 자리표시(틀) 등장 (예전 itemEnter 와 같은 시각)
+export const itemEnter = (frame: number, i: number, style: V4EnterStyle = "up") => enterAt(frame, skeletonStart(i), style);
+
+// 항목마다 글이 나타나는 프레임 (motion.ts appearStarts, 큐가 없으면 예전처럼 처음에 차례로)
+export const useAppear = (n: number, cues: Cue[] | undefined, durationInSeconds: number, preview = false) =>
+  appearStarts(n, validCues(cues, n, durationInSeconds), durationInSeconds, preview);
 
 // 큐 강조도 (0~1). cueState(9프레임 전환)를 그대로 쓴다: 지금 읽는 항목 highlight, 나머지 dim.
 export const useCueState = (n: number, cues: Cue[] | undefined, durationInSeconds: number) => {
@@ -162,12 +172,14 @@ export const V4Card = ({
   h,
   accent,
   lift = true,
+  reveal = 1,
   style,
   children,
 }: {
   h: number;
   accent?: V4Accent;
   lift?: boolean;
+  reveal?: number; // 0 = 자리표시(옅은 틀, 글 없음), 1 = 다 나타남 (motion.ts revealAt)
   style?: CSSProperties;
   children: ReactNode;
 }) => {
@@ -183,15 +195,15 @@ export const V4Card = ({
         position: "relative",
         boxSizing: "border-box",
         borderRadius: V4.radius,
-        backgroundColor: V4.white,
+        backgroundColor: reveal < 1 ? `rgba(255, 255, 255, ${(MOTION.reveal.placeholder + (1 - MOTION.reveal.placeholder) * reveal).toFixed(3)})` : V4.white,
         overflow: "hidden",
-        boxShadow,
+        boxShadow: reveal < 1 ? `${boxShadow}, inset 0 0 0 2px rgba(203, 213, 225, ${(1 - reveal).toFixed(3)})` : boxShadow,
         ...style,
         transform: combinedTransform,
       }}
     >
       {h > 0 ? <div style={{ position: "absolute", inset: 0, backgroundImage: cardGradient(a), opacity: h }} /> : null}
-      <div style={{ position: "relative", height: "100%", boxSizing: "border-box" }}>{children}</div>
+      <div style={{ position: "relative", height: "100%", boxSizing: "border-box", ...(reveal < 1 ? { opacity: reveal } : {}) }}>{children}</div>
     </div>
   );
 };

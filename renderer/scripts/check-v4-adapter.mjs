@@ -279,6 +279,25 @@ for (const name of files) {
   check(`v4_adapter/${name}: 화면 글이 모두 원문에 있음`, extra.length === 0, `원문에 없음: ${JSON.stringify(extra)}`);
 }
 
+// 17. 움직임 (motion.ts): 글은 말하는 시각에, 큐가 없으면 예전처럼, 촘촘하면 간격, 끝 직전은 당김. 프레임·큐로만 정한다.
+const mo = await import(resolve(here, "../src/v4/motion.ts"));
+const cue = (t, target) => ({ t, target, action: "highlight" });
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+check("motion: 큐 없으면 예전 시각 (10, 16, 22)", eq(mo.appearStarts(3, [], 6), [10, 16, 22]));
+check("motion: 큐 시각에 (1.0·2.2·3.4초 -> 30·66·102)", eq(mo.appearStarts(3, [cue(1.0, "e1"), cue(2.2, "e2"), cue(3.4, "e3")], 6), [30, 66, 102]));
+check("motion: 촘촘한 큐는 8프레임 간격", eq(mo.appearStarts(2, [cue(1.0, "e1"), cue(1.05, "e2")], 6), [30, 38]));
+check("motion: 자리표시보다 먼저 나오지 않음 (0초 큐 -> 10)", eq(mo.appearStarts(1, [cue(0, "e1")], 6), [10]));
+check("motion: preview 는 처음에 차례로", eq(mo.appearStarts(3, [cue(1.0, "e1"), cue(2.2, "e2"), cue(3.4, "e3")], 6, true), [10, 16, 22]));
+check("motion: 끝 직전 큐는 끝나기 전에 다 보이게 (5초 장면, 4.9초 큐 -> 120)", eq(mo.appearStarts(1, [cue(4.9, "e1")], 5), [120]));
+check("motion: 같은 항목의 큐가 여럿이면 첫 시각", eq(mo.appearStarts(1, [cue(2.0, "e1"), cue(3.0, "e1")], 6), [60]));
+const st = [30, 66, 102];
+check("motion: 진행선 처음 0, 마지막 항목 뒤 1", mo.lineReach(0, st) === 0 && mo.lineReach(102 + mo.MOTION.lineDraw, st) === 1);
+check("motion: 진행선은 둘째 항목 때 절반까지", Math.abs(mo.lineReach(66 + mo.MOTION.lineDraw, st) - 0.5) < 1e-9);
+check("motion: 글 나타나기 0 -> 1", mo.revealAt(29, 30) === 0 && mo.revealAt(30 + mo.MOTION.reveal.frames, 30) === 1);
+let mono = true;
+for (let f = 0; f < 200; f += 1) if (mo.lineReach(f + 1, st) < mo.lineReach(f, st)) mono = false;
+check("motion: 진행선은 줄어들지 않는다", mono);
+
 if (failed > 0) {
   console.error(`\n${failed} failed`);
   process.exit(1);

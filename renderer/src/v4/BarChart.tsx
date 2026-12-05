@@ -2,7 +2,7 @@ import { Easing, interpolate, interpolateColors, useCurrentFrame } from "remotio
 import { CountNumber } from "../explainer/v3";
 import { COUNT } from "../explainer/countUp";
 import { progress } from "../explainer/common";
-import { ENTER_BASE, ENTER_STAGGER, TEXT, V4Frame, V4Header, itemEnter, useCueState, type V4Props } from "./common";
+import { TEXT, V4Frame, V4Header, itemEnter, useCueState, useAppear, type V4Props } from "./common";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
 
 // 가로 막대 그래프 (새 템플릿 시안): 벤토 흰 카드 안에서 막대가 왼쪽에서 차오르며 수치를 비교한다.
@@ -12,6 +12,7 @@ export const BarChart = ({ title, chip, bars = [], cues, durationInSeconds, v4Th
   const accent = resolveV4Accent(v4Theme);
   const n = bars.length;
   const state = useCueState(n, cues, durationInSeconds);
+  const starts = useAppear(n, cues, durationInSeconds); // 항목 글이 나타나는 프레임 (말하는 시각, motion.ts)
   const maxVal = Math.max(...bars.map((b) => b.max ?? b.value), 1);
   const cardE = itemEnter(frame, 0, "up");
   const rowH = Math.floor((CONTENT_H - 96) / Math.max(n, 1));
@@ -40,7 +41,7 @@ export const BarChart = ({ title, chip, bars = [], cues, durationInSeconds, v4Th
         {bars.map((bar, i) => {
           const h = state.highlight[i] ?? 0;
           const dim = state.dim[i] ?? 0;
-          const start = ENTER_BASE + i * ENTER_STAGGER;
+          const start = starts[i]; // 막대가 자라고 숫자가 올라가는 시각 = 그 항목을 말할 때 (motion.ts)
           const barP = interpolate(frame, [start, start + 26], [0, 1], {
             extrapolateLeft: "clamp",
             extrapolateRight: "clamp",
