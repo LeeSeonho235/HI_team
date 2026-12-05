@@ -50,6 +50,7 @@ export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4
           {columns.map((col, j) => (
             <div
               key={j}
+              data-slot={`columns.${j}`}
               style={{
                 flex: 1,
                 fontSize: 28,
@@ -87,7 +88,7 @@ export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4
                         flexShrink: 0,
                       }}
                     />
-                    <div style={{ fontSize: cellFont + 4, lineHeight: `${cellFont + 16}px`, fontWeight: W.bold, color: labelColor, ...TEXT }}>{rowLabel}</div>
+                    <div data-slot={`bullets.${i}`} style={{ fontSize: cellFont + 4, lineHeight: `${cellFont + 16}px`, fontWeight: W.bold, color: labelColor, ...TEXT }}>{rowLabel}</div>
                   </div>
 
                   {columns.map((_, j) => {
@@ -96,6 +97,7 @@ export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4
                       return (
                         <div
                           key={j}
+                          data-slot={`texts.${i}.${j}`}
                           style={{
                             flex: 1,
                             fontSize: cellFont,

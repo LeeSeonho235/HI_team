@@ -9,10 +9,11 @@ import { V4_CALLOUT, v4CalloutStep } from "../explainer/textBudget";
 
 // 핵심 1문장 / 주의 배너: 밝은 바탕(V4.bg) 가운데 강조색 단색 카드 + 위쪽 얇은 강조선 (넓은 면 그라데이션·blur 광원 없음, x264 계단 무늬 방지).
 // 카드 배치값(위치·크기·안쪽 여백)은 글 한도와 같이 textBudget.ts 의 V4_CALLOUT 에 있다.
-export const Callout = ({ chip, calloutLines, subtitle, tone, cues, durationInSeconds, v4Theme, audioSrc, placement }: V4Props) => {
+export const Callout = ({ chip, bullets, calloutLines, subtitle, tone, cues, durationInSeconds, v4Theme, audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const lines = calloutLines ?? [];
+  const fromBullets = (bullets?.length ?? 0) > 0 && bullets?.length === lines.length; // 카드 글이 항목 그대로일 때만 고치기 칸 (항목이 없으면 제목을 그린다)
   const fit = v4CalloutStep(lines, Boolean(subtitle)); // 넘치면 글자 한 단계씩 줄인다 (textBudget.ts)
   const barP = interpolate(frame, [10, 30], [0, 1], {
     extrapolateLeft: "clamp",
@@ -77,6 +78,7 @@ export const Callout = ({ chip, calloutLines, subtitle, tone, cues, durationInSe
           {lines.map((line, i) => (
             <div
               key={i}
+              data-slot={fromBullets ? `bullets.${i}` : undefined}
               style={{
                 fontSize: fit.size,
                 lineHeight: `${fit.lineH}px`,
