@@ -1,5 +1,5 @@
 import { interpolateColors, useCurrentFrame } from "remotion";
-import { TEXT, V4Frame, V4Header, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { TEXT, V4Frame, V4Body, V4Header, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
 import { revealAt } from "./motion";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
 import { v4LabelRowsStep } from "../explainer/textBudget";
@@ -7,7 +7,7 @@ import { v4LabelRowsStep } from "../explainer/textBudget";
 // 라벨 + 한 줄 요약: 흰 카드 하나 안에 n줄, 줄 사이 연회색 선.
 // 지금 읽는 줄은 진한 알약 + 진한 검정 글자, 나머지 줄은 부드럽게 톤을 낮춰 대비를 분명히 한다.
 const PAD_X = 56;
-export const LabelRows = ({ title, chip, labels = [], bullets = [], cues, durationInSeconds, v4Theme, enterStyle = "left", audioSrc }: V4Props) => {
+export const LabelRows = ({ title, chip, labels = [], bullets = [], cues, durationInSeconds, v4Theme, enterStyle = "left", audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const n = bullets.length;
@@ -24,7 +24,8 @@ export const LabelRows = ({ title, chip, labels = [], bullets = [], cues, durati
   const cardE = itemEnter(frame, 0, "up");
   return (
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
-      <V4Header chip={chip} title={title} accent={accent} />
+      <V4Header chip={chip} title={title} accent={accent}  placement={placement} />
+      <V4Body placement={placement}>
       <div
         style={{
           position: "absolute",
@@ -67,11 +68,12 @@ export const LabelRows = ({ title, chip, labels = [], bullets = [], cues, durati
                 {h > 0 ? <div style={{ position: "absolute", inset: 0, backgroundImage: cardGradient(accent), opacity: h }} /> : null}
                 <span style={{ position: "relative", fontSize: pillFont, fontWeight: W.bold, color: textOn(h, accent.main), whiteSpace: "nowrap" }}>{labels[i] ?? ""}</span>
               </div>
-              <div style={{ flex: 1, fontSize: textFont, lineHeight: textLine, fontWeight: h > 0.5 ? W.bold : W.medium, color: rowTextColor, ...TEXT, opacity: revealAt(frame, starts[i]) }}>{text}</div>
+              <div data-slot={`bullets.${i}`} style={{ flex: 1, fontSize: textFont, lineHeight: textLine, fontWeight: h > 0.5 ? W.bold : W.medium, color: rowTextColor, ...TEXT, opacity: revealAt(frame, starts[i]) }}>{text}</div>
             </div>
           );
         })}
       </div>
+      </V4Body>
     </V4Frame>
   );
 };

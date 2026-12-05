@@ -121,8 +121,7 @@ def test_scenes_view_has_the_documented_shape(env):
     assert [s["n"] for s in scenes] == list(range(1, len(scenes) + 1)) and len(scenes) >= 5
     keys = {"n", "lecture", "title", "template", "items", "script", "original_script", "edited", "chars", "target_chars",
             "start_sec", "duration_sec", "cues", "cue_remove", "placeable"}  # fmt: skip  (no_cue 는 강조를 뺀 장면만, placeable 은 화면 배치)
-    # placeable_reason: v4 설명형·표지만 ("v4_pending", 화면 배치 준비 중, media/placement.py)
-    assert all(set(s) - {"placeable_reason"} == keys and s.get("placeable_reason", "v4_pending") == "v4_pending" for s in scenes)
+    assert all(set(s) == keys for s in scenes)
     assert scenes[0]["start_sec"] == 0 and scenes[1]["start_sec"] == pytest.approx(scenes[0]["duration_sec"])  # 강의 안에서 이어 붙인다
     assert all(s["script"] == s["original_script"] and s["edited"] is False for s in scenes)
     with_items = next(s for s in scenes if s["items"])

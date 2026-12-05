@@ -1,5 +1,5 @@
 import { interpolateColors, useCurrentFrame } from "remotion";
-import { TEXT, V4Card, V4Frame, V4Header, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { TEXT, V4Card, V4Frame, V4Body, V4Header, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
 import { revealAt } from "./motion";
 import { V4Icon } from "./icons";
 import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
@@ -9,7 +9,7 @@ import { v4CompareStep } from "../explainer/textBudget";
 // mode (adapter 가 칸 라벨로 정한다): change = Before vs After (꼬리표 + 가운데 화살표 + 오른쪽 강조·항목 아이콘 −/✓),
 // right_wrong = 나쁜 예 vs 좋은 예 (꼬리표 + 오른쪽 강조, 순서가 아니라 화살표 없음),
 // parallel = 나란한 두 가지 (꼬리표·화살표·아이콘 없이 두 칸이 같은 모양)
-export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
+export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme, audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const sides = compare ? [compare.left, compare.right] : [];
@@ -23,7 +23,8 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
 
   return (
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
-      <V4Header chip={chip} title={title} accent={accent} />
+      <V4Header chip={chip} title={title} accent={accent}  placement={placement} />
+      <V4Body placement={placement}>
       <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop, width: V4.innerW, height: CONTENT_H, display: "flex", gap, alignItems: "center" }}>
         {sides.map((side, i) => {
           const isRight = ranked && i === 1;
@@ -62,7 +63,7 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
                     {side.badge}
                   </div>
                   )}
-                  <div style={{ fontSize: 36, fontWeight: W.bold, color: textOn(h), ...TEXT }}>{side.heading}</div>
+                  <div data-slot={`labels.${i}`} style={{ fontSize: 36, fontWeight: W.bold, color: textOn(h), ...TEXT }}>{side.heading}</div>
                 </div>
 
                 <div style={{ marginTop: 32, height: 2, backgroundColor: h > 0.5 ? "rgba(255, 255, 255, 0.24)" : V4.line }} />
@@ -87,6 +88,7 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
                       </div>
                       )}
                       <div
+                        data-slot={side.items.length === 1 ? `bullets.${i}` : undefined}
                         style={{
                           flex: 1,
                           fontSize: side.items.length === 1 ? fit.size : 36,
@@ -133,6 +135,7 @@ export const Compare = ({ title, chip, compare, cues, durationInSeconds, v4Theme
         </div>
         )}
       </div>
+      </V4Body>
     </V4Frame>
   );
 };

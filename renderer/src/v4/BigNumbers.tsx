@@ -2,14 +2,14 @@ import { useCurrentFrame } from "remotion";
 import { CountNumber } from "../explainer/v3";
 import { COUNT } from "../explainer/countUp";
 import { progress } from "../explainer/common";
-import { TEXT, V4Card, V4Frame, V4Header, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { TEXT, V4Card, V4Frame, V4Body, V4Header, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
 import { revealAt } from "./motion";
 import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
 
 // 큰 숫자: 왼쪽 큰 칸(숫자 약 260px) + 오른쪽 흰 칸(숫자 약 200px).
 // 지금 읽는 카드 1개만 강조 그라데이션 + 흰 글자로 바뀌며, 숫자는 countUp 으로 올라간다.
 const BIG_W = 700;
-export const BigNumbers = ({ title, chip, numbers = [], cues, durationInSeconds, v4Theme, enterStyle = "scale", audioSrc }: V4Props) => {
+export const BigNumbers = ({ title, chip, numbers = [], cues, durationInSeconds, v4Theme, enterStyle = "scale", audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const n = numbers.length;
@@ -20,7 +20,8 @@ export const BigNumbers = ({ title, chip, numbers = [], cues, durationInSeconds,
   const countP = (i: number) => progress(frame, starts[i], COUNT.frames); // 숫자는 그 카드를 말할 때 올라간다
   return (
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
-      <V4Header chip={chip} title={title} accent={accent} />
+      <V4Header chip={chip} title={title} accent={accent}  placement={placement} />
+      <V4Body placement={placement}>
       <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop, display: "flex", gap: V4.gap }}>
         {numbers.map((it, i) => {
           const big = i === 0;
@@ -40,6 +41,7 @@ export const BigNumbers = ({ title, chip, numbers = [], cues, durationInSeconds,
           );
         })}
       </div>
+      </V4Body>
     </V4Frame>
   );
 };

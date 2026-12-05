@@ -1,6 +1,6 @@
 import { Easing, interpolate, interpolateColors, useCurrentFrame } from "remotion";
 import { enterV3 } from "../explainer/v3";
-import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, useAppear, type V4Props } from "./common";
+import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Body, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, useAppear, type V4Props } from "./common";
 import { MOTION, easeOutCubic, progress01, revealAt } from "./motion";
 import { V4Icon, type V4IconName } from "./icons";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
@@ -11,7 +11,7 @@ const FALLBACK_ICONS: V4IconName[] = ["list", "layers", "file", "sliders"];
 // v4 벤토 방사형(explain_fanout 전용):
 // - variant="left": 풀블리드 42:58 스플릿 스크린 (왼쪽 진한 다크-테마 그라데이션 + 오른쪽 밝은 갈래 카드) -> 첫 장면 구도 혁신
 // - variant="top" : 상단 허브 배너 + 트리 분기선 + 하단 대형 워터마크 숫자 카드 -> 구조적 연결감·밀도 보강
-export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
+export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, v4Theme, audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const hub = fanout?.hub ?? title;
@@ -38,7 +38,8 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
 
     return (
       <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
-        <V4Header chip={chip} title={title} accent={accent} />
+        <V4Header chip={chip} title={title} accent={accent}  placement={placement} />
+        <V4Body placement={placement}>
         <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop, width: V4.innerW, height: CONTENT_H }}>
           {/* 상단 중심 허브 배너 */}
           <div
@@ -162,6 +163,7 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
             })}
           </div>
         </div>
+        </V4Body>
       </V4Frame>
     );
   }
@@ -251,6 +253,7 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
       </div>
 
       {/* 오른쪽 58% 갈래 벤토 카드 스택 */}
+      <V4Body placement={placement} origin={[rightX, stackTop]}>
       <div style={{ position: "absolute", left: rightX, top: stackTop, width: rightW, display: "flex", flexDirection: "column", gap: gapY }}>
         {branches.map((br, i) => {
           const h = state.highlight[i] ?? 0;
@@ -280,6 +283,7 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
           );
         })}
       </div>
+      </V4Body>
     </V4Frame>
   );
 };

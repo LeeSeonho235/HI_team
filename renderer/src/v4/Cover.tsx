@@ -1,6 +1,7 @@
 import { useCurrentFrame } from "remotion";
 import { enterV3 } from "../explainer/v3";
 import { TEXT, V4Frame, type V4Props } from "./common";
+import { Placed } from "../placement";
 import { V4, W, resolveV4Accent } from "./tokens";
 import { v4CoverStep } from "../explainer/textBudget";
 
@@ -12,7 +13,7 @@ const ORBS = [
   { x: 1030, y: 540, d: 460, tone: "main", alpha: 0.1 },
 ] as const;
 
-export const Cover = ({ titleLines, subtitle, brand, v4Theme, audioSrc }: V4Props) => {
+export const Cover = ({ titleLines, subtitle, brand, v4Theme, audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const lines = titleLines ?? [];
@@ -57,7 +58,10 @@ export const Cover = ({ titleLines, subtitle, brand, v4Theme, audioSrc }: V4Prop
           {brand}
         </div>
       ) : null}
+      <Placed id="title" placement={placement} fill origin={[V4.padX, 300]}>
       <div style={{ position: "absolute", left: V4.padX, top: 300, width: 1180 }}>
+        {/* 제목 줄들 = 화면 글 "title" (adapter 가 제목을 줄로 나눈다) */}
+        <div data-slot="title">
         {lines.map((t, i) => (
           <div
             key={i}
@@ -74,6 +78,7 @@ export const Cover = ({ titleLines, subtitle, brand, v4Theme, audioSrc }: V4Prop
             {t}
           </div>
         ))}
+        </div>
         {subtitle ? (
           <div
             style={{
@@ -90,6 +95,7 @@ export const Cover = ({ titleLines, subtitle, brand, v4Theme, audioSrc }: V4Prop
           </div>
         ) : null}
       </div>
+      </Placed>
     </V4Frame>
   );
 };

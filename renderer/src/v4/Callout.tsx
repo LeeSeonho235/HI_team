@@ -1,6 +1,6 @@
 import { Easing, interpolate, useCurrentFrame } from "remotion";
 import { enterV3 } from "../explainer/v3";
-import { TEXT, V4Frame, useAppear, type V4Props } from "./common";
+import { TEXT, V4Frame, useAppear, type V4Props, V4Body } from "./common";
 import { MOTION, revealAt } from "./motion";
 import { Icon } from "../icons/Icon";
 import { V4Icon } from "./icons";
@@ -9,7 +9,7 @@ import { V4_CALLOUT, v4CalloutStep } from "../explainer/textBudget";
 
 // 핵심 1문장 / 주의 배너: 밝은 바탕(V4.bg) 가운데 강조색 단색 카드 + 위쪽 얇은 강조선 (넓은 면 그라데이션·blur 광원 없음, x264 계단 무늬 방지).
 // 카드 배치값(위치·크기·안쪽 여백)은 글 한도와 같이 textBudget.ts 의 V4_CALLOUT 에 있다.
-export const Callout = ({ chip, calloutLines, subtitle, tone, cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
+export const Callout = ({ chip, calloutLines, subtitle, tone, cues, durationInSeconds, v4Theme, audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const lines = calloutLines ?? [];
@@ -25,6 +25,8 @@ export const Callout = ({ chip, calloutLines, subtitle, tone, cues, durationInSe
 
   return (
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
+      {/* 화면 배치: 카드 한 장(칩·문장·부제)이 한 덩어리 "body" 상자 (v4 강조 장면은 제목 상자가 따로 없다) */}
+      <V4Body placement={placement} origin={[V4.padX, V4_CALLOUT.top]}>
       <div
         style={{
           position: "absolute",
@@ -118,6 +120,7 @@ export const Callout = ({ chip, calloutLines, subtitle, tone, cues, durationInSe
           </div>
         ) : null}
       </div>
+      </V4Body>
     </V4Frame>
   );
 };

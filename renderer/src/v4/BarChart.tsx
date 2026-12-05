@@ -2,12 +2,12 @@ import { Easing, interpolate, interpolateColors, useCurrentFrame } from "remotio
 import { CountNumber } from "../explainer/v3";
 import { COUNT } from "../explainer/countUp";
 import { progress } from "../explainer/common";
-import { TEXT, V4Frame, V4Header, itemEnter, useCueState, useAppear, type V4Props } from "./common";
+import { TEXT, V4Frame, V4Body, V4Header, itemEnter, useCueState, useAppear, type V4Props } from "./common";
 import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
 
 // 가로 막대 그래프 (새 템플릿 시안): 벤토 흰 카드 안에서 막대가 왼쪽에서 차오르며 수치를 비교한다.
 // 지금 읽는 항목의 막대가 강조 그라데이션으로 빛나고, 나머지는 연한 회색으로 차분하게 유지된다.
-export const BarChart = ({ title, chip, bars = [], cues, durationInSeconds, v4Theme, audioSrc }: V4Props) => {
+export const BarChart = ({ title, chip, bars = [], cues, durationInSeconds, v4Theme, audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const n = bars.length;
@@ -19,7 +19,8 @@ export const BarChart = ({ title, chip, bars = [], cues, durationInSeconds, v4Th
 
   return (
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
-      <V4Header chip={chip} title={title} accent={accent} />
+      <V4Header chip={chip} title={title} accent={accent}  placement={placement} />
+      <V4Body placement={placement}>
       <div
         style={{
           position: "absolute",
@@ -98,6 +99,7 @@ export const BarChart = ({ title, chip, bars = [], cues, durationInSeconds, v4Th
           );
         })}
       </div>
+      </V4Body>
     </V4Frame>
   );
 };

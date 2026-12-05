@@ -112,7 +112,7 @@ def test_same_text_is_not_rebuilt(burn):
 
 @pytest.fixture
 def layout_v3(monkeypatch):
-    """화면 배치를 함께 보내는 테스트는 배치 버전 3 작업으로 (v4 설명형·표지는 화면 배치 준비 중, media/placement.py)."""
+    """화면 배치를 함께 보내는 테스트는 배치 버전 3 작업으로 (템플릿마다 상자가 다른 렌더러로 시험한다, media/placement.py)."""
     import pipeline.deck_to_video as d2v
     import pipeline.outline_to_scenes as o2s
     import pipeline.slides_to_scenes as s2s
