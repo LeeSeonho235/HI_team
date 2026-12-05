@@ -71,7 +71,7 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
               >
                 <V4Icon name="layers" size={28} color={V4.white} />
               </div>
-              <div style={{ fontSize: 42, lineHeight: "54px", fontWeight: W.bold, color: V4.text, ...TEXT }}>{hub}</div>
+              <div data-slot={fanout?.hub !== undefined ? "hub" : undefined} style={{ fontSize: 42, lineHeight: "54px", fontWeight: W.bold, color: V4.text, ...TEXT }}>{hub}</div>
             </div>
           </div>
 
@@ -147,6 +147,7 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
                       </div>
                     )}
                     <div
+                      data-slot={`bullets.${i}`}
                       style={{
                         fontSize: shortText ? 52 : fit.size,
                         lineHeight: shortText ? "66px" : `${fit.lineH}px`,
@@ -272,7 +273,7 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
                     <V4Icon name={iconName} size={30} color={iconColor} />
                   </div>
                 )}
-                <div style={{ flex: 1, fontSize: fit.size, lineHeight: `${fit.lineH}px`, fontWeight: W.bold, color: textOn(h), ...TEXT }}>
+                <div data-slot={`bullets.${i}`} style={{ flex: 1, fontSize: fit.size, lineHeight: `${fit.lineH}px`, fontWeight: W.bold, color: textOn(h), ...TEXT }}>
                   {br.text}
                 </div>
                 <div style={{ fontSize: 44, fontWeight: W.light, letterSpacing: "-0.02em", color: textOn(h, V4.muted, "rgba(255, 255, 255, 0.85)"), flexShrink: 0 }}>
