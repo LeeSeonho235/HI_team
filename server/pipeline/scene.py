@@ -20,6 +20,7 @@ from media.cues import CueMarkerError, ParsedScript, compute_cues, parse_markers
 from media.explainer import check_explainer, describe_warning, foreign_keys, is_explainer
 from media.images import ImageRefError, check_ref, resolve_in, sha8, sniff
 from media.placement import PlacementError, check_placement, scene_placement
+from media import v4_shape
 from media.speech import Lexicon, Speech, timing_record, to_speech
 from media.speech import clean_char_times
 from media.subtitles import scene_subtitles
@@ -353,6 +354,8 @@ def run_scene(
         **({k: bool(data.get(k, False)) for k in ("slideIn", "slideOut")} if explainer is not None else {}),
         # 배치 버전 (설명형만, 1 이 아닐 때만 키를 넣는다: 키가 없거나 1 이면 props 가 예전과 바이트까지 같다)
         **({"layoutVersion": data["layout_version"]} if (explainer is not None and data.get("layout_version", 1) != 1) or (template == "section_title" and data.get("layout_version") == 4) else {}),
+        # v4 모양 (서버가 이웃을 보고 정한 것, media/v4_shape.py): 배치 버전 4 설명형·표지이고 값이 맞을 때만 (틀린 값은 무시: 렌더러가 규칙대로)
+        **({"v4Shape": data[v4_shape.FIELD]} if v4_shape.applies(data) and v4_shape.valid(data.get(v4_shape.FIELD)) else {}),
         "cues": cues,
         **({"subtitles": sub.cues} if burn else {}),  # 자막 [{start, end, lines}] (renderer subtitle/Subtitle.tsx)
         **({"subtitleStyle": style} if burn and (style := subtitle_render_style(sub_scale, sub_lift)) else {}),  # 자막 크기·위치 (기본이면 키 없음)

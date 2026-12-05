@@ -68,6 +68,7 @@ export type V4Props = SceneBaseProps & {
   table?: V4TableData; // 일반 글·체크 표
   tones?: ("normal" | "warn")[]; // 서버 설명형 tones (bullets 와 같은 순서). warn 이면 그 항목에 경고 표시
   tone?: "warn" | "info"; // 서버 explain_callout tone. warn 이면 경고 카드
+  v4Shape?: { kind: string; variant?: string }; // 서버가 이웃을 보고 정한 모양 (scenes.json v4_shape, server/media/v4_shape.py). 그릴 수 없으면 adapter 규칙
   preview?: boolean; // 서버 explain_lines preview (목차 미리 보기): 항목이 처음부터 차례로 나온다
 };
 

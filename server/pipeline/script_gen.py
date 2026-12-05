@@ -1332,7 +1332,7 @@ def run_script_gen(
         }
         if scene.get("image"):  # 그림은 이 단계의 <out>/media/ 로 복사하고 JSON 에는 상대경로만 둔다
             out_scene["image"] = copy_into(base_dir, scene["image"], out_dir)
-        for key in ("label", "theme", "regions", *EXPLAINER_FIELDS.get(scene["template"], ()), "layout_version"):  # layout_version: 문서 흐름 새 작업만 있다
+        for key in ("label", "theme", "regions", *EXPLAINER_FIELDS.get(scene["template"], ()), "layout_version", "v4_shape"):  # layout_version: 문서 흐름 새 작업만 있다, v4_shape: media/v4_shape.py
             if key in scene:
                 out_scene[key] = scene[key]
         out_scenes.append(out_scene)
