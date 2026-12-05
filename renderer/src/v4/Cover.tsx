@@ -11,7 +11,7 @@ const ORBS = [
 ];
 const BLUR = 78;
 
-export const Cover = ({ titleLines, subtitle, brand = "EduStudio", v4Theme, audioSrc }: V4Props) => {
+export const Cover = ({ titleLines, subtitle, brand, v4Theme, audioSrc }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
   const lines = titleLines ?? [];

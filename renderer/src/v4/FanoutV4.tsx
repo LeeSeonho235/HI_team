@@ -68,22 +68,6 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
               </div>
               <div style={{ fontSize: 42, lineHeight: "54px", fontWeight: W.bold, color: V4.text, ...TEXT }}>{hub}</div>
             </div>
-            <div
-              style={{
-                height: 44,
-                padding: "0 20px",
-                borderRadius: 22,
-                backgroundColor: accent.tint,
-                color: accent.main,
-                fontSize: 24,
-                fontWeight: W.bold,
-                display: "inline-flex",
-                alignItems: "center",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {n}가지 구성
-            </div>
           </div>
 
           {/* 상단 허브 -> 하단 카드 수직 트리 분기선 */}
@@ -217,26 +201,31 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
             justifyContent: "space-between",
           }}
         >
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              alignSelf: "flex-start",
-              gap: 10,
-              height: 48,
-              padding: "0 22px",
-              borderRadius: 24,
-              backgroundColor: "rgba(255, 255, 255, 0.12)",
-              border: "1.5px solid rgba(255, 255, 255, 0.24)",
-              color: V4.white,
-              fontSize: 24,
-              fontWeight: W.medium,
-              ...enterV3(frame, 2),
-            }}
-          >
-            <V4Icon name="sparkles" size={20} color={accent.end} />
-            {chip || "강의 개요"}
-          </div>
+          {/* 칩은 섹션 라벨이 있을 때만 (원문에 없는 기본 글을 넣지 않는다). 없어도 자리(높이 48)는 남겨 제목 위치가 같다 */}
+          {chip ? (
+            <div
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                alignSelf: "flex-start",
+                gap: 10,
+                height: 48,
+                padding: "0 22px",
+                borderRadius: 24,
+                backgroundColor: "rgba(255, 255, 255, 0.12)",
+                border: "1.5px solid rgba(255, 255, 255, 0.24)",
+                color: V4.white,
+                fontSize: 24,
+                fontWeight: W.medium,
+                ...enterV3(frame, 2),
+              }}
+            >
+              <V4Icon name="sparkles" size={20} color={accent.end} />
+              {chip}
+            </div>
+          ) : (
+            <div style={{ height: 48 }} />
+          )}
 
           <div style={{ ...enterV3(frame, 6) }}>
             <div style={{ fontSize: 34, lineHeight: "48px", fontWeight: W.medium, color: "rgba(255, 255, 255, 0.72)", ...TEXT }}>{title}</div>
@@ -256,7 +245,8 @@ export const FanoutV4 = ({ title, chip, fanout, cues, durationInSeconds, v4Theme
             <div style={{ marginTop: 34, width: 92, height: 6, borderRadius: 3, backgroundImage: cardGradient(accent) }} />
           </div>
 
-          <div style={{ fontSize: 28, fontWeight: W.medium, color: "rgba(255, 255, 255, 0.68)", ...enterV3(frame, 10) }}>{n}가지 핵심 내용</div>
+          {/* 아래 칸: 예전 "n가지 핵심 내용"(원문에 없는 글) 자리. 가운데 제목 블록 위치를 지키려고 빈 칸만 남긴다 */}
+          <div style={{ height: 34 }} />
         </div>
       </div>
 
