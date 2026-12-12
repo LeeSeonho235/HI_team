@@ -91,6 +91,9 @@ class ApiSettings(BaseSettings):
     supabase_url: str = ""  # 예: https://<프로젝트>.supabase.co (JWKS 공개키 주소와 토큰 발급자 확인에 쓴다)
     supabase_anon_key: str = ""  # 공개 키(브라우저가 로그인할 때 쓴다). 비밀이 아니지만 service role 키와 다르다. /api/config 로 화면에 전달
     allowed_emails: str = ""  # 쉼표 구분. 여기에 없는 계정은 로그인해도 403
+    # 쉼표 구분 회사 도메인 (예: example.com). 이메일 인증을 마친 이 도메인 계정은 ALLOWED_EMAILS 에 없어도 일반 사용자로 허용하고 화면에 가입을 연다.
+    # 하위 도메인은 따로 적는다. AUTH_OPEN_SIGNUP 처럼 Supabase 의 Confirm email 이 켜져 있어야 안전하다. 비우면 예전과 같다
+    allowed_email_domains: str = ""
     admin_emails: str = ""  # 쉼표 구분. 관리자(진짜 실행 승인, 모든 작업 보기)
     auth_open_signup: bool = False  # 1이면 JWT 가 유효하고 이메일 인증이 끝난 사용자는 ALLOWED_EMAILS 에 없어도 일반 사용자로 허용 (관리자는 ADMIN_EMAILS 만). Supabase 의 Confirm email 이 켜져 있어야 안전하다
     auth_url_secret: SecretStr | None = None  # 영상·자막·PPT 서명 주소의 HMAC 키. 없으면 서버를 켤 때마다 새로 만든다 (주소는 그때 모두 무효)

@@ -329,6 +329,7 @@ AI 목소리는 글자 수만큼 비용이 들기 때문에 아래 한도가 있
 
 웹으로 사용만 하는 경우 읽지 않아도 됩니다.
 서버 설치, 내레이션 영상·로그인·AI 도우미 켜기, 한도 바꾸기는 [docs/Setup.md](docs/Setup.md)를 보세요.
+회사 서버에 Docker 로 설치해 운영(설치형, 폐쇄망 포함)하려면 [docs/Install.md](docs/Install.md)를 보세요.
 현재 구조와 인수인계는 [docs/Handoff.md](docs/Handoff.md), 처리 흐름은 [docs/Workflow.md](docs/Workflow.md)에 있습니다.
 
 ---

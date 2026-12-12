@@ -58,6 +58,22 @@ def split_emails(raw: str) -> frozenset[str]:
     return frozenset(e.strip().lower() for e in (raw or "").split(",") if e.strip())
 
 
+_DOMAIN_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+
+
+def split_domains(raw: str) -> frozenset[str]:
+    """ALLOWED_EMAIL_DOMAINS (쉼표 구분, 앞의 @ 는 떼어 낸다). 형식이 틀린 값이 있으면 ValueError (조용히 넓게 열리지 않게 시작을 거절한다)."""
+    out = set()
+    for part in (raw or "").split(","):
+        d = part.strip().lower().removeprefix("@")
+        if not d:
+            continue
+        if not _DOMAIN_RE.fullmatch(d):
+            raise ValueError(f"ALLOWED_EMAIL_DOMAINS 의 도메인 형식이 틀렸습니다: {part.strip()!r}")
+        out.add(d)
+    return frozenset(out)
+
+
 def _b64(part: str) -> bytes:
     if not re.fullmatch(r"[A-Za-z0-9_-]*", part):
         raise ValueError("base64url")
@@ -219,15 +235,18 @@ def scope_of(meta: dict, p: Principal) -> str | None:
 
 class AuthGate:
     def __init__(self, *, supabase_url: str, allowed: frozenset[str], admins: frozenset[str], signer: UrlSigner,
-                 jwks: JwksCache, job_meta: Callable[[str], dict | None], clock: Callable[[], float] = time.time, open_signup: bool = False) -> None:  # fmt: skip
+                 jwks: JwksCache, job_meta: Callable[[str], dict | None], clock: Callable[[], float] = time.time, open_signup: bool = False,
+                 allowed_domains: frozenset[str] = frozenset()) -> None:  # fmt: skip
         self.issuer = f"{supabase_url.rstrip('/')}/auth/v1"
         self.allowed, self.admins, self.signer, self.jwks, self.job_meta, self.clock = allowed | admins, admins, signer, jwks, job_meta, clock
-        self.open_signup = open_signup
+        self.open_signup, self.allowed_domains = open_signup, allowed_domains
 
     def principal(self, token: str) -> Principal:
         payload = verify_jwt(token, self.jwks, issuer=self.issuer, now=self.clock())
         email = payload["email"].strip().lower()
-        if email not in self.allowed and not (self.open_signup and email_verified(payload)):
+        # 허용 목록, 또는 이메일 인증을 마친 계정 중 공개 가입(AUTH_OPEN_SIGNUP)이거나 회사 도메인(ALLOWED_EMAIL_DOMAINS, 정확히 같은 도메인만)
+        by_domain = email.rpartition("@")[2] in self.allowed_domains
+        if email not in self.allowed and not ((self.open_signup or by_domain) and email_verified(payload)):
             raise ApiError("forbidden")
         return Principal(email=email, sub=payload["sub"], is_admin=email in self.admins)
 
@@ -281,7 +300,7 @@ def make_gate(settings, job_meta: Callable[[str], dict | None]) -> AuthGate:  # 
     secret = settings.auth_url_secret.get_secret_value().encode() if settings.auth_url_secret else secrets.token_bytes(32)  # 없으면 이 프로세스에서만 유효
     return AuthGate(supabase_url=url, allowed=allowed, admins=admins, signer=UrlSigner(secret, settings.auth_url_ttl_sec),
                     jwks=JwksCache(lambda: fetch_jwks_from(f"{url}/auth/v1/.well-known/jwks.json")), job_meta=job_meta,
-                    open_signup=bool(settings.auth_open_signup))  # fmt: skip
+                    open_signup=bool(settings.auth_open_signup), allowed_domains=split_domains(getattr(settings, "allowed_email_domains", "")))  # fmt: skip
 
 
 def job_meta_reader(root: Path) -> Callable[[str], dict | None]:

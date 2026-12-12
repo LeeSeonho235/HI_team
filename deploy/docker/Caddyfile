@@ -1,0 +1,39 @@
+# 앞단 프록시 (web 컨테이너). 화면 파일을 내보내고 /api 는 app 컨테이너로 넘긴다.
+# SITE_ADDRESS: 기본 :80 (http). 회사 인증서로 https 를 쓰려면 docs/Install.md 의 "https" 를 본다.
+{
+	admin off
+}
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# 업로드 상한(MAX_UPLOAD_MB 기본 30MB) + 여유. 서버도 같은 상한을 따로 확인한다
+	request_body {
+		max_size 40MB
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		X-Frame-Options SAMEORIGIN
+		-Server
+	}
+
+	handle /api/* {
+		# Caddy 가 X-Forwarded-For 에 실제 접속 주소를 넣고, app 은 그것으로 IP 별 속도 제한을 센다 (FORWARDED_ALLOW_IPS)
+		reverse_proxy app:8000 {
+			transport http {
+				read_timeout 10m
+				write_timeout 10m
+			}
+		}
+	}
+
+	handle {
+		root * /srv
+		@shell path / /index.html
+		header @shell Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

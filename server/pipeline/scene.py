@@ -200,7 +200,13 @@ def remotion_render(props_path: Path, public_dir: Path, out_mp4: Path) -> None:
         f"--public-dir={public_dir.resolve()}",
         f"--concurrency={render_concurrency()}",
     ]  # fmt: skip
-    limit = get_settings().render_timeout_sec
+    s = get_settings()
+    # 서버에 이미 있는 브라우저를 쓸 때만 (폐쇄망 설치형). 비우면 예전과 같은 명령이다 (Remotion 이 받아 둔 Chrome Headless Shell)
+    if s.render_browser_executable:
+        cmd.append(f"--browser-executable={s.render_browser_executable}")
+    if s.render_chrome_mode:
+        cmd.append(f"--chrome-mode={s.render_chrome_mode}")
+    limit = s.render_timeout_sec
     try:
         proc = run_limited(cmd, cwd=RENDERER_DIR, timeout=limit)
     except subprocess.TimeoutExpired:

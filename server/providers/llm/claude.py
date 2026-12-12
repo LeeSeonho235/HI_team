@@ -24,7 +24,7 @@ from pathlib import Path
 from pydantic import SecretStr, ValidationError
 
 from core import retry_hint
-from core.config import REPO_ROOT
+from core.config import REPO_ROOT, clean_base_url, get_settings
 from media import cost_log
 from providers.base import T
 
@@ -146,6 +146,7 @@ class ClaudeLLM:
         cache_dir: Path | None = None,
         cost_log_path: Path | None = None,
         http_post: HttpPost | None = None,
+        base_url: str | None = None,
     ) -> None:
         if model not in THINKING_BY_MODEL:
             raise LLMConfigError(
@@ -169,6 +170,10 @@ class ClaudeLLM:
         self.cache_dir = cache_dir or DEFAULT_CACHE_DIR
         self.cost_log_path = cost_log_path
         self._post = http_post or _urllib_post
+        try:  # 주소: 인자 > 설정(ANTHROPIC_BASE_URL) > 기본. 설정이 없으면 예전과 같은 주소다
+            self.base_url = clean_base_url(base_url if base_url is not None else get_settings().anthropic_base_url, BASE_URL)
+        except ValueError as e:
+            raise LLMConfigError(f"ANTHROPIC_BASE_URL: {e}") from None
         self.last_cached: bool | None = None
 
     def __repr__(self) -> str:
@@ -299,7 +304,7 @@ class ClaudeLLM:
             "content-type": "application/json",
         }
         try:
-            url, payload = f"{BASE_URL}/v1/messages", json.dumps(body, ensure_ascii=False).encode("utf-8")
+            url, payload = f"{self.base_url}/v1/messages", json.dumps(body, ensure_ascii=False).encode("utf-8")
             if timeout is None:
                 status, raw = self._post(url, headers, payload)
             else:

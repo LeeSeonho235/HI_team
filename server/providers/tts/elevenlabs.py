@@ -17,7 +17,7 @@ from pathlib import Path
 
 from pydantic import SecretStr
 
-from core.config import REPO_ROOT
+from core.config import REPO_ROOT, clean_base_url, get_settings
 from media import cost_log
 from providers.base import CharTimestamp, TTSResult
 
@@ -113,6 +113,7 @@ class ElevenLabsTTS:
         cache_dir: Path | None = None,
         cost_log_path: Path | None = None,
         http_post: HttpPost | None = None,
+        base_url: str | None = None,
     ) -> None:
         if isinstance(api_key, SecretStr):
             api_key = api_key.get_secret_value()
@@ -127,6 +128,10 @@ class ElevenLabsTTS:
         self.cache_dir = cache_dir or DEFAULT_CACHE_DIR
         self.cost_log_path = cost_log_path
         self._post = http_post or _urllib_post
+        try:  # 주소: 인자 > 설정(ELEVENLABS_BASE_URL) > 기본. 설정이 없으면 예전과 같은 주소다 (캐시 키에는 넣지 않는다: 같은 요청이면 같은 소리)
+            self.base_url = clean_base_url(base_url if base_url is not None else get_settings().elevenlabs_base_url, BASE_URL)
+        except ValueError as e:
+            raise TTSConfigError(f"ELEVENLABS_BASE_URL: {e}") from None
         # 마지막 호출 정보 (CLI 출력용)
         self.last_cached: bool | None = None
         self.last_duration_estimated: bool = False
@@ -183,7 +188,7 @@ class ElevenLabsTTS:
             self._log(chars, True, "cache", model_id)
             return TTSResult(audio_path.read_bytes(), meta["duration_sec"], stamps, 0.0)
 
-        url = f"{BASE_URL}/v1/text-to-speech/{voice_id}/with-timestamps?output_format={self.output_format}"
+        url = f"{self.base_url}/v1/text-to-speech/{voice_id}/with-timestamps?output_format={self.output_format}"
         headers = {"xi-api-key": self._api_key, "Content-Type": "application/json"}
         try:
             status, raw = self._post(url, headers, json.dumps(body, ensure_ascii=False).encode("utf-8"))

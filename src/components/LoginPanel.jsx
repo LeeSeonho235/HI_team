@@ -13,7 +13,8 @@ const GoogleLogo = () => (
 
 // 로그인 화면: Google 로 계속하기(google, 서버 설정에 supabase 주소가 있을 때만) + 이메일·비밀번호. signup(서버의 AUTH_OPEN_SIGNUP)이 켜졌을 때만 가입으로 바꾸는 링크가 보인다.
 // forbidden 이면 로그인은 됐지만 허용 목록에 없는 계정이라 안내와 로그아웃만 보여 준다.
-export default function LoginPanel({ forbidden, signup = false, google = false }) {
+// domains(서버의 ALLOWED_EMAIL_DOMAINS)가 있으면 가입 화면에 어느 회사 이메일로 가입하는지 한 줄로 알려 준다 (막는 것은 서버가 한다).
+export default function LoginPanel({ forbidden, signup = false, google = false, domains = [] }) {
   const [mode, setMode] = useState('login') // 'login' | 'signup'
   const [confirm, setConfirm] = useState('')
   const [sent, setSent] = useState(false)
@@ -117,6 +118,7 @@ export default function LoginPanel({ forbidden, signup = false, google = false }
       )}
       <form className="login-form" aria-labelledby="login-title" onSubmit={submit} noValidate>
         <h2 id="login-title" className="login-title">{signingUp ? '이메일로 가입하기' : '이메일로 로그인'}</h2>
+        {signingUp && domains.length > 0 && <p className="muted login-help">{`회사 이메일(${domains.map((d) => `@${d}`).join(', ')})로 가입해 주세요.`}</p>}
         {signingUp && <p className="muted login-help">{`비밀번호는 ${MIN_PASSWORD}자 이상으로 정해 주세요. 가입 뒤 메일로 인증 링크가 가요.`}</p>}
         <div className="field">
           <label htmlFor="login-email">이메일</label>

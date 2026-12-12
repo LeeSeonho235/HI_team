@@ -1,0 +1,18 @@
+# docker compose build 때 이미지로 보내지 않는 것 (키, 작업 결과, 설치물, 문서 그림)
+.git
+.github
+.claude
+.env
+.env.*
+!.env.example
+**/node_modules
+**/.venv
+**/__pycache__
+**/*.egg-info
+**/.pytest_cache
+dist
+tmp
+storage
+samples/media
+docs
+*.local

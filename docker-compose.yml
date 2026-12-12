@@ -1,0 +1,53 @@
+# 설치형 묶음 (docs/Install.md)
+#   처음:      cp .env.example .env   # 값을 채운다 (비워 두면 미리보기 mock 모드)
+#   켜기:      docker compose up -d --build
+#   점검:      docker compose exec app python -m api.doctor
+#   끄기:      docker compose down     (데이터 볼륨은 남는다)
+# 데이터는 이름 있는 볼륨 두 개에 있다: data(작업·사용량·용어 사전), cache(AI·음성 캐시). 백업은 docs/Install.md 참고.
+
+name: edustudio
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+    image: edustudio-app:${EDUSTUDIO_VERSION:-local}
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # 컨테이너 안의 경로와 주소는 여기서 고정한다 (.env 보다 우선)
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      JOBS_DIR: /data/jobs
+      REAL_STORAGE_DIR: /data/real
+      # app 포트는 밖에 열지 않고 web(Caddy)만 닿는다. Caddy 가 넣은 실제 접속 주소를 믿는다
+      FORWARDED_ALLOW_IPS: "*"
+    volumes:
+      - data:/data
+      - cache:/app/tmp
+    restart: unless-stopped
+    # 렌더용 Chrome 은 공유 메모리(/dev/shm)를 쓴다. Docker 기본 64MB 로는 큰 장면에서 멈출 수 있다
+    shm_size: "1gb"
+    # 렌더가 CPU·메모리를 많이 쓴다. 서버 사양에 맞게 조절 (docs/Install.md "서버 사양")
+    # cpus: "4"
+    # mem_limit: 8g
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/docker/web.Dockerfile
+    image: edustudio-web:${EDUSTUDIO_VERSION:-local}
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  data:
+  cache:
