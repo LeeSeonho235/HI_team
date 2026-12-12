@@ -16,6 +16,7 @@ def get_llm(settings: Settings | None = None) -> LLMProvider:
             model=settings.llm_model,
             max_tokens=settings.llm_max_tokens,
             max_input_chars=settings.llm_max_input_chars,
+            base_url=settings.anthropic_base_url,
         )
     return MockLLM()
 
@@ -28,6 +29,7 @@ def get_tts(settings: Settings | None = None) -> TTSProvider:
             max_chars=settings.tts_max_chars,
             model_id=settings.elevenlabs_model_id,
             output_format=settings.elevenlabs_output_format,
+            base_url=settings.elevenlabs_base_url,
         )
     return MockTTS()
 
@@ -46,4 +48,5 @@ def get_assist_llm(settings: Settings | None = None):  # noqa: ANN201
         max_tokens=settings.assist_max_tokens,
         max_input_chars=settings.assist_max_input_chars,
         allow_images=True,  # 사진 한 장 (api/scene_assist.py 가 줄여서 보낸다)
+        base_url=settings.openrouter_base_url,
     )

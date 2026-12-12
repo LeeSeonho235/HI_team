@@ -20,6 +20,7 @@ from pathlib import Path
 
 from pydantic import SecretStr
 
+from core.config import clean_base_url, get_settings
 from media import cost_log
 from providers.base import T
 from providers.llm.claude import (
@@ -59,6 +60,7 @@ class OpenRouterLLM:
         cost_log_path=None,
         http_post: HttpPost | None = None,
         allow_images: bool = False,
+        base_url: str | None = None,
     ) -> None:
         if isinstance(api_key, SecretStr):
             api_key = api_key.get_secret_value()
@@ -75,6 +77,10 @@ class OpenRouterLLM:
         self.cost_log_path = cost_log_path
         self.allow_images = allow_images
         self._post = http_post or _urllib_post
+        try:  # 주소: 인자 > 설정(OPENROUTER_BASE_URL) > 기본. 설정이 없으면 예전과 같은 주소다
+            self.base_url = clean_base_url(base_url if base_url is not None else get_settings().openrouter_base_url, BASE_URL)
+        except ValueError as e:
+            raise LLMConfigError(f"OPENROUTER_BASE_URL: {e}") from None
         self.last_cached: bool | None = False
 
     def __repr__(self) -> str:
@@ -133,7 +139,7 @@ class OpenRouterLLM:
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": [*parts, {"type": "text", "text": prompt}] if parts else prompt}],
         }
         headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
-        url, payload = f"{BASE_URL}/chat/completions", json.dumps(body, ensure_ascii=False).encode("utf-8")
+        url, payload = f"{self.base_url}/chat/completions", json.dumps(body, ensure_ascii=False).encode("utf-8")
         try:
             status, raw = self._post(url, headers, payload, timeout=timeout or DEFAULT_TIMEOUT_S)
         except LLMError:

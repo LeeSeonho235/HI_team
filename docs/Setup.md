@@ -1,6 +1,7 @@
 # 서버 설치와 운영 (운영 담당자용)
 
 README에 있던 설치·설정 안내를 옮긴 문서입니다. 웹으로 사용만 하는 사람은 [README](../README.md)를 보세요.
+회사 서버에 Docker 로 설치해 운영하려면(설치형, 폐쇄망 포함) [Install.md](Install.md)를 보세요.
 
 **필요한 것**: Python 3.12 이상, Node.js, pnpm, FFmpeg
 
@@ -53,10 +54,13 @@ npm run dev                                    # http://localhost:3007
 | `AUTH_REQUIRED` | 로그인 켜기 (기본 꺼짐) |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Supabase 주소와 공개 키. Google 로그인은 Supabase에서 Google 공급자를 켜면 화면에 버튼이 나옵니다 |
 | `ALLOWED_EMAILS`, `ADMIN_EMAILS` | 사용 허가 계정 / 관리자 계정 (쉼표로 구분) |
+| `ALLOWED_EMAIL_DOMAINS` | 회사 도메인(쉼표 구분). 이메일 인증을 마친 이 도메인 계정은 누구나 일반 사용자로 허용하고 화면에 가입을 엽니다. Supabase의 Confirm email이 켜져 있어야 안전합니다 |
 | `AUTH_OPEN_SIGNUP` | 이메일 인증을 마친 사람의 가입 허용. Supabase의 Confirm email이 켜져 있어야 안전합니다 |
 | `AUTH_URL_SECRET` | 영상·자막·PPT 다운로드 주소 서명 키 |
 | `USER_DAILY_CHARS`, `USER_DAILY_JOBS` | 계정별 하루 한도 (기본 2,000자 / 3회). 0 = 제한 없음 |
 | `GLOSSARY_MAX_ENTRIES` | 나만의 용어 사전 계정당 낱말 수 (기본 500) |
+
+AI 서비스 주소(`ANTHROPIC_BASE_URL`, `ELEVENLABS_BASE_URL`, `OPENROUTER_BASE_URL`)와 렌더용 브라우저(`RENDER_BROWSER_EXECUTABLE`, `RENDER_CHROME_MODE`)는 [Install.md](Install.md) 4절을, 설치 점검은 `cd server && .venv/bin/python -m api.doctor` 를 보세요.
 
 그 밖의 설정(`DATABASE_URL`, `CORS_ORIGINS`, 렌더 제한 시간, 목소리 속도·안정성, 동시 작업 수 등)은 `server/core/config.py`와 `server/api/settings.py`를 참고하세요.
 

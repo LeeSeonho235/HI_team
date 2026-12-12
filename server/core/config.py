@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # server/core/config.py -> 저장소 루트. 실행 위치와 무관하게 루트의 .env, tmp/ 를 가리킨다.
@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     elevenlabs_api_key: SecretStr | None = None
     # AI 도우미 (대본 수정 화면). 아래 LLM_* 설정과 따로 둔다 (기존 LLM_MODEL 은 그대로). 키는 .env 의 OPENROUTER_API_KEY 에서만 읽는다
     openrouter_api_key: SecretStr | None = None
+    # AI 서비스 주소. 회사 AI 게이트웨이·프록시를 거쳐야 할 때만 바꾼다 (같은 API 형식이어야 한다). 비우면 아래 기본 주소 그대로다 (docs/Install.md)
+    anthropic_base_url: str = "https://api.anthropic.com"
+    elevenlabs_base_url: str = "https://api.elevenlabs.io"
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
 
     # LLM 안전장치: 모델(개발용 저렴한 모델), 출력 토큰 상한, 한 번 호출의 입력 글자 수 상한
     llm_model: str = "claude-haiku-5-5"
@@ -56,6 +60,15 @@ class Settings(BaseSettings):
 
     # 렌더: Remotion 동시 작업 수 (Chrome 탭 수). 비우면 min(2, 코어 수). Remotion 기본값(코어의 절반, 최대 8)은 쓰지 않는다
     render_concurrency: int | None = None
+    # 렌더용 브라우저: 비우면 Remotion 이 renderer/node_modules/.remotion 에 받아 둔 Chrome Headless Shell (없으면 첫 렌더 때 인터넷에서 받는다).
+    # 폐쇄망에서 서버에 이미 있는 Chrome 을 쓰려면 실행 파일 경로를, 일반 Chrome(Chrome for Testing)이면 모드도 chrome-for-testing 으로 (docs/Install.md)
+    render_browser_executable: str | None = None
+    render_chrome_mode: Literal["headless-shell", "chrome-for-testing"] | None = None
+
+    @field_validator("render_browser_executable", "render_chrome_mode", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, v):  # noqa: ANN001, ANN206  (.env 에 이름만 적어 둔 빈 값은 설정하지 않은 것으로)
+        return None if isinstance(v, str) and not v.strip() else v
     # 렌더·합치기(ffmpeg) 제한 시간(초). 넘으면 프로세스 그룹째 죽이고 실패 처리. 0 이면 제한 없음
     render_timeout_sec: int = 600
     concat_timeout_sec: int = 300
@@ -65,6 +78,16 @@ class Settings(BaseSettings):
 
 def get_settings() -> Settings:
     return Settings()
+
+
+def clean_base_url(url: str | None, default: str) -> str:
+    """AI 서비스 주소를 정리한다. 비어 있으면 default, http(s) 가 아니면 ValueError. 끝의 / 는 뗀다 (경로를 붙여 쓰므로)."""
+    u = (url or "").strip().rstrip("/")
+    if not u:
+        return default
+    if not u.startswith(("https://", "http://")) or any(c in u for c in " \t\r\n?#"):
+        raise ValueError("AI 서비스 주소는 http:// 또는 https:// 로 시작하고 빈칸·?·# 이 없어야 합니다")
+    return u
 
 
 def resolve_voice(arg: str | None) -> str | None:

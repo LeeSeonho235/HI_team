@@ -530,7 +530,7 @@ export default function App() {
   if (!auth.ready) {
     main = null // 로그인 확인 중: 빈 화면 (상단 바도 이때까지 감춰 둔다, TopNav ready)
   } else if (needLogin) {
-    main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} google={Boolean(config && config.auth && config.auth.supabase_url)} />
+    main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} google={Boolean(config && config.auth && config.auth.supabase_url)} domains={(config && config.auth && Array.isArray(config.auth.signup_domains) && config.auth.signup_domains) || []} />
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
   } else if (mypage) {
