@@ -163,6 +163,41 @@ def test_start_is_refused_when_auth_required_but_not_configured(tmp_path):
             create_app(settings, manager=JobManager(settings, pipeline_run_fn(FakeRender())))
 
 
+@pytest.mark.parametrize("env", ["prod", "production", " PROD ", "Production"])
+def test_start_is_refused_in_prod_when_login_is_off_even_in_mock_mode(tmp_path, env):
+    settings = ApiSettings(_env_file=None, jobs_dir=tmp_path / "j", env=env)
+    assert settings.is_prod() and not settings.auth_enabled() and not settings.real_enabled()  # mock 모드
+    with pytest.raises(ValueError) as e:
+        create_app(settings, manager=JobManager(settings, pipeline_run_fn(FakeRender())))
+    msg = str(e.value)
+    assert "시작을 거절" in msg and f"ENV={env.strip()}" in msg  # 이유
+    assert "AUTH_REQUIRED=1" in msg and "SUPABASE_URL" in msg and "ADMIN_EMAILS" in msg and "ENV=dev" in msg  # 고치는 방법
+
+
+def test_prod_from_the_environment_variable_is_refused_too(tmp_path, monkeypatch):
+    monkeypatch.setenv("ENV", "prod")
+    settings = ApiSettings(_env_file=None, jobs_dir=tmp_path / "j")
+    assert settings.is_prod()
+    with pytest.raises(ValueError, match="AUTH_REQUIRED=1"):
+        create_app(settings, manager=JobManager(settings, pipeline_run_fn(FakeRender())))
+
+
+@pytest.mark.parametrize("env", [None, "dev", "", "staging", "prod-test"])
+def test_outside_prod_login_off_still_starts(tmp_path, env):
+    app, manager, settings = make(tmp_path, **({} if env is None else {"env": env}))
+    assert not settings.is_prod() and not settings.auth_enabled()
+    with TestClient(app) as c:
+        assert c.get("/api/health").status_code == 200
+
+
+def test_prod_with_login_configured_starts(tmp_path):
+    e = Env(tmp_path, env="prod")
+    assert e.settings.is_prod() and e.settings.auth_enabled()
+    with e.client() as c:
+        assert c.get("/api/health").status_code == 200
+        assert c.get("/api/jobs").status_code == 401  # 로그인이 켜져 있다
+
+
 # ---------------------------------------------------------------- 앱: 켜짐
 
 

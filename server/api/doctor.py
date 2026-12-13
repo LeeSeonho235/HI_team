@@ -200,6 +200,9 @@ def check_settings(api, core: Settings) -> list[Check]:  # noqa: ANN001  (api: A
             ways = [w for w, on in (("허용 이메일", auth.split_emails(api.allowed_emails)), ("회사 도메인 " + ", ".join(sorted(domains)), domains),
                                     ("공개 가입", api.auth_open_signup)) if on]  # fmt: skip
             out.append(Check(OK, "로그인", "켜짐 — " + " · ".join(ways)))
+    elif api.is_prod():  # api/auth.py require_login_in_prod 와 같은 조건 (mock 이어도)
+        out.append(Check(FAIL, "로그인", f"ENV={api.env.strip()} 인데 꺼져 있어요 — 서버가 시작을 거절해요. "
+                                       "AUTH_REQUIRED=1 과 SUPABASE_URL, ADMIN_EMAILS 를 넣으세요 (운영 서버가 아니면 ENV=dev)"))  # fmt: skip
     else:
         out.append(Check(WARN, "로그인", "꺼져 있어요 — 누구나 모든 작업을 볼 수 있어요. 사내 설치여도 AUTH_REQUIRED=1 을 권장해요"))
 

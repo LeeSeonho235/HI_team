@@ -191,6 +191,7 @@ def create_app(
 ) -> FastAPI:
     settings = settings or ApiSettings()
     origins = settings.origins()  # 와일드카드면 여기서 예외 (시작 거절)
+    auth.require_login_in_prod(settings)  # 운영(ENV=prod)인데 로그인이 꺼져 있으면 여기서 예외 (시작 거절, mock 이어도)
     manager = manager or JobManager(settings, thumb_fn=lambda d: make_thumb(d))  # 서버가 직접 만든 관리자만 썸네일을 만든다 (테스트가 주는 manager 는 그대로)
     store = manager.store
 
