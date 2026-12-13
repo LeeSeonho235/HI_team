@@ -14,6 +14,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from core.proc import child_env
+
 SLIDE_PX = 1920  # 그림 폭 (renderer 캔버스와 같다)
 CONVERT_TIMEOUT_SEC = 240
 PAGE_TIMEOUT_SEC = 60
@@ -28,7 +30,7 @@ class SlideRenderResult:
 
 def _pdf_pages(pdf: Path) -> int | None:
     try:
-        out = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True, timeout=PAGE_TIMEOUT_SEC).stdout
+        out = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True, timeout=PAGE_TIMEOUT_SEC, env=child_env()).stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
     for line in out.splitlines():
@@ -53,7 +55,7 @@ def render_slide_pngs(pptx: Path, out_dir: Path, slides: list[int], slide_count:
         cmd = [soffice, f"-env:UserInstallation={(work / 'profile').as_uri()}", "--headless", "--norestore",
                "--convert-to", PDF_FILTER, "--outdir", str(work), str(src)]  # fmt: skip
         try:
-            subprocess.run(cmd, capture_output=True, timeout=CONVERT_TIMEOUT_SEC, check=False)
+            subprocess.run(cmd, capture_output=True, timeout=CONVERT_TIMEOUT_SEC, check=False, env=child_env())
         except (OSError, subprocess.TimeoutExpired):
             res.reason = "convert_failed"
             return res
@@ -71,7 +73,7 @@ def render_slide_pngs(pptx: Path, out_dir: Path, slides: list[int], slide_count:
             try:
                 subprocess.run([pdftoppm, "-png", "-singlefile", "-f", str(n), "-l", str(n), "-scale-to-x", str(SLIDE_PX),
                                 "-scale-to-y", "-1", str(pdf), str(prefix)],
-                               capture_output=True, timeout=PAGE_TIMEOUT_SEC, check=False)  # fmt: skip
+                               capture_output=True, timeout=PAGE_TIMEOUT_SEC, check=False, env=child_env())  # fmt: skip
             except (OSError, subprocess.TimeoutExpired):
                 continue
             png = prefix.with_suffix(".png")

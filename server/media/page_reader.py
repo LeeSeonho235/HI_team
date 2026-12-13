@@ -17,6 +17,8 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from core.proc import child_env
+
 PROMPT_VERSION = "read-pages-v1"
 BUNDLE_PAGES = 5
 MAX_PAGES = 60
@@ -83,7 +85,7 @@ def load_read_pages(read_dir: Path | None, sha: str) -> list[str] | None:
 
 def _page_count(pdf: Path) -> int:
     try:
-        r = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, timeout=PDF_TIMEOUT_S)
+        r = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, timeout=PDF_TIMEOUT_S, env=child_env())
     except (FileNotFoundError, subprocess.TimeoutExpired):
         raise PageReadError("pdf_unreadable", "pdfinfo 를 실행하지 못함") from None
     m = re.search(rb"^Pages:\s+(\d+)", r.stdout, re.M)
@@ -99,6 +101,7 @@ def _render(pdf: Path, first: int, last: int, out_dir: Path) -> list[str]:
             ["pdftoppm", "-jpeg", "-scale-to", str(SCALE_TO), "-f", str(first), "-l", str(last), str(pdf), str(out_dir / "p")],
             capture_output=True,
             timeout=PDF_TIMEOUT_S,
+            env=child_env(),
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         raise PageReadError("pdf_convert_failed", "pdftoppm 을 실행하지 못함") from None

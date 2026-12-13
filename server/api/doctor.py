@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.config import REPO_ROOT, Settings, clean_base_url
+from core.proc import child_env
 
 OK, WARN, FAIL = "정상", "주의", "문제"
 RENDERER_DIR = REPO_ROOT / "renderer"
@@ -67,7 +68,7 @@ def check_tools(which: Callable[[str], str | None] = shutil.which, slide_images:
 def check_fonts(run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> list[Check]:
     """LibreOffice 가 슬라이드 그림을 그릴 때 쓰는 한글 글꼴 (영상 화면 글꼴 Pretendard 는 렌더러에 들어 있다)."""
     try:
-        r = run(["fc-list", ":lang=ko", "family"], capture_output=True, text=True, timeout=20)
+        r = run(["fc-list", ":lang=ko", "family"], capture_output=True, text=True, timeout=20, env=child_env())
     except (OSError, subprocess.TimeoutExpired):
         return [Check(WARN, "한글 글꼴", "fc-list 를 실행하지 못해 확인하지 못했어요 (fontconfig)")]
     families = {line.strip() for line in r.stdout.splitlines() if line.strip()}
@@ -97,7 +98,7 @@ def check_renderer(renderer_dir: Path = RENDERER_DIR, browser_executable: str | 
     if ready:
         out.append(Check(OK, "렌더러 패키지", "renderer/node_modules 준비됨"))
         try:  # 장면을 합치고 길이를 재는 FFmpeg 는 렌더러에 들어 있는 것이다 (pipeline/lecture.py)
-            r = run(["npx", "remotion", "ffmpeg", "-version"], cwd=renderer_dir, capture_output=True, text=True, timeout=60)
+            r = run(["npx", "remotion", "ffmpeg", "-version"], cwd=renderer_dir, capture_output=True, text=True, timeout=60, env=child_env())
             first = (r.stdout or "").splitlines()[0] if r.returncode == 0 and r.stdout else ""
             out.append(Check(OK, "렌더러 FFmpeg", first[:60]) if first.startswith("ffmpeg") else Check(FAIL, "렌더러 FFmpeg", f"실행되지 않아요 (exit {r.returncode})"))
         except (OSError, subprocess.TimeoutExpired) as e:
