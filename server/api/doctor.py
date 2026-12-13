@@ -166,6 +166,7 @@ def _has(secret) -> bool:  # noqa: ANN001
 
 def check_settings(api, core: Settings) -> list[Check]:  # noqa: ANN001  (api: ApiSettings)
     from api import auth
+    from api.settings import PROD_ENVS
 
     out = []
     try:
@@ -205,6 +206,9 @@ def check_settings(api, core: Settings) -> list[Check]:  # noqa: ANN001  (api: A
                                        "AUTH_REQUIRED=1 과 SUPABASE_URL, ADMIN_EMAILS 를 넣으세요 (운영 서버가 아니면 ENV=dev)"))  # fmt: skip
     else:
         out.append(Check(WARN, "로그인", "꺼져 있어요 — 누구나 모든 작업을 볼 수 있어요. 사내 설치여도 AUTH_REQUIRED=1 을 권장해요"))
+    if (api.env or "").strip().lower() not in {"", "dev"} | PROD_ENVS:  # 빈 값은 dev 로 본다. 오타(prd, live)면 운영 검사가 조용히 꺼진다
+        out.append(Check(WARN, "ENV", f"ENV={api.env.strip()[:40]} 은 dev·prod·production 이 아니라 dev 처럼 동작해요 "
+                                      "(운영 서버의 로그인 필수 검사가 꺼져 있어요). 운영 서버면 ENV=prod, 아니면 ENV=dev 로 쓰세요"))  # fmt: skip
 
     if api.web_allow_real or api.web_real_auto:
         missing = [n for n, ok in (("ANTHROPIC_API_KEY", _has(core.anthropic_api_key)), ("ELEVENLABS_API_KEY", _has(core.elevenlabs_api_key)),

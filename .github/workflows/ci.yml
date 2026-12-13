@@ -1,10 +1,12 @@
-# PR 마다 자동 확인: 서버 pytest 전체, 화면(npm test·lint·빌드), 렌더러 타입 검사. 세 작업은 동시에 돈다.
+# PR 마다(그리고 main 에 push 될 때) 자동 확인: 서버 pytest 전체, 화면(npm test·lint·빌드), 렌더러 타입 검사. 세 작업은 동시에 돈다.
 # 진짜 API 키 없이 mock 으로만 돈다: GitHub Secrets 를 쓰지 않고, AI 서비스 주소도 막는다 (비용 0원).
 # 설치형 Docker 묶음 확인은 docker-check.yml 이 따로 한다 (설치 관련 파일이 바뀐 PR 에서만). 여기서는 Docker 를 쓰지 않는다.
 # package.json 은 바꾸지 않는다: 필요한 명령은 아래에 직접 쓴다. 공개 dist/ 는 만들지 않는다 (빌드는 임시 폴더로).
 name: ci
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -38,13 +40,13 @@ jobs:
             printf '0.0.0.0 %s\n:: %s\n' "$h" "$h" | sudo tee -a /etc/hosts > /dev/null
           done
 
-      # PDF 테스트 27개가 pdftotext·pdftoppm 을 쓴다 (없으면 건너뛴다). LibreOffice 는 테스트 1개뿐이라 깔지 않는다 (건너뜀)
+      # PDF 테스트가 pdftotext·pdftoppm 을 쓴다 (없으면 건너뛴다). LibreOffice 를 쓰는 테스트는 적어서 깔지 않는다 (건너뜀)
       - name: poppler 설치
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends poppler-utils
 
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2  # setup-uv 는 v8 부터 v10 같은 짧은 태그를 두지 않는다 (전체 버전으로 고정)
         with:
           enable-cache: true
           cache-dependency-glob: server/pyproject.toml
