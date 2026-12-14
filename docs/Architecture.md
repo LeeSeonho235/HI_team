@@ -1174,6 +1174,7 @@ PPT 업로드는 그대로 바로 mock으로 만든다. 진짜 실행은 **끝�
 | 변수 | 기본 | 설명 |
 |------|------|------|
 | `AUTH_REQUIRED` | 꺼짐 | 켜면 `/api/health`, `/api/config`, 서명 주소 외 모든 `/api/*`가 로그인을 요구한다. 설정이 빠졌으면(`SUPABASE_URL`이 https가 아님, `ADMIN_EMAILS` 없음) **시작을 거절**한다 |
+| `ENV` | `dev` | `prod` 또는 `production`(대소문자·앞뒤 공백 무시)이면 운영 서버로 보고, `AUTH_REQUIRED`가 꺼져 있으면 mock 모드여도 **시작을 거절**한다(`api/auth.py` `require_login_in_prod`). 빈 값은 `dev`와 같다. 그 밖의 값은 `dev`처럼 동작하고 `api.doctor`가 `[주의]`로 알린다. mock·실제 실행과는 무관하다 |
 | `SUPABASE_URL` | 없음 | `https://<프로젝트>.supabase.co`. JWKS(`/auth/v1/.well-known/jwks.json`)와 발급자(`/auth/v1`) 확인에 쓴다 |
 | `SUPABASE_ANON_KEY` | 없음 | 공개 키(브라우저 로그인용). `/api/config`의 `auth`로 화면에 전달한다. **service role 키는 서버·화면 어디에도 두지 않는다** |
 | `ALLOWED_EMAILS`, `ADMIN_EMAILS` | 없음 | 쉼표 구분(대소문자 무시). 환경변수로만 읽고 코드·테스트·문서에 실제 이메일을 쓰지 않는다. 관리자는 허용 목록에 없어도 된다. 목록에 없는 계정은 403 `forbidden` |
@@ -1633,6 +1634,6 @@ cd server
 ## 13. 비용 관리
 
 - 외부 호출 `JOB.cost_usd` 기록 → 버전·강의 합계 (P4)
-- `ENV=dev`면 Mock 강제, 실제 호출은 `--real` 또는 UI 토글
+- 기본은 Mock(`PROVIDER_MODE=mock`). 실제 호출은 CLI의 `--llm real`·`--tts real`, 또는 웹의 진짜 실행(`WEB_ALLOW_REAL` + `WEB_ADMIN_TOKEN`, 11-6)일 때만 열린다. `ENV`는 Mock·실제와 무관하다(`ENV=prod`는 로그인 필수 검사에만 쓰인다, 11-6 "로그인")
 - TTS 캐시 키 `sha256(normalized_text + voice_id + settings)` — 큐 마커 위치만 바뀌면 TTS 재호출 없이 cue만 재계산
 - 비전 분석은 슬라이드당 1회, 결과 캐시

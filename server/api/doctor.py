@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.config import REPO_ROOT, Settings, clean_base_url
+from core.proc import child_env
 
 OK, WARN, FAIL = "정상", "주의", "문제"
 RENDERER_DIR = REPO_ROOT / "renderer"
@@ -67,7 +68,7 @@ def check_tools(which: Callable[[str], str | None] = shutil.which, slide_images:
 def check_fonts(run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> list[Check]:
     """LibreOffice 가 슬라이드 그림을 그릴 때 쓰는 한글 글꼴 (영상 화면 글꼴 Pretendard 는 렌더러에 들어 있다)."""
     try:
-        r = run(["fc-list", ":lang=ko", "family"], capture_output=True, text=True, timeout=20)
+        r = run(["fc-list", ":lang=ko", "family"], capture_output=True, text=True, timeout=20, env=child_env())
     except (OSError, subprocess.TimeoutExpired):
         return [Check(WARN, "한글 글꼴", "fc-list 를 실행하지 못해 확인하지 못했어요 (fontconfig)")]
     families = {line.strip() for line in r.stdout.splitlines() if line.strip()}
@@ -97,7 +98,7 @@ def check_renderer(renderer_dir: Path = RENDERER_DIR, browser_executable: str | 
     if ready:
         out.append(Check(OK, "렌더러 패키지", "renderer/node_modules 준비됨"))
         try:  # 장면을 합치고 길이를 재는 FFmpeg 는 렌더러에 들어 있는 것이다 (pipeline/lecture.py)
-            r = run(["npx", "remotion", "ffmpeg", "-version"], cwd=renderer_dir, capture_output=True, text=True, timeout=60)
+            r = run(["npx", "remotion", "ffmpeg", "-version"], cwd=renderer_dir, capture_output=True, text=True, timeout=60, env=child_env())
             first = (r.stdout or "").splitlines()[0] if r.returncode == 0 and r.stdout else ""
             out.append(Check(OK, "렌더러 FFmpeg", first[:60]) if first.startswith("ffmpeg") else Check(FAIL, "렌더러 FFmpeg", f"실행되지 않아요 (exit {r.returncode})"))
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -165,6 +166,7 @@ def _has(secret) -> bool:  # noqa: ANN001
 
 def check_settings(api, core: Settings) -> list[Check]:  # noqa: ANN001  (api: ApiSettings)
     from api import auth
+    from api.settings import PROD_ENVS
 
     out = []
     try:
@@ -199,8 +201,14 @@ def check_settings(api, core: Settings) -> list[Check]:  # noqa: ANN001  (api: A
             ways = [w for w, on in (("허용 이메일", auth.split_emails(api.allowed_emails)), ("회사 도메인 " + ", ".join(sorted(domains)), domains),
                                     ("공개 가입", api.auth_open_signup)) if on]  # fmt: skip
             out.append(Check(OK, "로그인", "켜짐 — " + " · ".join(ways)))
+    elif api.is_prod():  # api/auth.py require_login_in_prod 와 같은 조건 (mock 이어도)
+        out.append(Check(FAIL, "로그인", f"ENV={api.env.strip()} 인데 꺼져 있어요 — 서버가 시작을 거절해요. "
+                                       "AUTH_REQUIRED=1 과 SUPABASE_URL, ADMIN_EMAILS 를 넣으세요 (운영 서버가 아니면 ENV=dev)"))  # fmt: skip
     else:
         out.append(Check(WARN, "로그인", "꺼져 있어요 — 누구나 모든 작업을 볼 수 있어요. 사내 설치여도 AUTH_REQUIRED=1 을 권장해요"))
+    if (api.env or "").strip().lower() not in {"", "dev"} | PROD_ENVS:  # 빈 값은 dev 로 본다. 오타(prd, live)면 운영 검사가 조용히 꺼진다
+        out.append(Check(WARN, "ENV", f"ENV={api.env.strip()[:40]} 은 dev·prod·production 이 아니라 dev 처럼 동작해요 "
+                                      "(운영 서버의 로그인 필수 검사가 꺼져 있어요). 운영 서버면 ENV=prod, 아니면 ENV=dev 로 쓰세요"))  # fmt: skip
 
     if api.web_allow_real or api.web_real_auto:
         missing = [n for n, ok in (("ANTHROPIC_API_KEY", _has(core.anthropic_api_key)), ("ELEVENLABS_API_KEY", _has(core.elevenlabs_api_key)),

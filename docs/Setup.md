@@ -52,6 +52,7 @@ npm run dev                                    # http://localhost:3007
 | 이름 | 설명 |
 |------|------|
 | `AUTH_REQUIRED` | 로그인 켜기 (기본 꺼짐) |
+| `ENV` | 운영 서버면 `prod` (기본 `dev`). `ENV=prod`(또는 `production`)인데 `AUTH_REQUIRED`가 꺼져 있으면 서버가 시작을 거절합니다 (mock 모드여도 같음) |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Supabase 주소와 공개 키. Google 로그인은 Supabase에서 Google 공급자를 켜면 화면에 버튼이 나옵니다 |
 | `ALLOWED_EMAILS`, `ADMIN_EMAILS` | 사용 허가 계정 / 관리자 계정 (쉼표로 구분) |
 | `ALLOWED_EMAIL_DOMAINS` | 회사 도메인(쉼표 구분). 이메일 인증을 마친 이 도메인 계정은 누구나 일반 사용자로 허용하고 화면에 가입을 엽니다. Supabase의 Confirm email이 켜져 있어야 안전합니다 |

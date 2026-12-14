@@ -9,6 +9,11 @@ from core import models  # noqa: F401  (테이블 등록)
 from core.config import Settings
 from core.db import Base, make_session_factory
 
+# 셸에 ENV=prod 가 있어도 테스트가 깨지지 않게, 테스트 파일을 불러오기 전에(이 파일이 먼저 불린다) 지운다.
+# api/main.py 는 불러올 때 create_app() 을 돌리고(운영인데 로그인이 꺼져 있으면 시작 거절), 아래 isolated_settings 는 그보다 늦게 돈다.
+# 위 import 들은 불러올 때 설정을 읽지 않는다
+os.environ.pop("ENV", None)
+
 
 @pytest.fixture
 def session():

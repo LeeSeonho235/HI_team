@@ -100,6 +100,33 @@ def test_settings_default_is_mock_and_login_off_warns(tmp_path):
     assert doctor.FAIL not in levels(checks)
 
 
+def test_settings_prod_with_login_off_is_a_problem_even_in_mock_mode(tmp_path):
+    for env in ("prod", " Production "):  # 서버(create_app)와 같은 조건: 시작이 거절되므로 주의가 아니라 문제
+        checks = doctor.check_settings(api_settings(tmp_path, env=env), core_settings())
+        login = [c for c in checks if c.name == "로그인"]
+        assert [c.level for c in login] == [doctor.FAIL] and "시작을 거절" in login[0].detail and "AUTH_REQUIRED=1" in login[0].detail
+        assert levels(checks, "실제 AI 실행") == [doctor.OK]  # mock 모드여도
+    on = doctor.check_settings(api_settings(tmp_path, env="prod", auth_required=True, supabase_url="https://p.supabase.co",
+                                            admin_emails="admin@example.com", allowed_email_domains="corp.example.com"), core_settings())  # fmt: skip
+    assert levels(on, "로그인") == [doctor.OK]
+    for env in ("dev", "", "staging", "prod-test"):  # 운영이 아니면 예전처럼 주의
+        assert levels(doctor.check_settings(api_settings(tmp_path, env=env), core_settings()), "로그인") == [doctor.WARN]
+
+
+def test_settings_unknown_env_warns_because_it_runs_like_dev(tmp_path):
+    for env in ("staging", "prd", " LIVE ", "prod-test"):  # 오타·다른 이름이면 운영 검사(로그인 필수)가 조용히 꺼진다
+        checks = doctor.check_settings(api_settings(tmp_path, env=env), core_settings())
+        env_checks = [c for c in checks if c.name == "ENV"]
+        assert [c.level for c in env_checks] == [doctor.WARN]
+        assert f"ENV={env.strip()}" in env_checks[0].detail and "ENV=prod" in env_checks[0].detail and "ENV=dev" in env_checks[0].detail
+        assert levels(checks, "로그인") == [doctor.WARN] and doctor.FAIL not in levels(checks)  # dev 처럼 동작 (시작 거절 없음)
+    on = doctor.check_settings(api_settings(tmp_path, env="staging", auth_required=True, supabase_url="https://p.supabase.co",
+                                            admin_emails="admin@example.com", allowed_email_domains="corp.example.com"), core_settings())  # fmt: skip
+    assert levels(on, "ENV") == [doctor.WARN] and levels(on, "로그인") == [doctor.OK]  # 로그인이 켜져 있어도 알린다
+    for env in ("dev", "", "   ", "DEV", " dev ", "prod", "production", " Production "):  # 빈 값은 dev 로 본다
+        assert levels(doctor.check_settings(api_settings(tmp_path, env=env), core_settings()), "ENV") == []
+
+
 def test_settings_login_on_needs_admin_and_reports_domains(tmp_path):
     bad = doctor.check_settings(api_settings(tmp_path, auth_required=True, supabase_url="https://p.supabase.co"), core_settings())
     assert doctor.FAIL in levels(bad, "로그인") and levels(bad, "AUTH_URL_SECRET") == [doctor.WARN]

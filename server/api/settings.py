@@ -12,6 +12,7 @@ from core.config import REPO_ROOT
 LIMIT_FIELDS = ("real_daily_jobs", "real_max_scenes", "real_max_chars", "real_daily_chars", "real_edit_max_chars", "real_edit_max_count",
                 "speak_max_chars_per_job", "assist_user_daily_calls", "assist_daily_calls", "user_daily_chars", "user_daily_jobs", "real_daily_read_pages")
 OFF_WORDS = {"off", "none", "unlimited", "no"}
+PROD_ENVS = frozenset({"prod", "production"})  # ENV 가 이 값이면 운영 서버 (ApiSettings.is_prod)
 
 
 class ApiSettings(BaseSettings):
@@ -85,6 +86,10 @@ class ApiSettings(BaseSettings):
     glossary_storage_dir: Path | None = None  # 계정(회사) 용어집. 없으면 기본 작업 폴더일 때 storage/glossary, 다른 작업 폴더면 그 옆 glossary (테스트가 저장소를 건드리지 않게)
     glossary_max_entries: int = 500  # 계정 용어집 하나의 낱말 수 상한
 
+    # 운영 서버면 ENV=prod (또는 production, 대소문자·앞뒤 공백 무시). 운영인데 로그인(AUTH_REQUIRED)이 꺼져 있으면 시작을 거절한다
+    # (mock 모드여도 같다. api/auth.py require_login_in_prod). 기본 dev: 로컬 개발·테스트·파이프라인 CLI 는 이 검사에 걸리지 않는다
+    env: str = "dev"
+
     # 로그인(Supabase). 기본 꺼짐: 꺼져 있으면 응답, 작업 폴더, 카운터 파일이 바이트까지 예전과 같다 (api/auth.py, 문서 11-6 "로그인").
     # 허용 이메일과 관리자 이메일은 환경변수로만 읽는다 (코드, 테스트, 문서에 실제 이메일을 쓰지 않는다). service role 키는 어디에도 두지 않는다
     auth_required: bool = False
@@ -129,6 +134,9 @@ class ApiSettings(BaseSettings):
 
     def auth_enabled(self) -> bool:
         return bool(self.auth_required)
+
+    def is_prod(self) -> bool:
+        return (self.env or "").strip().lower() in PROD_ENVS
 
     def origins(self) -> list[str]:
         items = [o.strip() for o in self.cors_origins.split(",") if o.strip()]

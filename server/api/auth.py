@@ -289,6 +289,18 @@ class AuthGate:
         return walk(body)
 
 
+def require_login_in_prod(settings) -> None:  # noqa: ANN001  (settings: ApiSettings)
+    """운영 환경(ENV=prod/production)인데 로그인(AUTH_REQUIRED)이 꺼져 있으면 시작을 거절한다.
+    mock 모드여도 거절한다: 로그인은 AI 비용이 아니라 올린 파일·작업·대본을 남이 보지 못하게 막는 장치다."""
+    if settings.is_prod() and not settings.auth_enabled():
+        raise ValueError(
+            f"서버 시작을 거절합니다: 운영 환경(ENV={settings.env.strip()})인데 로그인(AUTH_REQUIRED)이 꺼져 있어 "
+            "누구나 모든 작업과 대본을 볼 수 있습니다. "
+            "고치는 방법: .env 에 AUTH_REQUIRED=1 과 SUPABASE_URL(https), ADMIN_EMAILS 를 넣고 다시 켜세요 "
+            '(docs/Install.md 5장 "로그인"). 운영 서버가 아니면 ENV=dev 로 두세요.'
+        )
+
+
 def make_gate(settings, job_meta: Callable[[str], dict | None]) -> AuthGate:  # noqa: ANN001
     """설정에서 AuthGate 를 만든다. 필요한 설정이 빠졌으면 시작을 거절한다 (로그인이 켜졌는데 조용히 열려 있으면 안 된다)."""
     url = (settings.supabase_url or "").strip().rstrip("/")

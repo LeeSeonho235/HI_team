@@ -1,0 +1,113 @@
+# PR 마다(그리고 main 에 push 될 때) 자동 확인: 서버 pytest 전체, 화면(npm test·lint·빌드), 렌더러 타입 검사. 세 작업은 동시에 돈다.
+# 진짜 API 키 없이 mock 으로만 돈다: GitHub Secrets 를 쓰지 않고, AI 서비스 주소도 막는다 (비용 0원).
+# 설치형 Docker 묶음 확인은 docker-check.yml 이 따로 한다 (설치 관련 파일이 바뀐 PR 에서만). 여기서는 Docker 를 쓰지 않는다.
+# package.json 은 바꾸지 않는다: 필요한 명령은 아래에 직접 쓴다. 공개 dist/ 는 만들지 않는다 (빌드는 임시 폴더로).
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:  # 같은 PR 에 새로 push 하면 앞 실행은 멈춘다
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:  # 진짜 실행이 켜질 수 없게 (테스트는 conftest 가 설정 환경변수를 지우고 .env 도 읽지 않는다)
+  PROVIDER_MODE: mock
+  WEB_ALLOW_REAL: "0"
+  WEB_REAL_AUTO: "0"
+  ANTHROPIC_API_KEY: ""
+  ELEVENLABS_API_KEY: ""
+  OPENROUTER_API_KEY: ""
+
+jobs:
+  server:
+    name: 서버 pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: 진짜 AI 서비스 주소 막기 (실수로 불러도 밖으로 나가지 않게)
+        run: |
+          for h in api.anthropic.com api.elevenlabs.io openrouter.ai; do
+            printf '0.0.0.0 %s\n:: %s\n' "$h" "$h" | sudo tee -a /etc/hosts > /dev/null
+          done
+
+      # PDF 테스트가 pdftotext·pdftoppm 을 쓴다 (없으면 건너뛴다). LibreOffice 를 쓰는 테스트는 적어서 깔지 않는다 (건너뜀)
+      - name: poppler 설치
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends poppler-utils
+
+      - uses: astral-sh/setup-uv@v10.4.2  # setup-uv 는 v8 부터 v10 같은 짧은 태그를 두지 않는다 (전체 버전으로 고정)
+        with:
+          enable-cache: true
+          cache-dependency-glob: server/pyproject.toml
+
+      # uv.lock 이 없어 pyproject.toml 범위 안의 최신판이 깔린다. 병렬 실행용 pytest-xdist 는 여기서만 더한다
+      - name: 서버 의존성 설치
+        working-directory: server
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e ".[dev]" pytest-xdist
+
+      # --dist loadfile: 같은 파일의 테스트는 한 작업자가 돈다. -rs: 건너뛴 테스트와 이유를 보여 준다
+      - name: pytest 전체 (병렬)
+        working-directory: server
+        run: .venv/bin/python -m pytest -n auto --dist loadfile -q -rs
+
+  web:
+    name: 화면 test·lint·빌드
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run lint
+
+      - name: 빌드 (임시 폴더로, 공개 dist/ 는 만들지 않는다)
+        run: npx vite build --outDir "$RUNNER_TEMP/web-dist" --emptyOutDir
+
+  renderer:
+    name: 렌더러 타입 검사
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.28.0  # deploy/docker/Dockerfile 과 같은 버전
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: renderer/pnpm-lock.yaml
+
+      - name: 렌더러 의존성 설치
+        working-directory: renderer
+        run: pnpm install --frozen-lockfile
+
+      - name: 타입 검사 (tsc, noEmit 이라 파일을 쓰지 않는다)
+        working-directory: renderer
+        run: pnpm run typecheck

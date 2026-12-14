@@ -25,6 +25,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from core.proc import child_env
+
 CHUNK_MAX = 800
 HEADING_MAX = 40  # TXT·PDF 에서 제목으로 볼 줄의 최대 길이
 PDF_TIMEOUT_S = 30
@@ -193,7 +195,7 @@ def text_sections(text: str) -> list[Section]:
 def pdf_pages(path: Path, max_pages: int) -> tuple[list[str], int]:
     """pdftotext 로 쪽마다 글을 읽는다 (셸 없이, 시간 제한). (쪽별 글, 전체 쪽 수) 를 돌려준다."""
     try:
-        info = subprocess.run(["pdfinfo", str(path)], capture_output=True, timeout=PDF_TIMEOUT_S)
+        info = subprocess.run(["pdfinfo", str(path)], capture_output=True, timeout=PDF_TIMEOUT_S, env=child_env())
         if info.returncode != 0:
             raise SourceReadError("pdf_unreadable", info.stderr.decode("utf-8", "replace").strip()[:200])
         m = re.search(rb"^Pages:\s+(\d+)", info.stdout, re.M)
@@ -205,6 +207,7 @@ def pdf_pages(path: Path, max_pages: int) -> tuple[list[str], int]:
             ["pdftotext", "-enc", "UTF-8", "-f", "1", "-l", str(last), str(path), "-"],
             capture_output=True,
             timeout=PDF_TIMEOUT_S,
+            env=child_env(),
         )
     except FileNotFoundError:
         raise SourceReadError("pdf_unreadable", "pdftotext/pdfinfo 가 없습니다") from None
