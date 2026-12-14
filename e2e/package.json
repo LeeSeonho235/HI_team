@@ -1,0 +1,14 @@
+{
+  "name": "edustudio-e2e",
+  "private": true,
+  "type": "module",
+  "description": "브라우저 E2E 테스트 (Playwright). 루트 package.json 과 따로 설치한다: cd e2e && npm ci",
+  "scripts": {
+    "test": "playwright test",
+    "fixtures": "../server/.venv/bin/python fixtures/make_fixtures.py",
+    "install-browser": "playwright install chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}
