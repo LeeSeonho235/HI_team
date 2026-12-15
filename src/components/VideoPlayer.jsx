@@ -22,7 +22,7 @@ import './VideoPlayer.css'
 // - 진행바는 장면 길이대로 칸을 나눈다(칸 사이 3px). 마우스를 올리거나 끄는 동안 작은 화면·장면 이름·시간을 띄운다 (lib/playerPreview).
 // props: videoRef (부모가 영상 위치를 직접 옮길 때도 쓴다), videoKey (<video key>, 바뀌면 새 영상), className (<video> 의 class),
 //        src (영상 주소. videoKey 가 같은데 src 만 바뀌면(서명 주소를 다시 받음) <video> 를 그대로 두고 주소만 바꿔 재생 위치·재생 상태·배속을 이어 간다),
-//        min·max (⟲ ⟳·J·L·←→ 가 옮길 수 있는 범위: 대본 수정 화면은 지금 씬 안. 진행바는 영상 전체), 나머지는 <video> 에 그대로 (src, onTimeUpdate …)
+//        min·max (⟲ ⟳·J·L·←→ 가 옮길 수 있는 범위. 진행바는 영상 전체), onJump(t): 사용자가 진행바를 놓거나 건너뛰기로 옮긴 시각, 나머지는 <video> 에 그대로 (src, onTimeUpdate …)
 //        chapters ([{title, start}], 서버의 장면 경계. 없으면 한 줄 진행바), preview ({url, version, interval, count, cols}, 서버의 작은 화면 스프라이트. 없으면 시간 글자만)
 // 고른 배속은 이 브라우저의 localStorage(video:rate)에 남겨 결과 화면 ↔ 대본 수정 화면, 새로고침에도 그대로.
 const readRate = () => { try { return parseRate(window.localStorage.getItem(RATE_KEY)) } catch { return 1 } }
@@ -74,7 +74,7 @@ const FullIcon = ({ exit }) => (
 
 // subtitle: {open, controls, onToggle} 를 넘기면 배속 버튼 왼쪽에 자막 버튼 (대본 수정 화면만). 전체 화면에서는 숨긴다 (자막 칸이 영상 밖에 있어서)
 // layout: {open, blocked, controls, onToggle} 를 넘기면 자막 버튼 바로 왼쪽에 [화면 배치] 버튼 (LayoutButton.jsx). 전체 화면에서는 숨긴다
-export default function VideoPlayer({ videoRef, videoKey, src, className = 'video', min, max, children, onRetry, onError, subtitle, layout, chapters, preview, ...videoProps }) {
+export default function VideoPlayer({ videoRef, videoKey, src, className = 'video', min, max, children, onRetry, onError, onJump, subtitle, layout, chapters, preview, ...videoProps }) {
   // <video> 에 처음 붙인 주소: videoKey 가 바뀔 때(새 영상)만 지금 src 로 바꾼다. 같은 영상의 주소 바꾸기는 아래 효과가 직접 한다
   // (src 를 JSX 로 바로 넘기면 React 가 주소를 먼저 바꿔 재생 위치가 0초가 된 뒤라 되돌릴 수 없다)
   const [mounted, setMounted] = useState({ key: videoKey, src })
@@ -231,8 +231,10 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
   function skip(delta) {
     const v = video()
     if (!v || v.readyState < 1) return // 길이를 읽기 전에는 옮기지 않는다
-    v.currentTime = skipTo(v.currentTime, delta, { duration: v.duration, min, max })
+    const t = skipTo(v.currentTime, delta, { duration: v.duration, min, max })
+    v.currentTime = t
     wake()
+    if (onJump) onJump(t)
   }
   function pickRate(r) {
     setRate(r)
@@ -325,9 +327,11 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
   }
   // 놓으면(또는 끌기가 끊기면) 마지막 위치로 정확히 한 번 옮기고 끝낸다
   function onBarUp() {
-    if (dragging.current) seeker.current.flush(lastDragT.current)
+    const was = dragging.current
+    if (was) seeker.current.flush(lastDragT.current)
     dragging.current = false
     setDragT(null)
+    if (was && onJump) onJump(lastDragT.current) // 손을 뗀 자리만 알린다 (끄는 동안은 알리지 않는다)
   }
 
   // 단축키는 페이지 어디서나 (최신 함수를 쓰도록 ref 로)
