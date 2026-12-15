@@ -941,6 +941,16 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     return true
   }
 
+  // 재생바를 놓거나 10초·5초 건너뛰기로 다른 장면 구간에 들어가면 그 장면으로 (장면 목록·도우미도 따라간다).
+  // 장면 목록을 누를 때와 달리 그 장면 처음으로 되돌리지 않고 옮긴 위치·재생 상태를 그대로 둔다. 바꿀 수 없으면(만드는 중 등) 위치만 옮긴 채로
+  // 장면 경계는 재생하다 다음 장면으로 넘어가는 자리(끝 SCENE_END_EARLY 앞)와 같게: 그 뒤에 놓이면 다음 장면 (넘어가는 순간을 놓치지 않게)
+  function follow(t) {
+    const at = scenes.filter((s) => s.lecture === scene.lecture && s.start_sec - SCENE_END_EARLY <= t).pop()
+    if (!at || at.n === scene.n) return
+    keepPlaying.current = true
+    if (!go(at.n, false)) keepPlaying.current = false
+  }
+
   // [이대로 만들기]: 고친 씬이 없으면 바로 최종 영상 화면으로 가고, 있으면 모두 검사해서 다 통과할 때만 차례로 다시 만든다 (진행은 폴링이 이어 간다)
   async function makeAsIs() {
     if (busy || checking) return
@@ -1267,11 +1277,10 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               enabled={sizeEnabled} videoKey={videoKey} scale={sceneSize} saved={savedSize(scene)}
               text={(timeline[Math.max(0, current)] || {}).text}
             >
-            {/* 우리 재생바: 10초 이동은 지금 씬 안에서만 (씬 끝 조금 앞까지: 재생 중이면 그대로 다음 씬으로 넘어간다) */}
+            {/* 우리 재생바: 진행바를 놓거나 건너뛰어 다른 장면 구간에 들어가면 그 장면으로 (follow) */}
             <VideoPlayer
               videoKey={videoKey} videoRef={videoRef}
-              min={scene.start_sec} max={scene.start_sec + scene.duration_sec - SCENE_END_EARLY - 0.1}
-              src={lecture.video_url}
+              src={lecture.video_url} onJump={follow}
               onRetry={refreshUrls} // [다시 불러오기]: 새 서명 주소를 받아 온다 (만료된 같은 주소로 다시 부르지 않게)
               chapters={lecture.chapters} preview={lecturePreview(lecture)}
               subtitle={{ open: sizeOpen, controls: 'subtitle-size', onToggle: () => setSizeOpen((o) => !o) }}
