@@ -16,7 +16,7 @@ import { LabelRows } from "./LabelRows";
 import { ListRed } from "./ListRed";
 import { TableV4 } from "./TableV4";
 import { Timeline } from "./Timeline";
-import { V4, isLayoutV4 } from "./tokens";
+import { V4, isLayoutV4, resolveV4Accent } from "./tokens";
 import { V4Transition, type V4TransitionKind } from "./transitions";
 
 // 배치 버전 4: Scene.tsx 가 props.layoutVersion === 4 일 때 이 표를 쓴다.
@@ -72,11 +72,17 @@ export const V4_LAYOUT = {
     const Kind = KINDS[v.v4];
     if (!Kind) throw new Error(`배치 버전 4 에 없는 모습: ${String(v.v4)}`);
     const kind = v.transition ?? DEFAULT_TRANSITION[v.v4] ?? "slide-left";
+    // 첫 장면(slideIn === false && slideOut === true)이 다음 장면으로 넘어갈 때만
+    // 자체 완결형 2겹 대각선 브랜드 리본(wipe-ribbon)을 1회 발동한다.
+    const isOpeningExit = v.slideIn === false && v.slideOut === true;
+    const accent = resolveV4Accent(v.v4Theme);
     return (
       <V4Transition
         kind={kind}
+        exitKind={isOpeningExit ? "wipe-ribbon" : kind}
         enter={v.slideIn !== false}
         exit={v.slideOut !== false}
+        accent={accent}
         background={<AbsoluteFill style={{ backgroundColor: V4.bg }} />}
       >
         <Kind {...v} />
