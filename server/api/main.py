@@ -101,6 +101,17 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 GLOSSARY_BODY_BYTES = 128 * 1024  # 계정 용어집 한 번에 붙여 넣기 (낱말 500개 여유)
 
 
+_FILENAME_UNSAFE = re.compile(r'[\\/:*?"<>|]')
+
+
+def video_filename(meta: dict, n: int) -> str:
+    """영상 받기 파일 이름: 화면의 [영상 받기]와 같은 규칙 "제목_N강.mp4" (ResultPanel.jsx).
+    브라우저는 <a download="..."> 보다 이 Content-Disposition 이름을 먼저 쓰므로, 여기서 제목을 넣어야 고친 제목으로 저장된다.
+    파일 이름에 못 쓰는 글자는 _ 로 바꾸고, 제목이 없으면 "강의"."""
+    title = _FILENAME_UNSAFE.sub("_", title_name(str(meta.get("display_name") or ""))).strip(" .")
+    return f"{title or '강의'}_{n}강.mp4"
+
+
 def error_response(code: str, status: int | None = None, extra: dict | None = None) -> JSONResponse:
     return JSONResponse({"error": code, "message": ERROR_MESSAGES[code], **(extra or {})}, status_code=status or STATUS_CODES[code])
 
@@ -551,7 +562,7 @@ def create_app(
             raise ApiError("lecture_not_found")
         path = store.lecture_file(d, int(n), *lecture_subdir(d))
         return FileResponse(  # Range 요청(206)은 FileResponse 가 처리한다
-            path, media_type="video/mp4", content_disposition_type="inline", filename=f"lecture_{int(n)}.mp4",
+            path, media_type="video/mp4", content_disposition_type="inline", filename=video_filename(store.meta(d), int(n)),
             headers={"Cache-Control": VIDEO_CACHE_CONTROL},  # 영상만: 탐색할 때마다 다시 받지 않게 (아래 상수 설명). 나머지 응답은 위 미들웨어의 no-store 그대로
         )
 

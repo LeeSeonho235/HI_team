@@ -30,6 +30,26 @@ def test_rename_changes_the_name_everywhere(tmp_path):
         assert meta["display_name"] == "안전 교육 영상" and meta["created_at"]  # 다른 값은 그대로
 
 
+
+def test_video_download_name_follows_the_title(tmp_path):
+    """영상 받기·다른 이름으로 저장의 파일 이름은 서버가 보내는 이름이 이긴다: lecture_1.mp4 가 아니라 고친 제목으로."""
+    from urllib.parse import unquote
+
+    app, manager, _ = make(tmp_path)
+    with TestClient(app) as c:
+        job_id = done_job(c, manager)
+
+        def saved_name():
+            cd = c.get(f"/api/jobs/{job_id}/lectures/1/video", headers={"Range": "bytes=0-1"}).headers["content-disposition"]
+            assert cd.startswith("inline;")  # 페이지 안 재생은 그대로
+            return unquote(cd.split("filename*=utf-8''")[1]) if "filename*=" in cd else cd.split('filename="')[1].rstrip('"')
+
+        assert saved_name() == "deck.pptx_1강.mp4"  # 고치기 전: 올린 파일 이름
+        assert rename(c, job_id, "안전 교육 영상").status_code == 200
+        assert saved_name() == "안전 교육 영상_1강.mp4"
+        assert rename(c, job_id, 'A/B:"C"?').status_code == 200  # 경로 앞부분은 제목 저장 때 빠지고, 못 쓰는 글자는 _
+        assert saved_name() == "B__C___1강.mp4"
+
 def test_rename_length_empty_and_bad_bodies(tmp_path):
     app, manager, _ = make(tmp_path)
     with TestClient(app) as c:
