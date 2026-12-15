@@ -66,6 +66,21 @@ function measure(host, layer, draft, ids) {
   return out
 }
 
+// 칸 안에서 글이 실제로 그려진 세로 자리 (화면 px): 줄 수 × 줄 높이를, 그려진 글의 가운데에 맞춘다.
+// 표 칸처럼 칸이 행 높이 전체이고 글은 세로 가운데에 있으면, 칸 크기 그대로 입력칸을 만들 때 글이 위로 어긋나고 이웃 칸과 겹친다.
+// 글이 없으면(빈 칸) null: 칸 크기 그대로
+function textBand(el, lineH) {
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  const rects = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0)
+  if (!rects.length || !(lineH > 0)) return null
+  const top = Math.min(...rects.map((r) => r.top))
+  const bottom = Math.max(...rects.map((r) => r.bottom))
+  const lines = Math.max(1, Math.round((bottom - top) / lineH))
+  const height = lines * lineH
+  return { top: (top + bottom) / 2 - height / 2, height }
+}
+
 // 렌더러가 그린 글 칸(data-slot)을 잰다: 화면 위 사각형(영상 px, 배치가 적용된 모습)과 글자 모양 (영상 px)
 function measureSlots(host, layer) {
   const base = layer.getBoundingClientRect()
@@ -88,9 +103,11 @@ function measureSlots(host, layer) {
       right = Math.max(right, prr.right - (parseFloat(pcs.paddingRight) || 0) * sc)
     }
     const lh = parseFloat(cs.lineHeight)
+    const lineH = Number.isFinite(lh) ? lh : (parseFloat(cs.fontSize) || 40) * 1.3
+    const v = textBand(el, lineH * sc) || { top: r.top, height: r.height } // 칸이 글보다 크면(표 칸·세로 가운데 정렬) 글이 그려진 줄에만
     out[el.dataset.slot] = {
-      x: (left - base.left) / k, y: (r.top - base.top) / k, w: (right - left) / k, h: r.height / k,
-      font: parseFloat(cs.fontSize) || 40, lineH: Number.isFinite(lh) ? lh : (parseFloat(cs.fontSize) || 40) * 1.3,
+      x: (left - base.left) / k, y: (v.top - base.top) / k, w: (right - left) / k, h: v.height / k,
+      font: parseFloat(cs.fontSize) || 40, lineH,
       weight: cs.fontWeight, align: cs.textAlign === 'center' ? 'center' : 'left',
     }
   }
