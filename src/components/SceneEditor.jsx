@@ -24,6 +24,7 @@ import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
 import VideoPlayer from './VideoPlayer'
 import { PREVIEW_POLL_MS, PREVIEW_WAIT_MS, lecturePreview, previewPending } from '../lib/playerPreview'
+import { onPageVisible } from '../lib/pageVisible'
 import { URL_REFRESH_MS, expiresSoon, urlExpiry, withFreshLectures } from '../lib/signedUrl'
 import BackIcon from './BackIcon'
 
@@ -644,10 +645,12 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     }
     const timer = setInterval(tick, POLL_MS)
     const clock = setInterval(() => setNowMs(Date.now()), 1000)
+    const offVisible = onPageVisible(tick) // 창을 내린 동안 늦춰진 타이머 대신 다시 보이면 바로 묻는다 (tick 이 시계도 맞춘다)
     return () => {
       stopped = true
       clearInterval(timer)
       clearInterval(clock)
+      offVisible()
     }
   }, [rebuilding, jobId, load])
 

@@ -17,6 +17,7 @@ import { GLOSSARY_HASH } from './lib/glossaryEdit'
 import { BUSY_RETRY_TEXT, MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash, submitErrorText } from './lib/format'
 import { mergeJob } from './lib/jobMerge'
 import { PREVIEW_POLL_MS, PREVIEW_WAIT_MS, previewPending } from './lib/playerPreview'
+import { onPageVisible } from './lib/pageVisible'
 
 const POLL_MS = 2000
 // 작업을 열거나 만든 직후 이 시간 동안은 더 자주 묻는다: mock 은 목차가 0.1초 안에 끝나는데 2초 간격이면 그만큼 진행 화면에서 기다린다
@@ -326,13 +327,17 @@ export default function App() {
     const startedAt = Date.now()
     let timer
     const loop = () => {
+      clearTimeout(timer)
       tick()
       timer = setTimeout(loop, Date.now() - startedAt < FAST_POLL_WINDOW_MS ? FAST_POLL_MS : POLL_MS)
     }
     loop()
+    // 창을 내린 동안 브라우저가 타이머를 늦춘다 (영상은 서버에서 계속 만들어진다): 다시 보이면 바로 묻는다
+    const offVisible = onPageVisible(loop)
     return () => {
       cancelled = true
       clearTimeout(timer)
+      offVisible()
     }
   }, [jobId, finished, auth.ready, needLogin, refreshJobs, select, applyJob])
 
@@ -361,7 +366,11 @@ export default function App() {
   useEffect(() => {
     if (!running) return undefined
     const timer = setInterval(() => setNowMs(Date.now()), 1000)
-    return () => clearInterval(timer)
+    const offVisible = onPageVisible(() => setNowMs(Date.now())) // 다시 보이면 경과·남은 시간을 바로 맞춘다
+    return () => {
+      clearInterval(timer)
+      offVisible()
+    }
   }, [running])
 
   async function submit(send) {
