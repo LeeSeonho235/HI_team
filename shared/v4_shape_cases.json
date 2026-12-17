@@ -97,6 +97,9 @@
   ],
   "cover_long": [
    "cover"
+  ],
+  "lines_donut_3": [
+   "donut_chart"
   ]
  },
  "cases": [
@@ -391,6 +394,92 @@
    },
    "expect": [
     "bar_chart"
+   ]
+  },
+  {
+   "id": "donut_sum_100",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "실습 교육 50%",
+     "이론 강의 30%",
+     "평가 점검 20%"
+    ]
+   },
+   "expect": [
+    "donut_chart"
+   ]
+  },
+  {
+   "id": "donut_equal_halves",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "온라인 수업 50%",
+     "오프라인 실습 50%"
+    ]
+   },
+   "expect": [
+    "donut_chart"
+   ]
+  },
+  {
+   "id": "donut_not_100_stays_bar",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "만족도 개선 60%",
+     "시간 단축 30%",
+     "재사용률 20%"
+    ]
+   },
+   "expect": [
+    "bar_chart"
+   ]
+  },
+  {
+   "id": "donut_preview_stays_list",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "preview": true,
+    "bullets": [
+     "실습 교육 50%",
+     "이론 강의 30%",
+     "평가 점검 20%"
+    ]
+   },
+   "expect": [
+    "list_red"
+   ]
+  },
+  {
+   "id": "table_donut_sum_100",
+   "scene": {
+    "template": "explain_table",
+    "label": "01 · 가",
+    "bullets": [
+     "온라인 학습",
+     "오프라인 실습"
+    ],
+    "columns": [
+     "구분",
+     "비중"
+    ],
+    "texts": [
+     [
+      "65%"
+     ],
+     [
+      "35%"
+     ]
+    ]
+   },
+   "expect": [
+    "donut_chart"
    ]
   }
  ],

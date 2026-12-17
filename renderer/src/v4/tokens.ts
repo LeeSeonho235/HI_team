@@ -24,6 +24,23 @@ export const V4_ACCENTS: Record<string, V4Accent> = {
 export const resolveV4Accent = (themeId?: string): V4Accent =>
   themeId && Object.prototype.hasOwnProperty.call(V4_ACCENTS, themeId) ? V4_ACCENTS[themeId] : V4_ACCENTS.lg_red;
 
+// 도넛 그래프(DonutChart.tsx) 전용 색 (다른 템플릿은 쓰지 않는다. 테마 V4_ACCENTS 값은 그대로, 2026-12-17).
+// 각 테마의 기본 색 계열 안에서 밝기만 다르게 (다른 계열 색은 섞지 않는다):
+// - slices (고리 조각·범례 점): main -> (main 과 end 사이) -> (end 와 흰색 사이) 순서로 점점 밝게. 흰 바탕 명암비가 이웃 조각마다 약 1.5~1.9배씩 차이 나고 넷째는 1.5.
+// - texts (가운데 숫자·강조된 값 글자): 조각 색이 흰 바탕·강조 행 바탕(tint) 모두 4.5:1 이상이면 그 색, 아니면 같은 계열에서 4.5:1 을 넘는 진한 색.
+//   navy 조각 #1E3A8A(흰 10.36) #3065CB(5.46) #5E98F8(2.87) #BCD4FC(1.50), 글자 #1E3A8A(흰 10.36·tint 8.99) #3065CB(흰 5.46·tint 4.73).
+export type V4DonutColors = { slices: readonly [string, string, string, string]; texts: readonly [string, string, string, string] };
+export const V4_DONUT: Record<string, V4DonutColors> = {
+  navy: { slices: ["#1E3A8A", "#3065CB", "#5E98F8", "#BCD4FC"], texts: ["#1E3A8A", "#3065CB", "#3065CB", "#3065CB"] },
+  teal: { slices: ["#0F766E", "#12988B", "#2ABEAE", "#98E0D8"], texts: ["#0F766E", "#0F766E", "#0F766E", "#0F766E"] },
+  lg_red: { slices: ["#A50034", "#D73568", "#E780A0", "#F4C7D5"], texts: ["#A50034", "#C82659", "#C82659", "#C82659"] },
+  burgundy: { slices: ["#800020", "#BE2F57", "#D67D96", "#EEC9D4"], texts: ["#800020", "#BE2F57", "#BE2F57", "#BE2F57"] },
+  orange: { slices: ["#C2410C", "#E66213", "#FA9149", "#FDC8A4"], texts: ["#C2410C", "#C2410C", "#C2410C", "#C2410C"] },
+};
+
+export const resolveV4Donut = (themeId?: string): V4DonutColors =>
+  themeId && Object.prototype.hasOwnProperty.call(V4_DONUT, themeId) ? V4_DONUT[themeId] : V4_DONUT.lg_red;
+
 export const cardGradient = (a: V4Accent = V4_ACCENTS.lg_red) => `linear-gradient(135deg, ${a.main} 0%, ${a.end} 100%)`;
 export const bgGradient = (a: V4Accent = V4_ACCENTS.lg_red) => `linear-gradient(135deg, ${a.main} 0%, ${a.bgEnd} 100%)`;
 

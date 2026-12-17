@@ -14,6 +14,7 @@ const check = (name, ok, detail = "") => {
 };
 
 const base = { audioSrc: "audio/test.wav", durationInSeconds: 5, layoutVersion: 4, theme: "navy" };
+const eqJ = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // 1. section_title -> cover
 const cover = adaptToV4({ ...base, template: "section_title", title: "교육용 영상 스튜디오 사용 제한 안내", label: "01 · 도입", bullets: [] });
@@ -241,6 +242,7 @@ const shownText = (v) => [
   ...[v.compare?.left, v.compare?.right].flatMap((s) => (s ? [s.heading, ...s.items] : [])),
   ...(v.numbers ?? []).flatMap((x) => [x.caption]),
   ...(v.bars ?? []).flatMap((x) => [x.label, x.note]),
+  ...(v.donuts ?? []).flatMap((x) => [x.label, x.note]),
 ];
 for (const name of files) {
   const props = JSON.parse(readFileSync(resolve(fixDir, `${name}.json`), "utf8"));
@@ -269,11 +271,32 @@ const flow = { ...base, template: "explain_flow", label: "01 · 가", title: "�
 check("v4Shape timeline vertical -> vertical", adaptToV4({ ...flow, v4Shape: { kind: "timeline", variant: "vertical" } })?.timelineVariant === "vertical");
 const tb2 = { ...base, template: "explain_table", label: "01 · 가", title: "표", bullets: ["가", "나"], columns: ["설명", "값"], texts: [["x", "10개"], ["y", "20개"]] };
 check("v4Shape table (수치 표) -> table", adaptToV4({ ...tb2, v4Shape: { kind: "table" } })?.v4 === "table" && adaptToV4(tb2)?.v4 === "bar_chart");
+// 20. 도넛 (합계 100%): v4Shape 가 없으면 도넛, 도넛 전에 저장된 모양(막대·목록·표)은 그대로
+const dn = { ...base, template: "explain_lines", label: "01 · 가", title: "비율", bullets: ["대본 작성 45%", "음성 만들기 35%", "화면 다듬기 20%"] };
+const dnV = adaptToV4(dn);
+check("도넛: 합계 100% -> donut_chart (캡션·값·단위)", dnV?.v4 === "donut_chart" && eqJ(dnV?.donuts, [{ label: "대본 작성", value: 45, unit: "%" }, { label: "음성 만들기", value: 35, unit: "%" }, { label: "화면 다듬기", value: 20, unit: "%" }]));
+check("도넛: v4Shape donut_chart -> donut_chart", adaptToV4({ ...dn, v4Shape: { kind: "donut_chart" } })?.v4 === "donut_chart");
+check("도넛: 저장된 bar_chart -> 막대 그대로", adaptToV4({ ...dn, v4Shape: { kind: "bar_chart" } })?.v4 === "bar_chart" && adaptToV4({ ...dn, v4Shape: { kind: "bar_chart" } })?.bars?.length === 3);
+check("도넛: 저장된 columns -> columns 그대로", adaptToV4({ ...dn, v4Shape: { kind: "columns" } })?.v4 === "columns");
+const half = { ...dn, bullets: ["온라인 수업 50%", "오프라인 실습 50%"] };
+check("도넛: 50/50 -> donut_chart, 저장된 list_red -> list_red", adaptToV4(half)?.v4 === "donut_chart" && adaptToV4({ ...half, v4Shape: { kind: "list_red" } })?.v4 === "list_red");
+check("도넛: v4Shape donut_chart 인데 조건이 아니면 무시 (막대)", adaptToV4({ ...dn, bullets: ["만족도 개선 60%", "시간 단축 30%", "재사용률 20%"], v4Shape: { kind: "donut_chart" } })?.v4 === "bar_chart");
+const tbD = { ...base, template: "explain_table", label: "01 · 가", title: "표", bullets: ["온라인 학습", "오프라인 실습"], columns: ["설명", "비중"], texts: [["집에서", "65%"], ["교실에서", "35%"]] };
+const tbDV = adaptToV4(tbD);
+check("도넛: 표 합계 100% -> donut_chart (설명 칸은 note)", tbDV?.v4 === "donut_chart" && tbDV?.donuts?.[0]?.note === "집에서" && tbDV?.donuts?.[1]?.value === 35);
+check("도넛: 표 저장된 table·bar_chart -> 그대로", adaptToV4({ ...tbD, v4Shape: { kind: "table" } })?.v4 === "table" && adaptToV4({ ...tbD, v4Shape: { kind: "bar_chart" } })?.v4 === "bar_chart");
 
 // 17. 움직임 (motion.ts): 글은 말하는 시각에, 큐가 없으면 예전처럼, 촘촘하면 간격, 끝 직전은 당김. 프레임·큐로만 정한다.
 const mo = await import(resolve(here, "../src/v4/motion.ts"));
 const cue = (t, target) => ({ t, target, action: "highlight" });
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// 도넛 가운데 숫자 (donutCenter): 큐 프레임에 주인이 바뀌고, 처음은 조각 그리기와 함께, 다시 강조되면 그 큐에서 0부터
+const dc = [cue(0.8, "e1"), cue(2.0, "e2"), cue(3.2, "e3"), cue(4.0, "e1")];
+const dst = [24, 60, 96];
+check("donut: 첫 큐 전에는 주인 없음 (합계)", eq(mo.donutCenter(23, dc, dst), { idx: -1, from: 0 }) && eq(mo.donutCenter(200, [], dst), { idx: -1, from: 0 }));
+check("donut: 큐 프레임에 바로 바뀜 (f60 -> e2, 60부터)", eq(mo.donutCenter(59, dc, dst), { idx: 0, from: dst[0] }) && eq(mo.donutCenter(60, dc, dst), { idx: 1, from: 60 }));
+check("donut: 조각이 늦게 그려지면 조각 시작부터", eq(mo.donutCenter(40, [cue(1.0, "e1")], [36]), { idx: 0, from: 36 }));
+check("donut: 다시 강조되면 그 큐에서 다시 (f120 -> e1, 120부터)", eq(mo.donutCenter(130, dc, dst), { idx: 0, from: 120 }));
 check("motion: 큐 없으면 예전 시각 (10, 16, 22)", eq(mo.appearStarts(3, [], 6), [10, 16, 22]));
 check("motion: 큐 시각에 (1.0·2.2·3.4초 -> 30·66·102)", eq(mo.appearStarts(3, [cue(1.0, "e1"), cue(2.2, "e2"), cue(3.4, "e3")], 6), [30, 66, 102]));
 check("motion: 촘촘한 큐는 8프레임 간격", eq(mo.appearStarts(2, [cue(1.0, "e1"), cue(1.05, "e2")], 6), [30, 38]));

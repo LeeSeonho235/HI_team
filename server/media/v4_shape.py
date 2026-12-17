@@ -2,6 +2,7 @@
 
 - 후보(candidates): 장면 하나에 그릴 수 있는 v4 모양을 선호 순서로. 첫 후보 = renderer/src/v4/adapter.ts 가 v4_shape 없이 고르는 모양
   (규칙을 그대로 옮겼다: 수치 감지 METRIC_RE·연도 YEAR_RE·캡션 정리, 3항목 섹션 변주, fanout·flow 변형).
+  합계 100% 비율(도넛 조건)이면 donut_chart 를 맨 앞에 붙이고 예전 후보는 그 뒤에 그대로 둔다 (도넛 전에 저장된 모양도 계속 후보).
   두 구현이 같은지는 shared/v4_shape_cases.json 을 tests/test_v4_shape.py 와 renderer/scripts/check-v4-adapter.mjs 가 함께 읽어 확인한다.
 - 생김새 그룹(GROUPS·SHAPE_GROUP, 이 파일 한 곳): 이름(kind)이 달라도 생김새가 비슷한 모양 묶음 (줄 목록형·카드 나란히형·가운데 강조형·그래프형).
   표지(cover)는 그룹 없음 (그룹 규칙 제외).
@@ -21,7 +22,7 @@ import re
 from media.templates import TEMPLATES
 
 FIELD = "v4_shape"
-KINDS = ("cover", "list_red", "columns", "bento", "big_numbers", "bar_chart", "callout", "timeline", "compare", "label_rows",
+KINDS = ("cover", "list_red", "columns", "bento", "big_numbers", "bar_chart", "donut_chart", "callout", "timeline", "compare", "label_rows",
          "fanout", "table")  # fmt: skip
 VARIANTS = {"fanout": ("left", "top"), "timeline": ("horizontal", "vertical")}
 ADJACENT_COST = 100  # 같은 모양 이웃 한 곳 (후보 순서 비용보다 훨씬 커서 반복을 먼저 없앤다)
@@ -35,13 +36,22 @@ SHAPE_GROUP: dict[tuple[str, str | None], str] = {
     ("columns", None): "cards", ("bento", None): "cards", ("timeline", "horizontal"): "cards", ("fanout", "top"): "cards",
     ("big_numbers", None): "cards", ("compare", None): "cards",
     ("callout", None): "center",
-    ("bar_chart", None): "chart",
+    ("bar_chart", None): "chart", ("donut_chart", None): "chart",
 }  # fmt: skip  # cover(표지)는 그룹 없음 = 그룹 규칙 제외
 
 # adapter.ts METRIC_RE·YEAR_RE (JS 정규식은 \d·\b 가 ASCII 라 re.ASCII 로 맞춘다)
 METRIC_RE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(장면|편|번|회|분|초|시간|일|주|개월|명|개|건|단계|가지|배|%|만원|억원|천원|원|MB|GB|KB|TB|px|점)",
                        re.ASCII)  # fmt: skip
 YEAR_RE = re.compile(r"\b(19|20)\d{2}\s*년", re.ASCII)
+
+
+def _is_donut_sum(items: list[dict]) -> bool:
+    """adapter.ts isDonutSum: 2~4개, 모두 0보다 큰 %, 합계 100 (±0.5)."""
+    if not 2 <= len(items) <= 4:
+        return False
+    if not all(it["unit"] == "%" and math.isfinite(it["value"]) and it["value"] > 0 for it in items):
+        return False
+    return abs(sum(it["value"] for it in items) - 100.0) <= 0.5
 
 
 def _clean_caption(raw: str) -> str:
@@ -79,27 +89,48 @@ def _metric(text: str) -> dict | None:
     return {"value": value, "unit": m.group(2)}
 
 
-def _table_bars(scene: dict) -> bool:
-    """adapter.ts extractTableBars 가 막대 그래프로 바꿀 수 있는지."""
+def _table_values(scene: dict) -> list[dict] | None:
+    """adapter.ts extractTableValues: 2열 수치 표의 행마다 수치 하나 [{value, unit}]. 아니면 None."""
     texts, bullets = scene.get("texts"), scene.get("bullets") or []
     if not isinstance(texts, list) or not 2 <= len(texts) <= 4 or len(bullets) != len(texts):
-        return False
+        return None
     first = texts[0] if isinstance(texts[0], list) else []
     vi = 0 if len(first) == 1 else 1 if len(first) == 2 else -1
     if vi < 0:
-        return False
+        return None
     parsed = []
     for i in range(len(bullets)):
         row = texts[i] if isinstance(texts[i], list) else []
         cell = row[vi] if vi < len(row) and isinstance(row[vi], str) else ""
         ms = list(METRIC_RE.finditer(cell))
         if len(ms) != 1:
-            return False
+            return None
         value = float(ms[0].group(1).replace(",", ""))
         if not math.isfinite(value) or value <= 0:
+            return None
+        parsed.append({"value": value, "unit": ms[0].group(2)})
+    return parsed
+
+
+def _table_bars(scene: dict) -> bool:
+    """adapter.ts extractTableBars 가 막대 그래프로 바꿀 수 있는지."""
+    parsed = _table_values(scene)
+    return parsed is not None and all(it["unit"] == parsed[0]["unit"] for it in parsed) and len({it["value"] for it in parsed}) >= 2
+
+
+def _donut(scene: dict) -> bool:
+    """adapter.ts 도넛 조건: 항목(explain_lines 2~4개, 목차 미리 보기 아님)이나 표 값 칸(explain_table)의 수치가 모두 % 하나씩이고 합계 100."""
+    t = scene.get("template")
+    if t == "explain_lines":
+        bullets = scene.get("bullets") or []
+        if not 2 <= len(bullets) <= 4 or scene.get("preview"):
             return False
-        parsed.append((value, ms[0].group(2)))
-    return all(u == parsed[0][1] for _, u in parsed) and len({v for v, _ in parsed}) >= 2
+        hits = [_metric(b) for b in bullets]
+        return all(h is not None for h in hits) and _is_donut_sum(hits)  # type: ignore[arg-type]
+    if t == "explain_table":
+        values = _table_values(scene)
+        return values is not None and _is_donut_sum(values)
+    return False
 
 
 def _section_number(label: object) -> int:
@@ -119,7 +150,14 @@ def _shape(kind: str, variant: str | None = None) -> dict:
 
 
 def candidates(scene: dict) -> list[dict]:
-    """그릴 수 있는 v4 모양 (선호 순서, 첫 후보 = adapter.ts 가 v4_shape 없이 고르는 모양). 모르는 템플릿이면 []."""
+    """그릴 수 있는 v4 모양 (선호 순서, 첫 후보 = adapter.ts 가 v4_shape 없이 고르는 모양). 모르는 템플릿이면 [].
+    도넛 조건이면 donut_chart 가 첫 후보이고 예전 후보가 그 뒤에 그대로 온다 (도넛 전에 저장된 막대·목록·표도 후보라 refit_shape 가 바꾸지 않는다)."""
+    rest = _rule_candidates(scene)
+    return [_shape("donut_chart"), *rest] if _donut(scene) else rest
+
+
+def _rule_candidates(scene: dict) -> list[dict]:
+    """도넛을 뺀 후보 (도넛이 생기기 전 candidates 그대로)."""
     t = scene.get("template")
     bullets = scene.get("bullets") or []
     n = len(bullets)
