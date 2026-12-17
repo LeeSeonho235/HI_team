@@ -80,8 +80,10 @@ def test_cancel_with_login_needs_the_owner(tmp_path):
     mine, bobs = ({HEADER: KEYS.token(ALICE)}, {HEADER: KEYS.token(BOB)})
     with TestClient(e.app) as c:  # 한 번 열어 둔다 (다시 열면 시작 정리가 돌고 있던 작업을 interrupted 로 바꾼다)
         job_id = upload(c, headers=mine).json()["job_id"]
+        # running_job 처럼 상태가 running 이 될 때까지 기다린다. 슬롯(is_active)만 보면 작업 스레드가 status.json 을
+        # 아직 쓰지 않아 취소가 not_cancellable(409)이 될 수 있다 (CI 병렬 실행에서 가끔 실패했다)
         for _ in range(500):
-            if e.manager.is_active(job_id):
+            if e.manager.is_active(job_id) and c.get(f"/api/jobs/{job_id}", headers=mine).json()["state"] == "running":
                 break
             time.sleep(0.01)
         r = c.post(f"/api/jobs/{job_id}/cancel")
