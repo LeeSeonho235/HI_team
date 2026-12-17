@@ -1,6 +1,7 @@
 """pipeline.outline: 분량 규칙, 프롬프트, 검증, 재요청, mock, dry-run, real 안전장치. 실제 API 호출 없음."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -87,7 +88,20 @@ class FakeLLM:
         r = self.responses.pop(0)
         if isinstance(r, Exception):
             raise r
-        return schema.model_validate(r)
+        return schema.model_validate(skip_uncited(r, prompt))
+
+
+_CHUNK_LINE = re.compile(r"^\[([^\]\s]+)\] \(", re.M)
+
+
+def skip_uncited(r: dict, prompt: str) -> dict:
+    """skipped 를 적지 않은 응답: 인용하지 않은 조각을 모두 skipped 로 (모든 주제 넣기 검사와 상관없는 시험용).
+    그 검사를 시험할 때는 응답에 "skipped" 를 직접 적는다."""
+    if not isinstance(r, dict) or "skipped" in r or not isinstance(r.get("sections"), list):
+        return r
+    cited = {i for sec in r["sections"] if isinstance(sec, dict) for p in sec.get("points", []) if isinstance(p, dict) for i in p.get("sources", [])}
+    prompt = prompt.split("이전 응답에 아래 문제가")[0]  # 재요청 안내 속 id 는 빼고 자료 목록에서만
+    return {**r, "skipped": [i for i in dict.fromkeys(_CHUNK_LINE.findall(prompt)) if i not in cited]}
 
 
 def _run(tmp_path, sources_path, llm, **kw):
@@ -229,6 +243,57 @@ def test_retry_fixes_violation(tmp_path, sources_path):
     retry = llm.calls[1][1]
     assert "섹션 1의 1번째 핵심 내용: 자료 목록에 없는 조각 id sd9c7d9aa:l999:1" in retry
     assert "이전 응답:" in retry and "비밀번호는 90일마다 바꾼다." in retry
+
+
+# ---------------------------------------------------------------- 모든 주제 넣기 (AI 목차)
+
+
+def _skipping(out: dict, sources, *keep_out: str) -> dict:
+    """인용하지 않은 조각을 skipped 에 적되 keep_out 은 빠뜨린 응답 (어디에도 없는 조각)."""
+    cited = {i for sec in out["sections"] for p in sec["points"] for i in p["sources"]}
+    return {**out, "skipped": [i for i in sources.chunks if i not in cited and i not in keep_out]}
+
+
+def test_prompt_asks_to_cover_every_topic(sources):
+    _, user = build_prompts("보안 수칙", None, budget(5), sources)
+    points_max, sections_max = ol.cover_all_limits()
+    assert "자료에 있는 주제는 하나도 빠뜨리지 않습니다" in user and "{{" not in user
+    assert f"핵심 내용 최대 {points_max}개, 섹션 최대 {sections_max}개" in user and "skipped 에 id 를 적습니다" in user
+
+
+def test_uncovered_chunk_is_retried(tmp_path, sources_path, sources):
+    """인용도 skipped 도 안 된 조각이 있으면 그 id 를 알려 한 번 다시 요청한다."""
+    lost = L64
+    first = good_outline()
+    first["sections"][2]["points"] = first["sections"][2]["points"][2:] + [_point("검사는 평일 오전 10시와 오후 4시에 한다.", L32)]
+    llm = FakeLLM(_skipping(first, sources, lost), _skipping(good_outline(), sources))
+    outline = _run(tmp_path, sources_path, llm)
+    assert len(llm.calls) == 2 and outline["warnings"] == []
+    assert f"skipped 에도 없는 조각이 있습니다: {lost}" in llm.calls[1][1]
+    assert "skipped" not in outline  # 응답의 skipped 는 outline.json 에 남기지 않는다
+
+
+def test_uncovered_chunk_left_after_retry_becomes_warning(tmp_path, sources_path, sources):
+    first = good_outline()
+    first["sections"][2]["points"] = first["sections"][2]["points"][2:] + [_point("검사는 평일 오전 10시와 오후 4시에 한다.", L32)]
+    llm = FakeLLM(_skipping(first, sources, L64), _skipping(first, sources, L64))
+    outline = _run(tmp_path, sources_path, llm)
+    w = [x for x in outline["warnings"] if x["code"] == "source_uncovered"]
+    assert len(llm.calls) == 2 and len(w) == 1 and w[0]["detail"].startswith("목차에 들어가지 않은 자료: ")
+
+
+def test_more_points_than_budget_raise_minutes_not_retry(tmp_path, sources_path, sources):
+    """주제를 다 넣느라 분량 목표(5분, 최대 11개)를 넘으면 다시 요청하지 않고 그 개수가 담기는 분량으로 늘린다."""
+    many = good_outline()
+    for sec in many["sections"]:
+        sec["points"].append(dict(sec["points"][0]))
+    many["sections"].append({"title": "더", "points": [dict(many["sections"][0]["points"][0]), dict(many["sections"][1]["points"][0])]})
+    n = sum(len(s["points"]) for s in many["sections"])
+    assert n > budget(5).points_range[1]
+    llm = FakeLLM(_skipping(many, sources))
+    outline = _run(tmp_path, sources_path, llm)
+    assert len(llm.calls) == 1 and outline["minutes"] > 5
+    assert not [w for w in outline["warnings"] if w["code"].startswith("budget_")]
 
 
 def test_long_title_is_retried_not_cut(tmp_path, sources_path):
@@ -441,7 +506,7 @@ def test_claude_path_uses_cache(tmp_path, sources_path):
 
     def post(url, headers, body):
         posts.append(body)
-        text = json.dumps(good_outline(), ensure_ascii=False)
+        text = json.dumps(skip_uncited(good_outline(), json.loads(body)["messages"][0]["content"]), ensure_ascii=False)
         resp = {"content": [{"type": "text", "text": text}], "stop_reason": "end_turn", "usage": {"input_tokens": 5000, "output_tokens": 900}}
         return 200, json.dumps(resp).encode()
 

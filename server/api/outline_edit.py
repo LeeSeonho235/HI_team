@@ -82,11 +82,13 @@ def point_marks(outline: dict, orig: dict | None, edits: dict | None) -> dict[st
         return dict.fromkeys(ids)
     orig_text = {p["id"]: p.get("text", "") for sec in orig.get("sections", []) for p in sec.get("points", [])}
     text = {p["id"]: p.get("text", "") for sec in outline["sections"] for p in sec.get("points", [])}
+    cited = {p["id"] for sec in outline["sections"] for p in sec.get("points", []) if p.get("sources")}
     marks: dict[str, str | None] = {}
     for pid in ids:
         rec = recorded[pid] if isinstance(recorded[pid], dict) else {}
         src = rec.get("from")
-        if src is None and rec.get("source"):
+        # 새 항목인데 출처가 있으면 자료에서 고른 것 (예전에 다시 저장하며 source 기록을 잃은 항목도 이렇게 바로 보인다)
+        if src is None and (rec.get("source") or pid in cited):
             marks[pid] = MARK_PICKED
         elif src is None or src not in orig_text:
             marks[pid] = MARK_ADDED
@@ -290,9 +292,15 @@ def save_edit(job_dir: Path, body: object, *, base_sha256: str | None = None) ->
     if orig is None or origins is None:  # 처음 편집이거나 기록이 맞지 않음: 지금 목차를 기준으로 다시 잡는다
         write_json_atomic(folder / ORIG_NAME, current)
         origins = {p["id"]: p["id"] for sec in current["sections"] for p in sec["points"]}
+    # 자료에서 고른 항목은 다시 저장할 때 from(지금 id)으로 오므로, 그 고른 조각 기록을 이어받는다 (안 그러면 "직접 추가"로 바뀐다)
+    # (origins 가 처음 목차 id 를 못 찾는 항목 = 기록이 맞을 때의 새 항목뿐이라, 기록을 다시 잡은 경우엔 쓰이지 않는다)
+    recorded = (edits or {}).get("points")
+    picked_before = {pid: rec.get("source") for pid, rec in recorded.items() if isinstance(rec, dict)} if isinstance(recorded, dict) else {}
     new_ids = [p["id"] for sec in outline["sections"] for p in sec["points"]]
-    record = {pid: {"from": origins.get(src) if src else None, **({"source": pick} if pick else {})}
-              for pid, src, pick in zip(new_ids, froms, picks, strict=True)}  # fmt: skip
+    record = {}
+    for pid, src, pick in zip(new_ids, froms, picks, strict=True):
+        pick = pick or (picked_before.get(src) if src and origins.get(src) is None else None)
+        record[pid] = {"from": origins.get(src) if src else None, **({"source": pick} if pick else {})}
     write_outline(outline, folder, sources)
     write_json_atomic(folder / EDITS_NAME, {"version": EDITS_VERSION, "content_sha256": content_sha256(outline), "points": record})
     return edit_view(job_dir)
