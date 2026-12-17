@@ -130,6 +130,24 @@ def test_refit_only_the_edited_scene():
     assert scenes[1]["v4_shape"]["kind"] not in (scenes[0]["v4_shape"]["kind"], scenes[2]["v4_shape"]["kind"])
 
 
+def test_donut_first_and_old_shapes_stay_candidates():
+    """합계 100% 비율: 도넛이 첫 후보, 도넛 전에 저장된 모양(막대·목록·표)도 계속 후보라 refit_shape 가 바꾸지 않는다."""
+    lines = {"template": "explain_lines", "label": "01 · 가", "bullets": ["대본 작성 45%", "음성 만들기 35%", "화면 다듬기 20%"], "layout_version": 4}
+    assert vs.candidates(lines) == [{"kind": "donut_chart"}, {"kind": "bar_chart"}]
+    half = {**lines, "bullets": ["온라인 수업 50%", "오프라인 실습 50%"]}
+    assert vs.candidates(half) == [{"kind": "donut_chart"}, {"kind": "list_red"}, {"kind": "columns"}, {"kind": "bento"}]
+    table = {"template": "explain_table", "label": "01 · 가", "bullets": ["온라인 학습", "오프라인 실습"], "columns": ["구분", "비중"],
+             "texts": [["65%"], ["35%"]], "layout_version": 4}  # fmt: skip
+    assert vs.candidates(table) == [{"kind": "donut_chart"}, {"kind": "bar_chart"}]
+    assert vs.candidates({**table, "texts": [["50%"], ["50%"]]}) == [{"kind": "donut_chart"}, {"kind": "table"}]
+    assert vs.candidates({**lines, "bullets": ["만족도 개선 60%", "시간 단축 30%", "재사용률 20%"]}) == [{"kind": "bar_chart"}]  # 합계 110
+    assert vs.candidates({**lines, "preview": True})[0] == {"kind": "list_red"}  # 목차 미리 보기는 수치를 보지 않는다
+    for sc, old in ((lines, "bar_chart"), (half, "list_red"), (table, "bar_chart"), ({**table, "texts": [["50%"], ["50%"]]}, "table")):
+        scenes = [{**sc, "v4_shape": {"kind": old}}]
+        assert vs.refit_shape(scenes, 0) is False and scenes[0]["v4_shape"] == {"kind": old}
+    assert vs.valid({"kind": "donut_chart"}) and vs.group({"kind": "donut_chart"}) == "chart"
+
+
 def test_valid_ignores_unknown_values():
     assert vs.valid({"kind": "bento"}) and vs.valid({"kind": "fanout", "variant": "top"})
     assert not vs.valid({"kind": "nope"}) and not vs.valid({"kind": "fanout", "variant": "x"}) and not vs.valid("bento")

@@ -1,0 +1,33 @@
+{
+  "template": "explain_lines",
+  "title": "영상 한 편의 시간 비율",
+  "label": "02 · 제작 과정",
+  "theme": "navy",
+  "bullets": [
+    "대본 작성 45%",
+    "음성 만들기 35%",
+    "화면 다듬기 20%"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 0.8,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.0,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.2,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

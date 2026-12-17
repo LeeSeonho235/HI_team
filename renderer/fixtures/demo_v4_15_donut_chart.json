@@ -1,0 +1,25 @@
+{
+  "template": "explain_lines",
+  "layoutVersion": 4,
+  "v4": "donut_chart",
+  "transition": "zoom-soft",
+  "chip": "제작 시간 구성",
+  "title": "영상 한 편의 시간 비율",
+  "bullets": [
+    "대본 작성 45%",
+    "음성 만들기 35%",
+    "화면 다듬기 20%"
+  ],
+  "donuts": [
+    { "label": "대본 작성", "note": "원문에서 핵심 뽑기", "value": 45, "unit": "%" },
+    { "label": "음성 만들기", "note": "문장별 음성 생성", "value": 35, "unit": "%" },
+    { "label": "화면 다듬기", "note": "배치·강조 확인", "value": 20, "unit": "%" }
+  ],
+  "cues": [
+    { "t": 0.8, "target": "e1", "action": "highlight" },
+    { "t": 2.0, "target": "e2", "action": "highlight" },
+    { "t": 3.2, "target": "e3", "action": "highlight" }
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 5
+}

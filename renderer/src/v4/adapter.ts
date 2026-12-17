@@ -9,7 +9,7 @@ import type {
   ExplainTableProps,
   SceneProps,
 } from "../types";
-import type { V4BarItem, V4CompareMode, V4Props } from "./common";
+import type { V4BarItem, V4CompareMode, V4DonutItem, V4Props } from "./common";
 import type { V4IconName } from "./icons";
 
 // 좌우 비교 칸 라벨의 짝 낱말 (서버 server/pipeline/outline.py 의 PAIR_WORDS 와 같은 묶음). [왼쪽 낱말, 오른쪽 낱말]
@@ -91,6 +91,14 @@ const pickIconsForItems = (items: string[]): V4IconName[] => {
 const METRIC_RE = /(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(장면|편|번|회|분|초|시간|일|주|개월|명|개|건|단계|가지|배|%|만원|억원|천원|원|MB|GB|KB|TB|px|점)/g;
 const YEAR_RE = /\b(19|20)\d{2}\s*년/;
 
+// 도넛 그래프 조건 (server/media/v4_shape.py _is_donut_sum 과 같다): 2~4개, 모두 0보다 큰 %, 합계 100 (±0.5)
+const isDonutSum = (items: { value: number; unit: string }[]): boolean => {
+  if (items.length < 2 || items.length > 4) return false;
+  if (!items.every((it) => it.unit === "%" && Number.isFinite(it.value) && it.value > 0)) return false;
+  const sum = items.reduce((acc, it) => acc + it.value, 0);
+  return Math.abs(sum - 100) <= 0.5;
+};
+
 type MetricHit = { num: string; value: number; unit: string; caption: string };
 
 const cleanCaption = (raw: string): string =>
@@ -133,14 +141,16 @@ const extractMetric = (text: string): MetricHit | null => {
   return { num, value, unit, caption };
 };
 
-const extractTableBars = (ex: ExplainTableProps): V4BarItem[] | null => {
+type TableValue = { label: string; note?: string; value: number; unit: string };
+
+const extractTableValues = (ex: ExplainTableProps): TableValue[] | null => {
   if (!ex.texts || ex.texts.length < 2 || ex.texts.length > 4) return null;
   if (ex.bullets.length !== ex.texts.length) return null;
-  // 2열 수치 표(columns 2개: 항목 + 값 -> texts 각 행 1칸 또는 2칸)에서 같은 단위 수치를 감지한다.
+  // 2열 수치 표(columns 2개: 항목 + 값 -> texts 각 행 1칸 또는 2칸)에서 행마다 수치 하나를 읽는다.
   const valueIdx = ex.texts[0]?.length === 1 ? 0 : ex.texts[0]?.length === 2 ? 1 : -1;
   if (valueIdx < 0) return null;
 
-  const parsed: { label: string; note?: string; value: number; unit: string }[] = [];
+  const parsed: TableValue[] = [];
   for (let i = 0; i < ex.bullets.length; i += 1) {
     const cell = ex.texts[i]?.[valueIdx] ?? "";
     const matches = Array.from(cell.matchAll(METRIC_RE));
@@ -150,6 +160,12 @@ const extractTableBars = (ex: ExplainTableProps): V4BarItem[] | null => {
     const note = valueIdx === 1 ? ex.texts[i]?.[0]?.trim() : undefined;
     parsed.push({ label: ex.bullets[i], note: note && note !== ex.bullets[i] ? note : undefined, value, unit: matches[0][2] });
   }
+  return parsed;
+};
+
+// 같은 단위 수치 비교 -> 가로 막대 그래프
+const extractTableBars = (parsed: TableValue[] | null): V4BarItem[] | null => {
+  if (!parsed) return null;
   const unit = parsed[0].unit;
   if (!parsed.every((p) => p.unit === unit)) return null;
   if (new Set(parsed.map((p) => p.value)).size < 2) return null;
@@ -186,7 +202,7 @@ const splitStep = (raw: string): { title: string; desc: string } => {
   return { title: raw, desc: "" };
 };
 
-const V4_KINDS = new Set(["cover", "list_red", "columns", "bento", "big_numbers", "bar_chart", "callout", "timeline", "compare", "label_rows", "fanout", "table"]);
+const V4_KINDS = new Set(["cover", "list_red", "columns", "bento", "big_numbers", "bar_chart", "donut_chart", "callout", "timeline", "compare", "label_rows", "fanout", "table"]);
 const validShape = (v: unknown): { kind: string; variant?: string } | null => {
   if (!v || typeof v !== "object") return null;
   const o = v as { kind?: unknown; variant?: unknown };
@@ -194,7 +210,7 @@ const validShape = (v: unknown): { kind: string; variant?: string } | null => {
   return { kind: o.kind, variant: typeof o.variant === "string" ? o.variant : undefined };
 };
 
-// 서버가 보내는 기존 SceneProps(layoutVersion: 4, v4 키 없음)를 v4 벤토 컴포넌트 12종(+레이아웃 변형)으로 자동 변환한다.
+// 서버가 보내는 기존 SceneProps(layoutVersion: 4, v4 키 없음)를 v4 벤토 컴포넌트 13종(+레이아웃 변형)으로 자동 변환한다.
 export const adaptToV4 = (p: SceneProps): V4Props | null => {
   const raw = p as unknown as Partial<V4Props> & ExplainSlideProps;
   if (raw.v4) return raw as V4Props;
@@ -224,12 +240,17 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
     case "explain_lines": {
       const ex = p as ExplainLinesProps;
       const n = ex.bullets.length;
-      // 수치 항목 자동 감지: 같은 단위 비교 -> 가로 막대 그래프, 서로 다른 단위 2~3개 -> 큰 숫자
+      // 수치 항목 자동 감지: 합계 100% 비율 -> 도넛 그래프, 같은 단위 비교 -> 가로 막대 그래프, 서로 다른 단위 2~3개 -> 큰 숫자
+      // 도넛 조건이어도 막대는 따로 계산해 둔다: 서버가 막대로 정해 둔 장면(도넛이 생기기 전에 만든 작업)은 그대로 막대
+      let donutShape: V4Props | null = null;
       let barShape: V4Props | null = null;
       let bigShape: V4Props | null = null;
       if (n >= 2 && n <= 4 && !ex.preview) {
         const hits = ex.bullets.map(extractMetric);
         if (hits.every((h): h is MetricHit => h !== null)) {
+          if (isDonutSum(hits)) {
+            donutShape = { ...base, v4: "donut_chart", bullets: ex.bullets, donuts: hits.map((h) => ({ label: h.caption, value: h.value, unit: h.unit })) };
+          }
           const sameUnit = hits.every((h) => h.unit === hits[0].unit);
           const distinctValues = new Set(hits.map((h) => h.value)).size >= 2;
           if (sameUnit && distinctValues) {
@@ -241,11 +262,13 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
         }
       }
       // 서버가 정한 모양 (scenes.json v4_shape -> props.v4Shape): 이 장면에 그릴 수 있으면 그대로 쓴다
+      if (want?.kind === "donut_chart" && donutShape) return donutShape;
       if (want?.kind === "bar_chart" && barShape) return barShape;
       if (want?.kind === "big_numbers" && bigShape) return bigShape;
       if (want && (want.kind === "columns" || want.kind === "bento" || want.kind === "list_red")) return { ...base, v4: want.kind, bullets: ex.bullets };
       // 서버 값이 없거나 그릴 수 없으면 예전 규칙 (server/media/v4_shape.py candidates 의 첫 후보와 같다)
       if (n === 1) return { ...base, v4: "columns", bullets: ex.bullets };
+      if (donutShape) return donutShape;
       if (barShape) return barShape;
       if (bigShape) return bigShape;
       // warn 항목은 모양을 바꾸지 않고 항목에 경고 표시를 붙인다 (예전: list_red 로 바꿈 → 강조색 바탕에서 빨강이 안 보였다)
@@ -267,7 +290,13 @@ export const adaptToV4 = (p: SceneProps): V4Props | null => {
 
     case "explain_table": {
       const ex = p as ExplainTableProps;
-      const bars = extractTableBars(ex);
+      const values = extractTableValues(ex);
+      const bars = extractTableBars(values);
+      // 합계 100% 비율 -> 도넛 그래프. 서버가 표·막대로 정해 둔 장면(도넛이 생기기 전에 만든 작업)은 그대로
+      if (values && isDonutSum(values) && want?.kind !== "table" && !(want?.kind === "bar_chart" && bars)) {
+        const donuts: V4DonutItem[] = values.map((v) => ({ label: v.label, note: v.note, value: v.value, unit: v.unit }));
+        return { ...base, v4: "donut_chart", bullets: ex.bullets, donuts };
+      }
       if (bars && want?.kind !== "table") {
         return { ...base, v4: "bar_chart", bullets: ex.bullets, bars };
       }

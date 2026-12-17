@@ -11,6 +11,7 @@ import { Columns } from "./Columns";
 import { Compare } from "./Compare";
 import type { V4Kind, V4Props } from "./common";
 import { Cover } from "./Cover";
+import { DonutChart } from "./DonutChart";
 import { FanoutV4 } from "./FanoutV4";
 import { LabelRows } from "./LabelRows";
 import { ListRed } from "./ListRed";
@@ -28,6 +29,7 @@ const KINDS: Record<V4Kind, (p: V4Props) => ReactElement> = {
   bento: Bento,
   big_numbers: BigNumbers,
   bar_chart: BarChart,
+  donut_chart: DonutChart,
   callout: Callout,
   timeline: Timeline,
   compare: Compare,
@@ -43,6 +45,7 @@ const DEFAULT_TRANSITION: Record<V4Kind, V4TransitionKind> = {
   bento: "fade",
   big_numbers: "zoom-soft",
   bar_chart: "slide-left",
+  donut_chart: "zoom-soft",
   callout: "zoom-soft",
   timeline: "slide-up",
   compare: "slide-left",

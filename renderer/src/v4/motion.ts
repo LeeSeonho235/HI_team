@@ -55,3 +55,21 @@ export const lineReach = (frame: number, starts: readonly number[]) => {
   });
   return reach;
 };
+
+// 도넛 가운데 숫자 (DonutChart): 주인 = 가장 최근에 시작된 큐의 항목 (cueState 의 지금 강조 항목과 같고, 강조가 차오르기 시작하는 프레임에 바뀐다).
+// 세기 시작 = max(그 큐 프레임, 그 조각이 그려지기 시작하는 프레임): 처음 강조되면 조각이 그려지는 만큼, 다시 강조되면 그 큐에서 0부터 다시 센다.
+// cues 는 validCues 로 거른 것 (시각 순서). 첫 큐 전이면 idx -1 (가운데는 합계).
+export const DONUT_COUNT_FRAMES = 16; // 조각 그리기와 같은 길이·곡선(easeOutCubic)
+export const donutCenter = (frame: number, cues: readonly CueLike[], starts: readonly number[]): { idx: number; from: number } => {
+  let idx = -1;
+  let from = 0;
+  for (const c of cues) {
+    const at = c.t * V4_FPS;
+    if (at > frame) break;
+    const i = Number(c.target.slice(1)) - 1;
+    if (!(i >= 0 && i < starts.length)) continue;
+    idx = i;
+    from = Math.max(at, starts[i]);
+  }
+  return { idx, from };
+};
