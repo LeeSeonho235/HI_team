@@ -55,7 +55,8 @@ NO_TOPIC_HINT = "(사용자가 정하지 않음: 참고 자료를 읽고 강의 
 
 # 재요청하는 위반. 나머지(point_weak_grounding, point_too_long)는 경고만 한다.
 RETRY_KINDS = frozenset({"invalid_json", "unknown_source_id", "point_no_source", "point_ungrounded",
-                         "budget_points", "budget_sections", "budget_per_section", "title_too_long"})  # fmt: skip
+                         "budget_points", "budget_sections", "budget_per_section", "title_too_long",
+                         "source_uncovered"})  # fmt: skip
 
 # 예상 토큰: 한국어 글자당 토큰 수는 아직 실측하지 않았다 (11-2). 범위로만 보여 준다.
 TOKENS_PER_CHAR = (0.7, 1.0)
@@ -109,6 +110,8 @@ class OutlineOut(BaseModel):
     audience: str = ""
     objectives: list[str] = Field(min_length=1)
     sections: list[SectionOut] = Field(min_length=1)
+    # AI 목차: 어떤 핵심 내용에도 인용하지 않은 조각 중 학습 내용이 없어 일부러 뺀 것 (표지·목차·인사말 등). outline.json 에는 넣지 않는다
+    skipped: list[str] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -147,6 +150,13 @@ def budget(minutes: int) -> Budget:
     points = math.floor(minutes * 60 / SCENE_SECONDS + 0.5) - FIXED_SCENES  # .5 는 올림
     sections = min(MAX_SECTIONS, max(MIN_SECTIONS, math.ceil(points / POINTS_PER_SECTION)))
     return Budget(minutes, points, sections)
+
+
+def cover_all_limits() -> tuple[int, int]:
+    """AI 목차가 자료의 모든 주제를 넣느라 분량 목표를 넘을 때의 상한: (핵심 내용, 섹션). 10분 한도에 드는 개수까지."""
+    from pipeline.length_fit import max_points_at  # 순환 import 방지
+
+    return min(MAX_SECTIONS * MAX_PER_SECTION, max_points_at(MAX_MINUTES)), MAX_SECTIONS
 
 
 # ---------------------------------------------------------------- 자료
@@ -240,15 +250,17 @@ def build_prompts(
     """topic_given=False: 사용자가 주제 칸을 비웠다. topic 은 자료에서 임시로 뽑은 글이라 Claude 에게는 주제로 보여 주지 않고 (자료의 첫 제목을 베끼지 않게) 스스로 정하게 한다."""
     sec = load_prompt_sections()
     lo, hi = b.points_range
-    user = _fill(sec["user"], {
+    points_max, sections_max = cover_all_limits()
+    values = {
         "TOPIC": topic if topic_given else NO_TOPIC_HINT,
         "AUDIENCE": audience or "(지정 없음: 주제와 자료에 맞게 정해 audience 에 적으세요)",
         "MINUTES": str(b.minutes), "POINTS": str(b.points), "POINTS_LO": str(lo), "POINTS_HI": str(hi),
         "SECTIONS": str(b.sections), "PER_MIN": str(MIN_PER_SECTION), "PER_MAX": str(MAX_PER_SECTION),
-        "POINT_MAX_CHARS": str(POINT_MAX_CHARS),
-        "GROUNDING_RULES": sec["grounding:sources" if sources.grounded else "grounding:none"],
+        "POINT_MAX_CHARS": str(POINT_MAX_CHARS), "POINTS_MAX": str(points_max), "SECTIONS_MAX": str(sections_max),
         "SOURCES": _sources_block(sec, sources),
-    }).strip()  # fmt: skip
+    }  # fmt: skip
+    values["GROUNDING_RULES"] = _fill(sec["grounding:sources" if sources.grounded else "grounding:none"], values)
+    user = _fill(sec["user"], values).strip()
     if violations:
         lines = [_describe(sec, v, b) for v in violations if v.kind in RETRY_KINDS]
         prev = previous.model_dump_json(indent=1) if previous is not None else "(JSON 이 아니어서 보여 줄 수 없음)"
@@ -335,13 +347,18 @@ def count_sentences(text: str) -> int:
     return len([s for s in _SENTENCE_SPLIT.split(text.strip()) if s])
 
 
-def validate_outline(out: OutlineOut, b: Budget, sources: Sources) -> list[Violation]:
+def validate_outline(out: OutlineOut, b: Budget, sources: Sources, cover_all: bool = False) -> list[Violation]:
+    """cover_all (AI 목차, 자료 있을 때): 자료의 모든 주제를 넣어야 하므로 분량 목표의 상한 대신 cover_all_limits 까지 받고,
+    어떤 핵심 내용에도 인용되지 않았고 skipped 에도 없는 조각을 source_uncovered 로 알린다."""
     vs: list[Violation] = []
+    cover_all = cover_all and sources.grounded
     total = sum(len(s.points) for s in out.sections)
     lo, hi = b.points_range
+    slo, shi = b.sections_range
+    if cover_all:
+        hi, shi = max(hi, cover_all_limits()[0]), max(shi, cover_all_limits()[1])
     if not lo <= total <= hi:
         vs.append(Violation("budget_points", detail={"found": total, "lo": lo, "hi": hi, "target": b.points}))
-    slo, shi = b.sections_range
     if not slo <= len(out.sections) <= shi:
         vs.append(Violation("budget_sections", detail={"found": len(out.sections), "lo": slo, "hi": shi, "target": b.sections}))
     for si, sec in enumerate(out.sections, start=1):
@@ -368,6 +385,11 @@ def validate_outline(out: OutlineOut, b: Budget, sources: Sources) -> list[Viola
                 vs.append(Violation("point_ungrounded", where, {"missing": missing}))
             if ratio is not None and ratio < WEAK_RATIO:
                 vs.append(Violation("point_weak_grounding", where, {"ratio": round(ratio, 2), "min": WEAK_RATIO}))
+    if cover_all:
+        cited = {i for sec in out.sections for p in sec.points for i in p.sources} | set(out.skipped)
+        missing = [c for c in sources.chunks.values() if c.id not in cited]
+        if missing:
+            vs.append(Violation("source_uncovered", detail={"ids": [c.id for c in missing], "labels": [loc_label(c) for c in missing]}))
     return vs
 
 
@@ -383,6 +405,7 @@ def warning_entry(v: Violation) -> dict:
         "budget_sections": lambda: f"섹션 {d['found']}개 (허용 {d['lo']}~{d['hi']}개, 목표 {d['target']}개)",
         "budget_per_section": lambda: f"핵심 내용 {d['found']}개 (섹션마다 {d['lo']}~{d['hi']}개)",
         "title_too_long": lambda: f"강의 제목 {d['found']}자 (공백 포함 {d['hi']}자 이하)",
+        "source_uncovered": lambda: "목차에 들어가지 않은 자료: " + ", ".join(d["labels"]),
         "retry_invalid_json": lambda: "재요청 응답이 JSON 형식이 아니어서 1차 응답을 썼습니다",
         "heading_dropped": lambda: "분량 때문에 목차에 넣지 못한 제목: " + ", ".join(f"'{t}'" for t in d["titles"]),
         "pair_dropped": lambda: "분량 상한 때문에 짝 문단(나쁜 예/좋은 예 등)을 함께 넣지 못한 섹션: "
@@ -776,7 +799,7 @@ def generate(
             attempts.append((None, [Violation("invalid_json")]))
             violations = [Violation("invalid_json")]
             continue
-        vs = validate_outline(out, b, sources) + title_violations(out)
+        vs = validate_outline(out, b, sources, cover_all=True) + title_violations(out)
         attempts.append((out, vs))
         previous = out
         violations = [v for v in vs if v.kind in RETRY_KINDS]
@@ -936,11 +959,29 @@ def run_outline(
                 raise OutlineGenError("두 번 모두 JSON 형식이 아니어서 목차를 만들지 못했습니다 (errors.json)") from None
             raise OutlineGenError(f"Claude 호출 실패로 중단했습니다 (errors.json): {type(e).__name__}") from e
         llm_info = {"mode": "real", "model": model_label, "calls": gen.calls}
+        b, gen = _fit_minutes(b, gen, sources)
 
     outline = assemble(gen.out, topic=topic, audience=audience, b=b, sources=sources, warnings=gen.warnings, llm_info=llm_info,
                        headings_dropped=dropped)  # fmt: skip
     write_outline(outline, out_dir, sources)
     return outline
+
+
+def _fit_minutes(b: Budget, gen: GenResult, sources: Sources) -> tuple[Budget, GenResult]:
+    """AI 목차가 모든 주제를 넣느라 분량 목표보다 핵심 내용이 많으면, 그 개수가 담기는 분량으로 늘린다 (최대 10분).
+    분량 경고(budget_*)는 늘린 분량으로 다시 본다."""
+    from pipeline.length_fit import recommend_for_points  # 순환 import 방지
+
+    total = sum(len(s.points) for s in gen.out.sections)
+    if total <= b.points_range[1]:
+        return b, gen
+    minutes = max(b.minutes, recommend_for_points(total)["minutes"])
+    if minutes == b.minutes:
+        return b, gen
+    nb = budget(minutes)
+    kept = [v for v in gen.warnings if not v.kind.startswith("budget_")]
+    redo = [v for v in validate_outline(gen.out, nb, sources, cover_all=True) if v.kind.startswith("budget_")]
+    return nb, GenResult(gen.out, gen.calls, kept + redo)
 
 
 def write_outline(outline: dict, out_dir: Path, sources: Sources) -> None:
