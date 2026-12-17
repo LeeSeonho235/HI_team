@@ -16,12 +16,11 @@ import { accountKey, clearJobStorage, closeAction, formBackAction, historyState,
 import { GLOSSARY_HASH } from './lib/glossaryEdit'
 import { BUSY_RETRY_TEXT, MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash, submitErrorText } from './lib/format'
 import { mergeJob } from './lib/jobMerge'
+import { PREVIEW_POLL_MS, PREVIEW_WAIT_MS, previewPending } from './lib/playerPreview'
 
 const POLL_MS = 2000
 // 작업을 열거나 만든 직후 이 시간 동안은 더 자주 묻는다: mock 은 목차가 0.1초 안에 끝나는데 2초 간격이면 그만큼 진행 화면에서 기다린다
 const FAST_POLL_MS = 500
-const PREVIEW_POLL_MS = 5000 // 재생바 미리보기 그림을 기다릴 때 묻는 간격
-const PREVIEW_WAIT_MS = 5 * 60 * 1000 // 그 상한 (넘으면 새로고침 때 보인다)
 const FAST_POLL_WINDOW_MS = 5000
 const SIGNED_URL_REFRESH_MS = 45 * 60 * 1000 // 로그인이 켜진 서버의 영상·자막·PPT 주소는 1시간 뒤 만료되므로 결과 화면이 열려 있으면 그전에 다시 받는다
 // 첫 화면 안내의 만드는 순서: 문서는 목차를 사람이 확인하고 넘어가고(review), PPT는 슬라이드가 곧 목차라 목차 확인이 없다.
@@ -338,7 +337,7 @@ export default function App() {
   }, [jobId, finished, auth.ready, needLogin, refreshJobs, select, applyJob])
 
   // 영상이 완성된 뒤 서버가 재생바 미리보기 그림을 만드는 동안(preview_pending)은 몇 초마다 다시 묻는다 (최대 PREVIEW_WAIT_MS). 영상 버전이 같아 재생은 끊기지 않는다
-  const previewJobId = job && job.state === 'done' && job.result && (job.result.lectures || []).some((l) => l && l.preview_pending) ? job.job_id : null
+  const previewJobId = job && job.state === 'done' && job.result && previewPending(job.result.lectures) ? job.job_id : null
   useEffect(() => {
     if (!previewJobId) return undefined
     const since = Date.now()

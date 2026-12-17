@@ -216,7 +216,11 @@ def test_result_says_preview_pending_while_it_is_being_made(tmp_path):
         assert manager.wait_idle()
         lec = c.get(f"/api/jobs/{job_id}").json()["result"]["lectures"][0]
         assert lec.get("preview_pending") is True and "preview_url" not in lec  # 화면이 몇 초 뒤 다시 묻는다
+        edit = c.get(f"/api/jobs/{job_id}/scenes").json()["lectures"][0]  # 대본 수정 화면도 같다 (예전에는 새로고침해야 보였다)
+        assert edit.get("preview_pending") is True and "preview_url" not in edit
         gate.set()
         wait_thumbs(manager)
         lec = c.get(f"/api/jobs/{job_id}").json()["result"]["lectures"][0]
         assert "preview_pending" not in lec and lec["preview_url"]
+        edit = c.get(f"/api/jobs/{job_id}/scenes").json()["lectures"][0]
+        assert "preview_pending" not in edit and edit["preview_url"]
