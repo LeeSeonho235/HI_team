@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  HOLD_CLICK_MS, HOLD_MS, barVisible, PREVIEW_SIZE, PREVIEW_SIZE_NARROW, chapterSegments, holdRate, makeHold, previewLeft, previewSize, segmentAt, segmentFill, segmentStyle, spriteStyle,
+  HOLD_CLICK_MS, HOLD_MS, barVisible, PREVIEW_SIZE, PREVIEW_SIZE_NARROW, chapterSegments, holdRate, makeHold, previewLeft, previewSize, segmentAt, segmentFill, segmentStyle, spriteStyle, previewPending,
 } from './playerPreview.js'
 
 const CH = [{ title: '도입', start: 0 }, { title: '본론', start: 30 }, { title: '정리', start: 90 }]
@@ -151,4 +151,11 @@ test('barVisible: 재생 중 가만히 있거나 밖으로 나가면 숨고, 멈
   assert.equal(barVisible({ ...playing, menu: true }), true)
   assert.equal(barVisible({ ...playing, dragging: true }), true)
   assert.equal(barVisible({ ...playing, panelOpen: true }), true) // 자막 크기 칸·화면 배치
+})
+
+test('previewPending: 그림을 만드는 중인 강의가 하나라도 있으면 다시 묻는다', () => {
+  assert.equal(previewPending([{ n: 1, preview_url: '/p.jpg' }, { n: 2, preview_pending: true }]), true)
+  assert.equal(previewPending([{ n: 1, preview_url: '/p.jpg' }]), false)
+  assert.equal(previewPending(null), false)
+  assert.equal(previewPending([null]), false)
 })

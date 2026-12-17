@@ -23,7 +23,7 @@ import AssistPanel from './AssistPanel'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
 import VideoPlayer from './VideoPlayer'
-import { lecturePreview } from '../lib/playerPreview'
+import { PREVIEW_POLL_MS, PREVIEW_WAIT_MS, lecturePreview, previewPending } from '../lib/playerPreview'
 import { URL_REFRESH_MS, expiresSoon, urlExpiry, withFreshLectures } from '../lib/signedUrl'
 import BackIcon from './BackIcon'
 
@@ -520,6 +520,18 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
     const timer = setInterval(() => { if (!rebuildingRef.current) refreshUrls() }, URL_REFRESH_MS)
     return () => clearInterval(timer)
   }, [signed, refreshUrls])
+  // 재생바 미리보기 그림: 영상이 완성된 직후·장면을 다시 만든 직후에 열면 서버가 아직 만드는 중이다 (강의의 preview_pending).
+  // 그동안 몇 초마다 주소만 새로 받아 그림이 생기면 바로 보이게 한다 (결과 화면 App 과 같은 간격·상한). 예전에는 새로고침해야 보였다
+  const waitPreview = Boolean(data && previewPending(data.lectures))
+  useEffect(() => {
+    if (!waitPreview) return undefined
+    const since = Date.now()
+    const timer = setInterval(() => {
+      if (Date.now() - since > PREVIEW_WAIT_MS) clearInterval(timer)
+      else if (!rebuildingRef.current) refreshUrls()
+    }, PREVIEW_POLL_MS)
+    return () => clearInterval(timer)
+  }, [waitPreview, refreshUrls])
   const checkPron = useCallback((entries) => checkPronunciation(jobId, entries, true), [jobId]) // 발음 교정의 [검사] (입력마다 새로 만들지 않게)
 
   // 다시 만드는 진행: 작업 상태의 edit 필드를 폴링한다 (작업 전체 state 도 running 이 되므로 App 은 끝난 뒤에 새로 읽는다)

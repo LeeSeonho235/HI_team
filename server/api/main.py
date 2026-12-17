@@ -451,10 +451,7 @@ def create_app(
                 if isinstance(body["result"], dict):  # 강의마다 영상 버전 (화면은 이 값이 바뀔 때만 <video> 를 새로 만든다)
                     store.add_video_versions(d, body["result"].get("lectures"), *lecture_subdir(d))
                     store.add_player_info(job_id, d, body["result"].get("lectures"), *lecture_subdir(d))  # 재생바 장면 칸·미리보기 그림
-                    if manager.thumb_running(job_id):  # 미리보기 그림을 아직 만드는 중: 화면이 몇 초 뒤 다시 묻는다
-                        for lec in body["result"].get("lectures") or []:
-                            if isinstance(lec, dict) and "preview_url" not in lec:
-                                lec["preview_pending"] = True
+                    mark_preview_pending(job_id, body["result"].get("lectures"))
         if gate:  # 영상·자막·PPT 주소에 서명(만료 1시간)을 붙인다. <video> 는 헤더를 못 보낸다
             return gate.sign_urls(body, who(request), meta)
         return version_query_urls(body)  # 서명이 없을 때만 ?v=버전 (덮어쓴 영상이 캐시에서 나오지 않게)
@@ -589,6 +586,14 @@ def create_app(
         return subtitles.file_response(subtitles.subtitle_file(store.status(d), d, store.flow(d) == FLOW_DOC, n, ext), n, ext)
 
     # ------------------------------------------------------------ 대본 수정 (씬 하나, 흐름 A만): 대본 본문은 GET .../scenes 에서만 나간다
+    def mark_preview_pending(job_id: str, lectures: object) -> None:
+        """재생바 미리보기 그림을 아직 만드는 중이면 그림이 없는 강의에 preview_pending (화면이 몇 초 뒤 다시 묻는다)."""
+        if not isinstance(lectures, list) or not manager.thumb_running(job_id):
+            return
+        for lec in lectures:
+            if isinstance(lec, dict) and "preview_url" not in lec:
+                lec["preview_pending"] = True
+
     @app.get("/api/jobs/{job_id}/scenes")
     def get_scenes(request: Request, job_id: str):
         body = scene_edit.view(job_id, store, settings)
@@ -597,6 +602,7 @@ def create_app(
         d = store.job_dir(job_id)
         store.add_video_versions(d, body.get("lectures"), *lecture_subdir(d))
         store.add_player_info(job_id, d, body.get("lectures"), *lecture_subdir(d))  # 재생바 장면 칸·미리보기 그림 (결과 화면과 같다)
+        mark_preview_pending(job_id, body.get("lectures"))  # 대본 수정 화면도 그림을 기다린다 (영상 직후·다시 만든 직후에 열면 아직 없다)
         if gate:
             return gate.sign_urls(body, who(request), store.meta(d))
         return version_query_urls(body)

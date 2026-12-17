@@ -8,6 +8,11 @@ export const HOLD_MS = 500 // 이만큼 누르고 있으면 꾹 누르기
 export const HOLD_RATE = 2
 export const HOLD_CLICK_MS = 400 // 꾹 누르기를 뗀 뒤 이 안에 오는 클릭만 무시한다 (휴대폰은 꾹 누른 뒤 클릭이 안 오기도 해서, 다음 탭까지 먹지 않게)
 
+// 영상이 완성된 뒤 서버가 미리보기 그림을 만드는 동안(강의의 preview_pending) 몇 초마다 다시 묻는다 (결과 화면·대본 수정 화면)
+export const PREVIEW_POLL_MS = 5000 // 묻는 간격
+export const PREVIEW_WAIT_MS = 5 * 60 * 1000 // 그 상한 (넘으면 새로고침 때 보인다)
+export const previewPending = (lectures) => Array.isArray(lectures) && lectures.some((l) => l && l.preview_pending)
+
 // 서버 응답의 강의 한 개 → VideoPlayer 의 preview prop (미리보기 그림이 없으면 null: 시간 글자만)
 export function lecturePreview(lecture) {
   if (!lecture || typeof lecture.preview_url !== 'string' || !lecture.preview) return null
