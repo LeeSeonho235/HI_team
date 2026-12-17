@@ -109,6 +109,7 @@ def test_edit_view_shows_recorded_marks(tmp_path):
         first = outline["sections"][0]["points"]
         assert len(first) >= 2
         first[0]["text"] += " (고침)"
+        first[-1]["sources"] = []  # 직접 추가한 항목은 출처가 없다 (출처가 있으면 자료에서 고른 것)
         ids = [p["id"] for s in outline["sections"] for p in s["points"]]
         froms = {pid: pid for pid in ids} | {first[-1]["id"]: None}
         (folder / ORIG_NAME).write_text(json.dumps(orig, ensure_ascii=False), encoding="utf-8")
@@ -602,6 +603,13 @@ def test_picked_point_cites_the_chunk_and_leaves_the_list(tmp_path):
         # 다시 열어도 표시는 그대로 (edits.json 기록)
         again = c.get(f"/api/jobs/{job.name}/outline/edit").json()
         assert again["sections"][0]["points"][-1]["mark"] == "picked"
+        # 한 번 더 저장해도 (고른 항목은 이제 from 으로 온다) 직접 추가로 바뀌지 않는다. 글을 고쳐도 그대로
+        body = _put_body(again)
+        body["sections"][0]["points"][-1]["text"] += " 보충"
+        r = _put(c, job.name, body)
+        assert r.status_code == 200, r.text
+        last = r.json()["sections"][0]["points"][-1]
+        assert last["mark"] == "picked" and last["sources"] == [pick["label"]]
 
 
 def test_picked_point_rules(tmp_path):
