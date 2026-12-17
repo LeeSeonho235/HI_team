@@ -105,6 +105,16 @@ class ConfirmUnavailable(RuntimeError):
 # ---------------------------------------------------------------- 작은 도구
 
 
+SCENE_OVERHEAD_CHARS = 40  # 남은 시간 어림: 씬마다 글자 수와 상관없이 드는 일(렌더 시작 등)을 글자 수로 친 값 (어림)
+
+
+def lecture_progress(script_scenes: list[dict], done: int) -> dict:
+    """영상 만들기 진행 (화면의 남은 시간 어림용): 씬 수와 함께, 끝난 씬까지의 일의 양(대본 글자 + 씬마다 SCENE_OVERHEAD_CHARS)과 전체.
+    음성·렌더 시간은 대본 길이를 따라가므로, 씬 수로만 나누면 짧은 씬·긴 씬이 섞일 때 남은 시간이 오르내린다."""
+    work = [len(sc.get("script") or "") + SCENE_OVERHEAD_CHARS for sc in script_scenes]
+    return {"scene": done, "scene_count": len(script_scenes), "work_done": sum(work[:done]), "work_total": sum(work)}
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -654,7 +664,7 @@ def run_deck_to_video(
     def progress_render(props_path: Path, public_dir: Path, out_mp4: Path) -> None:
         render(props_path, public_dir, out_mp4)
         rendered["n"] += 1
-        emit("lecture", "running", {"scene": rendered["n"], "scene_count": len(script_scenes)})
+        emit("lecture", "running", lecture_progress(script_scenes, rendered["n"]))
 
     progress_render.supports = getattr(render, "supports", None)  # 렌더러가 지원 템플릿을 선언했으면 그대로 전달
 

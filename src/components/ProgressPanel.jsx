@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { useConfirm } from './ConfirmDialog'
 import { isRebuilding } from '../lib/jobMerge'
-import { computeStages, errorText, failureCode, formatDuration, knownErrorText, lectureElapsedMs, readProgressText, remainingTimeText, stageElapsedMs } from '../lib/format'
+import { computeStages, errorText, failureCode, formatDuration, knownErrorText, lectureElapsedMs, lectureFinishMs, readProgressText, remainingTimeText, stageElapsedMs } from '../lib/format'
 
 const DOING = {
   import: 'PPT 읽는', sources: '문서 읽는', outline: '목차 만드는', review: '목차 확인 기다리는',
@@ -39,16 +39,16 @@ export default function ProgressPanel({ job, nowMs, onRetry, onNew, onCancel, re
   const partial = now.state !== 'running' ? 0
     : now.key === 'lecture' && progress && progress.scene_count > 0 ? progress.scene / progress.scene_count : 0.5
   const percent = Math.round(Math.min(1, (done + partial) / stages.length) * 100)
-  // 영상 만들기의 남은 시간: 씬이 하나 끝날 때마다 "씬 하나에 걸린 평균 시간 × 전체 씬"으로 끝날 때를 다시 어림하고,
+  // 영상 만들기의 남은 시간: 씬이 하나 끝날 때마다 끝날 때를 다시 어림하고 (lectureFinishMs: 대본 글자 수로 무게를 단다),
   // 그 사이에는 그 시각까지 초를 세어 내려간다 (경과 시간으로 매번 다시 나누면 숫자가 오르내린다)
   const finishAt = useRef(null) // {scene, ms}: 마지막으로 어림한 씬 수와 끝날 것 같은 경과 ms
   let remaining = null
-  if (now.key === 'lecture' && now.state === 'running' && elapsed !== null && progress && progress.stage === 'lecture'
-    && progress.scene > 0 && progress.scene_count > 0) {
+  if (now.key === 'lecture' && now.state === 'running' && elapsed !== null && progress && progress.stage === 'lecture') {
     if (!finishAt.current || finishAt.current.scene !== progress.scene) {
-      finishAt.current = { scene: progress.scene, ms: (elapsed / progress.scene) * progress.scene_count }
+      const ms = lectureFinishMs(progress, elapsed)
+      finishAt.current = ms === null ? null : { scene: progress.scene, ms }
     }
-    remaining = Math.max(0, finishAt.current.ms - elapsed) / 1000
+    if (finishAt.current) remaining = Math.max(0, finishAt.current.ms - elapsed) / 1000
   }
   // 대본·씬 단계는 씬 진행을 알려 주지 않는다 (분량이 길면 몇 분 걸린다): 경과 시간을 같이 보여 화면이 멈춘 것처럼 보이지 않게 한다
   const stageElapsed = now.state === 'running' && (now.key === 'script' || now.key === 'scenes' || now.key === 'outline') ? stageElapsedMs(job, now.key, nowMs) : null

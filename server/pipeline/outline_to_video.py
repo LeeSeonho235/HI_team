@@ -41,6 +41,7 @@ from pipeline.deck_to_video import (
     _write_json_atomic,
     build_estimate,
     cli_confirm,
+    lecture_progress,
     limit_text,
     summarize_lecture,
     summarize_script,
@@ -443,7 +444,7 @@ def run_outline_to_video(
     def progress_render(props_path: Path, public_dir: Path, out_mp4: Path) -> None:
         render(props_path, public_dir, out_mp4)
         rendered["n"] += 1
-        emit("lecture", "running", {"scene": rendered["n"], "scene_count": len(script_scenes)})
+        emit("lecture", "running", lecture_progress(script_scenes, rendered["n"]))
 
     progress_render.supports = getattr(render, "supports", None)
 

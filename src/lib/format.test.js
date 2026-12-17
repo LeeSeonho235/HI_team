@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import {
-  computeStages, deckEstimateText, deckLengthLine, rebuildRemainingText, remainingTimeText, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
+  computeStages, deckEstimateText, deckLengthLine, rebuildRemainingText, remainingTimeText, lectureFinishMs, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
   jobHash, sceneRanges, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, videoKeyOf,
 } from './format.js'
 
@@ -206,6 +206,15 @@ test('recommendText: 모드별 한 줄, 추천이 없으면 빈 문자열 (틀�
   assert.equal(recommendText('over', { minutes: 10, points: 22, over: true }), '내용이 많아 일부만 담겨요')
   assert.equal(recommendText('manual', { minutes: null, reason: 'pdf_scanned' }), '')
   assert.equal(recommendText('manual', null), '')
+})
+
+test('lectureFinishMs: 대본 글자 수(일의 양)로 끝날 때를 어림한다, 없으면 씬 수로', () => {
+  // 짧은 도입(100) 뒤 긴 본문(300) 두 개: 씬 수로 나누면 1분 → 씬 하나 1분 → 3분 끝, 일의 양으로는 1분 / 100 x 700 = 7분
+  const p = { stage: 'lecture', scene: 1, scene_count: 3, work_done: 100, work_total: 700 }
+  assert.equal(lectureFinishMs(p, 60000), 420000)
+  assert.equal(lectureFinishMs({ scene: 1, scene_count: 3 }, 60000), 180000) // 예전 서버
+  assert.equal(lectureFinishMs({ scene: 0, scene_count: 3, work_done: 0, work_total: 700 }, 5000), null) // 아직 끝난 씬 없음
+  assert.equal(lectureFinishMs(null, 5000), null)
 })
 
 test('remainingTimeText: 해요체 남은 시간, 정확히 분 단위면 0초를 쓰지 않는다, 10초 미만은 곧 끝나요', () => {

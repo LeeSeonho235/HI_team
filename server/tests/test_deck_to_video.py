@@ -499,3 +499,13 @@ def test_real_remotion_render_good_deck(tmp_path):
     assert res["stages"]["lecture"]["warning_count"] == 0
     assert (tmp_path / "o" / res["lectures"][0]["file"]).stat().st_size > 10_000
     shutil.rmtree(tmp_path / "o")
+
+
+def test_lecture_progress_weighs_scenes_by_script_length():
+    """남은 시간 어림: 끝난 씬까지의 일의 양 = 대본 글자 + 씬마다 SCENE_OVERHEAD_CHARS. 짧은 씬과 긴 씬이 같은 몫이 아니다."""
+    scenes = [{"script": "가" * 60}, {"script": "나" * 260}, {"script": "다" * 260}]
+    k = d2v.SCENE_OVERHEAD_CHARS
+    total = 580 + 3 * k
+    assert d2v.lecture_progress(scenes, 0) == {"scene": 0, "scene_count": 3, "work_done": 0, "work_total": total}
+    assert d2v.lecture_progress(scenes, 1) == {"scene": 1, "scene_count": 3, "work_done": 60 + k, "work_total": total}
+    assert d2v.lecture_progress(scenes, 3)["work_done"] == total
