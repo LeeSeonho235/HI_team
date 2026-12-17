@@ -375,6 +375,17 @@ export function computeStages(job) {
 }
 
 // 영상 만들기 단계의 경과 ms. 끝났으면 started→finished, 진행 중이면 started→now. 시작 전이면 null.
+// 영상 만들기가 끝날 것 같은 경과 ms (ProgressPanel 의 남은 시간). 어림할 수 없으면 null.
+// 서버가 일의 양(work_done/work_total: 끝난 씬까지의 대본 글자 + 씬마다 조금)을 주면 그 비율로 나눈다:
+// 음성·렌더 시간은 대본 길이를 따라가서, 씬 수로만 나누면 짧은 도입 뒤 긴 본문 씬이 오면 남은 시간이 7분 → 10분 → 7분처럼 오르내린다.
+// 예전 서버(일의 양 없음)는 씬 수로 나눈다
+export function lectureFinishMs(progress, elapsedMs) {
+  if (!progress || !Number.isFinite(elapsedMs) || !(progress.scene > 0) || !(progress.scene_count > 0)) return null
+  const { work_done: done, work_total: total } = progress
+  if (done > 0 && total >= done) return (elapsedMs / done) * total
+  return (elapsedMs / progress.scene) * progress.scene_count
+}
+
 export const lectureElapsedMs = (job, nowMs) => stageElapsedMs(job, 'lecture', nowMs)
 
 // 단계(key) 하나의 경과 ms (lectureElapsedMs 와 같은 규칙). 대본 단계처럼 씬 진행을 알려 주지 않는 긴 단계가 멈춘 것처럼 보이지 않게 경과 시간을 보여 줄 때도 쓴다
