@@ -22,35 +22,65 @@ export function budgetLevel(budget) {
   return budget.ratio >= (budget.warn_ratio || 0.8) ? 'warn' : 'ok'
 }
 
-// 그 달의 날짜마다 막대 (비용이 없는 날도 0 으로): [{day, label, krw, pct}]. pct 는 가장 큰 날 대비 0~100
-export function dayBars(month, days) {
+// 그 달의 날짜마다 막대 (비용이 없는 날도 0 으로): [{day, label, krw, pct}]. pct 는 세로축 위끝(axisMax) 대비 0~100
+// 세로축은 가장 큰 날보다 20% 이상 높은 깔끔한 값(1·2·2.5·5 × 10ⁿ 의 4칸)이라 가장 긴 막대도 위에 닿지 않는다
+export function axisMax(top) {
+  if (!(top > 0)) return 0
+  const raw = (top * 1.2) / 4
+  const p = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * p).find((v) => v >= raw)
+  return step * 4
+}
+
+export function dayChart(month, days) {
   const m = /^(\d{4})-(\d{2})$/.exec(month || '')
-  if (!m) return []
+  if (!m) return { bars: [], max: 0, ticks: [], activeDays: 0, avg: 0 }
   const count = new Date(Number(m[1]), Number(m[2]), 0).getDate()
   const by = new Map((days || []).map((d) => [d.day, d.krw]))
   const rows = Array.from({ length: count }, (_, i) => {
     const day = `${month}-${String(i + 1).padStart(2, '0')}`
     return { day, label: String(i + 1), krw: by.get(day) || 0 }
   })
-  const top = Math.max(0, ...rows.map((r) => r.krw))
-  return rows.map((r) => ({ ...r, pct: top > 0 ? Math.round((r.krw / top) * 100) : 0 }))
+  const max = axisMax(Math.max(0, ...rows.map((r) => r.krw)))
+  const active = rows.filter((r) => r.krw > 0)
+  const sum = active.reduce((a, r) => a + r.krw, 0)
+  return {
+    bars: rows.map((r) => ({ ...r, pct: max > 0 ? (r.krw / max) * 100 : 0 })),
+    max,
+    ticks: max > 0 ? [4, 3, 2, 1, 0].map((k) => (max / 4) * k) : [],
+    activeDays: active.length,
+    avg: active.length ? Math.round(sum / active.length) : 0,
+  }
 }
 
 const PROVIDER_LABELS = {
-  elevenlabs: { name: '음성 (ElevenLabs)', unit: 'chars' },
-  anthropic: { name: '대본·화면 (Claude)', unit: 'tokens' },
-  openrouter: { name: 'AI 도우미 (OpenRouter)', unit: 'tokens' },
-  other: { name: '기타', unit: 'calls' },
+  anthropic: { title: '대본·화면', vendor: 'Claude', unit: 'tokens', color: '#a50034' },
+  elevenlabs: { title: '음성', vendor: 'ElevenLabs', unit: 'chars', color: '#e59ab2' },
+  openrouter: { title: 'AI 도우미', vendor: 'OpenRouter', unit: 'tokens', color: '#6b6b66' },
+  other: { title: '기타', vendor: '', unit: 'calls', color: '#c9c9c2' },
 }
 
-// 서비스별 줄: [{key, name, krw, detail}] 비용 큰 순
-export function providerRows(providers) {
-  return Object.entries(providers || {}).map(([key, p]) => {
+const num = (n) => (Number(n) || 0).toLocaleString('ko-KR')
+
+// 비중 표시: 0 이면 '0%', 0 보다 크지만 1% 가 안 되면 '1% 미만'
+export const shareText = (pct) => (pct > 0 && pct < 0.5 ? '1% 미만' : `${Math.round(pct)}%`)
+
+// 서비스별 카드: [{key, title, vendor, color, krw, share, calls, amountLabel, amount, cache, failed}] 비용 큰 순
+export function providerCards(providers) {
+  const list = Object.entries(providers || {})
+  const total = list.reduce((a, [, p]) => a + (p.krw || 0), 0)
+  return list.map(([key, p]) => {
     const meta = PROVIDER_LABELS[key] || PROVIDER_LABELS.other
-    const usage = meta.unit === 'chars' ? `${(p.chars || 0).toLocaleString('ko-KR')}자`
-      : meta.unit === 'tokens' ? `토큰 ${((p.input_tokens || 0) + (p.output_tokens || 0)).toLocaleString('ko-KR')}` : ''
-    const parts = [`${p.calls}회`, usage, p.cached ? `캐시 ${p.cached}회` : '', p.failed ? `실패 ${p.failed}회` : ''].filter(Boolean)
-    return { key, name: meta.name, krw: p.krw || 0, detail: parts.join(' · ') }
+    const calls = p.calls || 0
+    const amount = meta.unit === 'chars' ? { amountLabel: '글자', amount: `${num(p.chars)}자` }
+      : meta.unit === 'tokens' ? { amountLabel: '토큰', amount: num((p.input_tokens || 0) + (p.output_tokens || 0)) } : { amountLabel: '', amount: '' }
+    return {
+      key, title: meta.title, vendor: meta.vendor, color: meta.color, krw: p.krw || 0,
+      share: total > 0 ? ((p.krw || 0) / total) * 100 : 0,
+      calls: `${num(calls)}회`, ...amount,
+      cache: p.cached ? `${num(p.cached)}회 (${Math.round((p.cached / Math.max(1, calls)) * 100)}%)` : '—',
+      failed: p.failed || 0,
+    }
   }).sort((a, b) => b.krw - a.krw)
 }
 

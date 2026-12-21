@@ -1,27 +1,82 @@
-/* 사용량·비용 (UsagePage.jsx) */
-.usage-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.usage-month { display: flex; align-items: center; gap: 8px; }
-.usage-month-label { min-width: 96px; text-align: center; font-weight: 700; }
-.usage-total { margin-top: 16px; padding: 16px 18px; border-radius: 14px; background: var(--color-canvas); }
-.usage-total-label { margin: 0; color: var(--color-mute); font-size: 14px; }
-.usage-total-value { margin: 4px 0 10px; font-size: 28px; font-weight: 800; }
-.usage-total-of { color: var(--color-mute); font-size: 16px; font-weight: 600; }
-.usage-meter { height: 10px; border-radius: 999px; background: var(--color-surface-pressed); overflow: hidden; }
+/* 사용량·비용 (UsagePage.jsx). 판(panel) 바탕 위에 흰 카드를 묶음(비용·날짜별·음성 글자)별로 놓는다 */
+.panel.usage { max-width: 1100px; }
+.usage { display: flex; flex-direction: column; gap: 28px; }
+.usage-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.usage-lead { margin: 6px 0 0; font-size: 15px; }
+
+/* 달 넘기기: ‹ 2026년 12월 › (아이콘만 있는 둥근 버튼) */
+.usage-month { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 1px solid var(--color-hairline); border-radius: 999px; background: var(--color-canvas); }
+.usage-month-label { min-width: 88px; text-align: center; font-size: 13px; }
+.usage-month-btn { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; min-width: 0; min-height: 0; padding: 0; border: 1px solid var(--color-hairline); border-radius: 999px; background: var(--color-canvas); color: var(--color-ink); cursor: pointer; }
+.usage-month-btn:hover:not(:disabled) { background: var(--color-primary-pale); }
+.usage-month-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.usage-month-btn:disabled { background: var(--color-surface-card); color: #8a8a84; cursor: default; }
+
+.usage-group { display: flex; flex-direction: column; gap: 14px; }
+.usage-group-title { margin: 0; color: var(--color-mute); font-size: 13px; font-weight: 700; letter-spacing: 0.08em; }
+.usage-card { padding: 22px; border-radius: 16px; background: var(--color-canvas); }
+.usage-label { margin: 0; color: var(--color-mute); font-size: 14px; }
+.usage-unit { font-size: 0.55em; font-weight: 700; }
+
+/* ① 비용 */
+.usage-total { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 28px; align-items: center; padding: 28px; border-radius: 18px; }
+.usage-total-value { margin: 6px 0 0; font-size: 44px; font-weight: 800; letter-spacing: -0.02em; }
+.usage-total-of { color: var(--color-mute); font-size: 16px; font-weight: 600; letter-spacing: 0; }
+.usage-tag { display: inline-block; margin: 10px 0 0; padding: 6px 10px; border-radius: 8px; background: var(--color-surface-card); color: #4a4a46; font-size: 13px; }
+.usage-meter { height: 10px; margin-top: 10px; border-radius: 999px; background: var(--color-surface-pressed); overflow: hidden; }
 .usage-meter span { display: block; height: 100%; border-radius: inherit; background: #1f7a3d; }
 .usage-total.is-warn .usage-meter span { background: #c98a00; }
 .usage-total.is-over .usage-meter span { background: var(--color-primary); }
 .usage-total-note { margin: 8px 0 0; font-size: 14px; }
 .usage-total.is-over .usage-total-note { color: var(--color-primary); font-weight: 700; }
-.usage-sub { margin: 22px 0 8px; font-size: 16px; }
-.usage-providers { margin: 0; padding: 0; list-style: none; }
-.usage-providers li { display: grid; grid-template-columns: minmax(140px, 1fr) 2fr auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--color-hairline); font-size: 14px; }
-.usage-provider-name { font-weight: 600; }
-.usage-bars { display: flex; align-items: flex-end; gap: 3px; height: 140px; padding-bottom: 18px; }
-.usage-bar { position: relative; flex: 1; height: 100%; display: flex; align-items: flex-end; }
-.usage-bar span { display: block; width: 100%; border-radius: 3px 3px 0 0; background: var(--color-primary); }
-.usage-bar em { position: absolute; bottom: -18px; left: 0; color: var(--color-mute); font-size: 11px; font-style: normal; }
-.usage-users { width: 100%; border-collapse: collapse; font-size: 14px; }
+.usage-share { display: flex; gap: 2px; height: 14px; margin-top: 10px; border-radius: 999px; overflow: hidden; }
+.usage-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 14px; }
+.usage-legend li, .usage-service-head { display: flex; align-items: center; gap: 6px; }
+.usage-legend i { width: 10px; height: 10px; border-radius: 3px; }
+.usage-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.usage-service-head { gap: 10px; }
+.usage-service-head i { flex: none; width: 12px; height: 12px; border-radius: 4px; }
+.usage-service-head div { flex: 1; min-width: 0; }
+.usage-service-head strong { font-size: 22px; white-space: nowrap; }
+.usage-service-title { margin: 0; font-size: 17px; font-weight: 700; }
+.usage-service-vendor { margin: 0; color: var(--color-mute); font-size: 13px; }
+.usage-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 14px 0 0; padding-top: 14px; border-top: 1px solid var(--color-hairline); }
+.usage-stats dt { color: var(--color-mute); font-size: 12px; }
+.usage-stats dd { margin: 2px 0 0; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.usage-failed { margin: 8px 0 0; color: var(--color-primary); font-size: 13px; }
+
+/* ② 날짜별: 세로축 + 막대 위 금액 + 모든 날짜 */
+.usage-chart-summary { margin: 0; font-size: 16px; }
+.usage-chart { display: flex; gap: 10px; margin-top: 18px; }
+.usage-axis { display: flex; flex-direction: column; justify-content: space-between; width: 44px; height: 220px; color: var(--color-mute); font-size: 12px; line-height: 1; text-align: right; transform: translateY(-6px); }
+.usage-plot { position: relative; flex: 1; min-width: 0; }
+.usage-grid { position: absolute; top: 0; right: 0; left: 0; display: flex; flex-direction: column; justify-content: space-between; height: 220px; }
+.usage-grid i { border-top: 1px dashed var(--color-hairline); }
+.usage-grid i:last-child { border-top: 1px solid #c9c9c2; }
+.usage-bars { position: relative; display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.usage-bar-area { display: flex; flex-direction: column; justify-content: flex-end; height: 220px; }
+.usage-bar-value { margin-bottom: 3px; color: #4a4a46; font-size: 10px; font-weight: 700; text-align: center; white-space: nowrap; }
+.usage-bar-fill { display: block; border-radius: 4px 4px 0 0; background: var(--color-primary); }
+.usage-bar-day { display: block; width: 24px; height: 22px; margin: 6px auto 0; border-radius: 999px; color: #4a4a46; font-size: 12px; line-height: 22px; text-align: center; }
+.usage-bar-day.is-today { background: var(--color-primary-pale); color: var(--color-primary); font-weight: 800; }
+
+/* ③ 음성 글자 한도 */
+.usage-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 14px; }
+.usage-today-value { margin: 6px 0 0; font-size: 30px; font-weight: 800; }
+.usage-sub-note { margin: 8px 0 0; color: #4a4a46; font-size: 14px; }
+.usage-empty { margin: 12px 0 0; padding: 16px; border: 1px dashed #c9c9c2; border-radius: 12px; color: #4a4a46; font-size: 14px; }
+.usage-empty .muted { font-size: 13px; }
+.usage-users { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 14px; }
 .usage-users th, .usage-users td { padding: 8px 10px; border-bottom: 1px solid var(--color-hairline); text-align: left; }
 .usage-users th { color: var(--color-mute); font-weight: 600; }
-.usage-foot { margin-top: 18px; font-size: 13px; }
-@media (max-width: 560px) { .usage-providers li { grid-template-columns: 1fr auto; } .usage-providers li .muted { grid-column: 1 / -1; } }
+.usage-foot { margin: 0; font-size: 13px; }
+
+/* 좁은 화면: 막대 위 금액은 옆 칸과 겹치므로 숨기고, 날짜는 5일마다만 */
+@media (max-width: 720px) {
+  .usage-bar-value { display: none; }
+  .usage-bars li:not(:nth-child(5n + 1)) .usage-bar-day:not(.is-today) { visibility: hidden; }
+  .usage-bar-day { width: auto; font-size: 11px; }
+  .usage-bars { gap: 2px; }
+  .usage-total { padding: 22px; }
+  .usage-total-value { font-size: 36px; }
+}
