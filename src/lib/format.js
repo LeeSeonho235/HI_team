@@ -267,8 +267,10 @@ const DAILY_LIMIT_TEXT = '오늘 만들 수 있는 영상을 다 만들었어요
 const TOO_LONG_TEXT = '자료가 너무 길어요. 자료를 줄이거나 나눠서 다시 만들어 주세요'
 const TOO_MANY_SCENES_TEXT = '한 번에 만들 수 있는 장면 수를 넘었어요. 분량(분)을 줄이거나 자료를 나눠서 다시 만들어 주세요'
 const USER_LIMIT_TEXT = '내 계정으로 오늘 만들 수 있는 영상을 다 만들었어요. 내일 다시 시도해 주세요'
+const BUDGET_TEXT = '이번 달 사용 예산을 다 썼어요. 관리자에게 문의해 주세요'
 const limitText = (exceeded) => {
   const codes = Array.isArray(exceeded) ? exceeded.map(String) : []
+  if (codes.includes('monthly_budget_exceeded')) return BUDGET_TEXT // 달 예산 (USAGE_MONTHLY_BUDGET_KRW)
   if (codes.some((c) => c.startsWith('user_'))) return USER_LIMIT_TEXT // 로그인이 켜진 서버의 사용자별 하루 한도
   if (codes.some((c) => c.startsWith('daily_'))) return DAILY_LIMIT_TEXT
   return codes.includes('max_scenes_exceeded') && !codes.includes('max_chars_exceeded') ? TOO_MANY_SCENES_TEXT : TOO_LONG_TEXT
@@ -418,8 +420,10 @@ export function formatCounts(counts) {
 
 // URL 해시 ↔ 화면: #job=<id> (결과·진행·목차), #job=<id>&view=edit|final (대본 수정·최종 영상), #mypage (마이페이지). job_id 는 32자리 16진수만 받는다
 export const MYPAGE_HASH = '#mypage'
+export const USAGE_HASH = '#usage' // 사용량·비용 (관리자)
 export function parseHash(hash) {
   if (hash === MYPAGE_HASH) return { jobId: null, view: 'mine' }
+  if (hash === USAGE_HASH) return { jobId: null, view: 'usage' }
   const m = /^#job=([0-9a-f]{32})(?:&view=(edit|final|outline))?$/.exec(hash || '')
   return m ? { jobId: m[1], view: m[2] || null } : { jobId: null, view: null }
 }

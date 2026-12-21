@@ -1,0 +1,27 @@
+/* 사용량·비용 (UsagePage.jsx) */
+.usage-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.usage-month { display: flex; align-items: center; gap: 8px; }
+.usage-month-label { min-width: 96px; text-align: center; font-weight: 700; }
+.usage-total { margin-top: 16px; padding: 16px 18px; border-radius: 14px; background: var(--color-canvas); }
+.usage-total-label { margin: 0; color: var(--color-mute); font-size: 14px; }
+.usage-total-value { margin: 4px 0 10px; font-size: 28px; font-weight: 800; }
+.usage-total-of { color: var(--color-mute); font-size: 16px; font-weight: 600; }
+.usage-meter { height: 10px; border-radius: 999px; background: var(--color-surface-pressed); overflow: hidden; }
+.usage-meter span { display: block; height: 100%; border-radius: inherit; background: #1f7a3d; }
+.usage-total.is-warn .usage-meter span { background: #c98a00; }
+.usage-total.is-over .usage-meter span { background: var(--color-primary); }
+.usage-total-note { margin: 8px 0 0; font-size: 14px; }
+.usage-total.is-over .usage-total-note { color: var(--color-primary); font-weight: 700; }
+.usage-sub { margin: 22px 0 8px; font-size: 16px; }
+.usage-providers { margin: 0; padding: 0; list-style: none; }
+.usage-providers li { display: grid; grid-template-columns: minmax(140px, 1fr) 2fr auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--color-hairline); font-size: 14px; }
+.usage-provider-name { font-weight: 600; }
+.usage-bars { display: flex; align-items: flex-end; gap: 3px; height: 140px; padding-bottom: 18px; }
+.usage-bar { position: relative; flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.usage-bar span { display: block; width: 100%; border-radius: 3px 3px 0 0; background: var(--color-primary); }
+.usage-bar em { position: absolute; bottom: -18px; left: 0; color: var(--color-mute); font-size: 11px; font-style: normal; }
+.usage-users { width: 100%; border-collapse: collapse; font-size: 14px; }
+.usage-users th, .usage-users td { padding: 8px 10px; border-bottom: 1px solid var(--color-hairline); text-align: left; }
+.usage-users th { color: var(--color-mute); font-weight: 600; }
+.usage-foot { margin-top: 18px; font-size: 13px; }
+@media (max-width: 560px) { .usage-providers li { grid-template-columns: 1fr auto; } .usage-providers li .muted { grid-column: 1 / -1; } }

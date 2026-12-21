@@ -87,6 +87,12 @@ class ApiSettings(BaseSettings):
     real_estimate_timeout_sec: float = 90.0  # 흐름 A 예상 계산(LibreOffice 포함)의 제한 시간. 넘으면 estimate_timeout (호출 0회)
     real_storage_dir: Path = REPO_ROOT / "storage" / "real"  # 하루 카운터 파일. 작업 폴더 밖이라 api.cleanup 의 영향을 받지 않는다
     glossary_storage_dir: Path | None = None  # 계정(회사) 용어집. 없으면 기본 작업 폴더일 때 storage/glossary, 다른 작업 폴더면 그 옆 glossary (테스트가 저장소를 건드리지 않게)
+    # 사용량·비용 대시보드와 달 예산 (api/usage_report.py). 비용은 tmp/cost_log.jsonl 의 요금표 추정치 (실제 청구액과 다를 수 있다)
+    cost_log_path: Path | None = None  # 없으면 media/cost_log.DEFAULT_LOG_PATH (테스트는 임시 폴더를 준다)
+    usage_monthly_budget_krw: int = 0  # 이번 달 추정 비용 상한(원). 0 = 없음. 넘으면 새 진짜 실행을 시작하지 않는다
+    usage_krw_per_usd: float = 1450.0  # 원화로 보여 줄 때의 환율 (추정)
+    usage_tts_usd_per_char: float = 0.0  # 0 보다 크면 ElevenLabs 비용을 (캐시가 아닌) 글자 x 이 값으로 다시 센다. 0 이면 로그 추정치 그대로
+    usage_warn_ratio: float = 0.8  # 화면이 경고색으로 바뀌는 예산 비율
     glossary_max_entries: int = 500  # 계정 용어집 하나의 낱말 수 상한
 
     # 운영 서버면 ENV=prod (또는 production, 대소문자·앞뒤 공백 무시). 운영인데 로그인(AUTH_REQUIRED)이 꺼져 있으면 시작을 거절한다
@@ -112,6 +118,14 @@ class ApiSettings(BaseSettings):
     def resolved_jobs_dir(self) -> Path:
         p = Path(self.jobs_dir)
         return (p if p.is_absolute() else REPO_ROOT / p).resolve()
+
+    def resolved_cost_log(self) -> Path:
+        from media.cost_log import DEFAULT_LOG_PATH
+
+        if self.cost_log_path is None:
+            return DEFAULT_LOG_PATH
+        p = Path(self.cost_log_path)
+        return p if p.is_absolute() else REPO_ROOT / p
 
     def resolved_real_dir(self) -> Path:
         p = Path(self.real_storage_dir)
