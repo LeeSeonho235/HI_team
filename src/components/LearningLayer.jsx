@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { answerQuiz, getLearn, getLearningReport, reportWatch, setLearning } from '../api'
 import { errorText } from '../lib/format'
-import { blockedSeek, dueQuestion, gateActive, grow, reportRows, shouldReport, statusLine } from '../lib/learning'
+import {
+  LOAD_RETRY_MS, SEEK_TOLERANCE, blockedSeek, dueQuestion, gateActive, makeWatch, reportRows, shouldReport, shouldRetryLoad, statusLine,
+} from '../lib/learning'
 import './Learning.css'
 
 // 수강 기능 (LG CNS 요청): 결과 화면의 영상(VideoPlayer)을 감싸서
-// - 필수 강의: 처음 볼 때는 본 곳보다 앞으로 못 간다 (진행바·건너뛰기·단축키 모두. <video> 의 seeking 을 되돌린다)
+// - 필수 강의: 처음 볼 때는 본 곳보다 앞으로 못 간다. <video> 의 seeking·timeupdate 에서 되돌리므로 어떤 방법으로 옮겨도 막힌다
+//   본 곳은 실제로 재생한 만큼만 는다 (lib/learning.makeWatch). [10초 앞으로]와 1배속보다 빠른 재생도 막는다 (ratechange, VideoPlayer 의 locked)
 // - 확인 문제: 장면이 끝나면 멈추고 문제를 띄운다. 답은 서버가 채점하고 첫 답만 점수에 남는다
 // - 수강 기록: 본 곳을 10초마다(멈춤·끝은 바로) 서버에 보낸다
 // - 만든 사람·관리자: 영상 아래에 수강 설정 [필수 강의] [확인 문제] [학습자 화면으로 보기] [수강 현황]
 // <video> 이벤트는 거품이 일지 않지만 감싸는 칸에서 capture 로 받으면 영상이 새로 만들어져도(videoKey) 그대로 받는다.
+// children 은 함수: 재생바에 넘길 값 {locked, onBlocked, closeFull, overlay} 을 받아 VideoPlayer 를 돌려준다 (안내는 전체 화면에서도 보이게 영상 안에 띄운다).
 // 문제가 떠 있는 동안 영상 위를 덮어 재생바를 누를 수 없고, 전체 화면이면 빠져나온다 (문제 칸은 전체 화면 밖에 있다).
 const NOTICE_MS = 2500
+const SKIP_TEXT = '필수 강의는 처음 볼 때 앞으로 건너뛸 수 없어요'
+const RATE_TEXT = '필수 강의는 처음 볼 때 보통 속도까지만 볼 수 있어요'
 
 export default function LearningLayer({ jobId, lecture, chapters, children }) {
   const n = lecture.n
@@ -27,21 +33,30 @@ export default function LearningLayer({ jobId, lecture, chapters, children }) {
   const [panelError, setPanelError] = useState('')
   const [reportData, setReportData] = useState(null)
   const [reportOpen, setReportOpen] = useState(false)
-  const maxRef = useRef(0)
-  const prevRef = useRef(null)
+  const watchRef = useRef(null) // 어디까지 봤는지
+  if (!watchRef.current) watchRef.current = makeWatch()
+  const watch = watchRef.current
   const sentRef = useRef({ at: 0, sent: 0 })
   const fromRef = useRef(0)
   const noticeTimer = useRef(null)
 
-  const load = useCallback(() => {
+  const loadTimer = useRef(null)
+  const load = useCallback((tries = 0) => {
+    clearTimeout(loadTimer.current)
     getLearn(jobId, n).then((b) => {
-      setData(b)
-      maxRef.current = Math.max(maxRef.current, b.record.max_sec || 0)
+      watch.atLeast(b.record.max_sec)
       sentRef.current.sent = Math.max(sentRef.current.sent, b.record.max_sec || 0)
+      setData(b)
       setLoadError('')
-    }).catch((e) => setLoadError(errorText(e.code)))
-  }, [jobId, n])
-  useEffect(() => { load() }, [load])
+    }).catch((e) => {
+      setLoadError(errorText(e.code))
+      if (shouldRetryLoad(e.status, tries)) loadTimer.current = setTimeout(() => load(tries + 1), LOAD_RETRY_MS[tries]) // 필수 강의인지 모르는 동안은 막을 수 없다
+    })
+  }, [jobId, n, watch])
+  useEffect(() => {
+    load()
+    return () => clearTimeout(loadTimer.current)
+  }, [load])
   useEffect(() => () => clearTimeout(noticeTimer.current), [])
 
   const conf = data ? data.learning : { required: false, quiz: false }
@@ -60,19 +75,30 @@ export default function LearningLayer({ jobId, lecture, chapters, children }) {
   const send = useCallback((force) => {
     const s = sentRef.current
     const now = Date.now()
-    if (!live.current.learner || !shouldReport({ lastAt: s.at, now, lastSent: s.sent, maxSec: maxRef.current, force })) return
+    if (!live.current.learner || !shouldReport({ lastAt: s.at, now, lastSent: s.sent, maxSec: watch.max, force })) return
     s.at = now
-    s.sent = maxRef.current
-    reportWatch(jobId, n, Math.round(maxRef.current * 100) / 100)
+    s.sent = watch.max
+    reportWatch(jobId, n, Math.round(watch.max * 100) / 100)
       .then((b) => setData((d) => (d ? { ...d, record: b.record } : d)))
       .catch(() => { s.sent = 0 }) // 다음 기회에 다시
-  }, [jobId, n])
+  }, [jobId, n, watch])
 
-  const flash = (text) => {
+  const flash = useCallback((text) => {
     setNotice(text)
     clearTimeout(noticeTimer.current)
     noticeTimer.current = setTimeout(() => setNotice(''), NOTICE_MS)
-  }
+  }, [])
+
+  // 본 곳보다 앞이면 되돌린다. slack 만큼은 두고, 많이 앞섰을 때만 안내를 띄운다. 되돌렸으면 true
+  const hold = useCallback((v, slack) => {
+    const t = v.currentTime
+    const back = blockedSeek(t, watch.max, live.current.gate, slack)
+    if (back === null) return false
+    watch.reset()
+    v.currentTime = back
+    if (t > back + SEEK_TOLERANCE) flash(SKIP_TEXT)
+    return true
+  }, [watch, flash])
 
   const ask = useCallback((video, q) => {
     video.pause()
@@ -89,8 +115,11 @@ export default function LearningLayer({ jobId, lecture, chapters, children }) {
       if (!isVideo(e)) return
       const v = e.target
       const t = v.currentTime
-      if (!v.seeking) maxRef.current = grow(maxRef.current, prevRef.current, t)
-      prevRef.current = t
+      if (v.seeking) watch.reset()
+      else {
+        watch.time(t, performance.now(), v.playbackRate)
+        if (hold(v, SEEK_TOLERANCE)) return // seeking 을 거치지 않고 앞에 와 있던 경우 (수강 정보를 받기 전에 옮긴 것 등)
+      }
       send(false)
       const L = live.current
       if (L.quizOn && !L.question) {
@@ -100,19 +129,21 @@ export default function LearningLayer({ jobId, lecture, chapters, children }) {
     }
     const onSeeking = (e) => {
       if (!isVideo(e)) return
-      const v = e.target
-      const back = blockedSeek(v.currentTime, maxRef.current, live.current.gate)
-      if (back !== null) {
-        v.currentTime = back
-        flash('필수 강의는 처음 볼 때 앞으로 건너뛸 수 없어요')
-      }
+      watch.reset()
+      hold(e.target)
     }
-    const onSeeked = (e) => { if (isVideo(e)) prevRef.current = e.target.currentTime }
+    // 배속 메뉴·단축키 말고 브라우저 메뉴로 바꿔도
+    const onRate = (e) => {
+      if (!isVideo(e) || !live.current.gate || e.target.playbackRate <= 1) return
+      e.target.playbackRate = 1
+      flash(RATE_TEXT)
+    }
     const onPlay = (e) => { if (isVideo(e) && live.current.question) e.target.pause() } // 문제를 풀기 전에는 재생하지 않는다
     const onPause = (e) => { if (isVideo(e)) send(true) }
     const onEnded = (e) => {
       if (!isVideo(e)) return
-      maxRef.current = Math.max(maxRef.current, e.target.duration || 0)
+      watch.ended(e.target.duration)
+      if (hold(e.target, SEEK_TOLERANCE)) return
       send(true)
       const L = live.current
       if (L.quizOn && !L.question) {
@@ -120,8 +151,8 @@ export default function LearningLayer({ jobId, lecture, chapters, children }) {
         if (q) ask(e.target, q)
       }
     }
-    const onEmptied = (e) => { if (isVideo(e)) prevRef.current = null }
-    const pairs = [['timeupdate', onTime], ['seeking', onSeeking], ['seeked', onSeeked], ['play', onPlay], ['pause', onPause], ['ended', onEnded], ['emptied', onEmptied]]
+    const onEmptied = (e) => { if (isVideo(e)) watch.reset() }
+    const pairs = [['timeupdate', onTime], ['seeking', onSeeking], ['ratechange', onRate], ['play', onPlay], ['pause', onPause], ['ended', onEnded], ['emptied', onEmptied]]
     for (const [k, f] of pairs) el.addEventListener(k, f, true)
     const onHide = () => { if (document.visibilityState === 'hidden') send(true) }
     document.addEventListener('visibilitychange', onHide)
@@ -130,9 +161,15 @@ export default function LearningLayer({ jobId, lecture, chapters, children }) {
       document.removeEventListener('visibilitychange', onHide)
       send(true)
     }
-  }, [send, ask])
+  }, [send, ask, hold, flash, watch])
 
   const video = () => (wrap.current ? wrap.current.querySelector('video') : null)
+
+  // 막기가 켜지는 순간(수강 정보를 받음, [학습자 화면으로 보기], [필수 강의] 켜기) 이미 본 곳보다 앞에 있으면 되돌린다
+  useEffect(() => {
+    const v = gate && wrap.current ? wrap.current.querySelector('video') : null
+    if (v) hold(v, SEEK_TOLERANCE)
+  }, [gate, hold])
 
   async function choose(i) {
     if (!question || busy || feedback) return
@@ -176,8 +213,11 @@ export default function LearningLayer({ jobId, lecture, chapters, children }) {
 
   function togglePreview() {
     const v = video()
-    fromRef.current = !preview && v ? v.currentTime : 0 // 지금 위치부터 학습자처럼 (지나온 문제는 띄우지 않는다)
-    if (!preview && v) maxRef.current = Math.max(maxRef.current, v.currentTime)
+    // 지금 위치부터 학습자처럼 (지나온 문제는 띄우지 않는다). 필수 강의를 아직 다 안 봤으면 학습자와 똑같이 실제로 본 곳까지만 (위 효과가 되돌린다)
+    const willGate = gateActive({ required: conf.required, completed: Boolean(record && record.completed_at), editor, preview: true })
+    const at = v ? v.currentTime : 0
+    fromRef.current = preview ? 0 : willGate ? Math.min(at, watch.max) : at
+    if (!preview && !willGate) watch.atLeast(at)
     setPreview(!preview)
     setQuestion(null)
     setFeedback(null)
@@ -194,6 +234,7 @@ export default function LearningLayer({ jobId, lecture, chapters, children }) {
     }
   }
 
+  const blocked = (what) => flash(what === 'rate' ? RATE_TEXT : SKIP_TEXT)
   const total = questions.length
   const status = learner && (conf.required || conf.quiz) ? statusLine(conf, record, total) : ''
   const idx = question ? questions.findIndex((q) => q.id === question.id) + 1 : 0
@@ -203,8 +244,10 @@ export default function LearningLayer({ jobId, lecture, chapters, children }) {
   return (
     <div className="learning">
       <div className="learning-stage" ref={wrap}>
-        {children}
-        {notice && <div className="learning-notice" role="status">{notice}</div>}
+        {children({
+          locked: gate, onBlocked: blocked, closeFull: Boolean(question),
+          overlay: notice ? <div className="learning-notice" role="status">{notice}</div> : null,
+        })}
         {question && (
           <div className="learning-quiz" role="dialog" aria-modal="true" aria-labelledby="learning-quiz-q">
             <div className="learning-quiz-card">

@@ -265,13 +265,13 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
           </div>
           {/* 수강 기능 (필수 강의·확인 문제·수강 기록, LearningLayer.jsx): 예시 영상은 빼고. 강의·영상이 바뀌면 새로 (key) */}
           {(() => {
-            const player = (
-              <VideoPlayer videoRef={videoRef} videoKey={videoKey} src={videoUrl} onRetry={onRefresh}
+            const player = (learn) => (
+              <VideoPlayer videoRef={videoRef} videoKey={videoKey} src={videoUrl} onRetry={onRefresh} {...learn}
                 chapters={lecture && lecture.chapters} preview={lecturePreview(lecture)}>
                 이 브라우저는 영상 재생을 지원하지 않아요.
               </VideoPlayer>
             )
-            return isExample ? player : (
+            return isExample ? player() : (
               <LearningLayer key={`${job.job_id}:${lecture.n}:${lecture.video_version || ''}`} jobId={job.job_id} lecture={lecture} chapters={lecture.chapters}>
                 {player}
               </LearningLayer>

@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { blockedSeek, dueQuestion, gateActive, grow, percentOf, reportRows, scoreOf, shouldReport, statusLine } from './learning.js'
+import {
+  SEEK_TOLERANCE, blockedSeek, dueQuestion, gateActive, makeWatch, percentOf, reportRows, scoreOf, shouldReport, shouldRetryLoad, statusLine,
+} from './learning.js'
 
 test('필수 강의: 처음 볼 때만, 편집자는 미리보기일 때만 막는다', () => {
   assert.equal(gateActive({ required: true, completed: false, editor: false }), true)
@@ -12,16 +14,103 @@ test('필수 강의: 처음 볼 때만, 편집자는 미리보기일 때만 막�
 
 test('본 곳보다 앞으로는 못 가고 뒤로는 간다', () => {
   assert.equal(blockedSeek(80, 30, true), 30)
-  assert.equal(blockedSeek(30.5, 30, true), null) // 1초 오차는 둔다
+  assert.equal(blockedSeek(30.5, 30, true), 30) // 옮길 때는 조금 앞도 되돌린다 (여러 번 나눠 가지 못하게)
+  assert.equal(blockedSeek(30.02, 30, true), null) // 되돌린 시각의 아주 작은 오차는 둔다
+  assert.equal(blockedSeek(30.4, 30, true, SEEK_TOLERANCE), null) // 재생 중의 시간 오차는 둔다
   assert.equal(blockedSeek(10, 30, true), null)
   assert.equal(blockedSeek(80, 30, false), null)
 })
 
+// 재생 화면과 같은 순서로 이벤트를 넣는다 (LearningLayer): 옮기면 seeking → 되돌리기 → timeupdate, 재생은 0.25초마다 timeupdate
+function viewer({ gate = true, max = 0 } = {}) {
+  const w = makeWatch()
+  w.atLeast(max)
+  const s = { w, t: 0, now: 0 }
+  s.tick = () => {
+    w.time(s.t, s.now)
+    const back = blockedSeek(s.t, w.max, gate, SEEK_TOLERANCE)
+    if (back !== null) { w.reset(); s.t = back }
+  }
+  s.play = (sec, step = 0.25) => { for (let i = 0; i < Math.round(sec / step); i++) { s.t += step; s.now += step * 1000; s.tick() } }
+  s.seek = (t) => {
+    s.t = t
+    w.reset()
+    const back = blockedSeek(t, w.max, gate)
+    if (back !== null) s.t = back
+    s.tick()
+  }
+  return s
+}
+
 test('재생으로만 본 곳이 늘어난다', () => {
-  assert.equal(grow(10, 10, 10.25), 10.25)
-  assert.equal(grow(10, 10, 60), 10) // 크게 뛰면 건너뛰기
-  assert.equal(grow(30, 5, 5.25), 30) // 뒤에서 다시 보기는 그대로
-  assert.equal(grow(10, 11, 10.5), 10) // 뒤로 감기
+  const s = viewer()
+  s.play(10)
+  assert.equal(s.w.max, 10)
+  s.seek(3)
+  s.play(2)
+  assert.equal(s.w.max, 10) // 뒤에서 다시 보기는 그대로
+  s.seek(80)
+  assert.deepEqual([s.t, s.w.max], [10, 10])
+  s.play(5)
+  assert.equal(s.w.max, 15) // 되돌린 뒤 이어서 보면 다시 는다
+})
+
+test('진행바를 천천히 끌거나 조금씩 여러 번 옮겨도 본 곳이 따라가지 않는다', () => {
+  const s = viewer()
+  s.play(5)
+  for (let t = 5; t <= 45; t += 0.6) { s.now += 100; s.seek(t) } // 멈춘 채 0.1초마다 0.6초씩
+  assert.deepEqual([s.t, s.w.max], [5, 5])
+  for (let i = 0; i < 60; i++) { s.now += 100; s.seek(s.t + 0.4) }
+  assert.ok(s.w.max < 5.1)
+  const p = viewer()
+  for (let i = 0; i < 60; i++) { p.play(0.1, 0.05); p.seek(p.t + 0.6) } // 재생하면서 6초 동안 끌기: 재생한 만큼만
+  assert.ok(p.w.max <= 6.1, String(p.w.max))
+})
+
+test('화면이 잠깐 멈췄다 와도 재생한 시간은 본 것으로 센다', () => {
+  const s = viewer()
+  s.play(2)
+  s.t += 8; s.now += 8000; s.tick() // 8초 동안 이벤트가 오지 않았다
+  assert.deepEqual([s.t, s.w.max], [10, 10])
+  s.play(3)
+  assert.equal(s.w.max, 13)
+})
+
+test('배속: 흐른 시간 x 배속까지 본 것으로, 시계보다 크게 앞서면 아니다', () => {
+  const w = makeWatch()
+  w.time(0, 0, 2)
+  w.time(10, 5000, 2)
+  assert.equal(w.max, 10)
+  w.time(60, 6000, 2)
+  assert.equal(w.max, 10)
+})
+
+test('수강 정보를 늦게 받아도 본 곳으로 되돌리고, 막지 않는 강의는 그대로 둔다', () => {
+  const s = viewer({ max: 12 })
+  s.t = 80 // 막기 전에 옮겨 둔 곳
+  s.tick()
+  assert.deepEqual([s.t, s.w.max], [12, 12])
+  const free = viewer({ gate: false })
+  free.seek(80)
+  free.play(1)
+  assert.deepEqual([free.t, free.w.max], [81, 0]) // 자유롭게 옮기지만 본 것으로 치지는 않는다
+})
+
+test('끝: 이어서 본 때만 끝까지 본 것으로', () => {
+  const w = makeWatch()
+  w.atLeast(5)
+  w.ended(120)
+  assert.equal(w.max, 5)
+  w.atLeast(119.6)
+  w.ended(120)
+  assert.equal(w.max, 120)
+  w.ended(NaN)
+  assert.equal(w.max, 120)
+})
+
+test('수강 정보는 연결·서버 오류일 때만 세 번까지 다시 묻는다', () => {
+  assert.deepEqual([0, 500, 503, 429, 403, 404].map((c) => shouldRetryLoad(c, 0)), [true, true, true, true, false, false])
+  assert.deepEqual([shouldRetryLoad(500, 2), shouldRetryLoad(500, 3)], [true, false])
 })
 
 test('문제는 시각이 지난, 아직 답하지 않은 첫 문제', () => {

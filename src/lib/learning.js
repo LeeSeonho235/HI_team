@@ -2,27 +2,49 @@
 // - 필수 강의: 처음 볼 때는 본 곳(maxSec)보다 앞으로 건너뛸 수 없다 (뒤로 돌아가 다시 보기는 된다)
 // - 퀴즈: 장면이 끝나는 순간(question.at)에 멈추고 문제를 띄운다. 이미 답한 문제는 다시 띄우지 않는다
 
-export const SEEK_TOLERANCE = 1 // 본 곳보다 이만큼은 앞으로 가도 둔다 (재생 중 시간 오차)
-export const PLAY_STEP_MAX = 2 // 재생으로 늘어났다고 볼 한 번의 시간 차 (이보다 크게 뛰면 건너뛰기라 본 곳을 늘리지 않는다)
+export const SEEK_TOLERANCE = 0.5 // 재생 중에는 본 곳보다 이만큼 앞서도 둔다 (시간 오차). 넘으면 되돌리고 안내한다
+export const SEEK_SNAP = 0.05 // 사용자가 옮길 때는 이만큼만 둔다 (조금씩 여러 번 옮겨 앞으로 가지 못하게)
+export const PLAY_SLACK = 1 // 실제로 흐른 시간 x 배속보다 이만큼 더 나아가도 재생으로 본다
+export const LOAD_RETRY_MS = [1000, 3000, 8000] // 수강 정보를 받지 못했을 때 다시 물어보는 간격
 export const REPORT_EVERY_MS = 10000
 
 // 건너뛰기를 막을지: 필수 강의이고, 아직 끝까지 보지 않았고, 편집자의 일반 화면이 아닐 때
 export const gateActive = ({ required, completed, editor, preview }) => Boolean(required && !completed && (!editor || preview))
 
-// 옮기려는 시각 t 가 허용되는지. 막아야 하면 되돌릴 시각(본 곳), 아니면 null
-export function blockedSeek(t, maxSec, active) {
+// 시각 t 에 있어도 되는지. 막아야 하면 되돌릴 시각(본 곳), 아니면 null. slack: 옮길 때는 SEEK_SNAP, 재생 중에는 SEEK_TOLERANCE
+export function blockedSeek(t, maxSec, active, slack = SEEK_SNAP) {
   if (!active || !Number.isFinite(t)) return null
   const limit = Math.max(0, Number(maxSec) || 0)
-  return t > limit + SEEK_TOLERANCE ? limit : null
+  return t > limit + slack ? limit : null
 }
 
-// 재생으로 본 곳을 늘린다: 직전 시각에서 조금씩 늘어난 경우만 (건너뛴 시각은 본 것으로 치지 않는다)
-export function grow(maxSec, prevT, t) {
-  const m = Math.max(0, Number(maxSec) || 0)
-  if (!Number.isFinite(t) || !Number.isFinite(prevT)) return m
-  if (t >= prevT && t - prevT <= PLAY_STEP_MAX && prevT <= m + SEEK_TOLERANCE) return Math.max(m, t)
-  return m
+// 본 곳(max)을 재생으로만 늘린다. 기준점(prev)에서 실제로 흐른 시간 x 배속만큼 나아간 경우만 본 것으로 친다.
+// 옮기면(seeking) 기준점을 버리므로 진행바를 천천히 끌어도 본 곳이 따라가지 않고, 화면이 잠깐 멈춰도(흐른 시간이 길다) 본 시간은 그대로 센다.
+// at: 밀리초 시계 (performance.now). 이벤트를 받는 곳: components/LearningLayer.jsx
+export function makeWatch() {
+  let max = 0
+  let prev = null
+  return {
+    get max() { return max },
+    // 서버 기록처럼 이미 본 것으로 아는 곳까지
+    atLeast(sec) { max = Math.max(max, Number(sec) || 0) },
+    // 위치를 옮겼다·영상을 다시 불러온다
+    reset() { prev = null },
+    time(t, at, rate = 1) {
+      if (!Number.isFinite(t)) return
+      if (prev && t >= prev.t && prev.t <= max + SEEK_TOLERANCE) {
+        const played = (Math.max(0, at - prev.at) / 1000) * Math.max(rate, prev.rate)
+        if (t - prev.t <= played + PLAY_SLACK) max = Math.max(max, t)
+      }
+      prev = { t, at, rate }
+    },
+    // 끝났다: 끝까지 이어서 본 때만 길이에 맞춘다 (끝으로 옮겨서 끝난 것은 치지 않는다)
+    ended(duration) { if (duration > 0 && max >= duration - PLAY_SLACK) max = Math.max(max, duration) },
+  }
 }
+
+// 수강 정보를 다시 물어볼 만한 실패인가 (연결 끊김, 서버 오류, 잠깐 몰림). 권한 없음·없는 강의는 다시 묻지 않는다
+export const shouldRetryLoad = (status, tries) => tries < LOAD_RETRY_MS.length && (!status || status >= 500 || status === 429)
 
 // 지금 띄울 문제: 아직 답하지 않았고 시각이 지난 첫 문제. 끝났으면(ended) 남은 문제 중 첫 문제
 // fromT: 이 시각 전에 있던 문제는 건너뛴다 (편집자가 진행바로 뒤쪽에서 시작했을 때 지나온 문제를 모두 띄우지 않게). 기본 0
