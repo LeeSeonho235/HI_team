@@ -29,6 +29,7 @@ from api import deck_frames_pptx
 from api import deck_real
 from api import doc_flow
 from api import glossary_speak
+from api import learning
 from api import outline_edit
 from api import pronunciation
 from api.glossary_store import GlossaryStore
@@ -1357,6 +1358,17 @@ def create_app(
             raise
         log.info("doc job %s retried (real, auto)", job_id)
         return {"job_id": job_id, "state": res.get("state", "running")}
+
+    # ------------------------------------------------------------ 수강 (퀴즈, 필수 강의, 수강 기록·현황: api/learning.py)
+    def quiz_llm() -> object:
+        deck, _ = real_run.load_real_settings()  # 키가 없으면 ApiError: learning 이 규칙 문제로 돌아간다
+        return real_run.make_quiz_llm(deck)
+
+    def lecture_version(d: Path, n: int) -> str | None:
+        return store.lecture_version(d, n, *([doc_flow.LECTURE_DIR] if store.flow(d) == FLOW_DOC else []))
+
+    learning.add_routes(app, store=store, who=who, precheck=precheck, lock=approve_lock,
+                        quiz_llm=quiz_llm if settings.quiz_ai_enabled() else None, version_of=lecture_version)
 
     @app.post("/api/jobs/{job_id}/name")
     async def rename_job(request: Request, job_id: str):

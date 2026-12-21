@@ -4,6 +4,7 @@ import { errorText, formatDuration, videoKeyOf } from '../lib/format'
 import SceneEditor from './SceneEditor'
 import ScriptView from './ScriptView'
 import VideoPlayer from './VideoPlayer'
+import LearningLayer from './LearningLayer'
 import { lecturePreview } from '../lib/playerPreview'
 
 const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4'
@@ -262,10 +263,20 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
               </button>
             ))}
           </div>
-          <VideoPlayer videoRef={videoRef} videoKey={videoKey} src={videoUrl} onRetry={onRefresh}
-            chapters={lecture && lecture.chapters} preview={lecturePreview(lecture)}>
-            이 브라우저는 영상 재생을 지원하지 않아요.
-          </VideoPlayer>
+          {/* 수강 기능 (필수 강의·확인 문제·수강 기록, LearningLayer.jsx): 예시 영상은 빼고. 강의·영상이 바뀌면 새로 (key) */}
+          {(() => {
+            const player = (
+              <VideoPlayer videoRef={videoRef} videoKey={videoKey} src={videoUrl} onRetry={onRefresh}
+                chapters={lecture && lecture.chapters} preview={lecturePreview(lecture)}>
+                이 브라우저는 영상 재생을 지원하지 않아요.
+              </VideoPlayer>
+            )
+            return isExample ? player : (
+              <LearningLayer key={`${job.job_id}:${lecture.n}:${lecture.video_version || ''}`} jobId={job.job_id} lecture={lecture} chapters={lecture.chapters}>
+                {player}
+              </LearningLayer>
+            )
+          })()}
           {/* 최종 영상 화면: 영상 아래 왼쪽에 공개 범위, 오른쪽에 [대본 수정하기] [최종 영상] (제목·안내는 위로 옮김) */}
           {final && (
             <div className="final-foot">

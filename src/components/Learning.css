@@ -1,0 +1,184 @@
+/* 수강 기능 (LearningLayer.jsx): 영상 위 확인 문제, 건너뛰기 안내, 영상 아래 수강 설정·현황 */
+.learning-stage {
+  position: relative;
+}
+
+.learning-notice {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(17, 17, 17, 0.82);
+  color: var(--color-on-dark);
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.learning-quiz {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(17, 17, 17, 0.62);
+  border-radius: inherit;
+}
+
+.learning-quiz-card {
+  width: min(600px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+}
+
+.learning-quiz-head {
+  margin: 0 0 6px;
+  color: var(--color-primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.learning-quiz-q {
+  margin: 0 0 12px;
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.learning-quiz-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.learning-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-hairline);
+  border-radius: 10px;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  text-align: left;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.learning-choice:disabled {
+  cursor: default;
+  opacity: 1; /* 답을 고른 뒤에도 보기 글은 그대로 읽히게 (기본 버튼의 흐리게 처리를 쓰지 않는다) */
+  color: var(--color-ink);
+}
+
+@media (hover: hover) {
+  .learning-choice:not(:disabled):hover {
+    border-color: var(--color-primary);
+    background: var(--color-primary-pale);
+  }
+}
+
+.learning-choice-n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--color-surface-card);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.learning-choice.is-right {
+  border-color: #1f7a3d;
+  background: #e8f4ec;
+}
+
+.learning-choice.is-wrong {
+  border-color: var(--color-primary);
+  background: var(--color-primary-pale);
+}
+
+.learning-quiz-result {
+  margin-top: 12px;
+}
+
+.learning-quiz-result p {
+  margin: 0 0 6px;
+}
+
+.learning-ok {
+  color: #1f7a3d;
+  font-weight: 700;
+}
+
+.learning-ng {
+  color: var(--color-primary);
+  font-weight: 700;
+}
+
+.learning-quiz-actions {
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.learning-status {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+
+.learning-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--color-surface-card);
+}
+
+.learning-panel-title {
+  margin-right: 4px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.learning-panel-note {
+  font-size: 13px;
+}
+
+.learning-report {
+  margin-top: 8px;
+  overflow-x: auto;
+}
+
+.learning-report table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.learning-report th,
+.learning-report td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-hairline);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.learning-report th {
+  color: var(--color-mute);
+  font-weight: 600;
+}

@@ -72,9 +72,17 @@ def make_real_tts(deck: DeckSettings) -> TTSProvider:
     return get_tts(deck.model_copy(update={"provider_mode": "real"}))
 
 
+QUIZ_MAX_TOKENS = 2000
+
+
 def make_read_llm(deck: DeckSettings) -> ClaudeLLM:
     """글자 없는 PDF 를 읽는 Claude (load_real_settings 를 통과한 설정으로만 만든다). max_tokens 는 읽기 상한(READ_MAX_TOKENS)이다."""
     return ClaudeLLM(deck.anthropic_api_key, model=READ_MODEL, max_tokens=READ_MAX_TOKENS)
+
+
+def make_quiz_llm(deck: DeckSettings) -> ClaudeLLM:
+    """수강 퀴즈를 만드는 Claude (api/learning.py, WEB_QUIZ_AI 를 켠 실제 AI 모드만). 강의 하나에 한 번 부른다."""
+    return ClaudeLLM(deck.anthropic_api_key, model=deck.llm_model, max_tokens=QUIZ_MAX_TOKENS)
 
 
 class BudgetedTTS:
