@@ -8,9 +8,9 @@
 .usage-month { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 1px solid var(--color-hairline); border-radius: 999px; background: var(--color-canvas); }
 .usage-month-label { min-width: 88px; text-align: center; font-size: 13px; }
 .usage-month-btn { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; min-width: 0; min-height: 0; padding: 0; border: 1px solid var(--color-hairline); border-radius: 999px; background: var(--color-canvas); color: var(--color-ink); cursor: pointer; }
-.usage-month-btn:hover:not(:disabled) { background: var(--color-primary-pale); }
+@media (hover: hover) { .usage-month-btn:hover:not(:disabled) { background: var(--color-surface-card); border-color: var(--color-ash); } } /* 둘러보기 페이지 넘김(gallery-pager-btn)과 같은 색 */
 .usage-month-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
-.usage-month-btn:disabled { background: var(--color-surface-card); color: #8a8a84; cursor: default; }
+.usage-month-btn:disabled { border-color: var(--color-hairline); background: var(--color-canvas); color: var(--color-stone); cursor: default; }
 
 .usage-group { display: flex; flex-direction: column; gap: 14px; }
 .usage-group-title { margin: 0; color: var(--color-mute); font-size: 13px; font-weight: 700; letter-spacing: 0.08em; }
