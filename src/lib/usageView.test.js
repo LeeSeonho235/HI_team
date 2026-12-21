@@ -27,6 +27,9 @@ test('날짜 막대는 그 달 모든 날, 세로축은 가장 큰 날보다 높
   assert.equal(axisMax(3095), 4000)
   assert.equal(axisMax(0), 0)
   assert.deepEqual(dayChart('2026-12', []).ticks, [])
+  const v = dayChart('2026-12', [{ day: '2026-12-04', krw: 3000, videos: 2 }, { day: '2026-12-05', krw: 600, videos: 1 }, { day: '2026-12-06', krw: 300 }])
+  assert.deepEqual([v.videos, v.perVideo, v.bars[3].videos, v.bars[5].videos], [3, 1300, 2, 0]) // 3,900원 ÷ 3편
+  assert.deepEqual([c.videos, c.perVideo], [0, 0])
 })
 
 test('서비스별 카드와 오늘 글자', () => {

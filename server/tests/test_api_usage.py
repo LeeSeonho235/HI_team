@@ -63,12 +63,54 @@ def test_usage_endpoint_and_month_query(tmp_path):
     app, _, _ = make(tmp_path, cost_log_path=log, real_storage_dir=tmp_path / "real", usage_monthly_budget_krw=2000, usage_krw_per_usd=1000)
     with TestClient(app) as c:
         body = c.get("/api/usage?month=2026-12").json()
-        assert body["total"] == {"usd": 1.1, "krw": 1100} and body["estimated"] is True
+        assert body["total"] == {"usd": 1.1, "krw": 1100, "videos": 0} and body["estimated"] is True
         assert body["budget"]["krw"] == 2000 and body["budget"]["ratio"] == 0.55
         assert body["providers"]["elevenlabs"]["krw"] == 80
         assert [d["day"] for d in body["days"]] == ["2026-12-01", "2026-12-02"]
         for bad in ("month=2026-13", "month=26-12", "x=1", "month=2026-12&x=1"):
             assert c.get(f"/api/usage?{bad}").json()["error"] == "bad_request"
+
+
+def add_job(jobs, n, *, created, mode="real", state="done", kind=None):
+    d = jobs / f"{n:032x}"
+    d.mkdir(parents=True)
+    meta = {"created_at": created, "mode": mode, **({"kind": kind} if kind else {})}
+    (d / "job.json").write_text(json.dumps(meta))
+    (d / "status.json").write_text(json.dumps({"state": state, "stages": {}}))
+
+
+def test_video_counts_only_finished_real_jobs_by_seoul_day(tmp_path):
+    from api.jobs import JobStore
+
+    jobs = tmp_path / "jobs"
+    add_job(jobs, 1, created="2026-12-04T01:00:00+00:00")
+    add_job(jobs, 2, created="2026-12-04T05:00:00+00:00")
+    add_job(jobs, 3, created="2026-12-04T16:00:00+00:00")  # 서울 12/5 01시
+    add_job(jobs, 4, created="2026-11-30T16:00:00+00:00")  # 서울 12/1
+    add_job(jobs, 5, created="2026-12-04T01:00:00+00:00", mode="mock")  # 가짜 실행: 세지 않는다
+    add_job(jobs, 6, created="2026-12-04T01:00:00+00:00", state="failed")  # 실패
+    add_job(jobs, 7, created="2026-12-04T01:00:00+00:00", state="running")  # 진행 중
+    add_job(jobs, 8, created="2026-12-04T01:00:00+00:00", kind="example")  # 예시
+    add_job(jobs, 9, created="2026-11-29T01:00:00+00:00")  # 다른 달
+    add_job(jobs, 10, created="broken")
+    (jobs / "not-a-job").mkdir()
+    store = JobStore(jobs)
+    assert usage_report.video_counts(store, "2026-12") == {"2026-12-01": 1, "2026-12-04": 2, "2026-12-05": 1}
+    assert usage_report.video_counts(store, "2026-11") == {"2026-11-29": 1}
+    assert usage_report.video_counts(JobStore(tmp_path / "none"), "2026-12") == {}
+
+
+def test_usage_endpoint_reports_videos_per_day(tmp_path):
+    log = tmp_path / "cost.jsonl"
+    write_log(log, ROWS)
+    add_job(tmp_path / "jobs", 1, created="2026-12-02T03:00:00+00:00")
+    add_job(tmp_path / "jobs", 2, created="2026-12-03T03:00:00+00:00")  # 비용 기록이 없는 날도 영상이 있으면 줄이 생긴다
+    app, _, _ = make(tmp_path, cost_log_path=log, real_storage_dir=tmp_path / "real", usage_krw_per_usd=1000)
+    with TestClient(app) as c:
+        body = c.get("/api/usage?month=2026-12").json()
+        assert body["total"]["videos"] == 2
+        assert body["days"] == [{"day": "2026-12-01", "krw": 1080, "videos": 0}, {"day": "2026-12-02", "krw": 20, "videos": 1},
+                                {"day": "2026-12-03", "krw": 0, "videos": 1}]
 
 
 def test_usage_needs_admin_when_login_is_on(tmp_path):
@@ -152,6 +194,19 @@ def test_saved_budget_wins_over_env_without_restart(tmp_path):
                                   "updated_at": saved["updated_at"], "updated_by": "local"}  # fmt: skip
     assert usage_report.effective_budget(settings) == 50000
 
+
+
+def test_saving_budget_keeps_the_video_counts(tmp_path):
+    """저장 응답으로 화면을 바로 바꾸므로, 영상 수(편당 비용)도 GET 과 같아야 한다 (빠지면 저장 직후 0편으로 보인다)."""
+    today = datetime.now(usage_report.KST).isoformat()
+    add_job(tmp_path / "jobs", 1, created=today)
+    add_job(tmp_path / "jobs", 2, created=today)
+    app, _, _ = budget_app(tmp_path)
+    with TestClient(app) as c:
+        before = c.get("/api/usage").json()
+        saved = c.post("/api/usage/budget", json={"krw": 50000}).json()
+    assert before["total"]["videos"] == saved["total"]["videos"] == 2
+    assert saved["days"] == before["days"] and saved["days"][0]["videos"] == 2
 
 def test_saved_zero_means_no_limit_even_if_env_has_a_budget(tmp_path):
     app, _, settings = budget_app(tmp_path, usage_monthly_budget_krw=1000)

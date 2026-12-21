@@ -57,22 +57,26 @@ export function axisMax(top) {
 
 export function dayChart(month, days) {
   const m = /^(\d{4})-(\d{2})$/.exec(month || '')
-  if (!m) return { bars: [], max: 0, ticks: [], activeDays: 0, avg: 0 }
+  if (!m) return { bars: [], max: 0, ticks: [], activeDays: 0, avg: 0, videos: 0, perVideo: 0 }
   const count = new Date(Number(m[1]), Number(m[2]), 0).getDate()
-  const by = new Map((days || []).map((d) => [d.day, d.krw]))
+  const by = new Map((days || []).map((d) => [d.day, d]))
   const rows = Array.from({ length: count }, (_, i) => {
     const day = `${month}-${String(i + 1).padStart(2, '0')}`
-    return { day, label: String(i + 1), krw: by.get(day) || 0 }
+    const d = by.get(day) || {}
+    return { day, label: String(i + 1), krw: d.krw || 0, videos: d.videos || 0 }
   })
   const max = axisMax(Math.max(0, ...rows.map((r) => r.krw)))
   const active = rows.filter((r) => r.krw > 0)
   const sum = active.reduce((a, r) => a + r.krw, 0)
+  const videos = rows.reduce((a, r) => a + r.videos, 0)
   return {
     bars: rows.map((r) => ({ ...r, pct: max > 0 ? (r.krw / max) * 100 : 0 })),
     max,
     ticks: max > 0 ? [4, 3, 2, 1, 0].map((k) => (max / 4) * k) : [],
     activeDays: active.length,
     avg: active.length ? Math.round(sum / active.length) : 0,
+    videos,
+    perVideo: videos ? Math.round(sum / videos) : 0,
   }
 }
 
