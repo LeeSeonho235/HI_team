@@ -1083,7 +1083,8 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 | `REAL_ESTIMATE_TIMEOUT_SEC` | `90` | 흐름 A 예상 계산(LibreOffice 포함)의 제한 시간(초). 넘으면 504 `estimate_timeout`(호출 0회) |
 | `REAL_DAILY_CHARS` | `6000` | 서버 하루(Asia/Seoul) 누적 글자 상한. 예상 글자의 110%를 예약으로 센다 |
 | `REAL_EDIT_MAX_CHARS`, `REAL_EDIT_MAX_COUNT` | `600`, `5` | 진짜 음성 영상의 대본 수정(`WEB_REAL_AUTO`가 켜진 서버만) 한 번에 새로 부를 음성 글자 상한과 한 작업의 수정 횟수 상한. 하루 시작 횟수에는 세지 않는다 |
-| `REAL_STORAGE_DIR` | `<저장소>/storage/real` | 하루 카운터 파일(`usage-YYYY-MM-DD.json`). 작업 폴더 밖 (`storage/`는 `.gitignore`) |
+| `REAL_STORAGE_DIR` | `<저장소>/storage/real` | 하루 카운터 파일(`usage-YYYY-MM-DD.json`)과 웹에서 정한 달 예산(`usage_budget.json`). 작업 폴더 밖 (`storage/`는 `.gitignore`) |
+| `USAGE_MONTHLY_BUDGET_KRW` | `0` (없음) | 이번 달 추정 비용 상한(원). 닿으면 새 진짜 실행을 `estimate_exceeded`(`monthly_budget_exceeded`)로 거절한다. **`usage_budget.json`이 있으면 그 값이 먼저다** (웹에서 0을 저장하면 이 값이 있어도 제한 없음. 파일을 지우면 이 값으로 돌아온다. 깨진 파일은 무시하고 로그에 경고) |
 
 #### 엔드포인트
 
@@ -1094,6 +1095,8 @@ curl -s -o out.mp4 localhost:8000/api/jobs/<job_id>/lectures/1/video      # 영�
 | GET | `/api/jobs/{job_id}/lectures/{n}/video` | 완성된 강의 mp4 (n은 1부터). Range 요청은 206, 범위 밖은 416 |
 | GET | `/api/jobs` | 작업 전부(최근 순, 상한 없음, 2026-11-25. 예전 최근 20개) + 등록된 예시 전부: `job_id, name, state, kind, mode(mock|real|example), flow, created_at, updated_at` |
 | GET | `/api/health` | `{ok, running}` |
+| GET | `/api/usage?month=YYYY-MM` | 그 달 사용량·추정 비용·예산 (`usage_report.report`, 없으면 이번 달). `budget`은 `krw`, `ratio`, `warn_ratio`, `exceeded`, `source`(`web`·`env`), `updated_at`, `updated_by`. 로그인이 켜진 서버는 관리자만 |
+| POST | `/api/usage/budget` | JSON `{"krw": 정수}` (0~1,000,000,000, 0 = 제한 없음. 1KB 넘으면 413, 다른 값·키는 `bad_request`). `usage_budget.json`에 저장하고 이번 달 `GET /api/usage`와 같은 응답을 준다. 재시작 없이 바로 적용. 권한은 GET과 같다 |
 | GET | `/api/config` | `mode: "mock"`, `real_allowed`(`WEB_ALLOW_REAL`과 토큰이 모두 설정됐는지만. 값은 노출 안 함), `max_upload_mb`, `max_slides`, `max_running_jobs`, `upload_rate_per_min`, `extensions`, `busy` (키·경로·토큰 없음) |
 
 오류는 항상 `{"error": 코드, "message": 짧은 고정 문장}`: `bad_form`, `unsupported_param`, `missing_file`, `bad_extension`, `not_a_pptx`(400), `file_too_large`, `zip_too_large`, `too_many_slides`(413), `busy`, `rate_limited`(429), `storage_full`(503), `job_not_found`, `lecture_not_found`(404), `internal_error`(500). `/docs`, `/openapi.json`은 꺼 두었다.

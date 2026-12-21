@@ -123,6 +123,8 @@ export const answerQuiz = (jobId, n, id, choice) => jsonPost(`${lecturePath(jobI
 export const getLearningReport = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/learning/report`)
 // 사용량·비용 (server/api/usage_report.py): month 는 'YYYY-MM' (없으면 이번 달). 로그인이 켜진 서버는 관리자만
 export const getUsage = (month) => request(`/api/usage${month ? `?month=${encodeURIComponent(month)}` : ''}`)
+// 달 예산 저장 (원, 0 = 제한 없음). 응답은 이번 달 getUsage 와 같다. 권한도 같다
+export const setUsageBudget = (krw) => jsonPost('/api/usage/budget', { krw })
 // 영어 자막 (server/api/translate.py): 한국어 자막 줄을 영어로 (시각은 그대로). 만든 사람·관리자만. 저장된 것이 있으면 호출 없이 그대로
 export const translateLecture = (jobId, n, lang = 'en') => request(`/api/jobs/${encodeURIComponent(jobId)}/lectures/${encodeURIComponent(n)}/translate`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang }),

@@ -1378,7 +1378,7 @@ def create_app(
                         quiz_llm=quiz_llm if settings.quiz_ai_enabled() else None, version_of=lecture_version)
 
     # ------------------------------------------------------------ 사용량·비용 대시보드 (api/usage_report.py, 로그인이 켜진 서버는 관리자만)
-    usage_report.add_routes(app, settings=settings, usage=usage, who=who, gate_on=gate is not None, clock=usage.clock)
+    usage_report.add_routes(app, settings=settings, usage=usage, who=who, gate_on=gate is not None, clock=usage.clock, precheck=precheck)
 
     # ------------------------------------------------------------ 영어 자막 (api/translate.py): 실제 AI 모드만 Claude, 아니면 가짜 번역 (호출 0회)
     def subtitle_translator():  # noqa: ANN202

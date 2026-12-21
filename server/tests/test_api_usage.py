@@ -3,6 +3,7 @@
 import json
 from datetime import datetime
 
+import pytest
 from fastapi.testclient import TestClient
 from test_api import make
 from test_auth import ADMIN, ALICE, Env
@@ -82,10 +83,14 @@ def test_usage_needs_admin_when_login_is_on(tmp_path):
 
 class S:
     def __init__(self, log, budget, rate=1000.0):
+        self.real_storage_dir = log.parent / "real"
         self.cost_log_path, self.usage_monthly_budget_krw, self.usage_krw_per_usd, self.usage_tts_usd_per_char = log, budget, rate, 0.0
 
     def resolved_cost_log(self):
         return self.cost_log_path
+
+    def resolved_real_dir(self):
+        return self.real_storage_dir
 
 
 def test_over_budget(tmp_path):
@@ -102,7 +107,8 @@ def test_quote_is_refused_when_month_budget_is_used(tmp_path):
 
     log = tmp_path / "cost.jsonl"
     write_log(log, ROWS)
-    api = ApiSettings(_env_file=None, cost_log_path=log, usage_monthly_budget_krw=1000, usage_krw_per_usd=1000, real_daily_chars=0)
+    api = ApiSettings(_env_file=None, cost_log_path=log, real_storage_dir=tmp_path / "real", usage_monthly_budget_krw=1000,
+                      usage_krw_per_usd=1000, real_daily_chars=0)  # fmt: skip
     usage = real_run.Usage(tmp_path / "real", clock=lambda: NOW)
     est = {"scenes": 1, "llm": {"model": "m", "min_calls": 1, "max_calls": 1}, "tts": {"estimated_chars": 10}}
     try:
@@ -110,3 +116,109 @@ def test_quote_is_refused_when_month_budget_is_used(tmp_path):
         raise AssertionError("should refuse")
     except ApiError as e:
         assert e.code == "estimate_exceeded" and usage_report.EXCEEDED in e.extra["exceeded"]
+
+
+# ---------------------------------------------------------------- 웹에서 정한 달 예산 (POST /api/usage/budget)
+
+
+def budget_app(tmp_path, **kw):
+    """이번 달 비용이 늘 1,100원인 서버 (비용 로그의 시각은 오늘)."""
+    log = tmp_path / "cost.jsonl"
+    write_log(log, [{"ts": datetime.now(usage_report.KST).isoformat(), "provider": "anthropic", "cached": False, "status": 200, "cost_usd_estimate": 1.1}])
+    app, manager, settings = make(tmp_path, cost_log_path=log, real_storage_dir=tmp_path / "real", usage_krw_per_usd=1000, **kw)
+    return app, manager, settings
+
+
+def quote(settings, tmp_path):
+    est = {"scenes": 1, "llm": {"model": "m", "min_calls": 1, "max_calls": 1}, "tts": {"estimated_chars": 10}}
+    return real_run.make_quote(settings, real_run.DeckSettings(), "v", flow="deck", job_id="j", digest="d", est=est, usage=real_run.Usage(tmp_path / "real"),
+                               busy=False, notice="")  # fmt: skip
+
+
+def test_saved_budget_wins_over_env_without_restart(tmp_path):
+    app, _, settings = budget_app(tmp_path, usage_monthly_budget_krw=2000)
+    path = tmp_path / "real" / "usage_budget.json"
+    with TestClient(app) as c:
+        before = c.get("/api/usage").json()["budget"]
+        assert (before["krw"], before["source"], before["updated_at"], before["updated_by"]) == (2000, "env", None, None)
+        assert not path.exists()  # 보기만 해서는 파일이 생기지 않는다
+        r = c.post("/api/usage/budget", json={"krw": 50000})
+        assert r.status_code == 200
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        assert saved["krw"] == 50000 and saved["updated_by"] == "local" and datetime.fromisoformat(saved["updated_at"]).tzinfo
+        body = c.get("/api/usage").json()
+        assert body == r.json()  # 응답은 GET 과 같은 report
+        assert body["budget"] == {"krw": 50000, "ratio": 0.022, "warn_ratio": 0.8, "exceeded": False, "source": "web",
+                                  "updated_at": saved["updated_at"], "updated_by": "local"}  # fmt: skip
+    assert usage_report.effective_budget(settings) == 50000
+
+
+def test_saved_zero_means_no_limit_even_if_env_has_a_budget(tmp_path):
+    app, _, settings = budget_app(tmp_path, usage_monthly_budget_krw=1000)
+    now = datetime.now(usage_report.KST)
+    assert usage_report.over_budget(settings, now) is True
+    with TestClient(app) as c:
+        b = c.post("/api/usage/budget", json={"krw": 0}).json()["budget"]
+    assert (b["krw"], b["ratio"], b["exceeded"], b["source"]) == (0, None, False, "web")
+    assert usage_report.over_budget(settings, now) is False
+
+
+def test_broken_budget_file_falls_back_to_env(tmp_path):
+    _, _, settings = budget_app(tmp_path, usage_monthly_budget_krw=1000)
+    (tmp_path / "real").mkdir(exist_ok=True)
+    for bad in ("broken", "[]", '{"krw": -1}', '{"krw": true}', '{"krw": "5"}', "{}"):
+        (tmp_path / "real" / "usage_budget.json").write_text(bad, encoding="utf-8")
+        assert usage_report.budget_state(settings) == {"krw": 1000, "source": "env", "updated_at": None, "updated_by": None}
+
+
+def test_quote_is_refused_over_the_web_budget(tmp_path):
+    from pydantic import SecretStr
+
+    app, _, settings = budget_app(tmp_path, web_admin_token=SecretStr("t"))
+    assert quote(settings, tmp_path).hash  # 예산이 없으면 견적이 나온다
+    with TestClient(app) as c:
+        assert c.post("/api/usage/budget", json={"krw": 1101}).json()["budget"]["exceeded"] is False
+        assert quote(settings, tmp_path).hash
+        assert c.post("/api/usage/budget", json={"krw": 1100}).json()["budget"]["exceeded"] is True
+    with pytest.raises(ApiError) as e:
+        quote(settings, tmp_path)
+    assert e.value.code == "estimate_exceeded" and usage_report.EXCEEDED in e.value.extra["exceeded"]
+
+
+@pytest.mark.parametrize("raw", [
+    '{"krw": -1}', '{"krw": 1.5}', '{"krw": 5.0}', '{"krw": true}', '{"krw": "abc"}', '{"krw": "50000"}', '{"krw": null}', '{"krw": 1000000001}',
+    '{"krw": 1, "x": 1}', '{"budget": 1}', "{}", "[1]", "5", "", "not json",
+])  # fmt: skip
+def test_bad_budget_body_is_refused_and_nothing_is_saved(tmp_path, raw):
+    app, _, _ = budget_app(tmp_path)
+    with TestClient(app) as c:
+        r = c.post("/api/usage/budget", content=raw, headers={"Content-Type": "application/json"})
+        assert r.status_code == 400 and r.json()["error"] == "bad_request"
+    assert not (tmp_path / "real" / "usage_budget.json").exists()
+
+
+def test_budget_request_limits(tmp_path):
+    app, manager, _ = budget_app(tmp_path)
+    with TestClient(app) as c:
+        big = c.post("/api/usage/budget", content='{"krw": 1}' + " " * 1024, headers={"Content-Type": "application/json"})
+        assert big.status_code == 413 and big.json()["error"] == "approve_body_too_large"
+        assert c.post("/api/usage/budget", data={"krw": "1"}).json()["error"] == "bad_form"
+        assert c.post("/api/usage/budget?month=2026-12", json={"krw": 1}).json()["error"] == "unsupported_param"
+        assert not (tmp_path / "real" / "usage_budget.json").exists()
+        manager.is_busy = lambda: True  # 영상을 만드는 중에도 예산은 바꿀 수 있다
+        assert c.post("/api/usage/budget", json={"krw": 1_000_000_000}).json()["budget"]["krw"] == 1_000_000_000
+
+
+def test_only_admin_can_set_budget_when_login_is_on(tmp_path):
+    e = Env(tmp_path, cost_log_path=tmp_path / "cost.jsonl")
+    path = tmp_path / "real" / "usage_budget.json"
+    with e.client(ALICE) as c:
+        r = c.post("/api/usage/budget", json={"krw": 5000})
+        assert r.status_code == 403 and r.json()["error"] == "forbidden"
+    with e.client() as c:
+        r = c.post("/api/usage/budget", json={"krw": 5000})
+        assert r.status_code == 401 and r.json()["error"] == "login_required"
+    assert not path.exists()
+    with e.client(ADMIN) as c:
+        b = c.post("/api/usage/budget", json={"krw": 5000}).json()["budget"]
+        assert (b["krw"], b["source"], b["updated_by"]) == (5000, "web", ADMIN)

@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
-import { getUsage } from '../api'
+import { useEffect, useRef, useState } from 'react'
+import { getUsage, setUsageBudget } from '../api'
 import { errorText } from '../lib/format'
-import { budgetLevel, dayChart, monthLabel, providerCards, shareText, shiftMonth, won } from '../lib/usageView'
+import { NO_LIMIT_TEXT, budgetChangedText, budgetLevel, dayChart, monthLabel, parseBudget, providerCards, shareText, shiftMonth, won } from '../lib/usageView'
 import './Usage.css'
 
 // 사용량·비용 (관리자, 주소 #usage). server/api/usage_report.py 의 GET /api/usage?month=YYYY-MM
 //   머리(제목 + ‹ 달 ›) → 비용(합계·예산, 서비스별 비중, 서비스 카드) → 날짜별 비용(막대 위 금액) → 음성 글자 한도(오늘, 사용자별)
+// 예산 옆 [변경] (이번 달만): 입력칸 → POST /api/usage/budget → 받은 이번 달 report 로 화면을 바로 바꾼다. 서버 재시작은 필요 없다
 // 비용은 요금표 기반 추정치라 실제 청구액과 다를 수 있다고 늘 적는다. 예산을 다 쓰면 새 영상 만들기가 막힌다는 것도 알린다.
 const LEVEL_TEXT = {
   ok: '',
@@ -20,21 +21,63 @@ const Chevron = ({ dir }) => (
   </svg>
 )
 
+// 달 예산 입력: 0 을 적으면 저장 전에 "제한 없음" 상자를 크게 보인다
+function BudgetForm({ budget, onSaved, onClose }) {
+  const [text, setText] = useState(budget.krw > 0 ? num(budget.krw) : '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const { krw, hint } = parseBudget(text)
+  const save = (e) => {
+    e.preventDefault()
+    if (krw === null || saving) return
+    setSaving(true)
+    setError('')
+    setUsageBudget(krw).then(onSaved).catch((err) => { setError(errorText(err.code)); setSaving(false) })
+  }
+  return (
+    <form className="usage-budget" onSubmit={save} onKeyDown={(e) => { if (e.key === 'Escape' && !saving) onClose() }}>
+      <label htmlFor="usage-budget-krw">월 예산 (원)</label>
+      <div className="usage-budget-row">
+        <input id="usage-budget-krw" type="text" inputMode="numeric" autoComplete="off" autoFocus placeholder="예: 50,000" value={text} disabled={saving}
+          aria-describedby="usage-budget-hint" aria-invalid={Boolean(hint && krw === null)} onChange={(e) => setText(e.target.value)} />
+        <button type="submit" className="primary" disabled={krw === null || saving}>{saving ? '저장하는 중…' : '저장'}</button>
+        <button type="button" className="ghost" disabled={saving} onClick={onClose}>취소</button>
+      </div>
+      <p id="usage-budget-hint" className={`usage-budget-hint${krw === 0 ? ' is-zero' : ''}`} aria-live="polite">
+        {krw === 0 ? <strong>{NO_LIMIT_TEXT}</strong> : <span className="muted">{NO_LIMIT_TEXT}</span>}
+        {hint && <span className={krw === null ? 'error-text' : undefined}>{hint}</span>}
+      </p>
+      {error && <p className="error-text" role="alert">예산을 저장하지 못했어요. {error}</p>}
+    </form>
+  )
+}
+
 export default function UsagePage() {
   const [month, setMonth] = useState(null) // null = 이번 달 (서버가 정한다)
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
+  const [editing, setEditing] = useState(false) // 예산 입력칸을 열었는지
+  const changeRef = useRef(null)
+  const refocus = useRef(false) // 입력칸을 닫으면 [변경] 버튼으로 포커스를 돌려준다
+  useEffect(() => {
+    if (!editing && refocus.current) { refocus.current = false; changeRef.current?.focus() }
+  }, [editing])
   useEffect(() => {
     let live = true
     getUsage(month).then((b) => { if (live) { setData(b); setError('') } }).catch((e) => { if (live) setError(errorText(e.code)) })
     return () => { live = false }
   }, [month])
 
+  const goMonth = (delta) => { setEditing(false); setMonth(shiftMonth(shown, delta)) }
+  const closeBudget = () => { refocus.current = true; setEditing(false) }
+  const budgetSaved = (b) => { setData((d) => (d && d.current ? b : d)); closeBudget() } // 그사이 다른 달로 갔으면 그 달 화면을 그대로 둔다
   const shown = data ? data.month : month
   const level = data ? budgetLevel(data.budget) : 'none'
   const chart = data ? dayChart(data.month, data.days) : null
   const cards = data ? providerCards(data.providers) : []
   const todayDay = data?.today?.day || ''
+  const changed = data ? budgetChangedText(data.budget) : ''
+  const changeButton = data?.current && !editing && <button ref={changeRef} type="button" className="ghost usage-budget-open" aria-label="월 예산 변경" onClick={() => setEditing(true)}>변경</button>
   return (
     <section className="panel usage" aria-labelledby="usage-title">
       <div className="usage-head">
@@ -43,9 +86,9 @@ export default function UsagePage() {
           <p className="muted usage-lead">외부 AI 서비스를 얼마나 썼는지, 요금표로 계산한 추정치예요</p>
         </div>
         <div className="usage-month" role="group" aria-label="달 고르기">
-          <button type="button" className="usage-month-btn" disabled={!shown} onClick={() => setMonth(shiftMonth(shown, -1))} aria-label="이전 달"><Chevron dir="left" /></button>
+          <button type="button" className="usage-month-btn" disabled={!shown} onClick={() => goMonth(-1)} aria-label="이전 달"><Chevron dir="left" /></button>
           <strong className="usage-month-label" aria-live="polite">{monthLabel(shown)}</strong>
-          <button type="button" className="usage-month-btn" disabled={!data || data.current} onClick={() => setMonth(shiftMonth(shown, 1))} aria-label="다음 달"><Chevron dir="right" /></button>
+          <button type="button" className="usage-month-btn" disabled={!data || data.current} onClick={() => goMonth(1)} aria-label="다음 달"><Chevron dir="right" /></button>
         </div>
       </div>
       {error && <p className="error-text" role="alert">사용량을 받지 못했어요. {error}</p>}
@@ -59,6 +102,7 @@ export default function UsagePage() {
                 <p className="usage-label">{data.current ? '이번 달 추정 비용' : '그 달 추정 비용'}</p>
                 <p className="usage-total-value">{num(data.total.krw)}<span className="usage-unit">원</span>
                   {data.budget.krw > 0 && <span className="usage-total-of"> / 예산 {won(data.budget.krw)}</span>}
+                  {data.budget.krw > 0 && changeButton}
                 </p>
                 {data.budget.krw > 0 ? (
                   <>
@@ -68,8 +112,10 @@ export default function UsagePage() {
                     {data.current && LEVEL_TEXT[level] && <p className="usage-total-note" role="status">{LEVEL_TEXT[level]}</p>}
                   </>
                 ) : (
-                  <p className="usage-tag" title="서버 설정 USAGE_MONTHLY_BUDGET_KRW">예산 미설정 · 설정하면 여기 예산 막대가 보여요</p>
+                  <div className="usage-budget-none"><p className="usage-tag">예산 미설정 · 설정하면 여기 예산 막대가 보여요</p>{changeButton}</div>
                 )}
+                {changed && <p className="usage-budget-changed">{changed}</p>}
+                {editing && data.current && <BudgetForm budget={data.budget} onSaved={budgetSaved} onClose={closeBudget} />}
               </div>
               {cards.length > 0 && (
                 <div>
