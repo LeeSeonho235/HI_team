@@ -86,6 +86,14 @@ def make_quiz_llm(deck: DeckSettings) -> ClaudeLLM:
     return ClaudeLLM(deck.anthropic_api_key, model=deck.llm_model, max_tokens=QUIZ_MAX_TOKENS)
 
 
+TRANSLATE_MAX_TOKENS = 6000
+
+
+def make_translate_llm(deck: DeckSettings) -> ClaudeLLM:
+    """영어 자막 번역 Claude (api/translate.py, 실제 AI 모드만). 자막 60줄마다 한 번 부른다."""
+    return ClaudeLLM(deck.anthropic_api_key, model=deck.llm_model, max_tokens=TRANSLATE_MAX_TOKENS)
+
+
 class BudgetedTTS:
     """진짜 음성 수정에 쓰는 provider 껍데기. 예약한 새 글자(budget)를 넘는 요청은 보내지 않고, 요청을 실제로 보내기 직전에 started 를 세운다.
 

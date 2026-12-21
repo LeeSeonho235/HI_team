@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, isSceneEditFake, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence,
+  checkPronunciation, checkScene, editScene, getEditState, getPronunciation, getScenes, getStalePronunciation, isSceneEditFake, rebuildStalePronunciation, saveGlossary, savePronunciation, speakSentence, translateLecture,
 } from '../api'
 import { ASSIST_UNDO_DRAFT_NOTICE, ASSIST_UNDO_NOTICE } from '../lib/assist'
 import { assistBase, draftsAfterAssist } from '../lib/assistDraft'
@@ -22,6 +22,7 @@ import { createVoicePlayer, speechClip, wholeClip } from '../lib/voicePlayer'
 import AssistPanel from './AssistPanel'
 import SubtitlePreview from './SubtitlePreview'
 import SubtitleSizeControl from './SubtitleSizeControl'
+import EnglishSubtitleLayer from './EnglishSubtitleLayer'
 import VideoPlayer from './VideoPlayer'
 import { PREVIEW_POLL_MS, PREVIEW_WAIT_MS, lecturePreview, previewPending } from '../lib/playerPreview'
 import { onPageVisible } from '../lib/pageVisible'
@@ -380,6 +381,11 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const [resetToken, setResetToken] = useState(0) // 바뀌면 발음 교정의 입력줄을 비운다
   const pronRows = useRef({ entries: null, account: null }) // 발음 교정에 적어 두고 아직 저장 안 한 줄 ([이대로 만들기] 때 먼저 저장)
   const [sizeDrafts, setSizeDrafts] = useState({}) // {씬 번호: 고르는 중인 자막 크기 %}: 저장된 값과 같으면 바뀐 게 아니다 (lib/subtitleSize)
+  // 영어 자막 (자막 칸의 [English]): {lecture 번호: {cues, srtUrl}}. 고른 언어는 장면·강의를 옮겨도 그대로
+  const [subLang, setSubLang] = useState('ko')
+  const [enSubs, setEnSubs] = useState({})
+  const [enBusy, setEnBusy] = useState(false)
+  const [enError, setEnError] = useState('')
   const [sizeOpen, setSizeOpen] = useState(false) // 자막 크기·위치 칸 (재생바의 자막 버튼으로 열고 닫는다. 장면을 옮겨도 그대로)
   const [layoutOpen, setLayoutOpen] = useState(null) // [화면 배치] 편집 화면이 열려 있으면 {pick}: 처음 고를 상자 ('image' 등, 보통 null)
   const [layoutDrafts, setLayoutDrafts] = useState({}) // {씬 번호: 배치 또는 null}: [적용]했지만 아직 만들지 않은 화면 배치 (lib/sceneLayout)
@@ -709,6 +715,25 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
   const busy = Boolean(rebuilding)
   const checkFresh = check && check.text === text
   const lecture = data.lectures.find((l) => l.n === scene.lecture) || data.lectures[0]
+  const enKey = lecture ? `${lecture.n}:${lecture.video_version || ''}` : ''
+  const enSub = subLang === 'en' ? enSubs[enKey] : null
+  // [English]: 이 강의의 영어 자막을 받는다 (서버가 처음 한 번 번역하고 저장한다. 대본이 바뀌어 한국어 자막이 바뀌면 다시 번역)
+  async function chooseLang(next) {
+    setEnError('')
+    if (next !== 'en') { setSubLang('ko'); return }
+    if (!lecture) return
+    if (enSubs[enKey]) { setSubLang('en'); return }
+    setEnBusy(true)
+    try {
+      const r = await translateLecture(jobId, lecture.n, 'en')
+      setEnSubs((m) => ({ ...m, [enKey]: { cues: r.cues, srtUrl: r.srt_url } }))
+      setSubLang('en')
+    } catch (e) {
+      setEnError(errorText(e.code))
+    } finally {
+      setEnBusy(false)
+    }
+  }
   const total = data.lectures.reduce((sum, l) => sum + (l.duration_sec || 0), 0)
   const ranges = sceneRanges(scenes)
   const version = data.edits ? data.edits.history.length : 0 // 다시 만든 뒤 같은 주소의 예전 영상을 쓰지 않게
@@ -1298,6 +1323,7 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
               src={lecture.video_url} onJump={follow}
               onRetry={refreshUrls} // [다시 불러오기]: 새 서명 주소를 받아 온다 (만료된 같은 주소로 다시 부르지 않게)
               chapters={lecture.chapters} preview={lecturePreview(lecture)}
+              overlay={enSub ? <EnglishSubtitleLayer cues={enSub.cues} /> : null}
               subtitle={{ open: sizeOpen, controls: 'subtitle-size', onToggle: () => setSizeOpen((o) => !o) }}
               layout={{ open: editingLayout, blocked: layoutBlocked, controls: 'layout-edit', onToggle: () => openLayout() }}
               onTimeUpdate={(e) => {
@@ -1340,8 +1366,10 @@ export default function SceneEditor({ jobId, title, onClose, onSaved, onFinish =
                 setSizeAll(on)
                 if (on) setSizeDrafts((d) => applyToAll(scenes, d, v))
               }}
+              lang={{ value: enSub ? 'en' : 'ko', busy: enBusy, srtUrl: enSub ? enSub.srtUrl : null, onChange: chooseLang }}
             />
           )}
+          {sceneRange && sizeOpen && !editingLayout && enError && <p className="error-text" role="alert">영어 자막을 만들지 못했어요. {enError}</p>}
           {/* 자막을 화면에 넣지 않은 영상(서버가 장면의 subtitle 을 보내지 않음): 자막 버튼은 그대로 두고 바꿀 수 없다는 안내만 */}
           {!sceneRange && sizeOpen && !editingLayout && (
             <div className="subtitle-size" id="subtitle-size">

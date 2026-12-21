@@ -104,6 +104,10 @@ ERROR_MESSAGES = {
     "bad_subtitles": "자막 값은 off, file, burn 중 하나여야 합니다",
     "bad_subtitle": "자막 크기(80~140%, 5% 단위)나 위치(크기에 따라 0~70px, 5px 단위)가 범위를 벗어났습니다 (그림 화면은 100% 이하·위치 0, 자막을 화면에 넣은 영상만)",
     "subtitles_not_found": "자막 파일을 찾을 수 없습니다",
+    # 영어 자막 (api/translate.py)
+    "bad_lang": "번역할 언어는 en 만 됩니다",
+    "translate_failed": "자막을 번역하지 못했습니다. 잠시 뒤 다시 시도하세요",
+    "translation_not_found": "번역한 자막이 아직 없습니다",
     # 화면 배치 (api/scene_layout.py)
     "bad_placement": "화면 배치 값이 올바르지 않습니다 (옮길 수 있는 상자만, 크기 40~160%, 화면 안)",
     "image_not_found": "이 장면에는 사진이 없습니다",
@@ -143,6 +147,7 @@ STATUS_CODES = {
     "bad_subtitles": 400,
     "bad_subtitle": 400,
     "subtitles_not_found": 404,
+    "bad_lang": 400, "translate_failed": 502, "translation_not_found": 404,
     "bad_placement": 400, "image_not_found": 404,
     "approve_body_too_large": 413,
     "not_cancellable": 409, "not_deletable": 409, "not_retryable": 409, "thumb_not_found": 404, "preview_not_found": 404, "bad_name": 400, "not_renamable": 409,

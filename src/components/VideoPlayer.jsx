@@ -74,7 +74,8 @@ const FullIcon = ({ exit }) => (
 
 // subtitle: {open, controls, onToggle} 를 넘기면 배속 버튼 왼쪽에 자막 버튼 (대본 수정 화면만). 전체 화면에서는 숨긴다 (자막 칸이 영상 밖에 있어서)
 // layout: {open, blocked, controls, onToggle} 를 넘기면 자막 버튼 바로 왼쪽에 [화면 배치] 버튼 (LayoutButton.jsx). 전체 화면에서는 숨긴다
-export default function VideoPlayer({ videoRef, videoKey, src, className = 'video', min, max, children, onRetry, onError, onJump, subtitle, layout, chapters, preview, ...videoProps }) {
+// overlay: 영상 바로 위, 재생바 아래에 겹칠 것 (영어 자막 EnglishSubtitleLayer). 전체 화면에서도 같이 커진다
+export default function VideoPlayer({ videoRef, videoKey, src, className = 'video', min, max, children, onRetry, onError, onJump, subtitle, layout, chapters, preview, overlay = null, ...videoProps }) {
   // <video> 에 처음 붙인 주소: videoKey 가 바뀔 때(새 영상)만 지금 src 로 바꾼다. 같은 영상의 주소 바꾸기는 아래 효과가 직접 한다
   // (src 를 JSX 로 바로 넘기면 React 가 주소를 먼저 바꿔 재생 위치가 0초가 된 뒤라 되돌릴 수 없다)
   const [mounted, setMounted] = useState({ key: videoKey, src })
@@ -407,6 +408,7 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
       >
         {children}
       </video>
+      {overlay}
       {holding && <div className="player-hold" aria-live="polite">{holdRate(rate)}배속 ▶▶</div>}
       {loadFailed && (
         <div className="player-error" role="alert">
