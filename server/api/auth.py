@@ -42,6 +42,8 @@ PUBLIC_PATHS = ("/api/health", "/api/config")
 # scenes/N/image: 화면 배치 편집 화면의 장면 사진 (<img> 라 헤더를 못 보낸다, api/scene_layout.py)
 MEDIA_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})/(?:lectures/[0-9]{1,3}/(?:video|preview\.jpg|subtitles\.(?:vtt|srt))|scenes/[0-9]{1,3}/image|deck\.pptx|thumb)$")
 JOB_PATH_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})(?:/.*)?$")
+# 수강 기록·퀴즈 답(api/learning.py): 영상을 볼 수 있는 사람이면 POST 도 된다 (편집 권한이 아니라 보기 권한)
+LEARN_POST_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/lectures/[0-9]{1,3}/(?:watch|quiz/answer)$")
 REAL_PATH_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/real-(?:estimate|approve)$")
 _SIGNABLE_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/(?:lectures/[0-9]{1,3}/(?:video|preview\.jpg|subtitles\.(?:vtt|srt))|scenes/[0-9]{1,3}/image|deck\.pptx|thumb)$")
 Fetch = Callable[[], dict]
@@ -269,6 +271,7 @@ class AuthGate:
             return p  # 없는 작업: 엔드포인트가 job_not_found
         # 보기: 상태와 영상·자막. 전체 공개한 작업은 GET 전부(대본, 목차, 읽는 법, PPT, 원본 자료). 그 밖은 편집 권한
         viewing = method == "GET" and (is_public(meta) or path == f"/api/jobs/{m.group(1)}" or MEDIA_RE.match(path) and not path.endswith("/deck.pptx"))
+        viewing = viewing or (method == "POST" and bool(LEARN_POST_RE.match(path)))
         if not (can_view(meta, p) if viewing else can_edit(meta, p)):
             raise ApiError("job_not_found")  # 남의 작업은 있는지도 알려 주지 않는다
         return p

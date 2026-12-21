@@ -113,6 +113,14 @@ export const retryJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId
 export const renameJob = (jobId, name) => request(`/api/jobs/${encodeURIComponent(jobId)}/name`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
 })
+// 수강 (server/api/learning.py): 설정 {required, quiz} 은 만든 사람·관리자만, 기록·답은 볼 수 있는 사람 누구나, 현황은 만든 사람·관리자만
+const jsonPost = (path, body) => request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+const lecturePath = (jobId, n) => `/api/jobs/${encodeURIComponent(jobId)}/lectures/${encodeURIComponent(n)}`
+export const getLearn = (jobId, n) => request(`${lecturePath(jobId, n)}/learn`)
+export const setLearning = (jobId, body) => jsonPost(`/api/jobs/${encodeURIComponent(jobId)}/learning`, body)
+export const reportWatch = (jobId, n, position) => jsonPost(`${lecturePath(jobId, n)}/watch`, { position })
+export const answerQuiz = (jobId, n, id, choice) => jsonPost(`${lecturePath(jobId, n)}/quiz/answer`, { id, choice })
+export const getLearningReport = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/learning/report`)
 // 만드는 중인 내 작업 취소 (본문 없음). 대본 수정 중인 작업은 서버가 거절한다 (not_cancellable)
 export const cancelJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
 // 만들다 만 내 작업 지우기 (본문 없음). 다 만든 영상·예시·대본 수정 중인 작업, 멈추지 못한 작업은 서버가 거절한다 (not_deletable)

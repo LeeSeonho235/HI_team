@@ -65,6 +65,9 @@ class ApiSettings(BaseSettings):
     # 켜진 서버에서 호출이 실패하거나 응답이 목차 형식이 아니면 2회 더 시도하고, 그래도 안 되면 규칙 목차로 대신하지 않고 작업을 오류(outline_failed)로 처리한다.
     # 키가 아예 없을 때만 규칙 목차로 대신하고 화면에 알린다 (호출 0회)
     web_outline_ai: bool | None = None
+    # 수강 퀴즈를 Claude 로 만들기 (api/learning.py). 기본 꺼짐: 장면 키워드로 만든 규칙 문제 (호출 0회).
+    # WEB_QUIZ_AI=1 이고 실제 AI 모드(real_enabled)일 때만 켜진다. 실패하면 규칙 문제로 돌아간다
+    web_quiz_ai: bool = False
 
     @field_validator("web_outline_ai", mode="before")
     @classmethod
@@ -124,6 +127,9 @@ class ApiSettings(BaseSettings):
 
     def outline_ai_enabled(self) -> bool:
         return self.web_outline_ai is not False and self.real_enabled()
+
+    def quiz_ai_enabled(self) -> bool:
+        return bool(self.web_quiz_ai and self.real_enabled())
 
     def real_enabled(self) -> bool:
         token = self.web_admin_token.get_secret_value() if self.web_admin_token else ""
