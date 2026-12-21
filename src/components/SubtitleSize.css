@@ -273,3 +273,45 @@
     transition: none;
   }
 }
+
+/* 영어 자막 (EnglishSubtitleLayer.jsx): 영상 위, 재생바 아래 */
+.english-subtitle-layer {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* 자막 칸의 언어 [한국어 | English] */
+.subtitle-lang {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  white-space: nowrap;
+}
+
+.subtitle-lang button {
+  min-height: 0;
+  height: 28px;
+  padding: 0 12px;
+  line-height: 1;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-on-dark);
+  font-size: var(--font-size-caption);
+  cursor: pointer;
+}
+
+.subtitle-lang button[aria-pressed='true'] {
+  border-color: var(--color-on-dark);
+  background: var(--color-on-dark);
+  color: var(--color-ink);
+  font-weight: 700;
+}
+
+.subtitle-lang a {
+  margin-left: var(--space-2);
+  color: var(--color-on-dark);
+  font-size: var(--font-size-caption);
+}

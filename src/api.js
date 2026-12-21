@@ -123,6 +123,11 @@ export const answerQuiz = (jobId, n, id, choice) => jsonPost(`${lecturePath(jobI
 export const getLearningReport = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/learning/report`)
 // 사용량·비용 (server/api/usage_report.py): month 는 'YYYY-MM' (없으면 이번 달). 로그인이 켜진 서버는 관리자만
 export const getUsage = (month) => request(`/api/usage${month ? `?month=${encodeURIComponent(month)}` : ''}`)
+// 영어 자막 (server/api/translate.py): 한국어 자막 줄을 영어로 (시각은 그대로). 만든 사람·관리자만. 저장된 것이 있으면 호출 없이 그대로
+export const translateLecture = (jobId, n, lang = 'en') => request(`/api/jobs/${encodeURIComponent(jobId)}/lectures/${encodeURIComponent(n)}/translate`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang }),
+})
+export const getTranslation = (jobId, n, lang = 'en') => request(`/api/jobs/${encodeURIComponent(jobId)}/lectures/${encodeURIComponent(n)}/translation/${lang}`)
 // 만드는 중인 내 작업 취소 (본문 없음). 대본 수정 중인 작업은 서버가 거절한다 (not_cancellable)
 export const cancelJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
 // 만들다 만 내 작업 지우기 (본문 없음). 다 만든 영상·예시·대본 수정 중인 작업, 멈추지 못한 작업은 서버가 거절한다 (not_deletable)

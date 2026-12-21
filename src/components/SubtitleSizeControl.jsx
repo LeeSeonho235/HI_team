@@ -10,7 +10,8 @@ import './SubtitleSize.css'
 // note: 범위가 줄어든 장면의 짧은 안내 (그림 화면). 위치를 올릴 수 없는 장면(그림 화면)은 위치 슬라이더를 끄고 안내를 붙인다.
 const fill = (v, min, max) => `${max > min ? ((v - min) / (max - min)) * 100 : 0}%`
 
-export default function SubtitleSizeControl({ id, value, range, applyAll, disabled, note, onChange, onApplyAllChange }) {
+// lang (선택): {value: 'ko' | 'en', busy, srtUrl, onChange(lang)} 를 넘기면 [한국어 | English] 를 보여 준다 (영어는 화면 위에 덮어 그린다, EnglishSubtitleLayer)
+export default function SubtitleSizeControl({ id, value, range, applyAll, disabled, note, onChange, onApplyAllChange, lang = null }) {
   if (!range || !value) return null
   const set = (next) => onChange(clampStyle({ ...value, ...next }, range))
   const liftTop = liftMaxFor(range, value.scale)
@@ -60,6 +61,16 @@ export default function SubtitleSizeControl({ id, value, range, applyAll, disabl
             {applyAll && <span aria-hidden="true">✓ </span>}모든 장면에 적용
           </button>
         </div>
+        {lang && (
+          <div className="subtitle-lang" role="group" aria-label="자막 언어">
+            <span className="subtitle-size-label">언어</span>
+            <button type="button" aria-pressed={lang.value !== 'en'} disabled={lang.busy} onClick={() => lang.onChange('ko')}>한국어</button>
+            <button type="button" aria-pressed={lang.value === 'en'} disabled={lang.busy} onClick={() => lang.onChange('en')}>
+              {lang.busy ? '번역 중…' : 'English'}
+            </button>
+            {lang.value === 'en' && lang.srtUrl && <a href={lang.srtUrl} download>영어 자막 받기</a>}
+          </div>
+        )}
       </div>
       {notes.length > 0 && <p className="subtitle-size-note" id="subtitle-size-note">{notes.join(' · ')}</p>}
     </div>

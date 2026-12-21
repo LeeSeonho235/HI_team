@@ -44,6 +44,8 @@ from api import scene_speak
 from api import subtitles
 from api import thumbnail
 from api import usage_report
+
+from api import translate
 from api import player_preview
 from api import title_number
 from api import subtitle_size
@@ -586,6 +588,8 @@ def create_app(
     @app.get("/api/jobs/{job_id}/lectures/{n}/subtitles.{ext}")
     def get_subtitles(job_id: str, n: str, ext: str):
         """강의 자막 파일: vtt(영상의 <track>, inline) 또는 srt(내려받기). 작업이 done 이고 그 강의에 자막이 있을 때만."""
+        if ext.startswith("en."):  # 영어 자막 lecture_N.en.vtt|srt (api/translate.py)
+            return translate.file_for(store, job_id, n, ext)
         d = store.job_dir(job_id)
         return subtitles.file_response(subtitles.subtitle_file(store.status(d), d, store.flow(d) == FLOW_DOC, n, ext), n, ext)
 
@@ -1375,6 +1379,16 @@ def create_app(
 
     # ------------------------------------------------------------ 사용량·비용 대시보드 (api/usage_report.py, 로그인이 켜진 서버는 관리자만)
     usage_report.add_routes(app, settings=settings, usage=usage, who=who, gate_on=gate is not None, clock=usage.clock)
+
+    # ------------------------------------------------------------ 영어 자막 (api/translate.py): 실제 AI 모드만 Claude, 아니면 가짜 번역 (호출 0회)
+    def subtitle_translator():  # noqa: ANN202
+        if not settings.real_enabled():
+            return translate.mock_translate
+        deck, _ = real_run.load_real_settings()  # 키가 없으면 real_not_configured (호출 0회)
+        return translate.llm_translator(real_run.make_translate_llm(deck))
+
+    translate.add_routes(app, store=store, precheck=precheck, translator=subtitle_translator,
+                         sign=lambda body, request, d: gate.sign_urls(body, who(request), store.meta(d)) if gate else body)
 
     @app.post("/api/jobs/{job_id}/name")
     async def rename_job(request: Request, job_id: str):
