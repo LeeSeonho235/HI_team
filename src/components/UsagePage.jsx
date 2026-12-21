@@ -111,7 +111,12 @@ export default function UsagePage() {
             <h3 id="usage-days" className="usage-group-title">날짜별 비용</h3>
             <div className="usage-card">
               <p className="usage-chart-summary">
-                {chart.activeDays > 0 ? <strong>쓴 날 {chart.activeDays}일 · 하루 평균 {won(chart.avg)}</strong> : <span className="muted">이 달에는 쓴 날이 없어요</span>}
+                {chart.activeDays > 0 ? (
+                  <>
+                    <strong>쓴 날 {chart.activeDays}일 · 하루 평균 {won(chart.avg)}</strong>
+                    {chart.videos > 0 && <strong> · 영상 한 편당 평균 {won(chart.perVideo)}</strong>}
+                  </>
+                ) : <span className="muted">이 달에는 쓴 날이 없어요</span>}
               </p>
               <div className="usage-chart">
                 <div className="usage-axis" aria-hidden="true">
@@ -121,7 +126,7 @@ export default function UsagePage() {
                   <div className="usage-grid" aria-hidden="true">{chart.ticks.map((t) => <i key={t} />)}</div>
                   <ol className="usage-bars" aria-label={`${monthLabel(data.month)} 날짜별 추정 비용`} style={{ gridTemplateColumns: `repeat(${chart.bars.length}, minmax(0, 1fr))` }}>
                     {chart.bars.map((b) => (
-                      <li key={b.day} aria-label={`${b.label}일 ${won(b.krw)}`}>
+                      <li key={b.day} aria-label={`${b.label}일 ${won(b.krw)}${b.videos ? `, 영상 ${b.videos}편` : ''}`}>
                         <div className="usage-bar-area">
                           {b.krw > 0 && <span className="usage-bar-value" aria-hidden="true">{num(b.krw)}</span>}
                           <span className="usage-bar-fill" style={{ height: b.krw > 0 ? `max(4px, ${b.pct}%)` : 0 }} />

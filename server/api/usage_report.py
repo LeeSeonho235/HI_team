@@ -6,6 +6,7 @@
 - 달 예산 USAGE_MONTHLY_BUDGET_KRW (0 = 없음): 이번 달 추정 비용이 넘으면 진짜 실행 견적(real_run.make_quote)과
   자동 모드 업로드 사전 확인이 estimate_exceeded(monthly_budget_exceeded) 로 거절한다 (호출 0회). 이미 돌고 있는 작업은 멈추지 않는다.
 - 사용자별: 하루 카운터 파일(usage-YYYY-MM-DD.json)의 작업별 예약 글자와 소유자를 이번 달만큼 더한다 (로그인이 켜진 날만 소유자가 있다).
+- 영상 수: 날짜별로 진짜 실행(mode real)으로 끝까지 만든(done) 작업 수 (job.json 의 created_at, 서울 날짜). 화면은 이 달 비용 ÷ 영상 수를 한 편당 평균으로 보여 준다.
 - GET /api/usage?month=YYYY-MM : 로그인이 켜진 서버는 관리자만, 꺼진 서버는 누구나 (예전 화면처럼).
 """
 
@@ -120,6 +121,20 @@ def user_chars(real_dir: Path, month: str) -> list[dict]:
     return [{"user": u, "chars": c} for u, c in sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_USERS]]
 
 
+def video_counts(store, month: str) -> dict[str, int]:  # noqa: ANN001  (store: jobs.JobStore)
+    """그 달 날짜별(서울) 영상 수: 진짜 실행(mode real)으로 끝까지 만든(done) 작업만, 만든 날(job.json created_at) 기준.
+    가짜(mock) 실행·예시·실패·진행 중인 작업은 세지 않는다. 읽을 수 없는 작업은 건너뛴다."""
+    counts: dict[str, int] = {}
+    for job_id in store.all_ids():
+        d = store.root / job_id
+        if store.mode(d) != "real" or store.status(d).get("state") != "done":
+            continue
+        day = _kst_day(store.meta(d).get("created_at"))
+        if day and day.startswith(month + "-"):
+            counts[day] = counts.get(day, 0) + 1
+    return dict(sorted(counts.items()))
+
+
 def month_cost_krw(settings, now: datetime) -> float:  # noqa: ANN001  (settings: ApiSettings)
     data = collect(settings.resolved_cost_log(), month_of(now), tts_usd_per_char=settings.usage_tts_usd_per_char)
     return data["usd"] * settings.usage_krw_per_usd
@@ -131,8 +146,9 @@ def over_budget(settings, now: datetime) -> bool:  # noqa: ANN001
     return budget > 0 and month_cost_krw(settings, now) >= budget
 
 
-def report(settings, usage, month: str, now: datetime) -> dict:  # noqa: ANN001  (usage: real_run.Usage)
+def report(settings, usage, month: str, now: datetime, store=None) -> dict:  # noqa: ANN001  (usage: real_run.Usage, store: jobs.JobStore)
     data = collect(settings.resolved_cost_log(), month, tts_usd_per_char=settings.usage_tts_usd_per_char)
+    videos = video_counts(store, month) if store is not None else {}
     rate = settings.usage_krw_per_usd
     krw = round(data["usd"] * rate)
     budget = settings.usage_monthly_budget_krw
@@ -142,11 +158,12 @@ def report(settings, usage, month: str, now: datetime) -> dict:  # noqa: ANN001 
         "month": month,
         "current": this_month,
         "krw_per_usd": rate,
-        "total": {"usd": data["usd"], "krw": krw},
+        "total": {"usd": data["usd"], "krw": krw, "videos": sum(videos.values())},
         "budget": {"krw": budget, "ratio": round(krw / budget, 4) if budget > 0 else None, "warn_ratio": settings.usage_warn_ratio,
                    "exceeded": bool(this_month and budget > 0 and krw >= budget)},  # fmt: skip
         "providers": {k: {**v, "krw": round(v["usd"] * rate)} for k, v in sorted(data["providers"].items())},
-        "days": [{"day": d, "krw": round(v * rate)} for d, v in data["days"].items()],
+        "days": [{"day": d, "krw": round(data["days"].get(d, 0.0) * rate), "videos": videos.get(d, 0)}
+                 for d in sorted(set(data["days"]) | set(videos))],  # fmt: skip
         "today": {"day": today, "chars": usage.used(today), "daily_chars": settings.real_daily_chars,
                   "user_daily_chars": settings.user_daily_chars} if this_month else None,  # fmt: skip
         "users": user_chars(settings.resolved_real_dir(), month),
@@ -169,9 +186,9 @@ def check_viewer(principal, gate_on: bool) -> None:  # noqa: ANN001
         raise ApiError("forbidden")
 
 
-def add_routes(app, *, settings, usage, who: Callable, gate_on: bool, clock: Callable[[], datetime]) -> None:  # noqa: ANN001
+def add_routes(app, *, settings, usage, store, who: Callable, gate_on: bool, clock: Callable[[], datetime]) -> None:  # noqa: ANN001
     @app.get("/api/usage")
     def get_usage(request: Request):
         check_viewer(who(request), gate_on)
         now = clock()
-        return report(settings, usage, parse_month(request.url.query, now), now)
+        return report(settings, usage, parse_month(request.url.query, now), now, store=store)
