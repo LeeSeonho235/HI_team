@@ -31,9 +31,11 @@
 .usage-total.is-over .usage-total-note { color: var(--color-primary); font-weight: 700; }
 .usage-tag, .usage-budget, .usage-budget-changed { word-break: keep-all; overflow-wrap: anywhere; }
 /* 예산 [변경] 과 입력칸 */
-button.usage-budget-open { min-height: 0; margin-left: 10px; padding: 7px 14px; font-size: 14px; letter-spacing: 0; vertical-align: middle; }
+/* 금액과 버튼 사이 10px 은 여백 대신 빈칸으로: 버튼이 다음 줄로 내려가면 줄 끝 빈칸은 사라져 위 금액과 왼쪽이 맞는다 */
+.usage-total-value .usage-total-of::after { content: ' '; font-size: 0; word-spacing: 10px; }
+button.usage-budget-open { min-height: 0; padding: 7px 14px; font-size: 14px; letter-spacing: 0; vertical-align: middle; }
 .usage-budget-none { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 10px; }
-.usage-budget-none .usage-tag, .usage-budget-none .usage-budget-open { margin: 0; }
+.usage-budget-none .usage-tag { margin: 0; }
 .usage-budget-changed { margin: 8px 0 0; color: var(--color-mute); font-size: 13px; }
 .usage-budget { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--color-hairline); }
 .usage-budget label { font-size: 14px; font-weight: 700; }
