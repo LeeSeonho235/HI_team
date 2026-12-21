@@ -121,6 +121,8 @@ export const setLearning = (jobId, body) => jsonPost(`/api/jobs/${encodeURICompo
 export const reportWatch = (jobId, n, position) => jsonPost(`${lecturePath(jobId, n)}/watch`, { position })
 export const answerQuiz = (jobId, n, id, choice) => jsonPost(`${lecturePath(jobId, n)}/quiz/answer`, { id, choice })
 export const getLearningReport = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/learning/report`)
+// 사용량·비용 (server/api/usage_report.py): month 는 'YYYY-MM' (없으면 이번 달). 로그인이 켜진 서버는 관리자만
+export const getUsage = (month) => request(`/api/usage${month ? `?month=${encodeURIComponent(month)}` : ''}`)
 // 만드는 중인 내 작업 취소 (본문 없음). 대본 수정 중인 작업은 서버가 거절한다 (not_cancellable)
 export const cancelJob = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' })
 // 만들다 만 내 작업 지우기 (본문 없음). 다 만든 영상·예시·대본 수정 중인 작업, 멈추지 못한 작업은 서버가 거절한다 (not_deletable)

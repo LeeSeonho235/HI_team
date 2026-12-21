@@ -30,6 +30,7 @@ from pipeline.deck_to_video import DeckSettings
 from media.page_reader import READ_MAX_TOKENS, READ_MODEL
 from providers.base import TTSProvider
 from providers.factory import get_tts
+from api import usage_report
 from providers.llm.claude import ClaudeLLM
 from providers.tts.elevenlabs import DEFAULT_MODEL, DEFAULT_OUTPUT_FORMAT, TTSLimitError, is_cached
 
@@ -287,6 +288,8 @@ def make_quote(
     exceeded = list(est.get("exceeded", []))
     if api.real_daily_chars > 0 and used + reserve > api.real_daily_chars:
         exceeded.append("daily_chars_exceeded")
+    if usage_report.over_budget(api, usage.clock()):  # 이번 달 추정 비용이 예산(USAGE_MONTHLY_BUDGET_KRW)에 닿았다
+        exceeded.append(usage_report.EXCEEDED)
     if exceeded:
         raise ApiError("estimate_exceeded", {"exceeded": exceeded, "estimate": shown})
     payload = {

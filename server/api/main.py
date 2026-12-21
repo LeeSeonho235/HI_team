@@ -43,6 +43,7 @@ from media.images import MAX_IMAGE_BYTES
 from api import scene_speak
 from api import subtitles
 from api import thumbnail
+from api import usage_report
 from api import player_preview
 from api import title_number
 from api import subtitle_size
@@ -262,6 +263,8 @@ def create_app(
                 exceeded.append("user_chars_exceeded")
             if jobs and settings.user_daily_jobs > 0 and usage.user_starts_count(owner, day) >= settings.user_daily_jobs:
                 exceeded.append("user_jobs_exceeded")
+        if usage_report.over_budget(settings, usage.clock()):  # 이번 달 추정 비용이 예산에 닿았다 (api/usage_report.py)
+            exceeded.append(usage_report.EXCEEDED)
         if exceeded:
             raise ApiError("estimate_exceeded", {"exceeded": exceeded})
 
@@ -1369,6 +1372,9 @@ def create_app(
 
     learning.add_routes(app, store=store, who=who, precheck=precheck, lock=approve_lock,
                         quiz_llm=quiz_llm if settings.quiz_ai_enabled() else None, version_of=lecture_version)
+
+    # ------------------------------------------------------------ 사용량·비용 대시보드 (api/usage_report.py, 로그인이 켜진 서버는 관리자만)
+    usage_report.add_routes(app, settings=settings, usage=usage, who=who, gate_on=gate is not None, clock=usage.clock)
 
     @app.post("/api/jobs/{job_id}/name")
     async def rename_job(request: Request, job_id: str):

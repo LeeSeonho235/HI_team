@@ -10,11 +10,12 @@ import { browseJobs, myPageJobs } from './lib/galleryView'
 import OutlinePanel from './components/OutlinePanel'
 import ProgressPanel from './components/ProgressPanel'
 import TopNav from './components/TopNav'
+import UsagePage from './components/UsagePage'
 import ResultPanel from './components/ResultPanel'
 import UploadPanel from './components/UploadPanel'
 import { accountKey, clearJobStorage, closeAction, formBackAction, historyState, isOtherAccountEntry, mustAskLeave, shouldResetForAccount } from './lib/accountSwitch'
 import { GLOSSARY_HASH } from './lib/glossaryEdit'
-import { BUSY_RETRY_TEXT, MYPAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash, submitErrorText } from './lib/format'
+import { BUSY_RETRY_TEXT, MYPAGE_HASH, USAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash, submitErrorText } from './lib/format'
 import { mergeJob } from './lib/jobMerge'
 import { PREVIEW_POLL_MS, PREVIEW_WAIT_MS, previewPending } from './lib/playerPreview'
 import { onPageVisible } from './lib/pageVisible'
@@ -67,7 +68,7 @@ export default function App() {
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [auth, setAuth] = useState({ ready: false, required: false, session: null }) // 로그인이 꺼진 서버는 required: false 그대로 예전 동작
   const [forbidden, setForbidden] = useState(false) // 로그인은 됐지만 허용 목록에 없는 계정
-  const [view, setView] = useState(() => (parseHash(window.location.hash).view === 'mine' ? 'mine' : 'home')) // home | mine (마이페이지 #mypage), 로그인이 켜진 서버만
+  const [view, setView] = useState(() => (['mine', 'usage'].includes(parseHash(window.location.hash).view) ? parseHash(window.location.hash).view : 'home')) // home | mine (마이페이지 #mypage, 로그인이 켜진 서버만) | usage (사용량 #usage, 관리자)
   // 나만의 용어 사전 (#glossary): 보던 화면(view·작업) 위에 덮어 보여 준다. 보던 화면은 숨기기만 해서 [← 뒤로가기]로 그대로 돌아온다
   const [glossaryOpen, setGlossaryOpen] = useState(() => window.location.hash === GLOSSARY_HASH)
   const glossaryReturn = useRef(null) // 용어 사전을 열 때 보던 화면 {screen, y}: 같은 화면으로 돌아오면 그 스크롤 위치로
@@ -127,6 +128,17 @@ export default function App() {
     setView('mine')
     refreshJobs() // 들어올 때마다 목록을 새로 받는다 (안 그러면 다른 탭·다른 사람이 만든 영상이 F5 전까지 안 보였다)
     if (window.location.hash !== MYPAGE_HASH) window.history.pushState(acctState(true), '', MYPAGE_HASH)
+  }
+
+  // 사용량·비용 (관리자): 주소 #usage. 마이페이지처럼 보던 작업 화면을 닫는다
+  function openUsage() {
+    setJob(null)
+    setJobError('')
+    setSubmitError('')
+    setJobId(null)
+    setJobView(null)
+    setView('usage')
+    if (window.location.hash !== USAGE_HASH) window.history.pushState(acctState(true), '', USAGE_HASH)
   }
 
   // 나만의 용어 사전: 보던 화면은 그대로 두고 (작업·대본 수정 내용 유지) 주소 #glossary 에 기록을 남긴다.
@@ -276,7 +288,7 @@ export default function App() {
       }
       setJobId(id)
       setJobView(id ? v : null)
-      setView(v === 'mine' ? 'mine' : 'home')
+      setView(v === 'mine' || v === 'usage' ? v : 'home')
     }
     window.addEventListener('popstate', onHash)
     window.addEventListener('hashchange', onHash)
@@ -495,10 +507,11 @@ export default function App() {
   const workingJobs = jobs.filter((j) => j.kind !== 'example' && ['pending', 'running'].includes(j.state) && (!auth.required || j.scope === 'mine')) // 실제로 만들고 있는 영상만 (대본 확인 대기·실패는 뺌): 문서로·PPT로 화면 제목 옆 "작업 중인 영상이 있어요" 알림. 로그인이 켜진 서버에서는 내 것만
   const myJobs = myPageJobs(jobs, auth.required, admin)
   const mypage = loggedIn && view === 'mine' && !jobId
+  const usagePage = view === 'usage' && !jobId && auth.ready && (auth.required ? loggedIn && admin : true) // 로그인이 꺼진 서버는 주소로만 연다
   const glossaryPage = loggedIn && glossaryOpen // 용어 사전은 로그인한 사람만
   // 첫 화면(제목·[문서로]·[PPT로]·올리기 박스). 로그인 확인이 끝나기 전(auth.ready 전)에는 그리지 않는다:
   // 먼저 보여 주면 로그인이 풀린 사람이 파일을 고르는 사이에 로그인 화면으로 바뀌었다 (11/26)
-  const onHome = auth.ready && !jobId && !needLogin && !mypage && !(loggedIn && forbidden)
+  const onHome = auth.ready && !jobId && !needLogin && !mypage && !usagePage && !(loggedIn && forbidden)
   // 첫 화면이 가려지면(결과·마이페이지로 가거나 용어 사전을 열면) 다시 보일 때 처음처럼 제목 → 아래 박스 순서로 천천히 떠오르게 되돌린다.
   // 그리는 중에 바로 되돌려야(effect 가 아니라) 돌아온 첫 화면에서 박스가 빠른 효과로 먼저 떠오르는 깜빡임이 없다
   const showHome = onHome && !glossaryPage
@@ -511,7 +524,7 @@ export default function App() {
   // 화면이 바뀌면 맨 위부터 보여 준다 (한 페이지 안에서 내용만 바꾸므로 그대로 두면 이전 화면의 스크롤 위치에서 시작한다).
   // 새로고침도 맨 위부터: 브라우저가 스크롤 위치를 되살리지 않게 한다
   const jobScreen = !job ? 'loading' : job.state === 'review' || job.state === 'done' ? job.state : 'progress'
-  const screen = needLogin ? 'login' : mypage ? 'mine' : jobId ? `${jobId}:${jobScreen}:${jobView || ''}` : 'home'
+  const screen = needLogin ? 'login' : mypage ? 'mine' : usagePage ? 'usage' : jobId ? `${jobId}:${jobScreen}:${jobView || ''}` : 'home'
   useEffect(() => {
     if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual'
   }, [])
@@ -541,6 +554,8 @@ export default function App() {
     main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} google={Boolean(config && config.auth && config.auth.supabase_url)} domains={(config && config.auth && Array.isArray(config.auth.signup_domains) && config.auth.signup_domains) || []} />
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
+  } else if (usagePage) {
+    main = <UsagePage />
   } else if (mypage) {
     main = <MyPage jobs={myJobs} admin={admin} email={sessionEmail(auth.session)} onSelect={(id) => { setView('home'); select(id) }} onDelete={deleteJob} onDeleted={refreshJobs} />
   } else if (jobId && !job) {
@@ -620,6 +635,7 @@ export default function App() {
         user={loggedIn ? sessionEmail(auth.session) : null}
         onNew={() => { if (confirmLeave()) { setGlossaryOpen(false); startNew() } }}
         onMine={() => { if (confirmLeave()) { setGlossaryOpen(false); openMine() } }}
+        onUsage={admin ? () => { if (confirmLeave()) { setGlossaryOpen(false); openUsage() } } : null}
         onGlossary={openGlossary} // 보던 화면을 숨기기만 하므로 "수정한 내용이 사라져요"를 묻지 않는다
         // 로그아웃이 실패하면 (인터넷 끊김 등) 대본 수정 화면에 그대로 남으니, "나가기로 함" 표시를 풀어 다음 새로고침·뒤로가기 때 다시 묻는다
         onSignOut={() => { if (confirmLeave()) signOut().finally(() => { leaveOk.current = false }) }}
