@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { axisMax, budgetLevel, dayChart, monthLabel, providerCards, shareText, shiftMonth, todayText, won } from './usageView.js'
+import { axisMax, budgetChangedText, budgetLevel, dayChart, monthLabel, parseBudget, providerCards, shareText, shiftMonth, todayText, won } from './usageView.js'
 
 test('원·달 표시', () => {
   assert.equal(won(1234567.4), '1,234,567원')
@@ -40,4 +40,25 @@ test('서비스별 카드와 오늘 글자', () => {
   assert.deepEqual([shareText(0), shareText(0.3), shareText(48.8)], ['0%', '1% 미만', '49%'])
   assert.equal(todayText({ chars: 1200, daily_chars: 6000 }), '1,200 / 6,000자')
   assert.equal(todayText({ chars: 5, daily_chars: 0 }), '5자 (하루 상한 없음)')
+})
+
+test('예산 입력: 쉼표 허용, 0 은 제한 없음, 숫자가 아니면 저장 못 함', () => {
+  assert.equal(parseBudget('50,000').krw, 50000)
+  assert.equal(parseBudget(' 1200 ').krw, 1200)
+  assert.equal(parseBudget('50,000').hint, '한 달 50,000원까지 쓸 수 있어요')
+  assert.equal(parseBudget('0').krw, 0)
+  assert.match(parseBudget('0').hint, /막지 않아요/)
+  assert.equal(parseBudget('1,000,000,000').krw, 1_000_000_000)
+  assert.equal(parseBudget('1,000,000,001').krw, null)
+  for (const bad of ['', '  ', ',', 'abc', '-1', '1.5', '1e3', '5만', '1 000', null, undefined]) assert.equal(parseBudget(bad).krw, null, String(bad))
+  assert.equal(parseBudget('').hint, '')
+  assert.match(parseBudget('5만').hint, /숫자만/)
+})
+
+test('예산 마지막 변경은 웹에서 바꾼 때만, 서울 시간으로', () => {
+  assert.equal(budgetChangedText({ source: 'web', updated_at: '2026-12-21T13:40:00+00:00', updated_by: 'admin@example.com' }), '마지막 변경: 12/21 22:40 · admin@example.com')
+  assert.equal(budgetChangedText({ source: 'web', updated_at: '2026-12-31T15:05:00+00:00', updated_by: 'local' }), '마지막 변경: 1/1 00:05 · 로그인 없이 변경')
+  assert.equal(budgetChangedText({ source: 'env', updated_at: null, updated_by: null }), '')
+  assert.equal(budgetChangedText({ source: 'web', updated_at: null, updated_by: null }), '')
+  assert.equal(budgetChangedText(undefined), '')
 })

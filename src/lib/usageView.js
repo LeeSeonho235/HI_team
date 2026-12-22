@@ -22,6 +22,29 @@ export function budgetLevel(budget) {
   return budget.ratio >= (budget.warn_ratio || 0.8) ? 'warn' : 'ok'
 }
 
+// 예산 입력칸: 쉼표와 앞뒤 공백은 허용 ("50,000" → 50000). 저장할 수 없으면 krw 는 null 이고 hint 가 이유다 (서버 BUDGET_MAX_KRW 와 같은 상한)
+export const BUDGET_MAX_KRW = 1_000_000_000
+export const NO_LIMIT_TEXT = '0 = 제한 없음 (.env 예산도 무시)'
+export function parseBudget(text) {
+  const raw = String(text ?? '').trim()
+  if (!raw) return { krw: null, hint: '' }
+  const digits = raw.replaceAll(',', '')
+  if (!/^[0-9]+$/.test(digits)) return { krw: null, hint: '숫자만 적어 주세요 (예: 50,000)' }
+  const krw = Number(digits)
+  if (krw > BUDGET_MAX_KRW) return { krw: null, hint: `${won(BUDGET_MAX_KRW)}까지 정할 수 있어요` }
+  return { krw, hint: krw === 0 ? '저장하면 비용이 얼마가 되어도 새 영상을 막지 않아요' : `한 달 ${won(krw)}까지 쓸 수 있어요` }
+}
+
+// 웹에서 바꾼 예산이면 "마지막 변경: 12/21 22:40 · 이메일" (서울 시간). 서버 설정 값이면 빈 문자열
+export function budgetChangedText(budget) {
+  const at = budget?.source === 'web' ? Date.parse(budget.updated_at) : NaN
+  if (Number.isNaN(at)) return ''
+  const t = new Date(at + 9 * 3600 * 1000)
+  const two = (n) => String(n).padStart(2, '0')
+  const who = budget.updated_by === 'local' ? '로그인 없이 변경' : budget.updated_by
+  return `마지막 변경: ${t.getUTCMonth() + 1}/${t.getUTCDate()} ${two(t.getUTCHours())}:${two(t.getUTCMinutes())}${who ? ` · ${who}` : ''}`
+}
+
 // 그 달의 날짜마다 막대 (비용이 없는 날도 0 으로): [{day, label, krw, pct}]. pct 는 세로축 위끝(axisMax) 대비 0~100
 // 세로축은 가장 큰 날보다 20% 이상 높은 깔끔한 값(1·2·2.5·5 × 10ⁿ 의 4칸)이라 가장 긴 막대도 위에 닿지 않는다
 export function axisMax(top) {

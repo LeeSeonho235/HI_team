@@ -29,6 +29,22 @@
 .usage-total.is-over .usage-meter span { background: var(--color-primary); }
 .usage-total-note { margin: 8px 0 0; font-size: 14px; }
 .usage-total.is-over .usage-total-note { color: var(--color-primary); font-weight: 700; }
+.usage-tag, .usage-budget, .usage-budget-changed { word-break: keep-all; overflow-wrap: anywhere; }
+/* 예산 [변경] 과 입력칸 */
+/* 금액과 버튼 사이 10px 은 여백 대신 빈칸으로: 버튼이 다음 줄로 내려가면 줄 끝 빈칸은 사라져 위 금액과 왼쪽이 맞는다 */
+.usage-total-value .usage-total-of::after { content: ' '; font-size: 0; word-spacing: 10px; }
+button.usage-budget-open { min-height: 0; padding: 7px 14px; font-size: 14px; letter-spacing: 0; vertical-align: middle; }
+.usage-budget-none { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 10px; }
+.usage-budget-none .usage-tag { margin: 0; }
+.usage-budget-changed { margin: 8px 0 0; color: var(--color-mute); font-size: 13px; }
+.usage-budget { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--color-hairline); }
+.usage-budget label { font-size: 14px; font-weight: 700; }
+.usage-budget-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.usage-budget-row input { flex: 1 1 140px; min-width: 0; min-height: var(--button-height); padding: 0 16px; border: 1px solid var(--color-hairline); border-radius: 12px; background: var(--color-canvas); color: var(--color-ink); font: inherit; font-size: 16px; font-weight: 600; }
+.usage-budget-row input:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+.usage-budget-hint { display: flex; flex-direction: column; gap: 4px; margin: 10px 0 0; font-size: 14px; }
+.usage-budget-hint.is-zero { padding: 12px 14px; border-radius: 10px; background: var(--color-primary-pale); }
+.usage-budget-hint.is-zero strong { color: var(--color-primary); font-size: 16px; }
 .usage-share { display: flex; gap: 2px; height: 14px; margin-top: 10px; border-radius: 999px; overflow: hidden; }
 .usage-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 14px; }
 .usage-legend li, .usage-service-head { display: flex; align-items: center; gap: 6px; }
@@ -79,4 +95,5 @@
   .usage-bars { gap: 2px; }
   .usage-total { padding: 22px; }
   .usage-total-value { font-size: 36px; }
+  .usage-budget-row input { flex-basis: 100%; }
 }
