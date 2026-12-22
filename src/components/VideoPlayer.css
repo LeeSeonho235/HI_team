@@ -196,6 +196,14 @@
   transition: background-color 0.15s;
 }
 
+.player .player-btn:disabled,
+.player .player-menu-item:disabled {
+  background: transparent;
+  color: inherit;
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .player-btn:active {
   background: color-mix(in srgb, var(--color-on-dark) 20%, transparent);
 }
@@ -323,6 +331,19 @@
 .player.is-full {
   max-width: none;
   border-radius: 0;
+}
+
+/* 전체 화면 기능이 없는 아이폰: 화면을 덮는다 (필수 강의를 처음 볼 때만) */
+.player.is-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: #000;
+}
+
+/* 결과 카드의 등장 효과(rise)가 끝난 뒤에도 남기는 transform 이 위 fixed 를 카드 안에 가둔다: 덮는 동안만 남기지 않는다 */
+.panel.result-panel:has(.player.is-cover) {
+  animation-fill-mode: backwards;
 }
 
 .player.is-full > .video {

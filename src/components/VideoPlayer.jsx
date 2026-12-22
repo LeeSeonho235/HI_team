@@ -23,6 +23,8 @@ import './VideoPlayer.css'
 // props: videoRef (부모가 영상 위치를 직접 옮길 때도 쓴다), videoKey (<video key>, 바뀌면 새 영상), className (<video> 의 class),
 //        src (영상 주소. videoKey 가 같은데 src 만 바뀌면(서명 주소를 다시 받음) <video> 를 그대로 두고 주소만 바꿔 재생 위치·재생 상태·배속을 이어 간다),
 //        min·max (⟲ ⟳·J·L·←→ 가 옮길 수 있는 범위. 진행바는 영상 전체), onJump(t): 사용자가 진행바를 놓거나 건너뛰기로 옮긴 시각, 나머지는 <video> 에 그대로 (src, onTimeUpdate …)
+//        locked (필수 강의를 처음 볼 때, LearningLayer): 1배속보다 빠르게·앞으로 건너뛰기를 누를 수 없게 한다 (진행바로 본 곳보다 앞에 가는 것은 LearningLayer 가 <video> 에서 막는다).
+//        onBlocked('skip' | 'rate'): 잠긴 동작을 단축키로 눌렀다, closeFull: true 면 화면 채우기(아래 cover)를 끝낸다
 //        chapters ([{title, start}], 서버의 장면 경계. 없으면 한 줄 진행바), preview ({url, version, interval, count, cols}, 서버의 작은 화면 스프라이트. 없으면 시간 글자만)
 // 고른 배속은 이 브라우저의 localStorage(video:rate)에 남겨 결과 화면 ↔ 대본 수정 화면, 새로고침에도 그대로.
 const readRate = () => { try { return parseRate(window.localStorage.getItem(RATE_KEY)) } catch { return 1 } }
@@ -75,7 +77,7 @@ const FullIcon = ({ exit }) => (
 // subtitle: {open, controls, onToggle} 를 넘기면 배속 버튼 왼쪽에 자막 버튼 (대본 수정 화면만). 전체 화면에서는 숨긴다 (자막 칸이 영상 밖에 있어서)
 // layout: {open, blocked, controls, onToggle} 를 넘기면 자막 버튼 바로 왼쪽에 [화면 배치] 버튼 (LayoutButton.jsx). 전체 화면에서는 숨긴다
 // overlay: 영상 바로 위, 재생바 아래에 겹칠 것 (영어 자막 EnglishSubtitleLayer). 전체 화면에서도 같이 커진다
-export default function VideoPlayer({ videoRef, videoKey, src, className = 'video', min, max, children, onRetry, onError, onJump, subtitle, layout, chapters, preview, overlay = null, ...videoProps }) {
+export default function VideoPlayer({ videoRef, videoKey, src, className = 'video', min, max, children, onRetry, onError, onJump, subtitle, layout, chapters, preview, overlay = null, locked = false, onBlocked, closeFull = false, ...videoProps }) {
   // <video> 에 처음 붙인 주소: videoKey 가 바뀔 때(새 영상)만 지금 src 로 바꾼다. 같은 영상의 주소 바꾸기는 아래 효과가 직접 한다
   // (src 를 JSX 로 바로 넘기면 React 가 주소를 먼저 바꿔 재생 위치가 0초가 된 뒤라 되돌릴 수 없다)
   const [mounted, setMounted] = useState({ key: videoKey, src })
@@ -84,7 +86,8 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
   const applied = useRef({ key: videoKey, src: mountSrc })
   const wrapRef = useRef(null)
   const barRef = useRef(null)
-  const [rate, setRate] = useState(readRate)
+  const [savedRate, setRate] = useState(readRate)
+  const rate = locked ? Math.min(savedRate, 1) : savedRate // 잠긴 동안만 1배속까지 (고른 배속은 지우지 않는다)
   const [st, setSt] = useState({ paused: true, t: 0, dur: 0, muted: false, volume: 1 })
   const [active, setActive] = useState(false) // 마우스를 움직인 지 얼마 안 됐다 (재생바 보이기)
   const [menu, setMenu] = useState(false) // 배속 메뉴
@@ -93,7 +96,9 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
   const [pointX, setPointX] = useState(null) // 미리보기를 띄울 커서 위치 (진행바 왼쪽 기준 px)
   const [holding, setHolding] = useState(false) // 영상을 꾹 눌러 2배속 중
   const [spriteUrl, setSpriteUrl] = useState(null) // 다 받은 미리보기 그림 주소 (다 받기 전에는 시간 글자만)
-  const [full, setFull] = useState(false)
+  const [nativeFull, setFull] = useState(false)
+  const [cover, setCover] = useState(false) // 전체 화면 기능이 없는 아이폰에서 잠긴 영상: 영상만 크게 하면 아이폰 재생바가 나오므로 우리 재생바째로 화면을 채운다
+  const full = nativeFull || cover
   const [tapHidden, setTapHidden] = useState(false) // 손가락으로 눌러 재생바를 숨겼다 (멈춤이어도 숨긴다)
   const [loadFailed, setLoadFailed] = useState(false) // 영상을 불러오지 못했다 (주소가 만료됐거나 파일이 없다)
   const idleTimer = useRef(null)
@@ -139,6 +144,15 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
     document.addEventListener('fullscreenchange', onFs)
     return () => document.removeEventListener('fullscreenchange', onFs)
   }, [])
+
+  // 화면 채우기: Esc 로 나오고, 확인 문제가 뜨면(closeFull) 끝낸다 (문제 칸은 영상 밖에 있다)
+  useEffect(() => { if (closeFull) setCover(false) }, [closeFull])
+  useEffect(() => {
+    if (!cover) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') setCover(false) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [cover])
 
   // 배속 메뉴: 바깥을 누르거나 Esc 면 닫는다
   useEffect(() => {
@@ -208,10 +222,10 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
     })
   }
   useEffect(() => () => hold.current.cancel(), [])
-  useEffect(() => { hold.current.cancel() }, [videoKey]) // 새 영상이면 끝낸다
+  useEffect(() => { hold.current.cancel() }, [videoKey, locked]) // 새 영상이거나 잠기면 끝낸다
   function onVideoDown(e) {
     const v = video()
-    if (!v || v.paused || v.ended || (e.pointerType === 'mouse' && e.button !== 0)) return // 재생 중일 때만
+    if (locked || !v || v.paused || v.ended || (e.pointerType === 'mouse' && e.button !== 0)) return // 재생 중일 때만
     hold.current.down()
   }
   const endHold = () => hold.current.up()
@@ -231,6 +245,7 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
   }
   function skip(delta) {
     const v = video()
+    if (locked && delta > 0) { if (onBlocked) onBlocked('skip'); return }
     if (!v || v.readyState < 1) return // 길이를 읽기 전에는 옮기지 않는다
     const t = skipTo(v.currentTime, delta, { duration: v.duration, min, max })
     v.currentTime = t
@@ -238,6 +253,7 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
     if (onJump) onJump(t)
   }
   function pickRate(r) {
+    if (locked && r > 1) { if (onBlocked) onBlocked('rate'); return }
     setRate(r)
     writeRate(r)
   }
@@ -283,8 +299,10 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
     const wrap = wrapRef.current
     const v = video()
     if (!wrap) return
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    if (cover) setCover(false)
+    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
     else if (wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {})
+    else if (locked) setCover(true)
     else if (v && v.webkitEnterFullscreen) v.webkitEnterFullscreen() // 아이폰 사파리는 영상만 전체 화면
   }
 
@@ -391,7 +409,7 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
   return (
     <div
       ref={wrapRef}
-      className={`player${shown ? '' : ' is-idle'}${full ? ' is-full' : ''}`}
+      className={`player${shown ? '' : ' is-idle'}${full ? ' is-full' : ''}${cover ? ' is-cover' : ''}`}
       onPointerDown={(e) => { touch.current = e.pointerType === 'touch' }}
       // 손가락은 누를 때도 move·leave 가 와서 재생바가 바로 다시 나오거나 숨으므로 마우스에서만
       onPointerMove={(e) => { if (e.pointerType !== 'touch') wake() }}
@@ -456,7 +474,8 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
           <button type="button" className="player-btn" aria-label={`${SKIP_SEC}초 뒤로`} title={`${SKIP_SEC}초 뒤로 (J)`} onClick={() => skip(-SKIP_SEC)}>
             <SkipIcon />
           </button>
-          <button type="button" className="player-btn" aria-label={`${SKIP_SEC}초 앞으로`} title={`${SKIP_SEC}초 앞으로 (L)`} onClick={() => skip(SKIP_SEC)}>
+          <button type="button" className="player-btn" aria-label={`${SKIP_SEC}초 앞으로`} disabled={locked}
+            title={locked ? '필수 강의는 처음 볼 때 앞으로 건너뛸 수 없어요' : `${SKIP_SEC}초 앞으로 (L)`} onClick={() => skip(SKIP_SEC)}>
             <SkipIcon forward />
           </button>
           <div className="player-volume">
@@ -491,7 +510,7 @@ export default function VideoPlayer({ videoRef, videoKey, src, className = 'vide
               <div className="player-menu" role="menu" aria-label="재생 속도">
                 <div className="player-menu-title">재생 속도</div>
                 {RATES.map((r) => (
-                  <button key={r} type="button" role="menuitemradio" aria-checked={r === rate} className="player-menu-item"
+                  <button key={r} type="button" role="menuitemradio" aria-checked={r === rate} className="player-menu-item" disabled={locked && r > 1}
                     onClick={() => { pickRate(r); setMenu(false) }}>
                     <span className="player-menu-check" aria-hidden="true">{r === rate ? '✓' : ''}</span>
                     {rateLabel(r)}
