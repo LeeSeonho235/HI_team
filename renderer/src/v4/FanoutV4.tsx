@@ -1,16 +1,22 @@
-import { Easing, interpolate, interpolateColors, useCurrentFrame } from "remotion";
+import { Easing, interpolate, useCurrentFrame } from "remotion";
 import { enterV3 } from "../explainer/v3";
-import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Body, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, useAppear, type V4Props } from "./common";
-import { MOTION, easeOutCubic, progress01, revealAt } from "./motion";
+import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Body, V4Header, WarnMark, isWarnAt, itemEnter, nn, useCardFill, useCueState, useAppear, type V4Props } from "./common";
+import { MOTION, easeOutCubic, iconInScale, progress01, revealAt } from "./motion";
 import { V4Icon, type V4IconName } from "./icons";
-import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
-import { FANOUT_SHORT_CHARS, v4FanoutStep } from "../explainer/textBudget";
+import { CONTENT_H, V4, W, iconBgOf, resolveV4Accent } from "./tokens";
+import { FANOUT_SHORT_CHARS, estimateLines, v4FanoutStep } from "../explainer/textBudget";
 
+const HUB_FONT = [36, 32, 28] as const; // 묶음 이름 알약: 한 줄에 들어가는 가장 큰 크기
+// 묶음 이름 알약 바탕: 표지 큰 원(Cover.tsx DECO.discOpacity)과 같은 세기로 accent.end 를 회색 바탕 위에 겹친다.
+// 강조색 글자는 teal·orange 에서 이 바탕과 4.5:1 이 안 돼서(4.40·4.11) 글자는 본문색 V4.text (다섯 테마 13:1 이상, check-v4-adapter 21번).
+export const HUB_FILL_OPACITY = 0.13;
+const ICON_D = 96; // 갈래 카드 원형 아이콘(경고 표시도 같은 크기)
+const ICON_GAP = 24;
 const FALLBACK_ICONS: V4IconName[] = ["list", "layers", "file", "sliders"];
 
 // v4 벤토 방사형(explain_fanout 전용):
-// - variant="left": 풀블리드 42:58 스플릿 스크린 (왼쪽 진한 다크-테마 그라데이션 + 오른쪽 밝은 갈래 카드) -> 첫 장면 구도 혁신
-// - variant="top" : 상단 허브 배너 + 트리 분기선 + 하단 대형 워터마크 숫자 카드 -> 구조적 연결감·밀도 보강
+// - variant="left": 왼쪽 42% 강조색 단색 패널(흰 Bold 라벨 + 묶음 이름) + 오른쪽 갈래 카드 세로
+// - variant="top" : 위 가운데 묶음 이름 알약 + 분기선 + 아래 갈래 카드 (카드 가운데 원형 아이콘과 글)
 export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, v4Theme, audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
@@ -19,13 +25,16 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
   const variant = fanout?.variant ?? "left";
   const n = branches.length;
   const state = useCueState(n, cues, durationInSeconds);
+  const fills = useCardFill(n, cues, durationInSeconds); // 갈래 카드: 강조색이 왼쪽부터 채워지고 빠진다 (채워진 곳만 흰 글자, motion.ts fillAt)
   const starts = useAppear(n, cues, durationInSeconds); // 항목 글이 나타나는 프레임 (말하는 시각, motion.ts)
   const fit = v4FanoutStep(branches.map((b) => b.text), variant); // 9자 이상 항목의 글자 크기, 넘치면 한 단계씩 줄인다 (textBudget.ts)
 
   if (variant === "top") {
-    const hubH = 112;
-    const treeH = 54;
-    const cardH = CONTENT_H - hubH - treeH; // 334
+    // 높이: 묶음 이름 알약 띠 72 + 분기선 48 + 카드 380 = 500. 카드 = 위아래 여백 32 + 원형 아이콘 96 + 간격 24 + 글 칸 196
+    // (글 칸 폭 evenW(n) - 80, 높이 196 은 예전과 같아 글 한도 v4FanoutStep 은 그대로)
+    const hubH = 72;
+    const treeH = 48;
+    const cardH = CONTENT_H - hubH - treeH; // 380
     const cardW = Math.floor((V4.innerW - (n - 1) * V4.gap) / Math.max(n, 1));
     const hubE = itemEnter(frame, 0, "scale");
     const treeP = interpolate(frame, [ENTER_BASE + 4, ENTER_BASE + 22], [0, 1], {
@@ -35,47 +44,46 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
     });
     const centerX = V4.innerW / 2;
     const midY = Math.round(treeH / 2);
+    const hubFont = HUB_FONT.find((sz) => estimateLines(hub, (V4.innerW - 96) / sz) <= 1) ?? HUB_FONT[HUB_FONT.length - 1];
+    // 한 화면의 카드는 글자 크기를 모두 같게: 9자 이상 글이 하나라도 있으면 그 글이 들어가는 크기(v4FanoutStep), 모두 짧으면 52.
+    // 아이콘·글 첫 줄 위치도 같게: 가장 줄이 많은 카드 기준으로 묶음(아이콘 + 간격 + 글) 높이를 정해 모든 카드가 같은 위쪽 여백에서 시작한다.
+    const anyLong = branches.some((b) => Array.from(b.text).length > FANOUT_SHORT_CHARS);
+    const textSize = anyLong ? fit.size : 52;
+    const textLH = anyLong ? fit.lineH : 66;
+    const maxLines = Math.max(1, ...branches.map((b) => estimateLines(b.text, (cardW - 80) / textSize)));
+    const blockTop = Math.max(32, Math.round((cardH - (ICON_D + ICON_GAP + maxLines * textLH)) / 2));
 
     return (
       <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
-        <V4Header chip={chip} title={title} accent={accent}  placement={placement} />
+        <V4Header chip={chip} title={title} accent={accent} placement={placement} />
         <V4Body placement={placement}>
         <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop, width: V4.innerW, height: CONTENT_H }}>
-          {/* 상단 중심 허브 배너 */}
-          <div
-            style={{
-              height: hubH,
-              borderRadius: V4.radius,
-              backgroundColor: V4.white,
-              border: `2px solid rgba(${accent.shadowRgb}, 0.16)`,
-              boxShadow: "0 4px 18px rgba(15, 23, 42, 0.04)",
-              padding: "0 44px",
-              boxSizing: "border-box",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              ...hubE,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
-              <div
-                style={{
-                  width: 56,
-                  height: 56,
-                  borderRadius: 18,
-                  backgroundImage: cardGradient(accent),
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <V4Icon name="layers" size={28} color={V4.white} />
-              </div>
-              <div data-slot={fanout?.hub !== undefined ? "hub" : undefined} style={{ fontSize: 42, lineHeight: "54px", fontWeight: W.bold, color: V4.text, ...TEXT }}>{hub}</div>
+          {/* 위 가운데 묶음 이름 알약 */}
+          <div style={{ height: hubH, display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <div
+              data-slot={fanout?.hub !== undefined ? "hub" : undefined}
+              style={{
+                position: "relative",
+                maxWidth: V4.innerW,
+                minHeight: 64,
+                boxSizing: "border-box",
+                padding: "8px 44px",
+                borderRadius: 32,
+                color: V4.text,
+                fontSize: hubFont,
+                lineHeight: "48px",
+                fontWeight: W.bold,
+                textAlign: "center",
+                ...TEXT,
+                ...hubE,
+              }}
+            >
+              <div style={{ position: "absolute", inset: 0, borderRadius: 32, backgroundColor: accent.end, opacity: HUB_FILL_OPACITY }} />
+              <span style={{ position: "relative" }}>{hub}</span>
             </div>
           </div>
 
-          {/* 상단 허브 -> 하단 카드 수직 트리 분기선 */}
+          {/* 묶음 이름 -> 아래 카드 분기선 */}
           <svg width={V4.innerW} height={treeH} viewBox={`0 0 ${V4.innerW} ${treeH}`} style={{ display: "block", opacity: treeP }}>
             <line x1={centerX} y1={0} x2={centerX} y2={midY} stroke={accent.main} strokeWidth={3} strokeOpacity={0.45} />
             {branches.map((_, i) => {
@@ -96,7 +104,7 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
                   key={i}
                   d={d}
                   fill="none"
-                  stroke={active ? accent.main : V4.track}
+                  stroke={active ? accent.main : accent.end} // 말한 갈래는 밝은 강조색, 지금 읽는 갈래는 강조색
                   strokeWidth={active ? 3.5 : 2.5}
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -109,56 +117,42 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
             <circle cx={centerX} cy={midY} r={5} fill={accent.main} />
           </svg>
 
-          {/* 하단 가로 갈래 카드 (대형 워터마크 숫자 포함) */}
+          {/* 아래 갈래 카드: 가운데 원형 아이콘 + 글 */}
           <div style={{ display: "flex", gap: V4.gap }}>
             {branches.map((br, i) => {
               const h = state.highlight[i] ?? 0;
               const e = itemEnter(frame, i + 1, "up");
               const iconName = br.icon ?? FALLBACK_ICONS[i % FALLBACK_ICONS.length];
-              const iconBg = interpolateColors(h, [0, 1], [accent.tint, "rgba(255, 255, 255, 0.20)"]);
-              const iconColor = textOn(h, accent.main);
+              const iconBg = (on: boolean) => (on ? "rgba(255, 255, 255, 0.20)" : iconBgOf(accent));
+              const iconT = `scale(${iconInScale(frame, starts[i]).toFixed(4)})`; // 아이콘은 그 갈래가 나타날 때 0.9 -> 1배 (motion.ts)
               const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
-              const shortText = Array.from(br.text).length <= FANOUT_SHORT_CHARS;
               return (
-                <V4Card key={i} h={h} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: cardW, height: cardH, ...e }}>
-                  {/* 은은한 배경 워터마크 숫자 */}
-                  <div
-                    style={{
-                      position: "absolute",
-                      right: 28,
-                      bottom: -14,
-                      fontSize: 164,
-                      lineHeight: "164px",
-                      fontWeight: W.light,
-                      letterSpacing: "-0.05em",
-                      color: h > 0.5 ? "rgba(255, 255, 255, 0.14)" : `rgba(${accent.shadowRgb}, 0.07)`,
-                      pointerEvents: "none",
-                      userSelect: "none",
-                    }}
-                  >
-                    {nn(i)}
-                  </div>
-                  <div style={{ position: "relative", height: "100%", padding: "36px 40px 42px", boxSizing: "border-box", display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-                    {warn ? (
-                      <WarnMark size={60} radius={18} icon={28} />
-                    ) : (
-                      <div style={{ width: 60, height: 60, borderRadius: 18, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                        <V4Icon name={iconName} size={28} color={iconColor} />
+                <V4Card key={i} h={h} accent={accent} fill={fills[i]} reveal={revealAt(frame, starts[i])} style={{ width: cardW, height: cardH, ...e }}>
+                  {(on) => (
+                    <div style={{ height: "100%", padding: `${blockTop}px 40px 32px`, boxSizing: "border-box", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-start", gap: ICON_GAP }}>
+                      {warn ? (
+                        <WarnMark size={ICON_D} radius={ICON_D / 2} icon={44} />
+                      ) : (
+                        <div style={{ width: ICON_D, height: ICON_D, borderRadius: ICON_D / 2, flexShrink: 0, backgroundColor: iconBg(on), display: "flex", alignItems: "center", justifyContent: "center", transform: iconT }}>
+                          <V4Icon name={iconName} size={44} color={on ? V4.white : accent.main} />
+                        </div>
+                      )}
+                      <div
+                        data-slot={on ? undefined : `bullets.${i}`}
+                        style={{
+                          width: "100%",
+                          textAlign: "center",
+                          fontSize: textSize,
+                          lineHeight: `${textLH}px`,
+                          fontWeight: W.bold,
+                          color: on ? V4.white : V4.text,
+                          ...TEXT,
+                        }}
+                      >
+                        {br.text}
                       </div>
-                    )}
-                    <div
-                      data-slot={`bullets.${i}`}
-                      style={{
-                        fontSize: shortText ? 52 : fit.size,
-                        lineHeight: shortText ? "66px" : `${fit.lineH}px`,
-                        fontWeight: W.bold,
-                        color: textOn(h),
-                        ...TEXT,
-                      }}
-                    >
-                      {br.text}
                     </div>
-                  </div>
+                  )}
                 </V4Card>
               );
             })}
@@ -205,33 +199,24 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
           }}
         >
           {/* 칩은 섹션 라벨이 있을 때만 (원문에 없는 기본 글을 넣지 않는다). 없어도 자리(높이 48)는 남겨 제목 위치가 같다 */}
-          {chip ? (
-            <div
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                alignSelf: "flex-start",
-                gap: 10,
-                height: 48,
-                padding: "0 22px",
-                borderRadius: 24,
-                backgroundColor: "rgba(255, 255, 255, 0.12)",
-                border: "1.5px solid rgba(255, 255, 255, 0.24)",
-                color: V4.white,
-                fontSize: V4.labelText,
-                fontWeight: W.medium,
-                ...enterV3(frame, 2),
-              }}
-            >
-              <V4Icon name="sparkles" size={20} color={accent.end} />
-              {chip}
-            </div>
-          ) : (
-            <div style={{ height: 48 }} />
-          )}
+          {/* 라벨은 섹션 라벨이 있을 때만 (원문에 없는 기본 글을 넣지 않는다). 다른 화면 머리글처럼 흰 Bold 글자. 없어도 자리(높이 48)는 남겨 제목 위치가 같다 */}
+          <div
+            style={{
+              height: 48,
+              fontSize: V4.headerLabel,
+              lineHeight: "48px",
+              fontWeight: W.bold,
+              letterSpacing: "-0.01em",
+              color: V4.white,
+              whiteSpace: "nowrap",
+              ...enterV3(frame, 2),
+            }}
+          >
+            {chip ?? ""}
+          </div>
 
           <div style={{ ...enterV3(frame, 6) }}>
-            <div style={{ fontSize: 34, lineHeight: "48px", fontWeight: W.medium, color: "rgba(255, 255, 255, 0.72)", ...TEXT }}>{title}</div>
+            <div style={{ fontSize: 34, lineHeight: "48px", fontWeight: W.medium, color: V4.onAccentSub, ...TEXT }}>{title}</div>
             <div
               style={{
                 marginTop: 22,
@@ -260,26 +245,26 @@ export const FanoutV4 = ({ title, chip, fanout, tones, cues, durationInSeconds, 
           const h = state.highlight[i] ?? 0;
           const e = itemEnter(frame, i + 1, "left");
           const iconName = br.icon ?? FALLBACK_ICONS[i % FALLBACK_ICONS.length];
-          const iconBg = interpolateColors(h, [0, 1], [accent.tint, "rgba(255, 255, 255, 0.20)"]);
-          const iconColor = textOn(h, accent.main);
-              const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
+          const iconBg = (on: boolean) => (on ? "rgba(255, 255, 255, 0.20)" : iconBgOf(accent));
+          const iconT = `scale(${iconInScale(frame, starts[i]).toFixed(4)})`; // 아이콘은 그 갈래가 나타날 때 0.9 -> 1배 (motion.ts)
+          const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
           return (
-            <V4Card key={i} h={h} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: rightW, height: cardH, ...e }}>
-              <div style={{ height: "100%", padding: "0 48px", display: "flex", alignItems: "center", gap: 32 }}>
-                {warn ? (
-                  <WarnMark size={68} radius={20} icon={30} />
-                ) : (
-                  <div style={{ width: 68, height: 68, borderRadius: 20, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                    <V4Icon name={iconName} size={30} color={iconColor} />
+            <V4Card key={i} h={h} accent={accent} fill={fills[i]} reveal={revealAt(frame, starts[i])} style={{ width: rightW, height: cardH, ...e }}>
+              {(on) => (
+                <div style={{ height: "100%", padding: "0 48px", display: "flex", alignItems: "center", gap: 32 }}>
+                  {warn ? (
+                    <WarnMark size={68} radius={20} icon={30} />
+                  ) : (
+                    <div style={{ width: 68, height: 68, borderRadius: 20, backgroundColor: iconBg(on), display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, transform: iconT }}>
+                      <V4Icon name={iconName} size={30} color={on ? V4.white : accent.main} />
+                    </div>
+                  )}
+                  <div data-slot={on ? undefined : `bullets.${i}`} style={{ flex: 1, fontSize: fit.size, lineHeight: `${fit.lineH}px`, fontWeight: W.bold, color: on ? V4.white : V4.text, ...TEXT }}>
+                    {br.text}
                   </div>
-                )}
-                <div data-slot={`bullets.${i}`} style={{ flex: 1, fontSize: fit.size, lineHeight: `${fit.lineH}px`, fontWeight: W.bold, color: textOn(h), ...TEXT }}>
-                  {br.text}
+                  <div style={{ fontSize: 44, fontWeight: W.regular, letterSpacing: "-0.02em", color: on ? V4.onAccentSub : accent.main, flexShrink: 0 }}>{nn(i)}</div>
                 </div>
-                <div style={{ fontSize: 44, fontWeight: W.light, letterSpacing: "-0.02em", color: textOn(h, V4.muted, "rgba(255, 255, 255, 0.85)"), flexShrink: 0 }}>
-                  {nn(i)}
-                </div>
-              </div>
+              )}
             </V4Card>
           );
         })}

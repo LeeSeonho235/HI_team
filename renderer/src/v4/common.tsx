@@ -6,9 +6,10 @@ import type { Cue, ExplainCell, SceneBaseProps } from "../types";
 import { Icon } from "../icons/Icon";
 import { Placed } from "../placement";
 import { V4_FONT, ensureV4Fonts } from "./fonts";
-import { MOTION, appearStarts, skeletonStart } from "./motion";
+import { MOTION, appearStarts, bandAt, bandsAt, cardScale, fillAt, skeletonStart, type BandRect, type FillSpan } from "./motion";
 import type { V4IconName } from "./icons";
-import { V4, W, cardGradient, resolveV4Accent, type V4Accent } from "./tokens";
+import { V4, W, resolveV4Accent, type V4Accent } from "./tokens";
+import { v4TitleStep } from "../explainer/textBudget";
 import { useV4ImmediateHeader, type V4TransitionKind } from "./transitions";
 
 // 시연 fixture 가 넘기는 props (서버 계약 밖). template 은 기존 이름(section_title·explain_lines)을 쓰고, 모습은 v4 로 고른다.
@@ -124,47 +125,38 @@ export const V4Frame = ({ audioSrc, children, style }: { audioSrc: string; child
   );
 };
 
-// 머리: y 96 알약 칩 + 아래 제목 76px Medium. onRed 면 반투명 흰 칩으로 자연스럽게 어우러진다.
-// placement: 화면 배치 (../placement.tsx). 칩 + 제목을 한 덩어리("title" 상자)로 옮기고 키운다. 제목 글 칸은 data-slot="title" (화면 글 고치기).
+// 머리: y 92 강조색 글자 라벨(32 Bold, 줄높이 44) + 간격 16 + 제목(Bold, 자간 -0.03em). 남색 바탕(onRed)이면 라벨·제목 모두 흰 글자.
+// 라벨이 없어도(label 없음) 라벨 줄 높이를 남겨 제목 위치(y 152)가 같다. 제목 크기는 textBudget.ts v4TitleStep (한 줄 92, 두 줄 80 -> 72 -> 64, 본문과 24px 이상).
+// placement: 화면 배치 (../placement.tsx). 라벨 + 제목을 한 덩어리("title" 상자)로 옮기고 키운다. 제목 글 칸은 data-slot="title" (화면 글 고치기).
 export const V4Header = ({ chip, title, onRed, accent, placement }: { chip?: string; title: string; onRed?: boolean; accent?: V4Accent; placement?: unknown }) => {
   const frame = useCurrentFrame();
   const a = accent ?? resolveV4Accent();
   const enter = enterV3(frame, useV4ImmediateHeader() ? -ENTER.frames : 0);
+  const fit = v4TitleStep(title);
   return (
-    <Placed id="title" placement={placement} fill origin={[V4.padX, V4.chipTop]}>
-    <div style={{ position: "absolute", left: V4.padX, top: V4.chipTop, width: V4.innerW, ...enter }}>
-      {chip ? (
-        <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 12,
-            height: V4.chipH,
-            boxSizing: "border-box",
-            padding: "0 24px 0 20px",
-            borderRadius: V4.chipH / 2,
-            backgroundColor: onRed ? "rgba(255, 255, 255, 0.16)" : V4.white,
-            border: onRed ? "1.5px solid rgba(255, 255, 255, 0.34)" : `1.5px solid ${V4.line}`,
-            fontSize: V4.chipText,
-            fontWeight: W.medium,
-            color: onRed ? V4.white : V4.text,
-            whiteSpace: "nowrap",
-          }}
-        >
-          <span style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: onRed ? V4.white : a.main }} />
-          {chip}
-        </div>
-      ) : (
-        <div style={{ height: V4.chipH }} /> // 칩이 없어도(label 없음) 제목 위치가 같게 자리만 남긴다
-      )}
+    <Placed id="title" placement={placement} fill origin={[V4.padX, V4.headerTop]}>
+    <div style={{ position: "absolute", left: V4.padX, top: V4.headerTop, width: V4.innerW, ...enter }}>
+      <div
+        style={{
+          height: V4.headerLabelLineH,
+          fontSize: V4.headerLabel,
+          lineHeight: `${V4.headerLabelLineH}px`,
+          fontWeight: W.bold,
+          letterSpacing: "-0.01em",
+          color: onRed ? V4.white : a.main,
+          whiteSpace: "nowrap",
+        }}
+      >
+        {chip ?? ""}
+      </div>
       <h1
         data-slot="title"
         style={{
-          margin: `${V4.titleGap}px 0 0`,
-          fontSize: V4.titleSize,
-          lineHeight: `${V4.titleLineH}px`,
-          fontWeight: W.medium,
-          letterSpacing: "-0.02em",
+          margin: `${V4.headerGap}px 0 0`,
+          fontSize: fit.size,
+          lineHeight: `${fit.lineH}px`,
+          fontWeight: W.bold,
+          letterSpacing: "-0.03em",
           color: onRed ? V4.white : V4.text,
           ...keepAll,
         }}
@@ -184,12 +176,17 @@ export const V4Body = ({ placement, origin, children }: { placement?: unknown; o
   </Placed>
 );
 
-// 카드: 흰색, 모서리 34. h(0~1)만큼 강조 그라데이션 층이 덮이고 살짝 떠오른다.
+// 카드: 흰색, 모서리 34. 강조되면 살짝 떠오르며 조금 커진다 (h, motion.ts MOTION.card, cardScale:
+// 한쪽으로 커지는 폭 10px 이하라 카드 사이 간격 22~56px 안에서 옆 카드와 겹치지 않는다).
+// 강조색은 children 이 함수일 때 fill([l, r], motion.ts fillAt) 구간만 왼쪽부터 채워지고 빠진다: 바탕 글(children(false))은 그대로 두고,
+// 채워진 구간에만 강조색 + 흰 글자 사본(children(true), data-slot 없이)을 보인다 -> 어느 프레임에도 흰 바탕 위 본문색이거나 강조색 위 흰색.
+// children 이 함수가 아니면 예전처럼 h 만큼 강조색 층.
 export const V4Card = ({
   h,
   accent,
   lift = true,
   reveal = 1,
+  fill,
   style,
   children,
 }: {
@@ -197,14 +194,19 @@ export const V4Card = ({
   accent?: V4Accent;
   lift?: boolean;
   reveal?: number; // 0 = 자리표시(옅은 틀, 글 없음), 1 = 다 나타남 (motion.ts revealAt)
+  fill?: FillSpan; // 강조색이 덮은 가로 구간 (useCardFill)
   style?: CSSProperties;
-  children: ReactNode;
+  children: ReactNode | ((on: boolean) => ReactNode);
 }) => {
   const a = accent ?? resolveV4Accent();
-  const liftY = lift ? -6 * h : 0;
+  const liftY = lift ? -MOTION.card.lift * h : 0;
+  const sc = cardScale(h, typeof style?.width === "number" ? style.width : 0, typeof style?.height === "number" ? style.height : 0);
   const baseTransform = style?.transform;
-  const combinedTransform =
-    liftY !== 0 ? `${baseTransform ? `${baseTransform} ` : ""}translate3d(0, ${liftY.toFixed(1)}px, 0)` : baseTransform;
+  const parts = [baseTransform, liftY !== 0 ? `translate3d(0, ${liftY.toFixed(1)}px, 0)` : "", sc !== 1 ? `scale(${sc.toFixed(4)})` : ""].filter(Boolean);
+  const combinedTransform = parts.length ? parts.join(" ") : undefined;
+  const render = typeof children === "function" ? children : null;
+  const span = fill ?? { l: 0, r: 0 };
+  const revealOp = reveal < 1 ? { opacity: reveal } : {};
   const boxShadow = h > 0.01 ? `0 20px 44px rgba(${a.shadowRgb}, ${(0.22 * h).toFixed(3)})` : "0 2px 10px rgba(15, 23, 42, 0.03)";
   return (
     <div
@@ -219,11 +221,115 @@ export const V4Card = ({
         transform: combinedTransform,
       }}
     >
-      {h > 0 ? <div style={{ position: "absolute", inset: 0, backgroundImage: cardGradient(a), opacity: h }} /> : null}
+      {!render && h > 0 ? <div style={{ position: "absolute", inset: 0, backgroundColor: a.main, opacity: h }} /> : null}
+      <div style={{ position: "relative", height: "100%", boxSizing: "border-box", ...revealOp }}>{render ? render(false) : (children as ReactNode)}</div>
+      {render && span.r - span.l > 0.001 ? (
+        <div
+          aria-hidden
+          style={{
+            position: "absolute",
+            inset: 0,
+            backgroundColor: a.main,
+            clipPath: `inset(0 ${((1 - span.r) * 100).toFixed(3)}% 0 ${(span.l * 100).toFixed(3)}%)`,
+          }}
+        >
+          <div style={{ position: "relative", height: "100%", boxSizing: "border-box", ...revealOp }}>{render(true)}</div>
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+// 카드마다 강조색이 덮은 구간 (motion.ts fillAt, 큐 프레임에 시작)
+export const useCardFill = (n: number, cues: Cue[] | undefined, durationInSeconds: number) => {
+  const frame = useCurrentFrame();
+  return fillAt(frame, validCues(cues, n, durationInSeconds), n);
+};
+
+// 흰 판 안의 칸·줄 (BigNumbers·TableV4·LabelRows): 판은 V4Panel, 칸은 판 안쪽 8px 여백(V4.panelInset) 안에 놓인다.
+// h(0~1)만큼 accent.main 단색이 덮인다 (떠오르지 않는다). reveal < 1 이면 V4Card 와 같은 자리표시(옅은 테두리, 글 숨김).
+export const V4Cell = ({
+  h,
+  accent,
+  reveal = 1,
+  radius = V4.radius - V4.panelInset,
+  style,
+  children,
+}: {
+  h: number;
+  accent?: V4Accent;
+  reveal?: number;
+  radius?: number;
+  style?: CSSProperties;
+  children: ReactNode;
+}) => {
+  const a = accent ?? resolveV4Accent();
+  return (
+    <div
+      style={{
+        position: "relative",
+        boxSizing: "border-box",
+        borderRadius: radius,
+        overflow: "hidden",
+        ...(reveal < 1 ? { boxShadow: `inset 0 0 0 2px rgba(203, 213, 225, ${(1 - reveal).toFixed(3)})` } : {}),
+        ...style,
+      }}
+    >
+      {h > 0 ? <div style={{ position: "absolute", inset: 0, backgroundColor: a.main, opacity: h }} /> : null}
       <div style={{ position: "relative", height: "100%", boxSizing: "border-box", ...(reveal < 1 ? { opacity: reveal } : {}) }}>{children}</div>
     </div>
   );
 };
+
+// 줄 형태 강조 띠 (motion.ts bandAt): 띠는 앞 줄에서 다음 줄로 미끄러지고, 띠가 덮은 곳에만 흰 글자 사본(children)이 보인다.
+// 띠 밖은 바탕 글(본문색), 띠 안은 강조색 위 흰 글자라 이동 중 어느 프레임에도 글자와 바탕의 명암비가 그대로다 (투명도로 섞지 않는다).
+// box: 띠를 두는 판(부모)의 모습 그대로 (폭·높이·여백·flex). children 은 바탕 글과 같은 배치로 그리되 흰 글자·data-slot 없이.
+export const useBand = (n: number, cues: Cue[] | undefined, durationInSeconds: number, rectOf: (i: number) => BandRect) => {
+  const frame = useCurrentFrame();
+  return bandAt(frame, validCues(cues, n, durationInSeconds), n, rectOf);
+};
+// 칸 묶음이 여럿일 때 (BigNumbers): 묶음 사이에서는 접히고 펼쳐지는 띠 조각 여러 개 (motion.ts bandsAt)
+export const useBands = (n: number, cues: Cue[] | undefined, durationInSeconds: number, rectOf: (i: number) => BandRect, groupOf: (i: number) => number) => {
+  const frame = useCurrentFrame();
+  return bandsAt(frame, validCues(cues, n, durationInSeconds), n, rectOf, groupOf);
+};
+export const V4Band = ({ rect, accent, radius, box, children }: { rect: BandRect | null; accent: V4Accent; radius: number; box: CSSProperties; children: ReactNode }) =>
+  rect && rect.w > 0.5 ? (
+    <div
+      aria-hidden
+      style={{
+        position: "absolute",
+        left: rect.x,
+        top: rect.y,
+        width: rect.w,
+        height: rect.h,
+        borderRadius: Math.min(radius, rect.w / 2, rect.h / 2),
+        overflow: "hidden",
+        backgroundColor: accent.main,
+      }}
+    >
+      <div style={{ position: "absolute", left: -rect.x, top: -rect.y, boxSizing: "border-box", ...box }}>{children}</div>
+    </div>
+  ) : null;
+
+// 흰 판 하나 (본문 칸 전체). 칸·줄은 안쪽 V4.panelInset 여백 안에 놓는다.
+export const V4Panel = ({ style, children }: { style?: CSSProperties; children: ReactNode }) => (
+  <div
+    style={{
+      position: "absolute",
+      left: V4.padX,
+      top: V4.contentTop,
+      width: V4.innerW,
+      boxSizing: "border-box",
+      borderRadius: V4.radius,
+      backgroundColor: V4.white,
+      boxShadow: "0 2px 10px rgba(15, 23, 42, 0.03)",
+      ...style,
+    }}
+  >
+    {children}
+  </div>
+);
 
 // "01", "02" …
 export const nn = (i: number) => String(i + 1).padStart(2, "0");

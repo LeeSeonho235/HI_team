@@ -441,3 +441,19 @@ export const v4CoverStep = (titleLines: string[]) => {
   const s = V4_STEPS.cover[V4_STEPS.cover.length - 1];
   return { size: s.size, lineH: s.lineH, ok: false };
 };
+
+// 머리글 제목 (src/v4/common.tsx V4Header): 폭 1680. 한 줄에 들어가면 92 (줄높이 112),
+// 아니면 두 줄 안에 들어가는 가장 큰 단계 80/96 -> 72/88 -> 64/78. 제목 시작 y 152 (머리 92 + 라벨 44 + 간격 16),
+// 두 줄이면 152 + 96 x 2 = 344 라 본문 시작 380 까지 36px (최소 24). 가장 작은 단계에서도 두 줄을 넘으면 ok: false.
+// Bold 실측(라틴 최대 0.999em, 숫자 최대 0.66em, 한글 0.864em)은 추정 폭(1 / 1 / 0.88) 이하라 Bold 제목도 보수적이다.
+export const V4_TITLE = { one: v(92, 112), two: [v(80, 96), v(72, 88), v(64, 78)] } as const;
+export const v4TitleStep = (title: string) => {
+  const one = V4_TITLE.one;
+  if (estimateLines(title, cap(V4_INNER_W, one.size)) <= 1) return { size: one.size, lineH: one.lineH, lines: 1, ok: true };
+  for (const s of V4_TITLE.two) {
+    const lines = estimateLines(title, cap(V4_INNER_W, s.size));
+    if (lines <= 2) return { size: s.size, lineH: s.lineH, lines, ok: true };
+  }
+  const s = V4_TITLE.two[V4_TITLE.two.length - 1];
+  return { size: s.size, lineH: s.lineH, lines: estimateLines(title, cap(V4_INNER_W, s.size)), ok: false };
+};

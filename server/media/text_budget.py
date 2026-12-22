@@ -510,6 +510,25 @@ def v4_cover_step(title_lines: list[str]) -> dict:
     return {"size": s["size"], "lineH": s["lineH"], "ok": False}
 
 
+# 머리글 제목 (src/v4/common.tsx V4Header): 폭 1680. 한 줄에 들어가면 92 (줄높이 112),
+# 아니면 두 줄 안에 들어가는 가장 큰 단계 80/96 -> 72/88 -> 64/78. 제목 시작 y 152 (머리 92 + 라벨 44 + 간격 16),
+# 두 줄이면 152 + 96 x 2 = 344 라 본문 시작 380 까지 36px (최소 24). 가장 작은 단계에서도 두 줄을 넘으면 ok False.
+V4_TITLE_ONE = {"size": 92, "lineH": 112}
+V4_TITLE_TWO = [{"size": 80, "lineH": 96}, {"size": 72, "lineH": 88}, {"size": 64, "lineH": 78}]
+
+
+def v4_title_step(title: str) -> dict:
+    s = V4_TITLE_ONE
+    if estimate_lines(title, _cap(V4_INNER_W, s["size"])) <= 1:
+        return {"size": s["size"], "lineH": s["lineH"], "lines": 1, "ok": True}
+    for s in V4_TITLE_TWO:
+        lines = estimate_lines(title, _cap(V4_INNER_W, s["size"]))
+        if lines <= 2:
+            return {"size": s["size"], "lineH": s["lineH"], "lines": lines, "ok": True}
+    s = V4_TITLE_TWO[-1]
+    return {"size": s["size"], "lineH": s["lineH"], "lines": estimate_lines(title, _cap(V4_INNER_W, s["size"])), "ok": False}
+
+
 
 # 공용 기대값 파일의 함수 이름(TS 이름) -> 구현
 BY_TS_NAME = {
@@ -538,4 +557,5 @@ BY_TS_NAME = {
     "v4CompareStep": v4_compare_step,
     "v4CalloutStep": v4_callout_step,
     "v4CoverStep": v4_cover_step,
+    "v4TitleStep": v4_title_step,
 }

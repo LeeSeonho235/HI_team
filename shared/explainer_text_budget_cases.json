@@ -1,5 +1,5 @@
 {
- "note": "설명형 화면 글 한도의 예시 입력과 기대값 (docs/Architecture.md 7장 표). renderer/src/explainer/textBudget.ts 와 server/media/text_budget.py 가 같은 결과를 내야 한다. expect 가 객체면 그 키만 비교(부분 일치), 숫자는 1e-9 이내. 확인: server 의 tests/test_text_budget_shared.py, node renderer/scripts/check-text-budget.mjs. 둘 다 --dump 로 전체 결과를 같은 형식으로 쓴다. v4_* 사례는 배치 버전 4(renderer/src/v4)의 글 칸 폭·높이 한도 (textBudget.ts 의 v4*Step, text_budget.py 의 v4_*_step).",
+ "note": "설명형 화면 글 한도의 예시 입력과 기대값 (docs/Architecture.md 7장 표). renderer/src/explainer/textBudget.ts 와 server/media/text_budget.py 가 같은 결과를 내야 한다. expect 가 객체면 그 키만 비교(부분 일치), 숫자는 1e-9 이내. 확인: server 의 tests/test_text_budget_shared.py, node renderer/scripts/check-text-budget.mjs. 둘 다 --dump 로 전체 결과를 같은 형식으로 쓴다. v4_* 사례는 배치 버전 4(renderer/src/v4)의 글 칸 폭·높이 한도 (textBudget.ts 의 v4*Step, text_budget.py 의 v4_*_step). v4_title_* 는 머리글 제목(V4Header) 크기 단계 (textBudget.ts 의 v4TitleStep, text_budget.py 의 v4_title_step).",
  "cases": [
   {
    "id": "lines_cap_32",
@@ -2468,6 +2468,97 @@
    "expect": {
     "size": 76,
     "lineH": 90,
+    "ok": false
+   }
+  },
+  {
+   "id": "v4_title_one",
+   "fn": "v4TitleStep",
+   "args": [
+    "한도는 세 가지예요"
+   ],
+   "expect": {
+    "size": 92,
+    "lineH": 112,
+    "lines": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "v4_title_one_full",
+   "fn": "v4TitleStep",
+   "args": [
+    "가가가가가가가가가가가가가가가가가가가가"
+   ],
+   "expect": {
+    "size": 92,
+    "lineH": 112,
+    "lines": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "v4_title_one_over",
+   "fn": "v4TitleStep",
+   "args": [
+    "가가가가가가가가가가가가가가가가가가가가가"
+   ],
+   "expect": {
+    "size": 80,
+    "lineH": 96,
+    "lines": 1,
+    "ok": true
+   }
+  },
+  {
+   "id": "v4_title_two",
+   "fn": "v4TitleStep",
+   "args": [
+    "기업 도입 후 팀 단위로 늘어나는 제작 한도와 조정 방법"
+   ],
+   "expect": {
+    "size": 80,
+    "lineH": 96,
+    "lines": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "v4_title_two_latin",
+   "fn": "v4TitleStep",
+   "args": [
+    "EduStudio 2.0 업데이트 안내와 1,250,000원 요금제 비교"
+   ],
+   "expect": {
+    "size": 80,
+    "lineH": 96,
+    "lines": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "v4_title_two_small",
+   "fn": "v4TitleStep",
+   "args": [
+    "가나다라마바 가나다라마바 가나다라마바 가나다라마바 가나다라마바 가나다라마바 가나다라마바 가나다라마바"
+   ],
+   "expect": {
+    "size": 72,
+    "lineH": 88,
+    "lines": 2,
+    "ok": true
+   }
+  },
+  {
+   "id": "v4_title_over",
+   "fn": "v4TitleStep",
+   "args": [
+    "가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사 가나다라마바사"
+   ],
+   "expect": {
+    "size": 64,
+    "lineH": 78,
+    "lines": 3,
     "ok": false
    }
   }

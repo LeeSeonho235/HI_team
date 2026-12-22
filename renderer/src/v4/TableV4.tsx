@@ -1,12 +1,23 @@
 import { interpolateColors, useCurrentFrame } from "remotion";
-import { TEXT, V4Card, V4Frame, V4Body, V4Header, isWarnAt, itemEnter, textOn, useCueState, useAppear, type V4Props } from "./common";
-import { revealAt } from "./motion";
+import { TEXT, V4Band, V4Body, V4Cell, V4Frame, V4Header, V4Panel, isWarnAt, itemEnter, useAppear, useBand, useCueState, type V4Props } from "./common";
+import { checkDrawAt, revealAt } from "./motion";
 import { V4Icon } from "./icons";
 import { CONTENT_H, V4, W, resolveV4Accent } from "./tokens";
 import { v4TableStep } from "../explainer/textBudget";
 
-// v4 플로팅 행 카드 표 (일반 글 표·체크 표 전용, 수치 표는 bar_chart 로 자동 전환).
-// 밋밋한 격자 대신 상단 열 이름 아래에 행마다 독립된 둥근 벤토 카드를 띄우고, 지금 읽는 행 카드 전체가 강조 색으로 떠오른다.
+// v4 표 (일반 글 표·체크 표 전용, 수치 표는 bar_chart 로 자동 전환): 흰 판 하나 안에 열 이름 줄 + 행 줄.
+// 지금 읽는 행만 판 안쪽 8px 여백 안에서 accent.main 단색 + 흰 글자. 체크·엑스는 바탕 원 없이 크게.
+// 강조 띠는 앞 행에서 다음 행으로 미끄러지고 (motion.ts bandAt), 띠가 덮은 곳만 흰 글자로 보인다 (common.tsx V4Band).
+// 글자 굵기는 강조와 상관없이 같다 (행 이름 Bold, 칸 글 Medium): 띠 안·밖 글자가 같은 자리에 놓여야 이동 중에도 이어져 읽힌다.
+// 체크 표: 그 행이 나타날 때 체크·엑스가 왼쪽 칸부터 차례로 그려진다 (motion.ts checkDrawAt, 한 행 20프레임 이내).
+// 행 이름 칸 폭(4열 320 / 3열 380 / 2열 420), 글 시작 위치(판 가장자리에서 48), 행 높이 계산식은 예전 떠 있는 행 카드와 같아서
+// 글 한도(v4TableStep)는 그대로다. 판은 본문 시작(380)에 붙고, 높이 = 열 이름 위 여백 + 열 이름 줄 36 + 간격 10 + 행들 + 아래 여백 8 (500 이하).
+// 열 이름 위 여백: 3행 이하 24, 4행 이상 20. 행 높이는 v4TableStep 식 그대로 두고, 화면의 행 사이 간격만 줄인다(3행 이하 18, 4행 이상 12)
+// -> 3행 24 + 36 + 10 + 128 x 3 + 18 x 2 + 8 = 498, 4행 20 + 36 + 10 + 95 x 4 + 12 x 3 + 8 = 490.
+const HEAD_LINE = 36;
+const HEAD_GAP = 10;
+const INSET = V4.panelInset;
+const PAD_X = 48 - INSET; // 행 칸 안쪽 여백 (판 가장자리에서 글까지 48)
 export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4Theme, audioSrc, placement }: V4Props) => {
   const frame = useCurrentFrame();
   const accent = resolveV4Accent(v4Theme);
@@ -19,141 +30,107 @@ export const TableV4 = ({ title, chip, table, tones, cues, durationInSeconds, v4
   const state = useCueState(n, cues, durationInSeconds);
   const starts = useAppear(n, cues, durationInSeconds); // 항목 글이 나타나는 프레임 (말하는 시각, motion.ts)
 
-  const headerH = 54;
-  const gapY = n >= 4 ? 16 : 22;
-  const availH = CONTENT_H - headerH - 16;
-  const rowH = Math.min(168, Math.floor((availH - (n - 1) * gapY) / Math.max(n, 1)));
-  const totalBlockH = headerH + 16 + n * rowH + (n - 1) * gapY;
-  const topOffset = Math.max(0, Math.round((CONTENT_H - totalBlockH) / 2));
-
+  const rowH = Math.min(168, Math.floor((CONTENT_H - 54 - 16 - (n - 1) * (n >= 4 ? 16 : 22)) / Math.max(n, 1))); // textBudget.ts v4TableStep 과 같은 식 (430 = 500 - 54 - 16)
+  const headTop = n >= 4 ? 20 : 24;
+  const gapY = n >= 4 ? 12 : 18;
+  const panelH = headTop + HEAD_LINE + HEAD_GAP + n * rowH + (n - 1) * gapY + INSET;
   const rowLabelW = nCols >= 4 ? 320 : nCols === 3 ? 380 : 420;
   const cellFont = v4TableStep(rows, columns, texts).size; // 시작 36 (4행·4열 28), 넘치면 한 단계씩 줄인다 (textBudget.ts, 본문 최소 28, 행 이름은 +4)
-  const headE = itemEnter(frame, 0, "up");
+  const panelE = itemEnter(frame, 0, "up");
+
+  const rowsTop = headTop + HEAD_LINE + HEAD_GAP;
+  const band = useBand(n, cues, durationInSeconds, (i) => ({ x: INSET, y: rowsTop + i * (rowH + gapY), w: V4.innerW - 2 * INSET, h: rowH }));
+  const box = { width: V4.innerW, height: Math.min(CONTENT_H, panelH) };
+
+  // 판 안 글 전체. on = 띠 안의 흰 글자 사본 (같은 배치, 자리표시 테두리·data-slot 없이. 열 이름 줄은 자리만 남긴다)
+  const content = (on: boolean) => (
+    <>
+      {/* 열 이름 줄 */}
+      <div style={{ marginTop: headTop, height: HEAD_LINE, padding: "0 48px", boxSizing: "border-box", display: "flex", alignItems: "center", gap: 28, visibility: on ? "hidden" : undefined }}>
+        <div style={{ width: rowLabelW, flexShrink: 0 }} />
+        {columns.map((col, j) => (
+          <div
+            key={j}
+            data-slot={on ? undefined : `columns.${j}`}
+            style={{ flex: 1, fontSize: 28, lineHeight: `${HEAD_LINE}px`, fontWeight: W.bold, color: accent.main, textAlign: cells ? "center" : "left", ...TEXT }}
+          >
+            {col}
+          </div>
+        ))}
+      </div>
+
+      {/* 행 줄 */}
+      <div style={{ marginTop: HEAD_GAP, padding: `0 ${INSET}px`, display: "flex", flexDirection: "column", gap: gapY }}>
+        {rows.map((rowLabel, i) => {
+          const dim = state.dim[i] ?? 0;
+          const e = { opacity: itemEnter(frame, i + 1, "left").opacity }; // 자리표시 줄은 옆으로 움직이지 않고 제자리에서 나타난다 (판 밖으로 나가지 않게)
+          const labelColor = on ? V4.white : interpolateColors(dim, [0, 1], [accent.main, V4.sub]);
+          const valColor = on ? V4.white : interpolateColors(dim, [0, 1], [V4.text, V4.sub]);
+          const warn = isWarnAt(tones, i);
+          const reveal = revealAt(frame, starts[i]);
+          const inner = (
+            <div style={{ height: "100%", padding: `0 ${PAD_X}px`, boxSizing: "border-box", display: "flex", alignItems: "center", gap: 28 }}>
+              <div
+                data-slot={on ? undefined : `bullets.${i}`}
+                style={{ width: rowLabelW, flexShrink: 0, fontSize: cellFont + 4, lineHeight: `${cellFont + 16}px`, fontWeight: W.bold, color: labelColor, ...TEXT }}
+              >
+                {rowLabel}
+              </div>
+
+              {columns.map((_, j) => {
+                if (texts) {
+                  const txt = texts[i]?.[j] ?? "";
+                  return (
+                    <div
+                      key={j}
+                      data-slot={on ? undefined : `texts.${i}.${j}`}
+                      style={{ flex: 1, fontSize: cellFont, lineHeight: `${cellFont + 12}px`, fontWeight: W.medium, color: valColor, ...TEXT }}
+                    >
+                      {txt}
+                    </div>
+                  );
+                }
+                const c = cells?.[i]?.[j] ?? "none";
+                const draw = checkDrawAt(frame, starts[i], j, nCols);
+                return (
+                  <div key={j} style={{ flex: 1, display: "flex", justifyContent: "center", alignItems: "center" }}>
+                    {c === "check" ? (
+                      <V4Icon name="check" size={44} color={on ? V4.white : accent.main} strokeWidth={3} draw={draw} />
+                    ) : c === "x" ? (
+                      // 서버 tones: warn 행의 엑스는 빨강
+                      <V4Icon name="x" size={40} color={on ? V4.onAccentMark : warn ? V4.warn : V4.muted} strokeWidth={2.8} draw={draw} />
+                    ) : (
+                      <span style={{ fontSize: 32, fontWeight: W.bold, color: on ? V4.onAccentMark : V4.muted }}>—</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          );
+          return on ? (
+            <div key={i} style={{ position: "relative", height: rowH, boxSizing: "border-box", ...e }}>
+              <div style={{ position: "relative", height: "100%", boxSizing: "border-box", ...(reveal < 1 ? { opacity: reveal } : {}) }}>{inner}</div>
+            </div>
+          ) : (
+            <V4Cell key={i} h={0} accent={accent} reveal={reveal} style={{ height: rowH, ...e }}>
+              {inner}
+            </V4Cell>
+          );
+        })}
+      </div>
+    </>
+  );
 
   return (
     <V4Frame audioSrc={audioSrc} style={{ backgroundColor: V4.bg }}>
-      <V4Header chip={chip} title={title} accent={accent}  placement={placement} />
+      <V4Header chip={chip} title={title} accent={accent} placement={placement} />
       <V4Body placement={placement}>
-      <div style={{ position: "absolute", left: V4.padX, top: V4.contentTop + topOffset, width: V4.innerW }}>
-        {/* 열 머리 라벨 (배경 없이 깔끔하게) */}
-        <div
-          style={{
-            height: headerH,
-            padding: "0 48px",
-            display: "flex",
-            alignItems: "center",
-            gap: 28,
-            ...headE,
-          }}
-        >
-          <div style={{ width: rowLabelW, flexShrink: 0 }} />
-          {columns.map((col, j) => (
-            <div
-              key={j}
-              data-slot={`columns.${j}`}
-              style={{
-                flex: 1,
-                fontSize: 28,
-                fontWeight: W.bold,
-                color: accent.main,
-                textAlign: cells ? "center" : "left",
-                ...TEXT,
-              }}
-            >
-              {col}
-            </div>
-          ))}
-        </div>
-
-        {/* 플로팅 행 카드 스택 */}
-        <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: gapY }}>
-          {rows.map((rowLabel, i) => {
-            const h = state.highlight[i] ?? 0;
-            const dim = state.dim[i] ?? 0;
-            const e = itemEnter(frame, i + 1, "left");
-            const labelColor = h > 0.01 ? textOn(h, accent.main) : interpolateColors(dim, [0, 1], [accent.main, V4.sub]);
-            const valColor = h > 0.01 ? textOn(h, V4.text) : interpolateColors(dim, [0, 1], [V4.text, V4.muted]);
-
-            return (
-              <V4Card key={i} h={h} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: V4.innerW, height: rowH, borderRadius: 28, ...e }}>
-                <div style={{ height: "100%", padding: "0 48px", display: "flex", alignItems: "center", gap: 28 }}>
-                  <div style={{ width: rowLabelW, flexShrink: 0, display: "flex", alignItems: "center", gap: 18 }}>
-                    <span
-                      style={{
-                        width: 10,
-                        height: 36,
-                        borderRadius: 5,
-                        backgroundColor: h > 0.5 ? "rgba(255, 255, 255, 0.55)" : accent.main,
-                        opacity: h > 0.5 ? 1 : 0.35,
-                        flexShrink: 0,
-                      }}
-                    />
-                    <div data-slot={`bullets.${i}`} style={{ fontSize: cellFont + 4, lineHeight: `${cellFont + 16}px`, fontWeight: W.bold, color: labelColor, ...TEXT }}>{rowLabel}</div>
-                  </div>
-
-                  {columns.map((_, j) => {
-                    if (texts) {
-                      const txt = texts[i]?.[j] ?? "";
-                      return (
-                        <div
-                          key={j}
-                          data-slot={`texts.${i}.${j}`}
-                          style={{
-                            flex: 1,
-                            fontSize: cellFont,
-                            lineHeight: `${cellFont + 12}px`,
-                            fontWeight: h > 0.5 ? W.bold : W.medium,
-                            color: valColor,
-                            ...TEXT,
-                          }}
-                        >
-                          {txt}
-                        </div>
-                      );
-                    }
-                    const c = cells?.[i]?.[j] ?? "none";
-                    return (
-                      <div key={j} style={{ flex: 1, display: "flex", justifyContent: "center", alignItems: "center" }}>
-                        {c === "check" ? (
-                          <div
-                            style={{
-                              width: 50,
-                              height: 50,
-                              borderRadius: 25,
-                              backgroundColor: h > 0.5 ? "rgba(255, 255, 255, 0.22)" : accent.tint,
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            <V4Icon name="check" size={24} color={h > 0.5 ? V4.white : accent.main} strokeWidth={2.8} />
-                          </div>
-                        ) : c === "x" ? (
-                          <div
-                            style={{
-                              width: 50,
-                              height: 50,
-                              borderRadius: 25,
-                              backgroundColor: h > 0.5 ? "rgba(255, 255, 255, 0.14)" : isWarnAt(tones, i) ? V4.warnTint : V4.soft, // 서버 tones: warn 행의 엑스는 빨강
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                            }}
-                          >
-                            <V4Icon name="x" size={22} color={h > 0.5 ? "rgba(255, 255, 255, 0.7)" : isWarnAt(tones, i) ? V4.warn : V4.muted} strokeWidth={2.5} />
-                          </div>
-                        ) : (
-                          <span style={{ fontSize: 28, color: h > 0.5 ? "rgba(255, 255, 255, 0.6)" : V4.muted }}>—</span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </V4Card>
-            );
-          })}
-        </div>
-      </div>
+      <V4Panel style={{ height: Math.min(CONTENT_H, panelH), opacity: panelE.opacity }}>
+        {content(false)}
+        <V4Band rect={band} accent={accent} radius={V4.radius - V4.panelInset} box={box}>
+          {content(true)}
+        </V4Band>
+      </V4Panel>
       </V4Body>
     </V4Frame>
   );

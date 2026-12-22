@@ -211,12 +211,12 @@ for (const f of readdirSync(srcDir).filter((x) => x.endsWith(".tsx"))) {
     });
   check(`src/v4/${f}: 글자 크기 본문 ${MIN_BODY}px·라벨 토큰`, small.length === 0, small.join(" | "));
 }
-// (라) 색: 색 값(#RRGGBB)은 tokens.ts 에만, blur 광원·전면 그라데이션(bgGradient) 금지 (mp4 x264 에서 동심원·사선 계단 무늬가 보였다, 2026-12-04)
+// (라) 색: 색 값(#RRGGBB)은 tokens.ts 에만, blur 광원·그라데이션 금지 (mp4 x264 에서 동심원·사선 계단 무늬가 보였다, 2026-12-04. 강조 카드도 단색, 2026-12-22)
 for (const f of readdirSync(srcDir).filter((x) => /\.tsx?$/.test(x) && x !== "tokens.ts")) {
   const bad = readFileSync(resolve(srcDir, f), "utf8")
     .split("\n")
     .map((line, i) => [i + 1, line])
-    .filter(([, line]) => !/^\s*(\/\/|\{\/\*|\*)/.test(line) && (/#[0-9A-Fa-f]{6}\b/.test(line) || /blur\(/.test(line) || /bgGradient\(/.test(line)));
+    .filter(([, line]) => !/^\s*(\/\/|\{\/\*|\*)/.test(line) && (/#[0-9A-Fa-f]{6}\b/.test(line) || /blur\(/.test(line) || /bgGradient\(|cardGradient\(|linear-gradient/.test(line)));
   check(`src/v4/${f}: 색은 토큰만, blur·전면 그라데이션 없음`, bad.length === 0, bad.map(([n, l]) => `${n}: ${l.trim()}`).join(" | "));
 }
 // (나) adapter 가 만든 화면 글은 모두 서버 props 의 글(제목·라벨·항목·허브·배지·열·칸·칸 라벨)에서 온다.
@@ -311,6 +311,145 @@ check("motion: 글 나타나기 0 -> 1", mo.revealAt(29, 30) === 0 && mo.revealA
 let mono = true;
 for (let f = 0; f < 200; f += 1) if (mo.lineReach(f + 1, st) < mo.lineReach(f, st)) mono = false;
 check("motion: 진행선은 줄어들지 않는다", mono);
+
+
+// 21. 머리글·색·큰 숫자 (2026-12-22 디자인 개선)
+const { V4_ACCENTS } = await import(resolve(here, "../src/v4/tokens.ts"));
+const lum = (hex) => {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+};
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => p - q); return (y + 0.05) / (x + 0.05); };
+for (const [id, a] of Object.entries(V4_ACCENTS)) {
+  check(`색 ${id}: 강조 칸 흰 글자 4.5:1 이상`, contrast(V4.white, a.main) >= 4.5, contrast(V4.white, a.main).toFixed(2));
+  check(`색 ${id}: 회색 바탕 라벨(강조색) 4.5:1 이상`, contrast(a.main, V4.bg) >= 4.5, contrast(a.main, V4.bg).toFixed(2));
+  check(`색 ${id}: tint 위 보조 글(subOnBg) 4.5:1 이상`, contrast(V4.subOnBg, a.tint) >= 4.5, contrast(V4.subOnBg, a.tint).toFixed(2));
+}
+check("색: 흰 판 위 보조 글(sub) 4.5:1 이상", contrast(V4.sub, V4.white) >= 4.5);
+check("색: 회색 바탕 위 보조 글(subOnBg) 4.5:1 이상", contrast(V4.subOnBg, V4.bg) >= 4.5);
+// 갈래 위 묶음 이름 알약: 회색 바탕 위에 accent.end 를 HUB_FILL_OPACITY 만큼 겹친 바탕, 글자는 V4.text
+const fanSrc = readFileSync(resolve(srcDir, "FanoutV4.tsx"), "utf8");
+const hubOp = Number(fanSrc.match(/HUB_FILL_OPACITY = ([\d.]+)/)?.[1]);
+const over = (top, under, a) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(top.slice(i, i + 2), 16) * a + parseInt(under.slice(i, i + 2), 16) * (1 - a)).toString(16).padStart(2, "0")).join("");
+check("갈래 알약: 바탕 세기 값을 읽음", hubOp > 0 && hubOp < 1, String(hubOp));
+for (const [id, a] of Object.entries(V4_ACCENTS)) {
+  const fill = over(a.end, V4.bg, hubOp);
+  check(`색 ${id}: 갈래 알약 글자(V4.text) 4.5:1 이상`, contrast(V4.text, fill) >= 4.5, contrast(V4.text, fill).toFixed(2));
+}
+// 머리글: 라벨 32 Bold(본문 최소 이상) + 간격 16 뒤 제목. 두 줄 제목도 본문 시작(contentTop)과 24px 이상 떨어진다.
+const titleTop = V4.headerTop + V4.headerLabelLineH + V4.headerGap;
+check("머리글: 라벨 글자 본문 최소 이상", V4.headerLabel >= V4.minBody);
+check("머리글: 한 줄 제목 92/112", tb.V4_TITLE.one.size === 92 && tb.V4_TITLE.one.lineH === 112 && titleTop + 112 + 24 <= V4.contentTop);
+check("머리글: 두 줄 제목과 본문 사이 24px 이상", tb.V4_TITLE.two.every((s) => titleTop + 2 * s.lineH + 24 <= V4.contentTop), `제목 시작 ${titleTop}`);
+check("머리글: 짧은 제목 92, 긴 제목 두 줄 80", tb.v4TitleStep("한도는 세 가지예요").size === 92 && eqJ(tb.v4TitleStep("기업 도입 후 팀 단위로 늘어나는 제작 한도와 조정 방법"), { size: 80, lineH: 96, lines: 2, ok: true }));
+// 서버 계약을 통과한 제목(60px·1600px 한 줄)은 모두 머리글 두 줄 안에 들어간다 (샘플 전부)
+for (const name of files) {
+  const props = JSON.parse(readFileSync(resolve(fixDir, `${name}.json`), "utf8"));
+  if (typeof props.title === "string" && tb.titleFits(props.title)) check(`v4_adapter/${name}: 제목이 머리글에 들어감`, tb.v4TitleStep(props.title).ok === true);
+}
+// 큰 숫자 (fit.ts): 추정 폭은 Pretendard Bold 실측 이상, 큰 수는 칸에 맞춰 줄어든다
+const fit = await import(resolve(here, "../src/v4/fit.ts"));
+const MEASURED_BOLD = { "0": 0.66, "1": 0.469, "4": 0.657, ",": 0.287, ".": 0.282, "%": 0.96, W: 0.999, 가: 0.864 };
+check("fit: 숫자·쉼표·마침표·% 밖은 textBudget charEm 과 같음", Array.from("가힣 AW!:;'\"()[]-/·\u00a0℃㎞Zz").every((ch) => fit.boldEm(ch) === tb.charEm(ch)));
+check("fit: 추정 폭이 Bold 실측 이상", Object.entries(MEASURED_BOLD).every(([ch, w]) => fit.boldEm(ch) >= w));
+const unitOf = (s) => Math.max(36, Math.min(64, Math.round(s * 0.27)));
+const f12 = fit.fitNumber("12", "장면", 664, { max: 240, min: 96, unitOf, gap: 16 });
+const fBig = fit.fitNumber("1,250,000", "원", 664, { max: 240, min: 96, unitOf, gap: 16 });
+check("fit: 짧은 수는 최대 크기 (12장면 240)", f12.size === 240 && f12.ok);
+check("fit: 큰 수는 칸에 맞춰 줄임 (1,250,000원)", fBig.ok && fBig.size < 240 && fBig.width <= 664, JSON.stringify(fBig));
+check("fit: 가장 작은 크기에서도 넘치면 ok false", fit.fitNumber("1,250,000,000,000", "원", 300, { max: 120, min: 96, unitOf, gap: 16 }).ok === false);
+const same = fit.fitNumbersSame([{ num: "180", unit: "분" }, { num: "1,250,000", unit: "분" }], 360, { max: 84, min: 48, unitOf: () => 36, gap: 6 });
+check("fit: 여러 수는 같은 크기, 가장 긴 수가 들어가는 크기", same.ok && same.width <= 360 && same.size < 84, JSON.stringify(same));
+
+// 22. 생동감·색 (2026-12-22): 줄 형태 강조 띠, 카드 커지기, 체크 그리기, 아이콘, 표지 점, 보조색. 프레임·큐로만 정한다.
+const { iconBgOf, mixHex } = await import(resolve(here, "../src/v4/tokens.ts"));
+const M = mo.MOTION;
+const R = (i) => ({ x: 8, y: 20 + i * 120, w: 1664, h: 112 }); // 한 줄 120px 간격의 줄들
+const near = (a, b, e = 1e-6) => a && b && ["x", "y", "w", "h"].every((k) => Math.abs(a[k] - b[k]) < e);
+const bc = [cue(1.0, "e1"), cue(2.0, "e2"), cue(3.0, "e4"), cue(3.2, "e1"), cue(4.0, "e1"), cue(4.5, "e9")];
+check("띠: 첫 큐 전에는 없음, 큐가 없으면 없음", mo.bandAt(29, bc, 4, R) === null && mo.bandAt(300, [], 4, R) === null);
+check("띠: 첫 항목은 제자리에서 왼쪽부터 펼쳐짐", (() => { const a = mo.bandAt(30, bc, 4, R), b = mo.bandAt(34, bc, 4, R), c = mo.bandAt(30 + M.band.wipe, bc, 4, R); return a.w === 0 && b.x === 8 && b.y === 20 && b.h === 112 && b.w > 0 && b.w < 1664 && near(c, R(0)); })());
+check("띠: 큐 프레임에 움직이기 시작 (강조 시작 시각 그대로)", near(mo.bandAt(60, bc, 4, R), R(0)) && mo.bandAt(61, bc, 4, R).y > R(0).y);
+check("띠: 이웃 줄 이동은 10~14프레임 안에 끝남", (() => { const f = mo.bandSlideFrames(R(0), R(1)); return f >= M.band.slideMin && f <= M.band.slideMax && near(mo.bandAt(60 + f, bc, 4, R), R(1)) && !near(mo.bandAt(60 + f - 1, bc, 4, R), R(1)); })());
+check("띠: 먼 거리(건너뛰기)는 더 길게, 최대 14", mo.bandSlideFrames(R(1), R(3)) > mo.bandSlideFrames(R(0), R(1)) && mo.bandSlideFrames(R(0), { x: 900, y: 600, w: 300, h: 100 }) === M.band.slideMax);
+check("띠: 이동 중 다음 큐가 오면 지금 자리에서 이어서 (끊김 없음)", (() => { const at = 96; const before = mo.bandAt(at, bc.slice(0, 3), 4, R); return near(mo.bandAt(at, bc, 4, R), before) && mo.bandAt(at + 1, bc, 4, R).y < before.y; })());
+check("띠: 뒤로 가기(e4 -> e1)도 같은 식으로 도착", near(mo.bandAt(119, bc, 4, R), R(0)));
+check("띠: 같은 항목이 다시 오면 그 자리, 모르는 항목은 무시", near(mo.bandAt(125, bc, 4, R), R(0)) && near(mo.bandAt(200, bc, 4, R), R(0)));
+let smooth = true;
+for (let f = 30; f < 200; f += 1) { const a = mo.bandAt(f, bc, 4, R), b = mo.bandAt(f + 1, bc, 4, R); if (a && b && Math.abs(a.y - b.y) > 0.31 * 360) smooth = false; }
+check("띠: 한 프레임에 크게 건너뛰지 않음", smooth);
+check("띠: 시작 전·끝난 뒤 같은 입력이면 같은 값 (결정적)", eq(mo.bandAt(77, bc, 4, R), mo.bandAt(77, bc, 4, R)));
+// 카드: 1.02배까지, 한쪽으로 커지는 폭 10px 이하 -> 가장 좁은 카드 사이(갈래 왼쪽 세로 22px)에서도 떠오르기 6px 를 더해 겹치지 않는다
+check("카드: 보통 카드는 1.02배", Math.abs(mo.cardScale(1, 818) - 1.02) < 1e-9 && mo.cardScale(0, 818) === 1);
+check("카드: 넓은 카드는 한쪽 10px 까지만", Math.abs((mo.cardScale(1, 1560) - 1) * 1560 / 2 - M.card.maxGrowPx) < 1e-9);
+check("카드: 옆 카드와 겹치지 않음 (커지기 + 떠오르기 < 가장 좁은 간격 22)", M.card.maxGrowPx + M.card.lift < 22 && 2 * M.card.maxGrowPx < V4.gap);
+// 체크 표: 왼쪽 칸부터 차례로, 한 줄 20프레임 안
+const rowDone = (cols) => { for (let f = 0; f <= 40; f += 1) if (Array.from({ length: cols }, (_, j) => mo.checkDrawAt(100 + f, 100, j, cols)).every((d) => d === 1)) return f; return 99; };
+check("체크: 줄이 나타나는 프레임에 0에서 시작", mo.checkDrawAt(100, 100, 0, 4) === 0 && mo.checkDrawAt(99, 100, 0, 4) === 0);
+check("체크: 왼쪽 칸이 먼저", mo.checkDrawAt(104, 100, 0, 4) > mo.checkDrawAt(104, 100, 1, 4) && mo.checkDrawAt(104, 100, 1, 4) >= mo.checkDrawAt(104, 100, 2, 4));
+check("체크: 한 줄 전체 20프레임 이내 (2~6열)", [2, 3, 4, 5, 6].every((c) => rowDone(c) <= M.checkDraw.rowMax), [2, 3, 4, 5, 6].map(rowDone).join(","));
+check("아이콘: 0.9배에서 1배로", mo.iconInScale(50, 50) === M.iconIn.from && mo.iconInScale(50 + M.iconIn.frames, 50) === 1 && M.iconIn.from === 0.9);
+// 표지 점: 초당 2~3도, 장면 내내 천천히 (최대 maxDeg), 줄어들지 않는다
+let orbitOk = true;
+for (let f = 0; f < 30 * 120; f += 1) { const d = mo.orbitSweep(f + 30) - mo.orbitSweep(f); if (d < 0 || d > 3 + 1e-9 || mo.orbitSweep(f) > M.orbit.maxDeg) orbitOk = false; }
+check("표지 점: 0에서 시작, 초당 2~3도, 최대값을 넘지 않음", mo.orbitSweep(0) === 0 && Math.abs(mo.orbitSweep(30) - 2.5) < 1e-9 && orbitOk);
+// 표지 점이 제목·자막 쪽으로 가지 않음: 점의 왼쪽 끝이 큰 원 왼쪽 끝(글 오른쪽 + 48 이상, decoScale) 보다 오른쪽, 아래 끝은 자막 띠(968) 위, 화면 안
+const coverSrc = readFileSync(resolve(srcDir, "Cover.tsx"), "utf8");
+const num = (k) => Number(coverSrc.match(new RegExp(`${k}: (-?[\\d.]+)`))?.[1]);
+const D = { right: num("right"), cy: num("cy"), orbitR: num("orbitR"), discR: num("discR"), minScale: num("minScale") };
+const dots = [...coverSrc.matchAll(/\{ angle: (-?\d+), r: (\d+), tone/g)].map((m) => ({ angle: Number(m[1]), r: Number(m[2]) }));
+check("표지 점: 장식 값을 읽음", dots.length === 2 && Object.values(D).every((v) => Number.isFinite(v)), JSON.stringify({ D, dots }));
+const coverBad = [];
+for (const sc of [D.minScale, 0.85, 1]) {
+  const cx = D.right - D.orbitR * sc;
+  for (let deg = 0; deg <= M.orbit.maxDeg; deg += 1) for (const d of dots) {
+    const a = ((d.angle - deg) * Math.PI) / 180, r = d.r * sc;
+    const x = cx + D.orbitR * sc * Math.cos(a), y = D.cy + D.orbitR * sc * Math.sin(a);
+    if (x - r < cx - D.discR * sc - 1e-6 || y + r > 914 || y - r < 0 || x + r > 1920) coverBad.push(`s${sc} ${d.angle}-${deg}`);
+  }
+}
+check("표지 점: 큰 원 왼쪽 끝보다 오른쪽, 자막 띠 위, 화면 안 (돌아가는 내내)", coverBad.length === 0, coverBad.slice(0, 6).join(" "));
+// 보조색·명암비 (다섯 테마)
+for (const [id, a] of Object.entries(V4_ACCENTS)) {
+  const onA = (rgba) => mixHex("#FFFFFF", a.main, Number(rgba.match(/,\s*([\d.]+)\)$/)[1]));
+  check(`색 ${id}: 강조 안 보조 글(onAccentSub) 4.5:1 이상`, contrast(onA(V4.onAccentSub), a.main) >= 4.5, contrast(onA(V4.onAccentSub), a.main).toFixed(2));
+  check(`색 ${id}: 강조 안 엑스·줄표(onAccentMark) 3:1 이상`, contrast(onA(V4.onAccentMark), a.main) >= 3, contrast(onA(V4.onAccentMark), a.main).toFixed(2));
+  check(`색 ${id}: 큰 숫자·카드 번호(강조색) 흰 판 4.5:1 이상`, contrast(a.main, V4.white) >= 4.5, contrast(a.main, V4.white).toFixed(2));
+  check(`색 ${id}: 아이콘 바탕(end 20%) 위 아이콘 선 3:1 이상`, contrast(a.main, iconBgOf(a)) >= 3, `${iconBgOf(a)} ${contrast(a.main, iconBgOf(a)).toFixed(2)}`);
+  check(`색 ${id}: 아이콘 바탕이 tint 보다 색이 진함`, lum(iconBgOf(a)) < lum(a.tint), `${iconBgOf(a)} vs ${a.tint}`);
+}
+
+// 22-2. 큰 숫자 띠: 왼쪽 큰 칸 <-> 오른쪽 칸은 가로질러 날지 않는다 (앞 띠는 제자리에서 오른쪽으로 접히고, 새 띠는 제자리에서 왼쪽부터 펼쳐짐)
+const BR = (i) => (i === 0 ? { x: 8, y: 8, w: 760, h: 484 } : { x: 776, y: 8 + (i - 1) * 246, w: 896, h: 238 });
+const BG = (i) => (i === 0 ? 0 : 1);
+const bnc = [cue(1.0, "e1"), cue(2.0, "e2"), cue(3.0, "e3"), cue(4.0, "e1")];
+const crossOk = (() => {
+  for (let f = 60; f <= 60 + M.band.cross; f += 1) {
+    const ps = mo.bandsAt(f, bnc, 3, BR, BG);
+    const inL = ps.every((r) => (r.x >= 8 - 1e-6 && r.x + r.w <= 768 + 1e-6) || (r.x >= 776 - 1e-6 && r.x + r.w <= 1672 + 1e-6));
+    const outP = ps.find((r) => r.x + r.w > 767 && r.x + r.w < 769 && r.y === 8 && r.h === 484); // 왼쪽 칸 오른쪽 끝에 붙은 채 줄어듦
+    const inP = ps[ps.length - 1];
+    if (!inL || (f < 60 + M.band.cross && f > 60 && !outP) || inP.x !== 776 || inP.y !== 8) return false;
+  }
+  return true;
+})();
+check("큰 숫자 띠: 왼쪽 -> 오른쪽은 제자리에서 접히고 펼쳐짐 (가로지르지 않음)", crossOk);
+check("큰 숫자 띠: 바뀐 뒤에는 새 칸 띠 하나", (() => { const ps = mo.bandsAt(60 + M.band.cross, bnc, 3, BR, BG); return ps.length === 1 && near(ps[0], BR(1)); })());
+check("큰 숫자 띠: 오른쪽 칸끼리는 미끄러짐", (() => { const ps = mo.bandsAt(92, bnc, 3, BR, BG); return ps.length === 1 && ps[0].x === 776 && ps[0].y > BR(1).y && ps[0].y < BR(2).y; })());
+check("큰 숫자 띠: 오른쪽 -> 왼쪽도 같은 식 (새 띠는 왼쪽 칸 왼쪽 끝부터)", (() => { const ps = mo.bandsAt(125, bnc, 3, BR, BG); const inP = ps[ps.length - 1]; return ps.length === 2 && inP.x === 8 && inP.w > 0 && inP.w < 760 && ps[0].x > 776; })());
+check("큰 숫자 띠: 묶음이 하나면 예전 띠와 같음", eq(mo.bandsAt(77, bc, 4, R), [mo.bandAt(77, bc, 4, R)]) && mo.bandsAt(10, bc, 4, R).length === 0);
+// 카드 채우기: 큐 프레임에 왼쪽부터 채워지기 시작, 앞 카드는 같은 프레임에 왼쪽부터 빠짐, 10~12프레임
+const fc = [cue(1.0, "e1"), cue(2.0, "e2"), cue(2.0 + 5 / 30, "e3"), cue(4.0, "e3")];
+const fa = (f) => mo.fillAt(f, fc, 3);
+check("카드 채우기: 첫 큐 전·큐 없음은 빈 칸", eq(fa(29), [{ l: 0, r: 0 }, { l: 0, r: 0 }, { l: 0, r: 0 }]) && eq(mo.fillAt(200, [], 2), [{ l: 0, r: 0 }, { l: 0, r: 0 }]));
+check("카드 채우기: 10~12프레임에 왼쪽부터 다 채워짐", M.card.fill >= 10 && M.card.fill <= 12 && fa(30 + 4)[0].l === 0 && fa(34)[0].r > 0 && fa(34)[0].r < 1 && eq(fa(30 + M.card.fill)[0], { l: 0, r: 1 }));
+check("카드 채우기: 다음 큐 프레임에 앞 카드가 왼쪽부터 빠지기 시작", eq(fa(60)[0], { l: 0, r: 1 }) && fa(63)[0].l > 0 && fa(63)[0].r === 1 && fa(63)[1].l === 0 && fa(63)[1].r > 0);
+check("카드 채우기: 채우는 중에 다음 큐가 오면 그 자리에서 빠짐 (건너뜀 없음)", (() => { const a = fa(65)[1]; const b = fa(66)[1]; return a.r > 0 && a.r < 1 && b.r === a.r && b.l > 0; })());
+check("카드 채우기: 같은 항목이 다시 오면 그대로", eq(fa(125), [{ l: 0, r: 0 }, { l: 0, r: 0 }, { l: 0, r: 1 }]));
+const { barSoftOf } = await import(resolve(here, "../src/v4/tokens.ts"));
+for (const [id, a] of Object.entries(V4_ACCENTS)) {
+  check(`색 ${id}: 강조되지 않은 막대(end 40%)는 end 보다 옅음`, lum(barSoftOf(a)) > lum(a.end) && contrast(barSoftOf(a), V4.white) < contrast(a.end, V4.white), `${barSoftOf(a)} ${contrast(barSoftOf(a), V4.white).toFixed(2)}`);
+}
 
 if (failed > 0) {
   console.error(`\n${failed} failed`);
