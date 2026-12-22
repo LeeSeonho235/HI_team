@@ -3,6 +3,7 @@
 - 후보(candidates): 장면 하나에 그릴 수 있는 v4 모양을 선호 순서로. 첫 후보 = renderer/src/v4/adapter.ts 가 v4_shape 없이 고르는 모양
   (규칙을 그대로 옮겼다: 수치 감지 METRIC_RE·연도 YEAR_RE·캡션 정리, 3항목 섹션 변주, fanout·flow 변형).
   합계 100% 비율(도넛 조건)이면 donut_chart 를 맨 앞에 붙이고 예전 후보는 그 뒤에 그대로 둔다 (도넛 전에 저장된 모양도 계속 후보).
+  도넛이 아니고 시기별 수치(꺾은선 조건, _period_series)이면 line_chart 를 맨 앞에 붙이고 예전 후보는 그 뒤에 그대로 둔다.
   두 구현이 같은지는 shared/v4_shape_cases.json 을 tests/test_v4_shape.py 와 renderer/scripts/check-v4-adapter.mjs 가 함께 읽어 확인한다.
 - 생김새 그룹(GROUPS·SHAPE_GROUP, 이 파일 한 곳): 이름(kind)이 달라도 생김새가 비슷한 모양 묶음 (줄 목록형·카드 나란히형·가운데 강조형·그래프형).
   표지(cover)는 그룹 없음 (그룹 규칙 제외).
@@ -22,8 +23,8 @@ import re
 from media.templates import TEMPLATES
 
 FIELD = "v4_shape"
-KINDS = ("cover", "list_red", "columns", "bento", "big_numbers", "bar_chart", "donut_chart", "callout", "timeline", "compare", "label_rows",
-         "fanout", "table")  # fmt: skip
+KINDS = ("cover", "list_red", "columns", "bento", "big_numbers", "bar_chart", "donut_chart", "line_chart", "callout", "timeline", "compare",
+         "label_rows", "fanout", "table")  # fmt: skip
 VARIANTS = {"fanout": ("left", "top"), "timeline": ("horizontal", "vertical")}
 ADJACENT_COST = 100  # 같은 모양 이웃 한 곳 (후보 순서 비용보다 훨씬 커서 반복을 먼저 없앤다)
 GROUP_COST = 10_000  # 같은 생김새 그룹 이웃 한 곳 (같은 모양 비용보다 우선: 그룹 반복을 먼저 없앤다)
@@ -36,7 +37,7 @@ SHAPE_GROUP: dict[tuple[str, str | None], str] = {
     ("columns", None): "cards", ("bento", None): "cards", ("timeline", "horizontal"): "cards", ("fanout", "top"): "cards",
     ("big_numbers", None): "cards", ("compare", None): "cards",
     ("callout", None): "center",
-    ("bar_chart", None): "chart", ("donut_chart", None): "chart",
+    ("bar_chart", None): "chart", ("donut_chart", None): "chart", ("line_chart", None): "chart",
 }  # fmt: skip  # cover(표지)는 그룹 없음 = 그룹 규칙 제외
 
 # adapter.ts METRIC_RE·YEAR_RE (JS 정규식은 \d·\b 가 ASCII 라 re.ASCII 로 맞춘다)
@@ -133,6 +134,104 @@ def _donut(scene: dict) -> bool:
     return False
 
 
+# ---- 꺾은선 그래프 (line_chart): 시기별 수치. adapter.ts extractPeriodPoint·extractPeriodSeries·extractTablePeriodSeries 와 같다 ----
+# 기존 수치 읽기(_metric·METRIC_RE)는 "1분기"의 "1분", "1주차"의 "1주"를 수치로 읽고 연도가 있으면 포기한다. 그 동작은 그대로 두고,
+# 꺾은선은 항목 맨 앞의 시기를 먼저 떼어 낸 뒤 나머지에서 숫자를 읽는 따로 된 함수로 판단한다.
+# 시기: 항목 맨 앞, 바로 뒤에 숫자가 붙으면 시기로 보지 않는다 ("1분기12건" 은 아님, "1분기 12건" 은 맞음). "1단계" 같은 순서는 시기가 아니다.
+PERIOD_RES = (
+    ("year", re.compile(r"(?:19|20)\d{2}\s*년(?:도)?(?!\d)", re.ASCII)),
+    ("quarter", re.compile(r"[1-4]\s*분기(?!\d)", re.ASCII)),
+    ("month", re.compile(r"(?:1[0-2]|[1-9])\s*월(?!\d)", re.ASCII)),
+    ("week", re.compile(r"\d{1,2}\s*주\s*차(?!\d)", re.ASCII)),
+    ("day", re.compile(r"\d{1,3}\s*일\s*차(?!\d)", re.ASCII)),
+    ("round", re.compile(r"\d{1,3}\s*회\s*차(?!\d)", re.ASCII)),
+)
+NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?", re.ASCII)  # METRIC_RE 의 숫자 모양
+# METRIC_RE 의 단위 목록 그대로 (tests/test_v4_shape.py 가 같은지 확인한다)
+LINE_UNITS = "장면|편|번|회|분|초|시간|일|주|개월|명|개|건|단계|가지|배|%|만원|억원|천원|원|MB|GB|KB|TB|px|점"
+UNIT_AFTER_RE = re.compile(rf"\s*({LINE_UNITS})")
+LINE_NO_UNITS = {"단계"}  # 순서이지 수치가 아니다
+MONTH_DATE_UNITS = {"일", "주"}  # "1월 10일" 은 날짜이지 수치가 아니다
+# 숫자 바로 앞의 부호·증감 표시 (지금 숫자 읽기는 부호를 버리므로 쓰지 않는다). 띄어 쓴 " - " 는 구분 기호라 막지 않는다
+SIGN_RE = re.compile(r"(?:[-−+±]|[▲▼△▽]\s*)$")
+PARTICLE_RE = re.compile(r"^(에는|에선|에서는|에서|엔|에|은|는|의)(?=[\s:：\-—·,]|$)")  # 시기에 붙은 조사
+
+
+def _period_point(text: str) -> dict | None:
+    """항목 하나: 맨 앞 시기 + 나머지의 수치 하나. {kind, order, label, value, num, unit, caption} 또는 None.
+    caption = 나머지에서 수치와 단위를 뺀 글 (조사·끝말 정리). 모든 항목에서 같아야 같은 대상의 수치로 본다."""
+    s = text.strip() if isinstance(text, str) else ""
+    for kind, rx in PERIOD_RES:
+        m = rx.match(s)
+        if m:
+            break
+    else:
+        return None
+    rest = s[m.end():]
+    nums = list(NUMBER_RE.finditer(rest))
+    if len(nums) != 1:
+        return None
+    n = nums[0]
+    u = UNIT_AFTER_RE.match(rest, n.end())
+    if not u or SIGN_RE.search(rest[: n.start()]):
+        return None
+    unit = u.group(1)
+    if unit in LINE_NO_UNITS or (kind == "month" and unit in MONTH_DATE_UNITS):
+        return None
+    value = float(n.group(0).replace(",", ""))
+    if not math.isfinite(value) or value < 0:
+        return None
+    before = PARTICLE_RE.sub("", rest[: n.start()])
+    caption = _clean_caption(f"{before} {rest[u.end():]}")
+    return {"kind": kind, "order": int(re.match(r"\d+", m.group(0), re.ASCII).group(0)), "label": m.group(0).strip(),  # type: ignore[union-attr]
+            "value": value, "num": n.group(0), "unit": unit, "caption": caption}  # fmt: skip
+
+
+def _period_series(items: list) -> list[dict] | None:
+    """꺾은선 조건: 3~4개, 모두 같은 종류의 시기로 시작, 시기가 앞에서 뒤로 커지고 간격이 일정, 수치 하나씩·같은 단위,
+    수치를 뺀 글이 모두 같음(같은 대상), 값이 모두 같지는 않음. 아니면 None."""
+    if not isinstance(items, list) or not 3 <= len(items) <= 4:
+        return None
+    pts = [_period_point(t) for t in items]
+    if any(p is None for p in pts):
+        return None
+    if len({(p["kind"], p["unit"], p["caption"]) for p in pts}) != 1:  # type: ignore[index]
+        return None
+    steps = {b["order"] - a["order"] for a, b in zip(pts, pts[1:])}  # type: ignore[index]
+    if len(steps) != 1 or next(iter(steps)) <= 0:
+        return None
+    if len({p["value"] for p in pts}) < 2:  # type: ignore[index]
+        return None
+    return pts  # type: ignore[return-value]
+
+
+def _table_period_series(scene: dict) -> list[dict] | None:
+    """표의 꺾은선 조건: 행 이름(bullets)이 시기 그 자체이고, 2열 수치 표(_table_values 와 같은 칸: 행마다 [값] 또는 [설명, 값])의 값 칸이 수치 하나.
+    설명 칸이 있으면 모든 행에서 같아야 한다 (비어 있어도 된다. 행마다 다른 설명은 꺾은선에서 보이지 않으므로 지금 규칙). 나머지는 _period_series 와 같다."""
+    texts, bullets = scene.get("texts"), scene.get("bullets") or []
+    if not isinstance(texts, list) or not texts or len(texts) != len(bullets) or any(not isinstance(b, str) for b in bullets):
+        return None
+    width = len(texts[0]) if isinstance(texts[0], list) else 0
+    if width not in (1, 2) or any(not isinstance(r, list) or len(r) != width or not all(isinstance(c, str) for c in r) for r in texts):
+        return None
+    if width == 2 and len({r[0].strip() for r in texts}) != 1:
+        return None
+    pts = _period_series([f"{b.strip()} {r[-1].strip()}" for b, r in zip(bullets, texts)])
+    if pts is None or any(p["label"] != b.strip() for p, b in zip(pts, bullets)):
+        return None
+    return pts
+
+
+def _line(scene: dict) -> bool:
+    """꺾은선 조건 (도넛 조건이 아닐 때만 본다): explain_lines (목차 미리 보기 아님) 또는 2열 수치 표 explain_table."""
+    t = scene.get("template")
+    if t == "explain_lines":
+        return not scene.get("preview") and _period_series(scene.get("bullets") or []) is not None
+    if t == "explain_table":
+        return _table_period_series(scene) is not None
+    return False
+
+
 def _section_number(label: object) -> int:
     m = re.search(r"\d+", label, re.ASCII) if isinstance(label, str) else None
     return int(m.group(0)) if m else 0
@@ -151,13 +250,18 @@ def _shape(kind: str, variant: str | None = None) -> dict:
 
 def candidates(scene: dict) -> list[dict]:
     """그릴 수 있는 v4 모양 (선호 순서, 첫 후보 = adapter.ts 가 v4_shape 없이 고르는 모양). 모르는 템플릿이면 [].
-    도넛 조건이면 donut_chart 가 첫 후보이고 예전 후보가 그 뒤에 그대로 온다 (도넛 전에 저장된 막대·목록·표도 후보라 refit_shape 가 바꾸지 않는다)."""
+    도넛 조건이면 donut_chart 가 첫 후보이고 예전 후보가 그 뒤에 그대로 온다 (도넛 전에 저장된 막대·목록·표도 후보라 refit_shape 가 바꾸지 않는다).
+    도넛이 아니고 꺾은선 조건이면 line_chart 가 첫 후보이고 예전 후보가 그 뒤에 그대로 온다 (꺾은선 전에 저장된 막대·카드·표도 그대로)."""
     rest = _rule_candidates(scene)
-    return [_shape("donut_chart"), *rest] if _donut(scene) else rest
+    if _donut(scene):
+        return [_shape("donut_chart"), *rest]
+    if _line(scene):
+        return [_shape("line_chart"), *rest]
+    return rest
 
 
 def _rule_candidates(scene: dict) -> list[dict]:
-    """도넛을 뺀 후보 (도넛이 생기기 전 candidates 그대로)."""
+    """도넛·꺾은선을 뺀 후보 (도넛이 생기기 전 candidates 그대로)."""
     t = scene.get("template")
     bullets = scene.get("bullets") or []
     n = len(bullets)

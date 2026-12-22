@@ -14,6 +14,7 @@ import { Cover } from "./Cover";
 import { DonutChart } from "./DonutChart";
 import { FanoutV4 } from "./FanoutV4";
 import { LabelRows } from "./LabelRows";
+import { LineChart } from "./LineChart";
 import { ListRed } from "./ListRed";
 import { TableV4 } from "./TableV4";
 import { Timeline } from "./Timeline";
@@ -36,6 +37,7 @@ const KINDS: Record<V4Kind, (p: V4Props) => ReactElement> = {
   big_numbers: BigNumbers,
   bar_chart: BarChart,
   donut_chart: DonutChart,
+  line_chart: LineChart,
   callout: Callout,
   timeline: Timeline,
   compare: Compare,
@@ -52,6 +54,7 @@ const DEFAULT_TRANSITION: Record<V4Kind, V4TransitionKind> = {
   big_numbers: "zoom-soft",
   bar_chart: "slide-left",
   donut_chart: "zoom-soft",
+  line_chart: "slide-left",
   callout: "zoom-soft",
   timeline: "slide-up",
   compare: "slide-left",

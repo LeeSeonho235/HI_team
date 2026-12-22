@@ -156,8 +156,15 @@ for (const name of files) {
 
 // 15. 글 한도: 서버 계약(v3 한도)을 통과한 샘플은 모두 v4 칸에 들어가야 한다 (필요하면 글자를 줄여서, textBudget.ts 의 v4*Step).
 const tb = await import(resolve(here, "../src/explainer/textBudget.ts"));
+const lineMod = await import(resolve(here, "../src/v4/lineLayout.ts"));
+const { boldEm } = await import(resolve(here, "../src/v4/fit.ts"));
+const lineFit = (points, subject) => {
+  const problems = lineMod.lineLayoutProblems(lineMod.lineLayout(points, { subject, em: boldEm }));
+  return problems.length === 0 ? { ok: true } : { ok: false, problems };
+};
 const fitOf = (v) => {
   switch (v.v4) {
+    case "line_chart": return lineFit(v.points, Boolean(v.lineSubject));
     case "columns": return tb.v4ColumnsStep(v.bullets);
     case "bento": return tb.v4BentoStep(v.bullets);
     case "list_red": return tb.v4ListRedStep(v.bullets);
@@ -243,6 +250,8 @@ const shownText = (v) => [
   ...(v.numbers ?? []).flatMap((x) => [x.caption]),
   ...(v.bars ?? []).flatMap((x) => [x.label, x.note]),
   ...(v.donuts ?? []).flatMap((x) => [x.label, x.note]),
+  ...(v.points ?? []).flatMap((x) => [x.label, x.num, x.unit]), // 꺾은선: 화면 숫자는 lineNum 으로 천 단위 쉼표만 더한다 (23번)
+  v.lineSubject,
 ];
 for (const name of files) {
   const props = JSON.parse(readFileSync(resolve(fixDir, `${name}.json`), "utf8"));
@@ -450,6 +459,118 @@ const { barSoftOf } = await import(resolve(here, "../src/v4/tokens.ts"));
 for (const [id, a] of Object.entries(V4_ACCENTS)) {
   check(`색 ${id}: 강조되지 않은 막대(end 40%)는 end 보다 옅음`, lum(barSoftOf(a)) > lum(a.end) && contrast(barSoftOf(a), V4.white) < contrast(a.end, V4.white), `${barSoftOf(a)} ${contrast(barSoftOf(a), V4.white).toFixed(2)}`);
 }
+
+// 23. 꺾은선 그래프 (line_chart): 시기별 수치 (server/media/v4_shape.py 와 같은 규칙, 모양 사례는 18번 shared 표)
+const LP = (labels, nums, unit) => labels.map((label, i) => ({ label, value: Number(nums[i].replace(/,/g, "")), num: nums[i], unit }));
+const Q4 = ["1분기", "2분기", "3분기", "4분기"];
+const ln = { ...base, template: "explain_lines", label: "02 · 분기별", title: "추이", bullets: ["1분기 문의 12건", "2분기 문의 18건", "3분기 문의 15건", "4분기 문의 31건"] };
+const lnV = adaptToV4(ln);
+check("꺾은선: 시기별 수치 -> line_chart (시기·값·원문 숫자·단위)", lnV?.v4 === "line_chart" && eqJ(lnV?.points, LP(Q4, ["12", "18", "15", "31"], "건")), JSON.stringify(lnV?.points));
+check("꺾은선: 공통 대상 글(문의)이 제목·라벨에 없으면 판에 표시", lnV?.lineSubject === "문의");
+check("꺾은선: 대상 글이 제목이나 라벨에 있으면 표시하지 않음 (띄어쓰기 무시)", adaptToV4({ ...ln, title: "문의가 늘었어요" })?.lineSubject === undefined && adaptToV4({ ...ln, label: "02 · 분기별 문의" })?.lineSubject === undefined && adaptToV4({ ...ln, bullets: ln.bullets.map((b) => b.replace("문의", "고객 문의")), title: "고객문의 추이" })?.lineSubject === undefined);
+check("꺾은선: 대상 글이 없으면 표시 없음", (() => { const v = adaptToV4({ ...ln, bullets: ["1분기 12건", "2분기 18건", "3분기 15건"] }); return v?.v4 === "line_chart" && v?.lineSubject === undefined; })());
+check("꺾은선: 1,250,000·소수는 원문 숫자 그대로", (() => {
+  const a = adaptToV4({ ...ln, bullets: ["2022년 매출 1,250,000원", "2023년 매출 1,480,000원", "2024년 매출 1,320,000원"] });
+  const b = adaptToV4({ ...ln, bullets: ["1주차 2.5시간", "2주차 3.8시간", "3주차 3.1시간"] });
+  return a?.v4 === "line_chart" && eqJ(a.points.map((p) => [p.num, p.value]), [["1,250,000", 1250000], ["1,480,000", 1480000], ["1,320,000", 1320000]]) && a.lineSubject === "매출"
+    && b?.v4 === "line_chart" && eqJ(b.points.map((p) => [p.num, p.value, p.unit]), [["2.5", 2.5, "시간"], ["3.8", 3.8, "시간"], ["3.1", 3.1, "시간"]]);
+})());
+check("꺾은선: 띄어 쓴 '1분기 12건'은 꺾은선, 붙여 쓴 '1분기12건'은 아님", lnV?.v4 === "line_chart" && adaptToV4({ ...ln, bullets: ["1분기12건", "2분기18건", "3분기15건"] })?.v4 !== "line_chart");
+check("꺾은선: 날짜(1월 10일·2월 12일·3월 15일)는 아님", adaptToV4({ ...ln, bullets: ["1월 10일", "2월 12일", "3월 15일"] })?.v4 !== "line_chart" && adaptToV4({ ...ln, bullets: ["1월 2주", "2월 3주", "3월 1주"] })?.v4 !== "line_chart");
+check("꺾은선: 단위가 단계면 아님 (1주차 3단계)", adaptToV4({ ...ln, bullets: ["1주차 3단계", "2주차 4단계", "3주차 5단계"] })?.v4 !== "line_chart");
+check("꺾은선: 2개짜리·5개짜리는 아님", adaptToV4({ ...ln, bullets: ["1분기 12건", "2분기 18건"] })?.v4 === "list_red" && adaptToV4({ ...ln, bullets: ["1월 1건", "2월 2건", "3월 3건", "4월 4건", "5월 5건"] })?.v4 !== "line_chart");
+// (예전 수치 읽기가 "1분기 30%"는 수치로 읽지 않아 도넛 조건이 아니다 -> 꺾은선. "1월 30%"는 도넛 조건)
+check("꺾은선: 합계 100%면 도넛 먼저 (v4Shape line_chart 여도)", adaptToV4({ ...ln, bullets: ["1월 30%", "2월 30%", "3월 40%"] })?.v4 === "donut_chart" && adaptToV4({ ...ln, bullets: ["1월 30%", "2월 30%", "3월 40%"], v4Shape: { kind: "line_chart" } })?.v4 === "donut_chart");
+check("꺾은선: v4Shape line_chart -> line_chart", adaptToV4({ ...ln, v4Shape: { kind: "line_chart" } })?.v4 === "line_chart");
+// 분기("1분기 12건")는 예전 수치 읽기로 막대가 안 되고(그래서 bento·columns), 월("1월 120명")은 막대였다
+const lnMonth = { ...ln, bullets: ["1월 120명", "2월 150명", "3월 180명"] };
+check("꺾은선: 꺾은선 전에 저장된 bar_chart·bento·columns·list_red 는 그대로", ["bento", "columns", "list_red"].every((k) => adaptToV4({ ...ln, v4Shape: { kind: k } })?.v4 === k && adaptToV4({ ...lnMonth, v4Shape: { kind: k } })?.v4 === k) && adaptToV4(lnMonth)?.v4 === "line_chart" && adaptToV4({ ...lnMonth, v4Shape: { kind: "bar_chart" } })?.v4 === "bar_chart" && adaptToV4({ ...lnMonth, v4Shape: { kind: "bar_chart" } })?.bars?.length === 3);
+const noLine = [three, { ...ln, bullets: ["가 12건", "나 18건", "다 15건"] }, { ...ln, bullets: ["1월 10일", "2월 12일", "3월 15일"] }, { ...ln, bullets: ["1주차 3단계", "2주차 4단계", "3주차 5단계"] }];
+check("꺾은선: v4Shape line_chart 인데 그릴 수 없으면 무시 (예전 규칙과 같음)", adaptToV4({ ...three, v4Shape: { kind: "line_chart" } })?.v4 === "columns" && noLine.every((x) => { const v = adaptToV4({ ...x, v4Shape: { kind: "line_chart" } })?.v4; return v !== "line_chart" && v === adaptToV4(x)?.v4; }));
+const tl = { ...base, template: "explain_table", label: "03 · 가입", title: "추이", bullets: ["1월", "2월", "3월"], columns: ["구분", "인원"], texts: [["신규 가입", "120명"], ["신규 가입", "150명"], ["신규 가입", "180명"]] };
+const tlV = adaptToV4(tl);
+check("꺾은선 표: 행 이름이 시기 + 같은 설명 칸 -> line_chart (대상 글 = 설명 칸)", tlV?.v4 === "line_chart" && eqJ(tlV?.points, LP(["1월", "2월", "3월"], ["120", "150", "180"], "명")) && tlV?.lineSubject === "신규 가입", JSON.stringify(tlV));
+check("꺾은선 표: 값 칸만 있으면 대상 글 = 값 열 이름", adaptToV4({ ...tl, columns: ["월", "신규 가입"], texts: [["120명"], ["150명"], ["180명"]] })?.lineSubject === "신규 가입");
+check("꺾은선 표: 저장된 table·bar_chart 는 그대로", adaptToV4({ ...tl, v4Shape: { kind: "table" } })?.v4 === "table" && adaptToV4({ ...tl, v4Shape: { kind: "bar_chart" } })?.v4 === "bar_chart");
+check("꺾은선 표: 설명 칸이 행마다 다르면 예전 규칙 (막대)", adaptToV4({ ...tl, texts: [["신규", "120명"], ["재가입", "150명"], ["신규", "180명"]] })?.v4 === "bar_chart");
+check("꺾은선 표: 날짜 값(10일)은 아님", adaptToV4({ ...tl, columns: ["구분", "날짜"], texts: [["마감", "10일"], ["마감", "12일"], ["마감", "15일"]] })?.v4 !== "line_chart");
+
+// 배치 (lineLayout.ts): 여러 모양의 값에서 숫자끼리·숫자와 선·점·판 가장자리가 겹치지 않는다 (같이 보일 수 있는 상태마다)
+const SHAPES_N = {
+  up: [10, 20, 30, 40], down: [40, 30, 20, 10], zig: [10, 40, 10, 40], zag: [40, 10, 40, 10], valley: [40, 10, 12, 40], peak: [10, 40, 38, 10],
+  steep: [1, 1000, 2, 999], flat: [100, 101, 102, 103], zero: [0, 5, 0, 10], tiny: [1, 2, 3, 4],
+};
+const NUMS = {
+  "건": (v) => String(v),
+  "원(긴 숫자)": (v) => (1250000 + v * 1000).toLocaleString("en-US"),
+  "원(쉼표 없는 긴 숫자)": (v) => String(1250000 + v * 1000),
+  "시간(소수)": (v) => (v / 10).toFixed(1),
+  "%": (v) => String(v),
+  "만원": (v) => String(v * 100),
+};
+const UNIT_OF = { "건": "건", "원(긴 숫자)": "원", "원(쉼표 없는 긴 숫자)": "원", "시간(소수)": "시간", "%": "%", "만원": "만원" };
+const LABELS = { 4: [["1분기", "2분기", "3분기", "4분기"], ["2021년", "2022년", "2023년", "2024년"], ["10주차", "11주차", "12주차", "13주차"]], 3: [["1월", "2월", "3월"], ["2022년도", "2023년도", "2024년도"], ["98일차", "99일차", "100일차"]] };
+const layoutBad = [];
+let layoutRuns = 0;
+for (const [shape, vals4] of Object.entries(SHAPES_N)) for (const n of [3, 4]) for (const labels of LABELS[n]) for (const [kind, numOf] of Object.entries(NUMS)) for (const subject of [false, true]) {
+  const vals = n === 3 ? vals4.slice(0, 3) : vals4;
+  if (new Set(vals).size < 2) continue;
+  const pts = vals.map((v, i) => { const num = numOf(v); return { label: labels[i], value: Number(num.replace(/,/g, "")), num, unit: UNIT_OF[kind] }; });
+  const probs = lineMod.lineLayoutProblems(lineMod.lineLayout(pts, { subject, em: boldEm }));
+  layoutRuns += 1;
+  if (probs.length) layoutBad.push(`${shape} n${n} ${labels[0]} ${kind} ${subject ? "대상글" : ""}: ${probs[0]}`);
+}
+check(`꺾은선 배치: ${layoutRuns}가지 (오르내림·꺾임·급경사·0·긴 숫자·소수·대상 글) 겹침·판 밖 없음`, layoutBad.length === 0, layoutBad.slice(0, 5).join(" | "));
+const Lsub = lineMod.lineLayout(LP(Q4, ["12", "18", "15", "31"], "건"), { subject: true, em: boldEm });
+const Lnone = lineMod.lineLayout(LP(Q4, ["12", "18", "15", "31"], "건"), { subject: false, em: boldEm });
+check("꺾은선 배치: 대상 글이 있으면 그래프 높이를 줄이고 숫자는 대상 글 아래", Lsub.topY > Lnone.topY && Lsub.topLimit >= lineMod.LINE.subject.top + lineMod.LINE.subject.lineH && Math.min(...Lsub.labels.map((l) => l.big.bottom - l.big.size)) >= Lsub.topLimit);
+check("꺾은선 배치: 세로축 0부터 (값 0 = 바닥선, 가장 큰 값 = topY)", (() => { const L = lineMod.lineLayout(LP(["1월", "2월", "3월"], ["0", "5", "10"], "건"), { subject: false, em: boldEm }); return L.ys[0] === lineMod.LINE.baseY && L.ys[2] === L.topY && Math.abs(L.ys[1] - (L.topY + lineMod.LINE.baseY) / 2) < 1e-9; })());
+check("꺾은선 배치: 숫자 크기는 본문 최소 이상", (() => { const { num } = lineMod.LINE; return num.small.min >= MIN_BODY && num.big.min >= MIN_BODY && lineMod.smallUnitOf(num.small.min) >= MIN_BODY && lineMod.bigUnitOf(num.big.min) >= MIN_BODY && lineMod.LINE.pill.font >= MIN_BODY && lineMod.LINE.subject.size >= MIN_BODY; })());
+check("꺾은선 숫자: 4자리 이상만 천 단위 쉼표, 원문 쉼표·소수는 그대로", ["1250000", "1,250,000", "1250.5", "999", "12", "3.5", "10000"].map(lineMod.lineNum).join(" ") === "1,250,000 1,250,000 1,250.5 999 12 3.5 10,000");
+
+// 움직임 (motion.ts lineTimes): 선 -> 점과 숫자 함께 -> 숫자 세기, 항목 시작부터 20프레임 안. 장면 끝 직전 항목도 끝나기 전에 다 보인다.
+const LM = M.line;
+check("꺾은선 움직임: 선 + 숫자 세기 20프레임 이하", LM.draw + LM.count <= 20 && LM.dot <= LM.count);
+const lineTimingBad = [];
+const timingCases = [
+  { n: 4, cues: [cue(0.8, "e1"), cue(2.0, "e2"), cue(3.2, "e3"), cue(4.4, "e4")], dur: 6 },
+  { n: 4, cues: [cue(1.0, "e1"), cue(1.0, "e2"), cue(1.05, "e3"), cue(1.1, "e4")], dur: 6 }, // 촘촘한 큐
+  { n: 4, cues: [cue(4.5, "e1"), cue(4.6, "e2"), cue(4.7, "e3"), cue(4.9, "e4")], dur: 5 }, // 장면 끝 직전
+  { n: 3, cues: [cue(0.5, "e1"), cue(2.9, "e2"), cue(2.95, "e3")], dur: 3 },
+  { n: 3, cues: [], dur: 5 }, // 큐 없음 (자리표시 10·16·22)
+  { n: 4, cues: [], dur: 4 },
+  { n: 4, cues: [cue(0.8, "e1"), cue(2.0, "e2"), cue(3.2, "e3"), cue(4.0, "e1")], dur: 6 }, // e4 큐 없음
+];
+for (const tc of timingCases) {
+  const starts = mo.appearStarts(tc.n, tc.cues, tc.dur);
+  const ts = mo.lineTimes(starts, tc.dur);
+  const end = Math.floor(tc.dur * 30) - M.exitFrames;
+  ts.forEach((t, i) => {
+    const tag = `${tc.n}개 ${tc.dur}초 [${tc.cues.map((c) => c.t).join(",")}] ${i + 1}번`;
+    if (t.at + LM.count > end) lineTimingBad.push(`${tag}: 숫자 세기가 퇴장 전에 안 끝남 (at ${t.at}, end ${end})`);
+    if (i > 0 && t.from !== Math.max(starts[i], ts[i - 1].at)) lineTimingBad.push(`${tag}: 앞 점에 닿기 전에 시작 (from ${t.from})`);
+    if (i === 0 && (t.from !== starts[0] || t.at !== starts[0])) lineTimingBad.push(`${tag}: 첫 점은 시작 시각에 바로`);
+    if (t.at - t.from > LM.draw) lineTimingBad.push(`${tag}: 선이 ${LM.draw}프레임보다 김`);
+    if (mo.lineDrawAt(t.at, t) !== 1 || mo.lineDotAt(t.at - 1, t) !== 0 || mo.lineDotAt(t.at + LM.dot, t) !== 1 || mo.lineCountAt(t.at - 1, t) !== 0 || mo.lineCountAt(t.at + LM.count, t) !== 1) lineTimingBad.push(`${tag}: 선이 닿을 때 점·숫자가 함께 시작하지 않음`);
+    if (i > 0 && t.from === starts[i] && t.at + LM.count - starts[i] > 20) lineTimingBad.push(`${tag}: 시작부터 20프레임 넘음`);
+  });
+}
+check("꺾은선 움직임: 선이 앞 점에서 이어지고, 닿을 때 점·숫자가 함께, 퇴장 전에 다 보임", lineTimingBad.length === 0, lineTimingBad.slice(0, 4).join(" | "));
+check("꺾은선 움직임: 큐 간격이 8프레임 이상이면 모든 항목이 시작부터 20프레임 안", (() => {
+  const ts = mo.lineTimes([24, 60, 96, 132], 6);
+  return ts.every((t, i) => t.at + LM.count - [24, 60, 96, 132][i] <= 20) && eq(mo.lineTimes([30, 38, 46, 54], 6).map((t) => t.at + LM.count - t.from), [12, 20, 20, 20]);
+})());
+let lineMono = true;
+for (const t of mo.lineTimes([24, 60, 96, 132], 6)) for (let f = 0; f < 200; f += 1) if (mo.lineDrawAt(f + 1, t) < mo.lineDrawAt(f, t) || mo.lineDotAt(f + 1, t) < mo.lineDotAt(f, t) || mo.lineCountAt(f + 1, t) < mo.lineCountAt(f, t)) lineMono = false;
+check("꺾은선 움직임: 선·점·숫자는 되돌아가지 않음 (튕김 없음)", lineMono);
+
+// 색 (tokens.ts V4_LINE): 선은 흰 판·아래 면(tint) 위에서 3:1 이상 (그래픽 요소 기준)
+const { V4_LINE, resolveV4Line } = await import(resolve(here, "../src/v4/tokens.ts"));
+for (const [id, a] of Object.entries(V4_ACCENTS)) {
+  const c = V4_LINE[id];
+  check(`색 ${id}: 꺾은선 선 흰 판·tint 위 3:1 이상`, Boolean(c) && contrast(c, V4.white) >= 3 && contrast(c, a.tint) >= 3, c ? `${c} ${contrast(c, V4.white).toFixed(2)} / ${contrast(c, a.tint).toFixed(2)}` : "없음");
+}
+check("색: 모르는 테마의 꺾은선 색은 lg_red", resolveV4Line("nope") === V4_LINE.lg_red && resolveV4Line(undefined) === V4_LINE.lg_red);
 
 if (failed > 0) {
   console.error(`\n${failed} failed`);

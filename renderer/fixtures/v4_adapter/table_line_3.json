@@ -1,0 +1,51 @@
+{
+  "template": "explain_table",
+  "title": "가입자가 꾸준히 늘었어요",
+  "label": "03 · 가입 추이",
+  "theme": "navy",
+  "columns": [
+    "구분",
+    "인원"
+  ],
+  "bullets": [
+    "1월",
+    "2월",
+    "3월"
+  ],
+  "texts": [
+    [
+      "신규 가입",
+      "120명"
+    ],
+    [
+      "신규 가입",
+      "150명"
+    ],
+    [
+      "신규 가입",
+      "180명"
+    ]
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 0.8,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.0,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.2,
+      "target": "e3",
+      "action": "highlight"
+    }
+  ]
+}

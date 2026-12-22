@@ -1,0 +1,39 @@
+{
+  "template": "explain_lines",
+  "title": "문의가 연말에 크게 늘었어요",
+  "label": "02 · 분기별 문의",
+  "theme": "navy",
+  "bullets": [
+    "1분기 12건",
+    "2분기 18건",
+    "3분기 15건",
+    "4분기 31건"
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6,
+  "slideIn": false,
+  "slideOut": false,
+  "layoutVersion": 4,
+  "cues": [
+    {
+      "t": 0.8,
+      "target": "e1",
+      "action": "highlight"
+    },
+    {
+      "t": 2.0,
+      "target": "e2",
+      "action": "highlight"
+    },
+    {
+      "t": 3.2,
+      "target": "e3",
+      "action": "highlight"
+    },
+    {
+      "t": 4.4,
+      "target": "e4",
+      "action": "highlight"
+    }
+  ]
+}
