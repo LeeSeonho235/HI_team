@@ -220,6 +220,9 @@ const ERROR_TEXT = {
   screen_invalid: '화면 글을 적용하지 못했어요. 새로고침한 뒤 다시 고쳐 주세요',
   assist_edit_invalid: '화면 글이 칸에 맞지 않아 만들지 못했어요. 화면 배치에서 글을 줄여 주세요',
   image_not_found: '이 장면의 사진을 찾지 못했어요. 새로고침한 뒤 다시 열어 주세요',
+  // 시청자 명단 (수강 현황 안, server/api/learning.py)
+  bad_viewers: '명단에 넣지 못했어요. 이메일 형식을 확인해 주세요',
+  viewers_too_many: '명단은 200명까지예요. 몇 명을 뺀 뒤 다시 넣어 주세요',
   // 진짜 실행 (관리자만)
   admin_required: '관리자만 할 수 있어요. 필요하면 관리자에게 알려 주세요',
   real_disabled: '지금은 소리 있는 영상을 만들 수 없어요. 관리자에게 알려 주세요',

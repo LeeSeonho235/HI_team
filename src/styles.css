@@ -1891,6 +1891,7 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
   color: var(--color-mute);
   font-size: var(--font-size-small);
   font-weight: 600;
+  white-space: nowrap; /* "나만 보/기"처럼 끊기지 않게 늘 한 줄 (좁으면 아래에서 여백·그림 글자를 줄인다) */
   transition: color var(--switch-duration) var(--ease-out-soft);
 }
 
@@ -1911,16 +1912,22 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
   .share-toggle button { transition: none; }
 }
 
-/* 휴대폰 폭: 세 칸이 넘치지 않게 칸 안 여백을 줄이고, 아주 좁으면(360px 이하) 그림 글자를 뺀다 */
+/* 휴대폰 폭: 세 칸이 넘치지 않게 칸 안 여백을 줄이고, 400px 이하에서는 그림 글자를 빼고 글자만 남긴다.
+   한 줄에 필요한 폭(Pretendard 14px): 그림 글자 있음 여백 10px 281px, 글자만 여백 10px 221px, 여백 8px 209px.
+   카드 안 폭은 화면 폭 - 80px 이고, 세로 스크롤바(15px)가 자리를 차지하면 그만큼 더 좁다 (미디어 쿼리 폭에는 스크롤바가 들어간다).
+   그래서 그림 글자는 401px + 스크롤바(카드 안 306px)에서도 25px 이상 남을 때만 둔다 (예전 360px 기준은 375px + 스크롤바에서 넘쳤다) */
 @media (max-width: 480px) {
   .share-toggle button,
   .share-toggle button:active { padding: 0 10px; gap: 3px; }
 }
 
+@media (max-width: 400px) {
+  .share-toggle .share-icon { display: none; }
+}
+
 @media (max-width: 360px) {
   .share-toggle button,
   .share-toggle button:active { padding: 0 8px; }
-  .share-toggle .share-icon { display: none; }
 }
 
 /* 고른 공개 범위의 뜻 한 줄 */
@@ -2004,6 +2011,18 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
 .copy-link-manual input {
   width: min(100%, 34em);
   font-size: var(--font-size-small);
+}
+
+/* 여러 줄로 보여 줄 때 (수강 현황의 [안 본 사람 이메일 복사]) */
+.copy-link-manual textarea {
+  box-sizing: border-box;
+  width: min(100%, 34em);
+  padding: 8px 10px;
+  border: 1px solid var(--color-hairline);
+  border-radius: 12px;
+  font: inherit;
+  font-size: var(--font-size-small);
+  resize: vertical;
 }
 
 /* 스위치 아래 설명: 스위치 왼쪽 끝(영상 왼쪽 선)에 맞춘다. 버튼 글자 시작에 맞춰 들여 쓰면 보이지 않는 선이라 어중간해 보였다 */

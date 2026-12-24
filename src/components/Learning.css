@@ -160,6 +160,9 @@
 }
 
 .learning-report {
+  /* 표 칸의 안쪽 여백(글자가 시작하는 곳). 시청자 명단의 요약·버튼·안내 글도 이 값만큼 들여 표의 글자와 맞춘다 (아래 .is-viewers) */
+  --learning-text-x: 10px;
+  --learning-box-x: 10px; /* 색 상자(나만 보기 경고)의 안쪽 여백: 상자는 표의 줄처럼 왼쪽 끝에서 시작하고 안의 글자를 표의 글자와 맞춘다 */
   margin-top: 8px;
   overflow-x: auto;
 }
@@ -172,7 +175,7 @@
 
 .learning-report th,
 .learning-report td {
-  padding: 8px 10px;
+  padding: 8px var(--learning-text-x);
   border-bottom: 1px solid var(--color-hairline);
   text-align: left;
   white-space: nowrap;
@@ -181,4 +184,339 @@
 .learning-report th {
   color: var(--color-mute);
   font-weight: 600;
+}
+
+/* 수강 현황의 수강자 칸: 긴 이메일은 칸 안에서 줄을 바꾼다 (다른 칸은 예전처럼 한 줄) */
+.learning-report td.learning-user {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 시청자 명단 ([수강 현황] 안, 로그인이 켜진 서버만). 안내 글은 단어 중간에서 끊지 않는다 (긴 이메일만 그 안에서 끊는다) */
+.learning-viewers-warn,
+.learning-viewers-summary,
+.learning-viewers-hint,
+.learning-viewers-help,
+.learning-viewers-invalid,
+.learning-viewers-start,
+.learning-viewers-count,
+.learning-viewers .error-text,
+.learning-toast-text {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* 요약·버튼 줄·안내 글을 표의 글자와 같은 곳에서 시작한다 (PC 10px, 휴대폰 카드 0) */
+.learning-viewers-summary,
+.learning-viewers-actions,
+.learning-viewers-hint,
+.learning-report.is-viewers > p {
+  padding-inline: var(--learning-text-x);
+}
+
+.learning-viewers-warn {
+  margin: 4px 0 10px;
+  padding: 8px var(--learning-box-x);
+  border-radius: 12px;
+  background: var(--color-warn-bg);
+  color: var(--color-warn-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.learning-viewers-summary {
+  margin: 4px 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.learning-viewers-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 복사가 막혀 직접 복사 칸이 열리면 그 줄을 다 쓴다 */
+.learning-viewers-actions .copy-link:has(.copy-link-manual) {
+  flex-basis: 100%;
+}
+
+.learning-viewers-count {
+  font-size: 13px;
+}
+
+.learning-viewers-hint {
+  margin: 8px 0 4px;
+  font-size: 13px;
+}
+
+.learning-viewers-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: 14px;
+}
+
+.learning-viewers-paste {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 12px var(--learning-text-x); /* 바탕과 같은 회색이라 상자가 보이지 않으므로 안의 글자를 표의 글자에 맞춘다 */
+  border-radius: 12px;
+  background: var(--color-surface-card);
+}
+
+.learning-viewers-label {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.learning-viewers-paste textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 6em;
+  padding: 10px 12px;
+  border: 1px solid var(--color-hairline);
+  border-radius: 12px;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.learning-viewers-paste textarea:focus-visible {
+  border-color: var(--color-field-focus);
+  outline: none;
+}
+
+.learning-viewers-help,
+.learning-viewers-invalid {
+  margin: 0;
+  font-size: 13px;
+}
+
+.learning-viewers-invalid {
+  color: var(--color-error);
+}
+
+/* 넣기·빼기 결과와 오류: 수강 현황 칸 안에서 화면 아래쪽에 붙는다 (sticky). 긴 목록 어디에서 눌러도 스크롤 없이 보이고,
+   수강 현황 칸 밖(영상·재생바) 위로는 올라가지 않는다. 자리는 표 아래에 따로 있어 끝까지 내리면 아무것도 가리지 않는다.
+   position: fixed 는 결과 카드에 남는 transform 에 갇히므로 쓰지 않는다 (styles.css .player.is-cover 참고).
+   빈 곳은 눌러도 아래 표로 가고(pointer-events), role=status·alert 칸은 비어 있어도 그려 둔다 (높이 0).
+   화면 끝과의 사이는 안내 상자의 아래 여백으로 둔다 (sticky 의 bottom 으로 두면 표 끝이 화면 끝과 맞을 때 마지막 줄을 조금 가린다).
+   flex 라서 상자의 여백이 칸 밖으로 겹쳐 나가지 않는다 */
+.learning-toast-dock {
+  position: sticky;
+  bottom: env(safe-area-inset-bottom, 0px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+
+.learning-toast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: min(100%, 560px);
+  margin: var(--space-2) 0 var(--space-3);
+  padding: 8px 8px 8px 16px;
+  border-radius: 12px;
+  background: var(--color-ink);
+  color: var(--color-on-dark);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  pointer-events: auto;
+}
+
+.learning-toast-text {
+  flex: 1 1 16em; /* 휴대폰 폭에서는 버튼을 다음 줄로 내려 글이 줄 전체를 쓴다 (이메일이 중간에서 끊기지 않게) */
+  min-width: 0;
+  padding: 4px 0;
+}
+
+.learning-toast-button,
+.learning-toast-button:active {
+  flex: none;
+  min-height: 32px;
+  margin-left: auto;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.learning-toast-button:disabled {
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+}
+
+/* 오류: 닫거나 다음 동작을 할 때까지 남는다. 흰 상자에 빨간 글자 */
+.learning-toast.is-error {
+  border: 1px solid var(--color-error);
+  background: var(--color-canvas);
+  color: var(--color-error);
+}
+
+.learning-toast.is-error .learning-toast-button {
+  border-color: var(--color-hairline);
+  color: var(--color-ink);
+}
+
+/* 상태: 아직 안 봄(버건디), 보는 중(회색), 완료(초록) */
+.learning-state {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.learning-state.is-not_yet {
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+}
+
+.learning-state.is-watching {
+  background: var(--color-canvas);
+  box-shadow: inset 0 0 0 1px var(--color-hairline); /* 회색 바탕 위에서도 보이게 흰 알약 + 테두리 */
+  color: var(--color-body);
+}
+
+.learning-state.is-done {
+  background: var(--color-success-pale);
+  color: var(--color-success);
+}
+
+.learning-report td.learning-row-action {
+  text-align: right;
+}
+
+.learning-row-button,
+.learning-row-button:active {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--color-hairline);
+  background: var(--color-canvas);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.learning-report .learning-others-head th {
+  padding-top: 18px;
+  color: var(--color-ink);
+  font-weight: 700;
+}
+
+.learning-tag,
+.learning-nowrap {
+  white-space: nowrap;
+}
+
+.learning-tag {
+  font-size: 13px;
+}
+
+/* [명단에 추가] [명단 등록]: [안 본 사람 이메일 복사]와 같은 흰 테두리 버튼 (회색 바탕의 chip 은 글자만 보였다) */
+.learning-outline-button,
+.learning-outline-button:active {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--color-hairline);
+  background: var(--color-canvas);
+  font-size: var(--font-size-small);
+}
+
+.learning-outline-button:disabled {
+  background: var(--color-canvas);
+}
+
+.learning-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* 휴대폰 폭: 표를 사람마다 카드로 (첫 줄 이메일, 둘째 줄 상태 · 본 곳 · 확인 문제 · 마지막, 버튼은 오른쪽). 옆으로 넘치지 않게 한다 */
+@media (max-width: 480px) {
+  .learning-report {
+    --learning-text-x: 0px; /* 카드의 글자는 왼쪽 끝에서 시작한다 */
+    --learning-box-x: 12px;
+    overflow-x: visible;
+  }
+
+  .learning-table,
+  .learning-table tbody,
+  .learning-table tr,
+  .learning-table th,
+  .learning-table td {
+    display: block;
+  }
+
+  .learning-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .learning-table tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .learning-report .learning-table th,
+  .learning-report .learning-table td {
+    padding: 0;
+    border-bottom: 0;
+    white-space: normal;
+  }
+
+  .learning-report .learning-table td.learning-user {
+    flex: 1 1 100%;
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+
+  .learning-table td[data-label]::before {
+    content: attr(data-label) ' ';
+    color: var(--color-mute);
+  }
+
+  .learning-table td.is-empty,
+  .learning-table td.learning-row-action:empty {
+    display: none;
+  }
+
+  .learning-report .learning-table td.learning-row-action {
+    margin-left: auto;
+  }
+
+  .learning-report .learning-others-head th {
+    padding-top: 8px;
+  }
 }

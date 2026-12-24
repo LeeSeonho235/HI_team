@@ -206,7 +206,8 @@ LINK_BLOCKED_GET = ("scenes", "scenes/1/stage", "scenes/1/image", "pronunciation
 LINK_BLOCKED_POST = (("scenes/1/check", {"script": "x"}), ("scenes/1/edit", {"script": "x"}), ("scenes/1/speak", {"text": "x"}),
                      ("scenes/1/assist", {"text": "x"}), ("visibility", {"visibility": "private"}), ("name", {"name": "x"}),
                      ("learning", {"quiz": False}), ("lectures/1/translate", {"lang": "en"}), ("retry", {}), ("cancel", {}), ("approve", {}),
-                     ("pronunciation", {}), ("pronunciation/check", {}), ("real-estimate", {}))  # fmt: skip
+                     ("pronunciation", {}), ("pronunciation/check", {}), ("real-estimate", {}),
+                     ("learning/viewers", {"add": ["carol@example.com"]}), ("learning/viewers", {"remove": "carol@example.com"}))  # fmt: skip
 
 
 def test_link_receiver_gets_the_same_404_as_a_missing_job_for_everything_else(tmp_path):

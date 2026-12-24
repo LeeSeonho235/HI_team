@@ -122,6 +122,8 @@ ERROR_MESSAGES = {
     # 수강 (api/learning.py)
     "bad_learning": "수강 설정이나 기록 값이 올바르지 않습니다",
     "question_not_found": "확인 문제를 찾을 수 없습니다",
+    "bad_viewers": "시청자 명단 값이 올바르지 않습니다 (이메일 형식인지 확인하세요)",
+    "viewers_too_many": "시청자 명단은 200명까지 넣을 수 있습니다",
     # 로그인 (api/auth.py, AUTH_REQUIRED 가 켜졌을 때만)
     "login_required": "로그인이 필요합니다",
     "invalid_token": "로그인 정보가 올바르지 않거나 만료됐습니다. 다시 로그인하세요",
@@ -151,7 +153,7 @@ STATUS_CODES = {
     "bad_placement": 400, "image_not_found": 404,
     "approve_body_too_large": 413,
     "not_cancellable": 409, "not_deletable": 409, "not_retryable": 409, "thumb_not_found": 404, "preview_not_found": 404, "bad_name": 400, "not_renamable": 409,
-    "bad_learning": 400, "question_not_found": 404,
+    "bad_learning": 400, "question_not_found": 404, "bad_viewers": 400, "viewers_too_many": 400,
     "login_required": 401, "invalid_token": 401, "forbidden": 403,
 }  # fmt: skip
 

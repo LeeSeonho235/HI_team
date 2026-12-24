@@ -282,7 +282,8 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
               </VideoPlayer>
             )
             return isExample ? player() : (
-              <LearningLayer key={`${job.job_id}:${lecture.n}:${lecture.video_version || ''}`} jobId={job.job_id} lecture={lecture} chapters={lecture.chapters}>
+              <LearningLayer key={`${job.job_id}:${lecture.n}:${lecture.video_version || ''}`} jobId={job.job_id} lecture={lecture} chapters={lecture.chapters}
+                visibility={vis} owner={job.owner}>
                 {player}
               </LearningLayer>
             )

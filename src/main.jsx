@@ -19,13 +19,16 @@ import TopNav from './components/TopNav.jsx'
 // 가짜 모드에서 주소 끝(#…)이 없거나 모르는 값이면 대본 수정 미리 보기를 연다 (로그인 화면·서버 설정을 거치지 않는다).
 // 가짜 모드에서 원래 앱 화면이 필요하면 주소 끝에 #app. 가짜 모드가 아닌 빌드(공개 사이트)는 이 줄과 상관없다.
 // 링크 공개 (docs/visibility/README.md): #link-owner-demo 는 만든 사람의 결과 화면(🔗 링크 공개 + [링크 복사]), #link-viewer-demo 는 링크로 받은 사람의 결과 화면.
+// 시청자 명단 (docs/visibility/README.md "시청자 명단"): #viewer-list-demo 는 링크 공개 + 명단 20명(완료 12·보는 중 3·안 봄 5)과 명단 외,
+// #viewer-list-private-demo 는 나만 보기인데 명단이 있을 때의 경고, #viewer-list-empty-demo 는 명단이 없을 때. [수강 현황]을 누른다 (가짜 응답: lib/learningFake.js)
 // 로그인 화면은 주소의 #job 을 읽으므로 해시 대신 ?demo=login (예: ?demo=login#job=<32자리>). 카카오톡 안내는 브라우저 이름에 KAKAOTALK 이 있을 때만 보인다
 const FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'
 const QUERY_DEMO = FAKE && new URLSearchParams(window.location.search).get('demo') === 'login' ? 'login' : null
-const DEMO = FAKE && (QUERY_DEMO || { '#scene-edit-demo': 'edit', '#scene-edit-error': 'edit', '#scene-edit-locked': 'edit', '#result-demo': 'result', '#final-demo': 'final', '#example-demo': 'example', '#mypage-demo': 'mine', '#glossary-demo': 'glossary', '#link-owner-demo': 'link-owner', '#link-viewer-demo': 'link-viewer' }[window.location.hash]
+const DEMO = FAKE && (QUERY_DEMO || { '#scene-edit-demo': 'edit', '#scene-edit-error': 'edit', '#scene-edit-locked': 'edit', '#result-demo': 'result', '#final-demo': 'final', '#example-demo': 'example', '#mypage-demo': 'mine', '#glossary-demo': 'glossary', '#link-owner-demo': 'link-owner', '#link-viewer-demo': 'link-viewer', '#viewer-list-demo': 'viewers', '#viewer-list-private-demo': 'viewers-private', '#viewer-list-empty-demo': 'viewers-empty' }[window.location.hash]
   || (window.location.hash === '#app' ? null : 'edit'))
 const FAKE_VIDEO = import.meta.env.VITE_SCENE_EDIT_FAKE_VIDEO
-const DEMO_HASHES = ['#scene-edit-demo', '#scene-edit-error', '#scene-edit-locked', '#result-demo', '#final-demo', '#example-demo', '#mypage-demo', '#glossary-demo', '#link-owner-demo', '#link-viewer-demo']
+const DEMO_HASHES = ['#scene-edit-demo', '#scene-edit-error', '#scene-edit-locked', '#result-demo', '#final-demo', '#example-demo', '#mypage-demo', '#glossary-demo', '#link-owner-demo', '#link-viewer-demo',
+  '#viewer-list-demo', '#viewer-list-private-demo', '#viewer-list-empty-demo']
 // 미리 보기 주소는 처음 불러올 때만 읽으므로, 열린 화면에서 주소 끝(#…)만 바꿔 미리 보기로 들어가거나 나올 때는 새로 불러온다
 if (FAKE) {
   window.addEventListener('hashchange', () => {
@@ -89,10 +92,20 @@ function demoLinkJob(owner) {
     result: { ...base.result, pptx: { slides: 7, url: `/api/jobs/${'c'.repeat(32)}/deck.pptx` } } }
 }
 
+// 시청자 명단 미리 보기: 만든 사람의 결과 화면. 작업 번호가 demo-viewers 로 시작하면 api.js 가 수강 응답을 가짜(lib/learningFake.js)로 준다
+function demoViewerJob(kind) {
+  const base = demoJob()
+  return { ...base, job_id: kind === 'viewers' ? 'demo-viewers' : `demo-${kind}`, name: '신입 온보딩 안내', visibility: kind === 'viewers-private' ? 'private' : 'link',
+    owner: 'me@example.com', can_edit: true }
+}
+
 function demo() {
   if (DEMO === 'login') return <LoginPanel forbidden={false} signup google />
   if (DEMO === 'link-owner' || DEMO === 'link-viewer') {
     return <ResultPanel job={demoLinkJob(DEMO === 'link-owner')} onNew={() => { window.location.href = window.location.pathname }} onRefresh={() => {}} />
+  }
+  if (DEMO === 'viewers' || DEMO === 'viewers-private' || DEMO === 'viewers-empty') {
+    return <ResultPanel job={demoViewerJob(DEMO)} onNew={() => { window.location.href = window.location.pathname }} onRefresh={() => {}} />
   }
   if (DEMO === 'mine') return <DemoMine />
   if (DEMO === 'glossary') return <GlossaryPage onBack={() => { window.location.href = window.location.pathname }} />
