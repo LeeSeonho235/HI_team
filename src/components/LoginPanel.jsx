@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { MIN_PASSWORD, clearAuthNotice, getAuthNotice, signIn, signInWithGoogle, signOut, signUp } from '../auth'
-import { authErrorText } from '../lib/authUi'
+import { authErrorText, isKakaoInApp, kakaoExternalUrl, returnJobHash } from '../lib/authUi'
+import CopyLink from './CopyLink'
 
 const GoogleLogo = () => (
   <svg className="google-logo" width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
@@ -13,6 +14,9 @@ const GoogleLogo = () => (
 
 // 로그인 화면: Google 로 계속하기(google, 서버 설정에 supabase 주소가 있을 때만) + 이메일·비밀번호. signup(서버의 AUTH_OPEN_SIGNUP)이 켜졌을 때만 가입으로 바꾸는 링크가 보인다.
 // forbidden 이면 로그인은 됐지만 허용 목록에 없는 계정이라 안내와 로그아웃만 보여 준다.
+// 받은 영상 주소(#job=…)로 들어왔으면 "로그인하면 받은 영상이 바로 열려요" (로그인 뒤 돌아오기: auth.js, docs/visibility/README.md).
+// 카카오톡 안의 브라우저에서는 구글이 로그인을 막으므로(403 disallowed_useragent) 안내와 [다른 브라우저로 열기]·[주소 복사]를 보여 주고,
+// [Google로 계속하기]는 구글로 가지 않고 다른 브라우저로 연다 (이메일 로그인은 그대로 된다)
 // domains(서버의 ALLOWED_EMAIL_DOMAINS)가 있으면 가입 화면에 어느 회사 이메일로 가입하는지 한 줄로 알려 준다 (막는 것은 서버가 한다).
 export default function LoginPanel({ forbidden, signup = false, google = false, domains = [] }) {
   const [mode, setMode] = useState('login') // 'login' | 'signup'
@@ -32,6 +36,10 @@ export default function LoginPanel({ forbidden, signup = false, google = false, 
   }, [])
 
   const signingUp = signup && mode === 'signup'
+  const linkedJob = returnJobHash(window.location.hash) // 받은 영상 주소로 들어왔다 ('' 이 아니면)
+  const inKakao = google && isKakaoInApp(navigator.userAgent)
+  const here = window.location.origin + window.location.pathname + linkedJob // 다른 브라우저에서 열 주소 (로그인 코드 등 ?… 는 뺀다)
+  const kakaoOut = inKakao ? kakaoExternalUrl(window.location.href, window.location.origin) : ''
 
   function switchMode(next) {
     setMode(next)
@@ -43,6 +51,10 @@ export default function LoginPanel({ forbidden, signup = false, google = false, 
   }
 
   async function googleLogin() {
+    if (inKakao) { // 카카오톡 안에서는 구글이 막는다: 다른 브라우저로 이 주소(받은 영상 포함)를 연다
+      if (kakaoOut) window.location.href = kakaoOut
+      return
+    }
     setError('')
     clearAuthNotice()
     setGoogleBusy(true)
@@ -94,6 +106,7 @@ export default function LoginPanel({ forbidden, signup = false, google = false, 
       <section className="panel login-panel" aria-labelledby="login-title">
         <h2 id="login-title" className="panel-title">메일을 확인해 주세요</h2>
         <p className="muted">메일의 인증 링크를 눌러 주세요. 인증이 끝나면 이 화면에서 로그인할 수 있어요.</p>
+        {linkedJob && <p className="muted login-link-note">이 브라우저에서 인증하면 받은 영상이 바로 열려요. 다른 기기나 앱에서 인증했다면 받은 링크를 다시 열어 주세요.</p>}
         <div className="actions">
           <button type="button" className="primary" onClick={() => switchMode('login')}>로그인 화면으로</button>
         </div>
@@ -107,6 +120,16 @@ export default function LoginPanel({ forbidden, signup = false, google = false, 
         <p className="login-brand-name">교육 영상 스튜디오</p>
         <p className="login-brand-sub">문서나 PPT를 올리면 설명 영상이 만들어져요</p>
       </div>
+      {linkedJob && <p className="login-link-hint" role="note">로그인하면 받은 영상이 바로 열려요</p>}
+      {inKakao && (
+        <div className="login-inapp" role="note" aria-labelledby="login-inapp-title">
+          <p id="login-inapp-title" className="login-inapp-title">카카오톡 안에서는 Google 로그인이 막혀요</p>
+          <p className="muted login-inapp-text">다른 브라우저(크롬, 사파리 등)로 열거나, 아래에서 이메일로 로그인해 주세요.</p>
+          {kakaoOut && <a className="button-link login-inapp-open" href={kakaoOut}>다른 브라우저로 열기</a>}
+          <p className="muted login-inapp-text">열리지 않으면 화면 구석의 ⋮ 또는 ··· 메뉴에서 &lsquo;다른 브라우저로 열기&rsquo;를 누르거나, 주소를 복사해 브라우저에 붙여 넣어 주세요.</p>
+          <CopyLink url={here} label="주소 복사" doneText="주소를 복사했어요" />
+        </div>
+      )}
       {google && (
         <>
           <button type="button" className="google-button" onClick={googleLogin} disabled={busyAny}>

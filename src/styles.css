@@ -1784,6 +1784,7 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
 
 /* 공개 범위 (docs/visibility/README.md): 카드의 공개 표시와 만든 사람 이메일 (긴 이메일은 한 줄로 줄인다) */
 .pin-share-private { color: var(--color-mute); } /* 마이페이지 "나만 보기" */
+.pin-share-link { color: var(--color-mute); } /* 마이페이지 "링크 공개" (🔗, 둘러보기에는 나오지 않는다) */
 .pin-owner {
   display: block;
   overflow: hidden;
@@ -1802,7 +1803,7 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
   margin-left: auto; /* 좁은 화면에서 제목 아래로 내려가도 오른쪽에 붙게 */
 }
 
-/* 영상 바로 아래 왼쪽: [🔒 나만 보기 | 🌐 전체 공개] 토글(만든 사람·관리자), 그 아래 설명 한 줄.
+/* 영상 바로 아래 왼쪽: [🔒 나만 보기 | 🔗 링크 공개 | 🌐 전체 공개] 토글(만든 사람·관리자), 그 아래 고른 범위의 설명 한 줄, [링크 복사], 만든 사람.
    다른 사람의 영상은 공개 알약 아래에 만든 사람 */
 .share-bar {
   display: flex;
@@ -1849,7 +1850,8 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
 .share-toggle {
   position: relative;
   display: inline-grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr); /* 나만 보기 | 링크 공개 | 전체 공개 */
+  max-width: 100%;
   padding: var(--space-1);
   border-radius: var(--radius-pill);
   background: var(--color-surface-pressed);
@@ -1860,7 +1862,7 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
   top: var(--space-1);
   bottom: var(--space-1);
   left: var(--space-1);
-  width: calc((100% - 2 * var(--space-1)) / 2);
+  width: calc((100% - 2 * var(--space-1)) / 3);
   border-radius: var(--radius-pill);
   background: var(--color-canvas);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
@@ -1869,6 +1871,10 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
 
 .share-toggle[data-active='1'] .share-indicator {
   transform: translateX(100%);
+}
+
+.share-toggle[data-active='2'] .share-indicator {
+  transform: translateX(200%);
 }
 
 .share-toggle button,
@@ -1903,6 +1909,101 @@ button.gallery-pager-btn:disabled { border-color: var(--color-hairline); backgro
 @media (prefers-reduced-motion: reduce) {
   .share-indicator,
   .share-toggle button { transition: none; }
+}
+
+/* 휴대폰 폭: 세 칸이 넘치지 않게 칸 안 여백을 줄이고, 아주 좁으면(360px 이하) 그림 글자를 뺀다 */
+@media (max-width: 480px) {
+  .share-toggle button,
+  .share-toggle button:active { padding: 0 10px; gap: 3px; }
+}
+
+@media (max-width: 360px) {
+  .share-toggle button,
+  .share-toggle button:active { padding: 0 8px; }
+  .share-toggle .share-icon { display: none; }
+}
+
+/* 고른 공개 범위의 뜻 한 줄 */
+.share-hint {
+  max-width: 34em;
+}
+
+/* 링크 공개에서 새로 넣은 안내 글은 단어 중간에서 끊지 않는다 (한글도 띄어쓰기에서만 줄바꿈).
+   긴 주소·이메일처럼 한 덩어리가 줄보다 길 때만 그 안에서 끊어 넘치지 않게 한다 */
+.share-hint,
+.copy-link-manual,
+.login-link-hint,
+.login-link-note,
+.login-inapp,
+.job-unavailable {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* 주소(#job=…)로 연 영상을 열 수 없을 때 (JobUnavailable.jsx): 만들기 화면 대신 제목, 확인할 내용 두 줄, [첫 화면으로] */
+.job-unavailable {
+  max-width: 560px;
+  margin: var(--space-6) auto 0;
+}
+
+.job-unavailable-text {
+  margin: 0 0 var(--space-2);
+}
+
+.job-unavailable .actions {
+  margin-top: var(--space-4);
+}
+
+/* [링크 복사] (CopyLink.jsx): 작은 테두리 버튼 + 오른쪽에 "링크를 복사했어요". 복사가 막히면 아래에 주소 칸 */
+.copy-link {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: 100%;
+}
+
+.copy-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.copy-link-button,
+.copy-link-button:active {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+.copy-link-done {
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  color: var(--color-primary-pressed);
+}
+
+.copy-link-done:empty {
+  display: none;
+}
+
+.copy-link-manual {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-size-small);
+}
+
+.copy-link-manual input {
+  width: min(100%, 34em);
+  font-size: var(--font-size-small);
 }
 
 /* 스위치 아래 설명: 스위치 왼쪽 끝(영상 왼쪽 선)에 맞춘다. 버튼 글자 시작에 맞춰 들여 쓰면 보이지 않는 선이라 어중간해 보였다 */
@@ -3472,6 +3573,46 @@ button.ghost.pron-remove {
 .login-brand-sub {
   margin: var(--space-2) 0 0;
   color: var(--color-mute);
+}
+
+/* 받은 영상 주소로 들어왔을 때: "로그인하면 받은 영상이 바로 열려요" */
+.login-link-hint {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--color-primary-pale);
+  color: var(--color-primary-pressed);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* 카카오톡 안의 브라우저: 구글 로그인이 막힌다는 안내, [다른 브라우저로 열기], [주소 복사] */
+.login-inapp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius);
+  background: var(--color-canvas);
+}
+
+.login-inapp p {
+  margin: 0;
+}
+
+.login-inapp-title {
+  font-weight: 700;
+  color: var(--color-ink);
+}
+
+.login-inapp-text {
+  font-size: var(--font-size-small);
+}
+
+.login-inapp-open {
+  align-self: flex-start;
 }
 
 .google-button,

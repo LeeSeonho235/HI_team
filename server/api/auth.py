@@ -37,13 +37,17 @@ JWKS_MAX_BYTES = 64 * 1024
 AUDIENCE = "authenticated"
 PUBLIC = "public"  # job.json 의 visibility 값(예전에는 owner 값): 로그인한 허용 사용자 누구나 볼 수 있다 (docs/visibility/README.md)
 PRIVATE = "private"  # job.json 의 visibility 값: 소유자와 관리자만 (없을 때의 기본)
-VISIBILITIES = (PRIVATE, PUBLIC)
+LINK = "link"  # job.json 의 visibility 값: 주소(#job=…)를 아는 로그인한 허용 사용자가 영상·자막·확인 문제·자기 수강 기록만 (목록에는 안 나온다)
+VISIBILITIES = (PRIVATE, LINK, PUBLIC)
 PUBLIC_PATHS = ("/api/health", "/api/config")
 # scenes/N/image: 화면 배치 편집 화면의 장면 사진 (<img> 라 헤더를 못 보낸다, api/scene_layout.py)
 MEDIA_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})/(?:lectures/[0-9]{1,3}/(?:video|preview\.jpg|subtitles\.(?:en\.)?(?:vtt|srt))|scenes/[0-9]{1,3}/image|deck\.pptx|thumb)$")
 JOB_PATH_RE = re.compile(r"^/api/jobs/([0-9a-f]{32})(?:/.*)?$")
 # 수강 기록·퀴즈 답(api/learning.py): 영상을 볼 수 있는 사람이면 POST 도 된다 (편집 권한이 아니라 보기 권한)
 LEARN_POST_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/lectures/[0-9]{1,3}/(?:watch|quiz/answer)$")
+# 링크 공개(visibility: link) 작업을 주소로 받은 사람이 부를 수 있는 GET: 상태, 썸네일, 영상, 재생바 미리보기, 자막(한국어·영어), 수강 화면(설정·문제·내 기록).
+# 대본(scenes), 장면 사진, 목차, 원본 자료, 읽는 법, PPT, 번역 요청 결과, 수강 현황은 여기 없으므로 막힌다 (docs/visibility/README.md)
+LINK_VIEW_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}(?:/thumb|/lectures/[0-9]{1,3}/(?:video|preview\.jpg|subtitles\.(?:en\.)?(?:vtt|srt)|learn))?$")
 REAL_PATH_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/real-(?:estimate|approve)$")
 _SIGNABLE_RE = re.compile(r"^/api/jobs/[0-9a-f]{32}/(?:lectures/[0-9]{1,3}/(?:video|preview\.jpg|subtitles\.(?:en\.)?(?:vtt|srt))|scenes/[0-9]{1,3}/image|deck\.pptx|thumb)$")
 Fetch = Callable[[], dict]
@@ -212,8 +216,13 @@ def is_public(meta: dict) -> bool:
     return meta.get("visibility") == PUBLIC or meta.get("owner") == PUBLIC
 
 
+def is_link(meta: dict) -> bool:
+    """링크 공개한 작업. 전체 공개(예전 방식 owner: public 포함)가 먼저다."""
+    return meta.get("visibility") == LINK and not is_public(meta)
+
+
 def visibility_of(meta: dict) -> str:
-    return PUBLIC if is_public(meta) else PRIVATE
+    return PUBLIC if is_public(meta) else LINK if is_link(meta) else PRIVATE
 
 
 def can_view(meta: dict, p: Principal) -> bool:
@@ -272,7 +281,10 @@ class AuthGate:
         # 보기: 상태와 영상·자막. 전체 공개한 작업은 GET 전부(대본, 목차, 읽는 법, PPT, 원본 자료). 그 밖은 편집 권한
         viewing = method == "GET" and (is_public(meta) or path == f"/api/jobs/{m.group(1)}" or MEDIA_RE.match(path) and not path.endswith("/deck.pptx"))
         viewing = viewing or (method == "POST" and bool(LEARN_POST_RE.match(path)))
-        if not (can_view(meta, p) if viewing else can_edit(meta, p)):
+        allowed = can_view(meta, p) if viewing else can_edit(meta, p)
+        # 링크 공개: 주소를 받은 사람은 영상·자막·문제·자기 기록만 (can_view 는 넓히지 않는다: 목록과 장면 사진은 그대로 막힌다)
+        allowed = allowed or (is_link(meta) and ((method == "GET" and bool(LINK_VIEW_RE.match(path))) or (method == "POST" and bool(LEARN_POST_RE.match(path)))))
+        if not allowed:
             raise ApiError("job_not_found")  # 남의 작업은 있는지도 알려 주지 않는다
         return p
 

@@ -464,8 +464,9 @@ def create_app(
 
     @app.post("/api/jobs/{job_id}/visibility")
     async def set_visibility(request: Request, job_id: str):
-        """공개 범위 바꾸기: JSON {"visibility": "public" | "private"}. 만든 사람과 관리자만 (GET 이 아니라 미들웨어가 can_edit 로 거른다).
-        job.json 의 visibility 만 바꾼다. 예전 방식 owner: "public" 작업을 나만 보기로 바꾸면 owner 를 지워 관리자만 보는 상태가 된다."""
+        """공개 범위 바꾸기: JSON {"visibility": "public" | "link" | "private"}. 만든 사람과 관리자만 (GET 이 아니라 미들웨어가 can_edit 로 거른다).
+        job.json 의 visibility 만 바꾼다. 예전 방식 owner: "public" 작업을 나만 보기·링크 공개로 바꾸면 owner 를 지워 관리자만 고치는 상태가 된다.
+        링크 공개(link)는 로그인이 켜진 서버에서만 받는다 (꺼진 서버는 예전처럼 bad_request)."""
         if request.url.query or not request.headers.get("content-type", "").lower().startswith("application/json"):
             raise ApiError("bad_request")
         raw = await request.body()
@@ -474,7 +475,7 @@ def create_app(
         except ValueError:
             data = None
         value = data.get("visibility") if isinstance(data, dict) and set(data) == {"visibility"} else None
-        if value not in auth.VISIBILITIES:
+        if value not in auth.VISIBILITIES or (value == auth.LINK and not gate):
             raise ApiError("bad_request")
         d = store.job_dir(job_id)
 
@@ -483,7 +484,7 @@ def create_app(
                 meta = dict(store.meta(d))
                 if store.kind(d) == KIND_EXAMPLE:
                     raise ApiError("bad_request")  # 예시는 언제나 공개
-                if value == auth.PRIVATE and meta.get("owner") == auth.PUBLIC:
+                if value != auth.PUBLIC and meta.get("owner") == auth.PUBLIC:  # 남겨 두면 예전 방식 규칙 때문에 계속 전체 공개로 보인다
                     meta.pop("owner")
                 meta["visibility"] = value
                 write_json_atomic(d / "job.json", meta)

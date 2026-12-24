@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { fetchDownload, renameJob, setVisibility } from '../api'
-import { errorText, formatDuration, videoKeyOf } from '../lib/format'
+import { VISIBILITY_OPTIONS, canCopyLink, errorText, formatDuration, isLinkViewer, shareLink, showNewButton, videoKeyOf, visibilityOption } from '../lib/format'
+import CopyLink from './CopyLink'
 import SceneEditor from './SceneEditor'
 import ScriptView from './ScriptView'
 import VideoPlayer from './VideoPlayer'
@@ -24,8 +25,10 @@ const clearTitle = (jobId) => { try { window.localStorage.removeItem(titleKey(jo
 // 대본 수정·최종 영상 화면인지는 view/onView 로 App 이 주소(#job=…&view=edit|final)에 남긴다. onView 가 없으면 (main.jsx 미리 보기) 여기서만 기억한다.
 // onDirtyChange: 대본 수정 화면에 만들지 않은 수정이 있는지 (App 의 새로고침 경고)
 // onContinue: [자료 추가해서 새로 만들기] (문서로 만든 내 작업이라 job.can_continue 일 때만 App 이 넘긴다). 받지 못하면 던진다
-// 공개 범위 (docs/visibility/README.md, 로그인이 켜진 서버만 job.visibility 가 온다): 만든 사람·관리자(job.can_edit)는 [나만 보기 | 전체 공개] 토글,
-// 다른 사람은 "전체 공개 · 만든 사람" 표시만. 다른 사람에게는 [대본 수정하기] 대신 [대본 보기](읽기 전용 ScriptView)가 같은 자리(view=edit)에 열린다.
+// 공개 범위 (docs/visibility/README.md, 로그인이 켜진 서버만 job.visibility 가 온다): 만든 사람·관리자(job.can_edit)는 공개 범위 토글,
+// 다른 사람은 "전체 공개(또는 링크 공개) · 만든 사람" 표시만. 다른 사람에게는 [대본 수정하기] 대신 [대본 보기](읽기 전용 ScriptView)가 같은 자리(view=edit)에 열린다.
+// 공개 범위는 [🔒 나만 보기 | 🔗 링크 공개 | 🌐 전체 공개] 세 칸이고, 링크 공개·전체 공개일 때 만든 사람·관리자에게 [링크 복사](#job=… 만, CopyLink).
+// 링크로 받은 사람(isLinkViewer: 링크 공개 + 고칠 수 없음)은 영상·자막·확인 문제만: 영상·PPT 받기, [대본 보기], [새로 만들기], 대본 수정·최종 영상 화면(주소의 view=…)은 없다 (서버도 막는다)
 export default function ResultPanel({ job, onNew, onRefresh, initialFinal = false, view = null, onView, onDirtyChange, onContinue, onRenamed }) {
   const [titleError, setTitleError] = useState('')
   const [continuing, setContinuing] = useState(false)
@@ -35,7 +38,8 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
   const [saveStarted, setSaveStarted] = useState(false) // [최종 영상]을 눌렀다
   const [selected, setSelected] = useState(0)
   const [localView, setLocalView] = useState(initialFinal ? 'final' : null)
-  const shown = onView ? view : localView
+  const linkViewer = isLinkViewer(job)
+  const shown = linkViewer ? null : onView ? view : localView // 링크로 받은 사람은 늘 결과 화면
   const setShown = onView || setLocalView
   const editing = shown === 'edit'
   const final = shown === 'final' // 최종 영상 화면
@@ -69,18 +73,24 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
       {canEdit ? (
         // 첫 화면 [문서로|PPT로]처럼 미끄러지는 스위치 (고른 쪽은 흰 바탕 + 진한 글자). 만든 사람은 공개 범위와 상관없이 그 아래, 스위치 왼쪽 끝에 맞춘다
         <>
-          <div className="share-toggle" role="group" aria-label="공개 범위" data-active={vis === 'public' ? 1 : 0}>
+          <div className="share-toggle" role="group" aria-label="공개 범위" data-active={VISIBILITY_OPTIONS.indexOf(visibilityOption(vis))}>
             <span className="share-indicator" aria-hidden="true" />
-            <button type="button" aria-pressed={vis !== 'public'} disabled={visSaving} onClick={() => changeVisibility('private')}><span aria-hidden="true">🔒</span>나만 보기</button>
-            <button type="button" aria-pressed={vis === 'public'} disabled={visSaving} onClick={() => changeVisibility('public')}><span aria-hidden="true">🌐</span>전체 공개</button>
+            {VISIBILITY_OPTIONS.map((o) => (
+              <button key={o.value} type="button" aria-pressed={visibilityOption(vis).value === o.value} disabled={visSaving} onClick={() => changeVisibility(o.value)}>
+                <span className="share-icon" aria-hidden="true">{o.icon}</span>{o.label}
+              </button>
+            ))}
           </div>
+          {/* 고른 공개 범위가 무슨 뜻인지 한 줄 */}
+          <span className="muted share-text share-hint">{visibilityOption(vis).hint}</span>
+          {canCopyLink(job, vis) && <CopyLink url={shareLink(window.location.origin, window.location.pathname, job.job_id)} />}
           <span className="muted share-text share-text-under">
             만든 사람 {job.owner || '알 수 없음'}
           </span>
         </>
       ) : (
         <>
-          <span className="share-pill">🌐 전체 공개</span>
+          <span className="share-pill">{vis === 'link' ? '🔗 링크 공개' : '🌐 전체 공개'}</span>
           <span className="muted share-text">만든 사람 {job.owner || '알 수 없음'}</span>
         </>
       )}
@@ -221,7 +231,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
         <div className="result-head-side">
           {/* 고르지 않고도 받을 수 있게: 선택한 강의의 영상 받기 (파일 이름은 최종 영상과 같은 규칙) */}
           <div className="row">
-            {!final && !isExample && lecture && (
+            {!final && !isExample && lecture && !linkViewer && (
               <a className="button-link pptx-download" href={videoUrl} download={`${title.trim() || '강의'}_${lecture.n}강.mp4`}
                 title={`영상 받기 (${lecture.n}강)`} aria-label={`영상 받기 (${lecture.n}강)`}>
                 영상
@@ -231,7 +241,7 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
                 </svg>
               </a>
             )}
-            {result && result.pptx && (
+            {result && result.pptx && !linkViewer && (
               <a className="button-link pptx-download" href={result.pptx.url} download onClick={downloadPptx}
                 title={pptxLabel} aria-label={pptxBusy ? 'PPT 만드는 중' : pptxLabel} aria-busy={pptxBusy}
                 style={pptxBusy ? { opacity: 0.7, cursor: 'progress' } : undefined}>
@@ -316,13 +326,14 @@ export default function ResultPanel({ job, onNew, onRefresh, initialFinal = fals
         {lecture && shareBar}
         <p className="row result-actions">
           {/* [자료 추가해서 새로 만들기]가 있으면 [새로 만들기]는 뺀다 (버튼이 셋이면 많다). 없을 때(PPT·예시 작업)만 남긴다 */}
-          {!(onContinue && !isExample) && <button type="button" className="result-new" onClick={onNew}>새로 만들기</button>}
+          {/* 링크로 받은 사람에게는 [새로 만들기]도 없다 (영상만 보러 온 사람, format.js showNewButton) */}
+          {showNewButton(job, Boolean(onContinue)) && <button type="button" className="result-new" onClick={onNew}>새로 만들기</button>}
           {onContinue && !isExample && (
             <button type="button" className="primary result-continue" disabled={continuing} onClick={startContinue}>
               {continuing ? '자료 불러오는 중…' : '자료 추가해서 새로 만들기'}
             </button>
           )}
-          {!isExample && lecture && <button type="button" className="primary result-edit" onClick={() => setShown('edit')}>{canEdit ? '대본 수정하기' : '대본 보기'}</button>}
+          {!isExample && lecture && !linkViewer && <button type="button" className="primary result-edit" onClick={() => setShown('edit')}>{canEdit ? '대본 수정하기' : '대본 보기'}</button>}
         </p>
         </div>
       )}

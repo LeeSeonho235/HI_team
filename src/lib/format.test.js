@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs'
 import {
   computeStages, deckEstimateText, deckLengthLine, rebuildRemainingText, remainingTimeText, lectureFinishMs, editLimitText, errorText, failureCode, knownErrorText, realAutoNotice, realEditNotice, recommendText, formatBytes, formatCounts, formatDuration, formatElapsed,
   jobHash, sceneRanges, lectureElapsedMs, stageElapsedMs, parseHash, parseJobHash, splitDocFiles, validateDocFiles, validateFile, videoKeyOf,
+  VISIBILITY_OPTIONS, JOB_UNAVAILABLE_TEXT, canCopyLink, isLinkViewer, shareLink, visibilityOption,
+  JOB_UNAVAILABLE_HINTS, JOB_UNAVAILABLE_TITLE, isJobUnavailable, showNewButton,
 } from './format.js'
 
 const ID = 'a'.repeat(32)
@@ -382,4 +384,75 @@ test('deckLengthLine: PPT 예상 길이 줄은 문서 화면처럼 접혀 있다
   // 파일을 빼거나 어림하지 못하면 접고, 접히는 동안 마지막 글은 남긴다
   assert.deepEqual(deckLengthLine({ est: null, estimating: false, slow: false, last: ok.shown }), { shown: ok.shown, open: false })
   assert.deepEqual(deckLengthLine({ est: { slides: 3, minutes: null }, estimating: false, slow: false, last: null }).open, false)
+})
+
+
+// ---------------------------------------------------------------- 공개 범위: 링크 공개
+const LINK_JOB = 'b'.repeat(32)
+
+test('[링크 복사] 주소는 사이트 주소 + 경로 + #job 만 (서명·토큰·이메일·?… 없음)', () => {
+  assert.equal(shareLink('https://edu.example.com', '/', LINK_JOB), `https://edu.example.com/#job=${LINK_JOB}`)
+  assert.equal(shareLink('http://localhost:3007', '/app/', LINK_JOB), `http://localhost:3007/app/#job=${LINK_JOB}`)
+  const url = shareLink('https://edu.example.com', '/', LINK_JOB)
+  assert.ok(!/[?&](exp|sig|code|token|access_token)=|@/.test(url))
+  assert.equal(shareLink('https://edu.example.com', undefined, LINK_JOB), `https://edu.example.com/#job=${LINK_JOB}`)
+  for (const bad of ['', 'x', LINK_JOB.toUpperCase(), `${LINK_JOB}&view=edit`, null]) assert.equal(shareLink('https://edu.example.com', '/', bad), '', String(bad))
+  for (const bad of ['', 'javascript:', 'https://edu.example.com/path', 'https://a@b.example', null]) assert.equal(shareLink(bad, '/', LINK_JOB), '', String(bad))
+})
+
+test('공개 범위 세 칸과 설명 한 줄', () => {
+  assert.deepEqual(VISIBILITY_OPTIONS.map((o) => o.value), ['private', 'link', 'public'])
+  assert.equal(visibilityOption('public').hint, '로그인한 누구나 둘러보기에서 영상, 대본, 원본 자료, PPT를 볼 수 있어요')
+  assert.equal(visibilityOption('link').label, '링크 공개')
+  assert.equal(visibilityOption(undefined).value, 'private') // 값이 없으면 나만 보기 (서버와 같다)
+  assert.equal(visibilityOption('everyone').value, 'private')
+})
+
+test('[링크 복사]는 만든 사람·관리자에게 링크 공개·전체 공개일 때만', () => {
+  const mine = { job_id: LINK_JOB, visibility: 'link', can_edit: true, kind: 'upload' }
+  assert.equal(canCopyLink(mine, 'link'), true)
+  assert.equal(canCopyLink(mine, 'public'), true)
+  assert.equal(canCopyLink(mine, 'private'), false)
+  assert.equal(canCopyLink({ ...mine, can_edit: false }, 'link'), false) // 링크 받은 사람
+  assert.equal(canCopyLink({ ...mine, kind: 'example' }, 'public'), false)
+  assert.equal(canCopyLink({ job_id: LINK_JOB, kind: 'upload' }, 'public'), false) // 로그인이 꺼진 서버 (visibility 가 없다)
+})
+
+test('링크로 받은 사람: 링크 공개이고 고칠 수 없을 때만', () => {
+  assert.equal(isLinkViewer({ visibility: 'link', can_edit: false }), true)
+  assert.equal(isLinkViewer({ visibility: 'link', can_edit: true }), false)
+  assert.equal(isLinkViewer({ visibility: 'public', can_edit: false }), false) // 전체 공개를 보는 사람은 지금 그대로
+  assert.equal(isLinkViewer({}), false) // 로그인이 꺼진 서버
+})
+
+test('영상을 열 수 없을 때 문구는 영상이 있는지 말하지 않는다', () => {
+  assert.ok(JOB_UNAVAILABLE_TEXT.startsWith('이 영상을 열 수 없어요'))
+  assert.ok(!/없는 영상|존재|삭제|비공개|나만 보기/.test(JOB_UNAVAILABLE_TEXT))
+})
+
+
+test('영상을 열 수 없을 때(404)만 안내 화면, 인터넷 끊김 같은 다른 오류는 예전처럼 오류 글', () => {
+  assert.equal(isJobUnavailable({ status: 404, code: 'job_not_found' }), true) // 없는 영상과 볼 수 없는 영상(링크 공개를 나만 보기로 바꿈)이 같다
+  assert.equal(isJobUnavailable({ status: 0, code: 'network_error' }), false)
+  assert.equal(isJobUnavailable({ status: 500, code: 'internal_error' }), false)
+  assert.equal(isJobUnavailable({ status: 401, code: 'login_required' }), false) // 로그인 화면이 맡는다
+  assert.equal(isJobUnavailable({ status: 403, code: 'forbidden' }), false) // 허용 안 된 계정 안내가 맡는다
+  assert.equal(isJobUnavailable(null), false)
+})
+
+test('열 수 없을 때 안내 화면: 제목, 확인할 내용 두 줄 (영상이 있는지 말하지 않는다)', () => {
+  assert.equal(JOB_UNAVAILABLE_TITLE, '이 영상을 열 수 없어요')
+  assert.equal(JOB_UNAVAILABLE_HINTS.length, 2)
+  for (const line of JOB_UNAVAILABLE_HINTS) assert.ok(!/없는 영상|존재|삭제|비공개|나만 보기/.test(line), line)
+  assert.ok(JOB_UNAVAILABLE_TEXT.startsWith(JOB_UNAVAILABLE_TITLE))
+})
+
+test('결과 화면의 [새로 만들기]: 링크로 받은 사람에게는 없고, 나머지는 예전 그대로', () => {
+  const mine = { kind: 'upload', visibility: 'link', can_edit: true }
+  assert.equal(showNewButton(mine, false), true) // 만든 사람·관리자
+  assert.equal(showNewButton(mine, true), false) // [자료 추가해서 새로 만들기]가 있으면 예전처럼 뺀다
+  assert.equal(showNewButton({ kind: 'example' }, true), true) // 예시는 예전처럼 남긴다
+  assert.equal(showNewButton({ kind: 'upload', visibility: 'public', can_edit: false }, false), true) // 전체 공개 영상을 보는 사람
+  assert.equal(showNewButton({ kind: 'upload' }, false), true) // 로그인이 꺼진 서버
+  assert.equal(showNewButton({ kind: 'upload', visibility: 'link', can_edit: false }, false), false) // 링크로 받은 사람
 })
