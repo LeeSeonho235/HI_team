@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { approveJob, cancelJob, createDocJob, createJob, deleteJob, getConfig, getContinueForm, getJob, listJobs, retryJob } from './api'
-import { getSession, initAuth, sessionEmail, signOut, subscribe } from './auth'
+import { clearReturnHash, getSession, initAuth, sessionEmail, signOut, subscribe, takeReturnHash } from './auth'
 import DocPanel from './components/DocPanel'
 import Gallery from './components/Gallery'
 import LoginPanel from './components/LoginPanel'
 import GlossaryPage from './components/GlossaryPage'
+import JobUnavailable from './components/JobUnavailable'
 import MyPage from './components/MyPage'
 import { browseJobs, myPageJobs } from './lib/galleryView'
 import OutlinePanel from './components/OutlinePanel'
@@ -15,7 +16,7 @@ import ResultPanel from './components/ResultPanel'
 import UploadPanel from './components/UploadPanel'
 import { accountKey, clearJobStorage, closeAction, formBackAction, historyState, isOtherAccountEntry, mustAskLeave, shouldResetForAccount } from './lib/accountSwitch'
 import { GLOSSARY_HASH } from './lib/glossaryEdit'
-import { BUSY_RETRY_TEXT, MYPAGE_HASH, USAGE_HASH, WAIT_STATES, errorText, jobHash, parseHash, submitErrorText } from './lib/format'
+import { BUSY_RETRY_TEXT, MYPAGE_HASH, USAGE_HASH, WAIT_STATES, errorText, isJobUnavailable, jobHash, parseHash, submitErrorText } from './lib/format'
 import { mergeJob } from './lib/jobMerge'
 import { PREVIEW_POLL_MS, PREVIEW_WAIT_MS, previewPending } from './lib/playerPreview'
 import { onPageVisible } from './lib/pageVisible'
@@ -54,6 +55,9 @@ export default function App() {
   const [jobView, setJobView] = useState(() => { const h = parseHash(window.location.hash); return h.jobId ? h.view : null }) // 끝난 작업의 화면: null (결과) | edit (대본 수정) | final (최종 영상). 주소에 남겨 새로고침해도 그 화면으로
   const [job, setJob] = useState(null)
   const [jobError, setJobError] = useState('')
+  // 주소(#job=…)로 연 영상을 열 수 없다 (서버 404: 없는 영상과 볼 수 없는 영상이 같다). 만들기 화면 대신 안내 화면(JobUnavailable)만 보여 주고,
+  // 첫 화면·로고·메뉴·다른 영상 열기·뒤로가기처럼 화면을 옮기면 지운다
+  const [unavailable, setUnavailable] = useState(false)
   const [mode, setMode] = useState('doc') // 첫 화면은 문서로 만들기
   const [modeSwitched, setModeSwitched] = useState(false) // [문서로]·[PPT로] 버튼으로 바꿨는지: 바꾼 뒤 아래 박스는 첫 화면의 느린 떠오르기 대신 빠르게 (styles.css .app[data-mode-switched])
   const [file, setFile] = useState(null)
@@ -108,6 +112,7 @@ export default function App() {
   // push=false 는 기록을 덮어쓴다: 작업이 없어져 첫 화면으로 돌려보낼 때 (뒤로가기로 없는 작업에 다시 가지 않게).
   // 이미 그 주소면 기록을 또 쌓지 않는다 (뒤로가기를 두 번 눌러야 하는 일이 없게)
   const select = useCallback((id, push = true) => {
+    setUnavailable(false)
     setJob(null)
     setJobError('')
     setSubmitError('')
@@ -120,6 +125,7 @@ export default function App() {
 
   // 마이페이지: 주소 #mypage 에 기록을 남겨 F5 하면 다시 마이페이지, 뒤로가기는 이전 화면으로
   function openMine() {
+    setUnavailable(false)
     setJob(null)
     setJobError('')
     setSubmitError('')
@@ -132,6 +138,7 @@ export default function App() {
 
   // 사용량·비용 (관리자): 주소 #usage. 마이페이지처럼 보던 작업 화면을 닫는다
   function openUsage() {
+    setUnavailable(false)
     setJob(null)
     setJobError('')
     setSubmitError('')
@@ -203,6 +210,15 @@ export default function App() {
         const required = Boolean(c.auth && c.auth.required)
         if (required) await initAuth(c.auth)
         if (acct.current === undefined) acct.current = accountKey(required ? getSession() : null)
+        // 받은 영상 주소로 들어와 구글 로그인(성공·취소·실패)이나 가입 인증을 하고 방금 돌아왔으면 그 영상(#job=…)을 다시 붙인다.
+        // 그냥 첫 화면을 연 경우와 지금 주소에 해시가 있는 경우는 ''. 취소·실패면 로그인 화면에 #job 이 남아 이어서 이메일로 로그인해도 그 영상이 열린다
+        const back = required ? takeReturnHash() : ''
+        if (back) {
+          window.history.replaceState(historyState(acct.current ?? null), '', window.location.pathname + window.location.search + back)
+          setJobId(parseHash(back).jobId)
+          setJobView(null)
+          setView('home')
+        }
         setAuth({ ready: true, required, session: required ? getSession() : null })
       })
       .catch((e) => {
@@ -223,9 +239,11 @@ export default function App() {
     acct.current = next
     setAuth((a) => ({ ...a, session }))
     if (!session) {
-      setJobs([]); setAdmin(false); setForbidden(false); setView('home'); setGlossaryOpen(false)
+      setJobs([]); setAdmin(false); setForbidden(false); setView('home'); setGlossaryOpen(false); setUnavailable(false)
     }
     if (shouldResetForAccount(prev, next)) {
+      clearReturnHash() // 이전 계정이 받은 영상으로 돌아가지 않게
+      setUnavailable(false)
       setJob(null); setJobError(''); setSubmitError(''); setJobId(null); setJobView(null); setView('home')
       setFile(null)
       setDocForm(emptyDocForm(configRef.current && configRef.current.doc ? configRef.current.doc.default_minutes : 4))
@@ -267,6 +285,7 @@ export default function App() {
         return
       }
       setGlossaryOpen(false)
+      setUnavailable(false) // 뒤로가기·주소 바꾸기: 열 수 없다는 안내를 지우고 그 주소의 화면으로
       const { jobId: id, view: v } = parseHash(window.location.hash)
       if (mustAskLeave(editDirty.current, leaveOk.current, v, jobViewRef.current) && !confirmLeave()) {
         window.history.pushState(acctState(true), '', jobHash(jobIdRef.current, jobViewRef.current)) // 남기로 함: 떠나려던 화면의 기록을 다시 넣는다 (대본 수정·목차 수정)
@@ -327,9 +346,9 @@ export default function App() {
         })
         .catch((e) => {
           if (cancelled) return
-          if (e.status === 404) {
+          if (isJobUnavailable(e)) {
             select(null, false)
-            setJobError(errorText('job_not_found'))
+            setUnavailable(true) // 없는 영상·볼 수 없는 영상(링크 공개를 나만 보기로 바꿈, 다른 계정) 모두 같은 안내 화면. 다른 오류(인터넷 끊김 등)는 아래처럼 그대로
           } else {
             setJobError(errorText(e.code))
           }
@@ -511,7 +530,7 @@ export default function App() {
   const glossaryPage = loggedIn && glossaryOpen // 용어 사전은 로그인한 사람만
   // 첫 화면(제목·[문서로]·[PPT로]·올리기 박스). 로그인 확인이 끝나기 전(auth.ready 전)에는 그리지 않는다:
   // 먼저 보여 주면 로그인이 풀린 사람이 파일을 고르는 사이에 로그인 화면으로 바뀌었다 (11/26)
-  const onHome = auth.ready && !jobId && !needLogin && !mypage && !usagePage && !(loggedIn && forbidden)
+  const onHome = auth.ready && !jobId && !needLogin && !mypage && !usagePage && !(loggedIn && forbidden) && !unavailable
   // 첫 화면이 가려지면(결과·마이페이지로 가거나 용어 사전을 열면) 다시 보일 때 처음처럼 제목 → 아래 박스 순서로 천천히 떠오르게 되돌린다.
   // 그리는 중에 바로 되돌려야(effect 가 아니라) 돌아온 첫 화면에서 박스가 빠른 효과로 먼저 떠오르는 깜빡임이 없다
   const showHome = onHome && !glossaryPage
@@ -524,7 +543,7 @@ export default function App() {
   // 화면이 바뀌면 맨 위부터 보여 준다 (한 페이지 안에서 내용만 바꾸므로 그대로 두면 이전 화면의 스크롤 위치에서 시작한다).
   // 새로고침도 맨 위부터: 브라우저가 스크롤 위치를 되살리지 않게 한다
   const jobScreen = !job ? 'loading' : job.state === 'review' || job.state === 'done' ? job.state : 'progress'
-  const screen = needLogin ? 'login' : mypage ? 'mine' : usagePage ? 'usage' : jobId ? `${jobId}:${jobScreen}:${jobView || ''}` : 'home'
+  const screen = needLogin ? 'login' : mypage ? 'mine' : usagePage ? 'usage' : jobId ? `${jobId}:${jobScreen}:${jobView || ''}` : unavailable ? 'unavailable' : 'home'
   useEffect(() => {
     if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual'
   }, [])
@@ -554,6 +573,8 @@ export default function App() {
     main = <LoginPanel forbidden={false} signup={Boolean(config && config.auth && config.auth.signup)} google={Boolean(config && config.auth && config.auth.supabase_url)} domains={(config && config.auth && Array.isArray(config.auth.signup_domains) && config.auth.signup_domains) || []} />
   } else if (loggedIn && forbidden) {
     main = <LoginPanel forbidden />
+  } else if (unavailable) {
+    main = <JobUnavailable onHome={startNew} />
   } else if (usagePage) {
     main = <UsagePage />
   } else if (mypage) {

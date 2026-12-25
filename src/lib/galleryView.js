@@ -29,10 +29,11 @@ export function myPageJobs(jobs, authRequired, admin) {
 }
 
 // 카드에 그릴 것: { badge: { text, label?, tone } | null, owner: 이메일 | null }
-// 공개 범위는 아이콘만 (🌐 전체 공개 / 🔒 나만 보기): text 는 아이콘, label 은 마우스를 올리면 뜨는 글·화면 낭독기가 읽는 이름
+// 공개 범위는 아이콘만 (🌐 전체 공개 / 🔗 링크 공개 / 🔒 나만 보기): text 는 아이콘, label 은 마우스를 올리면 뜨는 글·화면 낭독기가 읽는 이름
 // mode: 'browse' 둘러보기 | 'mine' 마이페이지 | 없음(로그인이 꺼진 서버: 예전과 같다)
 const PUBLIC = { text: '🌐', label: '전체 공개', tone: 'public' }
 const PRIVATE = { text: '🔒', label: '나만 보기', tone: 'private' }
+const LINK = { text: '🔗', label: '링크 공개', tone: 'link' } // 링크가 있는 사람만 (둘러보기에는 나오지 않는다)
 
 export function cardMeta(j, mode) {
   const isPublic = j.visibility === 'public'
@@ -42,7 +43,7 @@ export function cardMeta(j, mode) {
   }
   if (mode === 'mine') {
     return {
-      badge: isPublic ? PUBLIC : PRIVATE,
+      badge: isPublic ? PUBLIC : j.visibility === 'link' ? LINK : PRIVATE,
       owner: j.scope !== 'mine' && j.owner ? j.owner : null, // 관리자가 보는 남의 작업(공개·나만 보기)만 만든 사람
     }
   }

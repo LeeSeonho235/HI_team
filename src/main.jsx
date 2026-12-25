@@ -4,6 +4,7 @@ import './styles.css'
 import App from './App.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
 import GlossaryPage from './components/GlossaryPage.jsx'
+import LoginPanel from './components/LoginPanel.jsx'
 import MyPage from './components/MyPage.jsx'
 import ResultPanel from './components/ResultPanel.jsx'
 import SceneEditor from './components/SceneEditor.jsx'
@@ -17,11 +18,14 @@ import TopNav from './components/TopNav.jsx'
 // #result-demo 는 결과 화면부터 (대본 수정 → [이대로 만들기] → 최종 영상 화면까지 이어 볼 수 있다), #final-demo 는 최종 영상 화면 바로, #example-demo 는 예시 결과 화면.
 // 가짜 모드에서 주소 끝(#…)이 없거나 모르는 값이면 대본 수정 미리 보기를 연다 (로그인 화면·서버 설정을 거치지 않는다).
 // 가짜 모드에서 원래 앱 화면이 필요하면 주소 끝에 #app. 가짜 모드가 아닌 빌드(공개 사이트)는 이 줄과 상관없다.
+// 링크 공개 (docs/visibility/README.md): #link-owner-demo 는 만든 사람의 결과 화면(🔗 링크 공개 + [링크 복사]), #link-viewer-demo 는 링크로 받은 사람의 결과 화면.
+// 로그인 화면은 주소의 #job 을 읽으므로 해시 대신 ?demo=login (예: ?demo=login#job=<32자리>). 카카오톡 안내는 브라우저 이름에 KAKAOTALK 이 있을 때만 보인다
 const FAKE = import.meta.env.VITE_SCENE_EDIT_FAKE === '1'
-const DEMO = FAKE && ({ '#scene-edit-demo': 'edit', '#scene-edit-error': 'edit', '#scene-edit-locked': 'edit', '#result-demo': 'result', '#final-demo': 'final', '#example-demo': 'example', '#mypage-demo': 'mine', '#glossary-demo': 'glossary' }[window.location.hash]
+const QUERY_DEMO = FAKE && new URLSearchParams(window.location.search).get('demo') === 'login' ? 'login' : null
+const DEMO = FAKE && (QUERY_DEMO || { '#scene-edit-demo': 'edit', '#scene-edit-error': 'edit', '#scene-edit-locked': 'edit', '#result-demo': 'result', '#final-demo': 'final', '#example-demo': 'example', '#mypage-demo': 'mine', '#glossary-demo': 'glossary', '#link-owner-demo': 'link-owner', '#link-viewer-demo': 'link-viewer' }[window.location.hash]
   || (window.location.hash === '#app' ? null : 'edit'))
 const FAKE_VIDEO = import.meta.env.VITE_SCENE_EDIT_FAKE_VIDEO
-const DEMO_HASHES = ['#scene-edit-demo', '#scene-edit-error', '#scene-edit-locked', '#result-demo', '#final-demo', '#example-demo', '#mypage-demo', '#glossary-demo']
+const DEMO_HASHES = ['#scene-edit-demo', '#scene-edit-error', '#scene-edit-locked', '#result-demo', '#final-demo', '#example-demo', '#mypage-demo', '#glossary-demo', '#link-owner-demo', '#link-viewer-demo']
 // 미리 보기 주소는 처음 불러올 때만 읽으므로, 열린 화면에서 주소 끝(#…)만 바꿔 미리 보기로 들어가거나 나올 때는 새로 불러온다
 if (FAKE) {
   window.addEventListener('hashchange', () => {
@@ -41,6 +45,7 @@ function demoMyJobs() {
     ['🎤 인터뷰 모음', 'public', 'mine', 1], ['사내 보안 수칙', 'private', 'mine', 2], ['AI 기초', 'public', 'public', 3],
     ['[공개] 회의 습관 5가지', 'public', 'mine', 4], ['기업이 원하는 AX 인재', 'private', 'other', 5], ['8조 중간보고', 'private', 'mine', 6],
     ['(예시) 발표 연습', 'public', 'public', 7], ['모래시계소프트 보안 교육', 'private', 'other', 8],
+    ['신입 온보딩 안내', 'link', 'mine', 0], ['협력사 안전 교육', 'link', 'other', -1], // 링크 공개 (🔗, 최신이라 첫 쪽)
   ]
   const done = rows.map(([name, visibility, scope, day]) => ({
     job_id: `demo${day}`, name, state: 'done', kind: 'upload', visibility, scope, created_at: `2026-11-${String(21 - day).padStart(2, '0')}T09:00:00+09:00`,
@@ -77,7 +82,18 @@ function DemoMine() {
   return <MyPage jobs={jobs} admin email="me@example.com" onSelect={(id) => { window.history.pushState(null, '', window.location.hash); setPicked(id) }} onDelete={(id) => new Promise((ok) => setTimeout(() => { setGone((g) => new Set(g).add(id)); ok() }, 300))} onDeleted={() => {}} />
 }
 
+// 링크 공개 영상의 결과 화면: 만든 사람(can_edit)과 링크로 받은 사람. 받은 사람에게는 PPT·영상 받기·[대본 보기]가 없어야 한다 (PPT 주소를 일부러 넣어 둔다)
+function demoLinkJob(owner) {
+  const base = demoJob()
+  return { ...base, job_id: 'c'.repeat(32), name: '신입 온보딩 안내', visibility: 'link', owner: owner ? 'me@example.com' : 'alice@example.com', can_edit: owner,
+    result: { ...base.result, pptx: { slides: 7, url: `/api/jobs/${'c'.repeat(32)}/deck.pptx` } } }
+}
+
 function demo() {
+  if (DEMO === 'login') return <LoginPanel forbidden={false} signup google />
+  if (DEMO === 'link-owner' || DEMO === 'link-viewer') {
+    return <ResultPanel job={demoLinkJob(DEMO === 'link-owner')} onNew={() => { window.location.href = window.location.pathname }} onRefresh={() => {}} />
+  }
   if (DEMO === 'mine') return <DemoMine />
   if (DEMO === 'glossary') return <GlossaryPage onBack={() => { window.location.href = window.location.pathname }} />
   if (DEMO === 'edit') return <SceneEditor jobId="demo" title="미리 보기 강의" onClose={() => window.location.reload()} onSaved={() => {}} />

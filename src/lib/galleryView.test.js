@@ -78,3 +78,15 @@ test('[🌐] 정렬: 전체 공개를 앞에, 각 묶음 안은 받은 순서(�
   assert.deepEqual(publicFirst(jobs).map((j) => j.job_id), ['u1', 'u2', 'p1', 'p2', 'p3'])
   assert.deepEqual(publicFirst([]), [])
 })
+
+
+test('링크 공개 영상: 마이페이지에만 🔗 로 나오고 둘러보기에는 없다', () => {
+  const mine = { job_id: 'l1', scope: 'mine', visibility: 'link', owner: 'me@example.com', kind: 'upload' }
+  const theirs = { job_id: 'l2', scope: 'other', visibility: 'link', owner: 'you@example.com', kind: 'upload' } // 관리자에게만 오는 줄
+  assert.deepEqual(browseJobs([mine, theirs], true), [])
+  assert.deepEqual(myPageJobs([mine, theirs], true, false).map((j) => j.job_id), ['l1'])
+  assert.deepEqual(myPageJobs([mine, theirs], true, true).map((j) => j.job_id), ['l1', 'l2'])
+  assert.deepEqual(cardMeta(mine, 'mine'), { badge: { text: '🔗', label: '링크 공개', tone: 'link' }, owner: null })
+  assert.deepEqual(cardMeta(theirs, 'mine'), { badge: { text: '🔗', label: '링크 공개', tone: 'link' }, owner: 'you@example.com' })
+  assert.deepEqual(publicFirst([mine, { job_id: 'p', visibility: 'public' }]).map((j) => j.job_id), ['p', 'l1']) // [🌐] 정렬은 전체 공개만 앞으로
+})

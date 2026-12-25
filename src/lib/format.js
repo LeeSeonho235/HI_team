@@ -430,6 +430,40 @@ export function parseHash(hash) {
 export const parseJobHash = (hash) => parseHash(hash).jobId
 export const jobHash = (jobId, view = null) => (jobId ? `#job=${jobId}${view ? `&view=${view}` : ''}` : '')
 
+// ---- 공개 범위 (docs/visibility/README.md, 로그인이 켜진 서버만)
+// 결과 화면 스위치의 세 칸과 고른 칸의 설명 한 줄 (순서가 스위치의 왼쪽부터)
+export const VISIBILITY_OPTIONS = [
+  { value: 'private', icon: '🔒', label: '나만 보기', hint: '나와 관리자만 볼 수 있어요' },
+  { value: 'link', icon: '🔗', label: '링크 공개', hint: '링크를 받은 사람이 로그인하면 영상과 확인 문제만 볼 수 있어요' },
+  { value: 'public', icon: '🌐', label: '전체 공개', hint: '로그인한 누구나 둘러보기에서 영상, 대본, 원본 자료, PPT를 볼 수 있어요' },
+]
+export const visibilityOption = (value) => VISIBILITY_OPTIONS.find((o) => o.value === value) || VISIBILITY_OPTIONS[0]
+
+// [링크 복사]로 보내는 주소: 이 사이트 주소 + 경로 + #job=<영상 번호> 만. 주소 뒤 ?…(로그인 코드 등)와 다른 해시는 버리고,
+// 서명·토큰·이메일은 넣지 않는다. 영상 번호 형식이 아니면 ''
+export function shareLink(origin, pathname, jobId) {
+  if (typeof jobId !== 'string' || !/^[0-9a-f]{32}$/.test(jobId) || typeof origin !== 'string' || !/^https?:\/\/[^/?#@\s]+$/.test(origin)) return ''
+  const path = typeof pathname === 'string' && pathname.startsWith('/') ? pathname : '/'
+  return `${origin}${path}${jobHash(jobId)}`
+}
+
+// [링크 복사]: 고칠 수 있는 사람(만든 사람·관리자)에게, 링크 공개나 전체 공개일 때만
+export const canCopyLink = (job, vis) => Boolean(job) && 'visibility' in job && job.can_edit === true && job.kind !== 'example' && (vis === 'link' || vis === 'public')
+// 링크로 받은 사람 (고칠 수 없는 링크 공개 영상): 영상·자막·확인 문제만. 받기·대본 보기·PPT 는 보여 주지 않는다 (서버도 막는다)
+export const isLinkViewer = (job) => Boolean(job) && job.visibility === 'link' && job.can_edit === false
+// 결과 화면의 [새로 만들기]: [자료 추가해서 새로 만들기]가 있으면 뺀다(버튼이 셋이면 많다, 예시는 예외). 링크로 받은 사람에게도 없다 (영상만 보러 온 사람)
+export const showNewButton = (job, hasContinue) => !(hasContinue && job.kind !== 'example') && !isLinkViewer(job)
+
+// 주소(#job=…)로 연 영상을 열 수 없을 때 (서버 404): 만들기 화면 대신 안내 화면(components/JobUnavailable.jsx)을 보여 준다.
+// 없는 영상과 볼 수 없는 영상을 같은 문구로 (있는지 알려 주지 않는다). 인터넷 끊김 같은 다른 오류는 예전처럼 오류 글로
+export const isJobUnavailable = (e) => Boolean(e) && e.status === 404
+export const JOB_UNAVAILABLE_TITLE = '이 영상을 열 수 없어요'
+export const JOB_UNAVAILABLE_HINTS = [
+  '주소가 맞는지, 볼 수 있는 계정으로 로그인했는지 확인해 주세요.',
+  '그래도 열리지 않으면 링크를 보낸 사람에게 물어봐 주세요.',
+]
+export const JOB_UNAVAILABLE_TEXT = `${JOB_UNAVAILABLE_TITLE}. ${JOB_UNAVAILABLE_HINTS.join(' ')}` // 한 줄로 쓸 때
+
 // 목차 핵심 내용의 표시 (GET /outline/edit 의 mark): 그대로 둔 것(kept)과 모르는 값(null)은 표시하지 않는다
 const POINT_MARK_LABELS = { edited: '수정됨', added: '출처 없음(직접 추가)', picked: '자료에서 고름' }
 export const NEW_SOURCE_LABEL = '새로 추가' // 이어 만들기에서 새로 올린 파일에서 온 핵심 내용 (GET /outline 의 points[].is_new)

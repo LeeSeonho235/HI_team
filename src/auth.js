@@ -3,8 +3,10 @@
 // Google 은 PKCE: signInWithOAuth 로 Google 에 갔다가 현재 사이트 주소(origin)로 ?code=… 를 달고 돌아오면, initAuth 가 그 코드를 세션으로 바꾸고 주소에서 지운다.
 // detectSessionInUrl 은 꺼 둔다 (라이브러리가 앱의 #해시 화면 이동과 섞어 건드리지 않게 이 파일이 직접 처리한다).
 // 브라우저에는 공개 키(anon)만 온다 (service role 키는 서버에도 없다). 서버에는 access token 만 X-Auth-Token 헤더로 보낸다.
+// 받은 영상 주소(#job=…)로 들어와 구글 로그인·가입을 하면 돌아올 때 #job 이 사라지므로, 떠나기 전에 영상 번호만 이 브라우저에 남기고
+// 방금 돌아온 경우에만 App 이 다시 붙인다 (lib/authUi.js loginReturn, docs/visibility/README.md). 이메일 로그인은 주소가 그대로라 남긴 값을 지운다.
 
-import { classifyAuthError, parseAuthRedirect } from './lib/authUi'
+import { classifyAuthError, loginReturn, parseAuthRedirect } from './lib/authUi'
 
 let client = null
 let session = null
@@ -12,6 +14,9 @@ let initPromise = null
 let notice = '' // 구글 로그인에서 돌아왔는데 실패·취소했을 때 로그인 화면에 보여 줄 오류 코드 (authUi.authErrorText)
 const OAUTH_FLAG = 'auth:oauth-pending'
 const flagStorage = () => { try { return window.sessionStorage } catch { return null } }
+// 가입 인증 메일은 새 탭에서 열리므로 탭마다 따로인 sessionStorage 가 아니라 localStorage (1시간 뒤 버린다)
+const returns = loginReturn((() => { try { return window.localStorage } catch { return null } })())
+let redirected = false // 이 페이지가 구글 로그인(성공·취소·실패)이나 가입 인증 메일에서 방금 돌아온 주소로 열렸다
 const listeners = new Set()
 
 const emit = () => listeners.forEach((fn) => fn(session))
@@ -43,6 +48,7 @@ async function finishRedirect() {
   const loc = window.location
   const r = parseAuthRedirect(loc.pathname, loc.search, loc.hash)
   if (!r.changed) return
+  redirected = true
   window.history.replaceState(window.history.state, '', r.clean)
   const store = flagStorage()
   const pending = Boolean(store && store.getItem(OAUTH_FLAG))
@@ -56,6 +62,15 @@ async function finishRedirect() {
     if (pending) notice = classifyAuthError(e, 'oauth')
   }
 }
+
+// App 이 initAuth 뒤에 한 번 부른다: 방금 돌아왔고 지금 주소에 해시가 없으면 남긴 '#job=…' (아니면 ''). 꺼낸 값은 지운다
+export function takeReturnHash() {
+  const h = returns.take(redirected, window.location.hash)
+  redirected = false
+  return h
+}
+// 로그아웃·다른 계정으로 바뀌어 화면을 정리할 때 (이전 계정이 연 영상으로 돌아가지 않게)
+export const clearReturnHash = () => returns.clear()
 
 export const getAuthNotice = () => notice
 export const clearAuthNotice = () => { notice = '' }
@@ -84,6 +99,7 @@ export async function signIn(email, password) {
     throw new Error(classifyAuthError(e, 'login'))
   }
   if (result.error) throw new Error(classifyAuthError(result.error, 'login'))
+  returns.clear() // 이메일 로그인은 주소의 #job 이 그대로 남아 그 영상이 열린다
 }
 
 // Google 로그인: 성공하면 브라우저가 Google 로 넘어가고, 로그인 뒤 이 사이트 주소(origin)로 돌아온다 (돌아온 뒤는 initAuth 가 처리)
@@ -91,6 +107,7 @@ export async function signInWithGoogle() {
   if (!client) throw new Error('auth_not_configured')
   const store = flagStorage()
   if (store) store.setItem(OAUTH_FLAG, '1')
+  returns.remember(window.location.hash) // 영상 주소면 남기고, 아니면 예전에 남긴 값을 지운다
   let result
   try {
     result = await client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } })
@@ -110,6 +127,7 @@ export const MIN_PASSWORD = 8
 export async function signUp(email, password) {
   if (!client) throw new Error('auth_not_configured')
   if (password.length < MIN_PASSWORD) throw new Error('weak_password')
+  returns.remember(window.location.hash) // 인증 메일을 이 브라우저에서 열면 그 영상으로 돌아온다
   let result
   try {
     result = await client.auth.signUp({ email: email.trim(), password, options: { emailRedirectTo: window.location.origin } })
@@ -122,6 +140,7 @@ export async function signUp(email, password) {
 }
 
 export async function signOut() {
+  returns.clear()
   if (client) await client.auth.signOut()
 }
 
