@@ -1,0 +1,28 @@
+{
+  "template": "explain_lines",
+  "layoutVersion": 4,
+  "v4": "line_chart",
+  "transition": "slide-left",
+  "chip": "분기별 문의",
+  "title": "문의가 연말에 크게 늘었어요",
+  "bullets": [
+    "1분기 문의 12건",
+    "2분기 문의 18건",
+    "3분기 문의 15건",
+    "4분기 문의 31건"
+  ],
+  "points": [
+    { "label": "1분기", "value": 12, "num": "12", "unit": "건" },
+    { "label": "2분기", "value": 18, "num": "18", "unit": "건" },
+    { "label": "3분기", "value": 15, "num": "15", "unit": "건" },
+    { "label": "4분기", "value": 31, "num": "31", "unit": "건" }
+  ],
+  "cues": [
+    { "t": 0.8, "target": "e1", "action": "highlight" },
+    { "t": 2.0, "target": "e2", "action": "highlight" },
+    { "t": 3.2, "target": "e3", "action": "highlight" },
+    { "t": 4.4, "target": "e4", "action": "highlight" }
+  ],
+  "audioSrc": "audio/test.wav",
+  "durationInSeconds": 6
+}

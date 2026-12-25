@@ -31,6 +31,10 @@ export const MOTION = {
   // 표지 궤도 위 작은 원: 시계 반대 방향으로 degPerSec (장면 내내). linearDeg 까지는 일정하게, 그 뒤로는 천천히 maxDeg 에 다가간다
   // (긴 표지에서도 제목·자막 쪽으로 가지 않게, Cover.tsx)
   orbit: { degPerSec: 2.5, linearDeg: 50, maxDeg: 70 },
+  // 꺾은선 (LineChart, lineTimes): 항목을 말할 때(appearStarts) 앞 점에서 그 점까지 선이 draw 프레임 동안 이어지고,
+  // 선이 점에 닿는 프레임에 점과 숫자가 함께 나타나며(dot 프레임) 숫자는 그때부터 count 프레임 동안 0부터 센다.
+  // 선·점·숫자 세기가 모두 항목 시작부터 draw + count = 20프레임 안에 끝난다 (튕김 없음, easeOutCubic).
+  line: { draw: 8, dot: 6, count: 12 },
 } as const;
 
 type CueLike = { t: number; target: string };
@@ -88,6 +92,32 @@ export const donutCenter = (frame: number, cues: readonly CueLike[], starts: rea
   }
   return { idx, from };
 };
+
+// ---- 꺾은선 (LineChart) ----
+// 항목 i 의 선 시작(from)·점에 닿는 프레임(at). starts = appearStarts (말하는 시각, 큐가 있으면 이웃 사이 cueMinGap(8) = draw 이상).
+// 첫 점은 선 없이 시작 시각에 바로. 앞 선이 다 그려진 뒤에 다음 선이 시작한다 (큐가 없어 간격이 6프레임일 때 선이 끊기지 않게).
+// 장면 끝(밀려 나가기 exitFrames 전)까지 숫자 세기가 끝나도록, 늦게 시작하는 항목은 선 그리기를 줄인다 (0이면 시작 시각에 바로 닿음).
+export type LineTime = { from: number; at: number };
+export const lineTimes = (starts: readonly number[], durationInSeconds: number): LineTime[] => {
+  const { draw, count } = MOTION.line;
+  const end = Math.max(0, Math.floor(durationInSeconds * V4_FPS) - MOTION.exitFrames);
+  const out: LineTime[] = [];
+  starts.forEach((s, i) => {
+    if (i === 0) {
+      out.push({ from: s, at: s });
+      return;
+    }
+    const from = Math.max(s, out[i - 1].at);
+    out.push({ from, at: from + Math.max(0, Math.min(draw, end - count - from)) });
+  });
+  return out;
+};
+// 선 구간 (앞 점 -> 점 i) 이 그려진 정도 0~1
+export const lineDrawAt = (frame: number, t: LineTime) => (t.at <= t.from ? (frame >= t.from ? 1 : 0) : easeOutCubic(progress01(frame, t.from, t.at - t.from)));
+// 점·숫자가 나타난 정도 0~1 (선이 닿는 프레임부터 dot 프레임)
+export const lineDotAt = (frame: number, t: LineTime) => (frame < t.at ? 0 : easeOutCubic(progress01(frame, t.at, MOTION.line.dot)));
+// 숫자 세기 진행도 0~1 (CountNumber p: 선형, 곡선은 countText 가 easeOutCubic 으로)
+export const lineCountAt = (frame: number, t: LineTime) => progress01(frame, t.at, MOTION.line.count);
 
 // ---- 줄 형태 강조 띠 ----
 export type BandRect = { x: number; y: number; w: number; h: number };

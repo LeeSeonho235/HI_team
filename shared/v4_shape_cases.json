@@ -1,5 +1,5 @@
 {
- "note": "배치 버전 4 장면 모양: 서버(server/media/v4_shape.py 의 candidates 첫 후보)와 렌더러(renderer/src/v4/adapter.ts, v4Shape 없을 때)가 같은 모양을 골라야 한다. fixtures 는 renderer/fixtures/v4_adapter/<이름>.json 의 기대 모양 [kind, variant 또는 compare mode], cases 는 장면 입력과 기대 모양. 확인: server 의 tests/test_v4_shape.py, node renderer/scripts/check-v4-adapter.mjs. group_cases 는 덱 순서의 장면 묶음(모두 layout_version 4)을 서버 assign_shapes 로 배정한 기대 모양과 남는 경고 [장면(1부터), code]: 생김새 그룹(server/media/v4_shape.py SHAPE_GROUP)이 이웃에 이어지지 않아야 한다 (서버만 확인).",
+ "note": "배치 버전 4 장면 모양: 서버(server/media/v4_shape.py 의 candidates 첫 후보)와 렌더러(renderer/src/v4/adapter.ts, v4Shape 없을 때)가 같은 모양을 골라야 한다. 꺾은선(line_chart) 사례는 id 가 line_ 로, 꺾은선이 아닌 시기 사례는 not_line_ 으로 시작한다. fixtures 는 renderer/fixtures/v4_adapter/<이름>.json 의 기대 모양 [kind, variant 또는 compare mode], cases 는 장면 입력과 기대 모양. 확인: server 의 tests/test_v4_shape.py, node renderer/scripts/check-v4-adapter.mjs. group_cases 는 덱 순서의 장면 묶음(모두 layout_version 4)을 서버 assign_shapes 로 배정한 기대 모양과 남는 경고 [장면(1부터), code]: 생김새 그룹(server/media/v4_shape.py SHAPE_GROUP)이 이웃에 이어지지 않아야 한다 (서버만 확인).",
  "fixtures": {
   "cover_label": [
    "cover"
@@ -100,6 +100,12 @@
   ],
   "lines_donut_3": [
    "donut_chart"
+  ],
+  "lines_line_4": [
+   "line_chart"
+  ],
+  "table_line_3": [
+   "line_chart"
   ]
  },
  "cases": [
@@ -481,6 +487,513 @@
    "expect": [
     "donut_chart"
    ]
+  },
+  {
+   "id": "line_quarter_4_was_bento",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기 12건",
+     "2분기 18건",
+     "3분기 15건",
+     "4분기 31건"
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "line_quarter_spaced_3",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기 12건",
+     "2분기 18건",
+     "3분기 15건"
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "line_month_3_was_bar",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1월 120명",
+     "2월 150명",
+     "3월 180명"
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "line_month_step3_4",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "3월 120명",
+     "6월 150명",
+     "9월 140명",
+     "12월 180명"
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "line_year_commas_3",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "2022년 1,200명",
+     "2023년 1,500명",
+     "2024년 1,800명"
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "line_week_decimal_3",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1주차 3.5시간",
+     "2주차 4시간",
+     "3주차 2.5시간"
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "line_day_down_3",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1일차 40명",
+     "2일차 35명",
+     "3일차 28명"
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "line_round_4",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1회차 20명",
+     "2회차 25명",
+     "3회차 22명",
+     "4회차 30명"
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "line_subject_particle_3",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기에는 문의 12건",
+     "2분기에는 문의 18건",
+     "3분기에는 문의 15건"
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "line_dash_separator_3",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기 - 12건",
+     "2분기 - 18건",
+     "3분기 - 15건"
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "table_line_quarter_3_was_bar",
+   "scene": {
+    "template": "explain_table",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기",
+     "2분기",
+     "3분기"
+    ],
+    "columns": [
+     "구분",
+     "건수"
+    ],
+    "texts": [
+     [
+      "고객 문의",
+      "12건"
+     ],
+     [
+      "고객 문의",
+      "18건"
+     ],
+     [
+      "고객 문의",
+      "15건"
+     ]
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "table_line_value_only_3",
+   "scene": {
+    "template": "explain_table",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기",
+     "2분기",
+     "3분기"
+    ],
+    "columns": [
+     "분기",
+     "문의 건수"
+    ],
+    "texts": [
+     [
+      "12건"
+     ],
+     [
+      "18건"
+     ],
+     [
+      "15건"
+     ]
+    ]
+   },
+   "expect": [
+    "line_chart"
+   ]
+  },
+  {
+   "id": "not_line_number_attached_to_period",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기12건",
+     "2분기18건",
+     "3분기15건"
+    ]
+   },
+   "expect": [
+    "columns"
+   ]
+  },
+  {
+   "id": "not_line_two_items",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기 12건",
+     "2분기 18건"
+    ]
+   },
+   "expect": [
+    "list_red"
+   ]
+  },
+  {
+   "id": "not_line_shuffled",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "2분기 18건",
+     "1분기 12건",
+     "3분기 15건"
+    ]
+   },
+   "expect": [
+    "columns"
+   ]
+  },
+  {
+   "id": "not_line_gap",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1월 12건",
+     "2월 18건",
+     "4월 15건"
+    ]
+   },
+   "expect": [
+    "bar_chart"
+   ]
+  },
+  {
+   "id": "not_line_units_differ",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1월 12건",
+     "2월 18명",
+     "3월 15건"
+    ]
+   },
+   "expect": [
+    "big_numbers"
+   ]
+  },
+  {
+   "id": "not_line_mixed_periods",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기 12건",
+     "5월 18건",
+     "3분기 15건"
+    ]
+   },
+   "expect": [
+    "columns"
+   ]
+  },
+  {
+   "id": "not_line_steps",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1단계 12건",
+     "2단계 18건",
+     "3단계 15건"
+    ]
+   },
+   "expect": [
+    "columns"
+   ]
+  },
+  {
+   "id": "not_line_unit_steps",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1주차 3단계",
+     "2주차 4단계",
+     "3주차 5단계"
+    ]
+   },
+   "expect": [
+    "columns"
+   ]
+  },
+  {
+   "id": "not_line_month_dates",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1월 10일",
+     "2월 12일",
+     "3월 15일"
+    ]
+   },
+   "expect": [
+    "bar_chart"
+   ]
+  },
+  {
+   "id": "not_line_table_month_dates",
+   "scene": {
+    "template": "explain_table",
+    "label": "01 · 가",
+    "bullets": [
+     "1월",
+     "2월",
+     "3월"
+    ],
+    "columns": [
+     "구분",
+     "날짜"
+    ],
+    "texts": [
+     [
+      "마감",
+      "10일"
+     ],
+     [
+      "마감",
+      "12일"
+     ],
+     [
+      "마감",
+      "15일"
+     ]
+    ]
+   },
+   "expect": [
+    "bar_chart"
+   ]
+  },
+  {
+   "id": "not_line_sum_100_is_donut",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1월 30%",
+     "2월 30%",
+     "3월 40%"
+    ]
+   },
+   "expect": [
+    "donut_chart"
+   ]
+  },
+  {
+   "id": "not_line_all_equal",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기 12건",
+     "2분기 12건",
+     "3분기 12건"
+    ]
+   },
+   "expect": [
+    "columns"
+   ]
+  },
+  {
+   "id": "not_line_two_numbers",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기 문의 12건 해결 10건",
+     "2분기 문의 18건 해결 15건",
+     "3분기 문의 15건 해결 14건"
+    ]
+   },
+   "expect": [
+    "columns"
+   ]
+  },
+  {
+   "id": "not_line_subject_differs",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1월 매출 12억원",
+     "2월 비용 8억원",
+     "3월 매출 15억원"
+    ]
+   },
+   "expect": [
+    "bar_chart"
+   ]
+  },
+  {
+   "id": "not_line_negative_sign",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1월 -3%",
+     "2월 5%",
+     "3월 2%"
+    ]
+   },
+   "expect": [
+    "bar_chart"
+   ]
+  },
+  {
+   "id": "not_line_preview",
+   "scene": {
+    "template": "explain_lines",
+    "label": "01 · 가",
+    "bullets": [
+     "1분기 12건",
+     "2분기 18건",
+     "3분기 15건"
+    ],
+    "preview": true
+   },
+   "expect": [
+    "list_red"
+   ]
+  },
+  {
+   "id": "not_line_table_notes_differ",
+   "scene": {
+    "template": "explain_table",
+    "label": "01 · 가",
+    "bullets": [
+     "1월",
+     "2월",
+     "3월"
+    ],
+    "columns": [
+     "설명",
+     "값"
+    ],
+    "texts": [
+     [
+      "신제품 출시",
+      "12건"
+     ],
+     [
+      "휴가철",
+      "18건"
+     ],
+     [
+      "연말 행사",
+      "15건"
+     ]
+    ]
+   },
+   "expect": [
+    "bar_chart"
+   ]
   }
  ],
  "group_cases": [
@@ -786,6 +1299,39 @@
     ],
     [
      "list_red"
+    ]
+   ],
+   "warnings": []
+  },
+  {
+   "id": "line_after_bar_avoids_chart_group",
+   "scenes": [
+    {
+     "template": "explain_lines",
+     "label": "01 · 가",
+     "bullets": [
+      "PPT 파일 30MB",
+      "PDF 파일 20MB",
+      "그림 파일 10MB"
+     ]
+    },
+    {
+     "template": "explain_lines",
+     "label": "01 · 가",
+     "bullets": [
+      "1분기 12건",
+      "2분기 18건",
+      "3분기 15건",
+      "4분기 31건"
+     ]
+    }
+   ],
+   "expect": [
+    [
+     "bar_chart"
+    ],
+    [
+     "bento"
     ]
    ],
    "warnings": []

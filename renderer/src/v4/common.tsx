@@ -21,6 +21,7 @@ export type V4Kind =
   | "big_numbers"
   | "bar_chart"
   | "donut_chart"
+  | "line_chart"
   | "callout"
   | "timeline"
   | "compare"
@@ -33,6 +34,8 @@ export type V4FanoutVariant = "left" | "top";
 
 export type V4BarItem = { label: string; value: number; max?: number; unit: string; note?: string };
 export type V4DonutItem = { label: string; value: number; unit: string; note?: string };
+// 꺾은선 점 하나: label = 시기 이름 (원문 그대로, "1분기"), num = 원문의 숫자 글 ("1,250,000"·"3.5"), value = 그 값
+export type V4LinePoint = { label: string; value: number; num: string; unit: string };
 export type V4StepItem = { step: string; title: string; desc: string; icon?: V4IconName };
 export type V4CompareSide = { badge: string; heading: string; items: string[] };
 // 좌우 비교의 모양 (adapter 가 칸 라벨로 정한다. 없으면 change):
@@ -65,6 +68,8 @@ export type V4Props = SceneBaseProps & {
   numbers?: { num: string; unit: string; caption: string }[]; // 큰 숫자 (bullets 와 같은 순서)
   bars?: V4BarItem[]; // 가로 막대 그래프
   donuts?: V4DonutItem[]; // 합계 100% 도넛(원형) 그래프
+  points?: V4LinePoint[]; // 시기별 수치 꺾은선 그래프 (bullets 와 같은 순서)
+  lineSubject?: string; // 꺾은선의 공통 대상 글 (원문, 제목·라벨에 없을 때만 adapter 가 넣는다). 판 왼쪽 위에 작게
   steps?: V4StepItem[]; // 단계 흐름 타임라인
   timelineVariant?: V4TimelineVariant; // 타임라인 방향 변주 ("horizontal" | "vertical")
   compare?: { left: V4CompareSide; right: V4CompareSide; mode?: V4CompareMode }; // 좌우 비교

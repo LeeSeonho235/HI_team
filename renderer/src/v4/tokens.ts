@@ -41,6 +41,21 @@ export const V4_DONUT: Record<string, V4DonutColors> = {
 export const resolveV4Donut = (themeId?: string): V4DonutColors =>
   themeId && Object.prototype.hasOwnProperty.call(V4_DONUT, themeId) ? V4_DONUT[themeId] : V4_DONUT.lg_red;
 
+// 꺾은선 그래프(LineChart.tsx) 선 색 (다른 템플릿은 쓰지 않는다, 2026-12-22). 새 색 없이 각 테마의 값에서 고른다:
+// 밝은 강조색(end)이 흰 판·선 아래 면(tint) 모두 3:1 이상이면 end, 아니면 같은 테마의 bgEnd (teal end 2.49·orange end 2.80 -> bgEnd 3.74·3.56).
+// 흰 판 / tint 명암비: lg_red 4.45/3.79 · burgundy 6.35/5.58 · navy 3.68/3.19 · teal 3.74/3.31 · orange 3.56/3.19 (check-v4-adapter 23번).
+// 말하는 점·큰 숫자·시기 알약은 accent.main, 선 아래 면은 accent.tint 단색.
+export const V4_LINE: Record<string, string> = {
+  lg_red: V4_ACCENTS.lg_red.end,
+  burgundy: V4_ACCENTS.burgundy.end,
+  navy: V4_ACCENTS.navy.end,
+  teal: V4_ACCENTS.teal.bgEnd,
+  orange: V4_ACCENTS.orange.bgEnd,
+};
+
+export const resolveV4Line = (themeId?: string): string =>
+  themeId && Object.prototype.hasOwnProperty.call(V4_LINE, themeId) ? V4_LINE[themeId] : V4_LINE.lg_red;
+
 // 강조 카드·칸·줄은 accent.main 단색이다 (그라데이션 없음, 2026-12-22). 흰 글자 명암비: navy 10.4 · lg_red 7.9 · burgundy 10.8 · teal 5.5 · orange 5.2.
 
 export const V4 = {
