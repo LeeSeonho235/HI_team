@@ -41,8 +41,7 @@ export const V4_DONUT: Record<string, V4DonutColors> = {
 export const resolveV4Donut = (themeId?: string): V4DonutColors =>
   themeId && Object.prototype.hasOwnProperty.call(V4_DONUT, themeId) ? V4_DONUT[themeId] : V4_DONUT.lg_red;
 
-export const cardGradient = (a: V4Accent = V4_ACCENTS.lg_red) => `linear-gradient(135deg, ${a.main} 0%, ${a.end} 100%)`;
-export const bgGradient = (a: V4Accent = V4_ACCENTS.lg_red) => `linear-gradient(135deg, ${a.main} 0%, ${a.bgEnd} 100%)`;
+// 강조 카드·칸·줄은 accent.main 단색이다 (그라데이션 없음, 2026-12-22). 흰 글자 명암비: navy 10.4 · lg_red 7.9 · burgundy 10.8 · teal 5.5 · orange 5.2.
 
 export const V4 = {
   // 색: 기본 LG 레드 계열, 글자, 보조, 선 네 가지만
@@ -51,11 +50,16 @@ export const V4 = {
   redBgEnd: V4_ACCENTS.lg_red.bgEnd,
   pink: V4_ACCENTS.lg_red.tint,
   text: "#0F172A",
-  sub: "#64748B",
-  muted: "#94A3B8",
+  sub: "#64748B", // 흰 판 위 보조 글·말하지 않는 항목 글 (흰 바탕 4.76:1)
+  subOnBg: "#566476", // 회색 바탕(bg) 위에 바로 놓이는 보조 글·말하지 않는 항목 글 (bg 5.44:1, 흰 6.03:1, 테마 tint 4.5:1 이상)
+  muted: "#94A3B8", // 글자가 아닌 표시(엑스·줄표)와 자리표시에만
   line: "#E5E7EB",
   barTrack: "#E2E8F0",
   track: "#CBD5E1", // 막대 빈 칸·갈래선 (강조 전)
+  // 강조색(accent.main) 위 흰 글자: 본문은 white, 보조 글(라벨·설명·단위)은 onAccentSub (다섯 테마 4.76:1 이상, 85% 는 teal 4.42·orange 4.17 로 모자랐다),
+  // 글자가 아닌 표시(표의 엑스·줄표)는 onAccentMark (3:1 이상). check-v4-adapter 22번.
+  onAccentSub: "rgba(255, 255, 255, 0.94)",
+  onAccentMark: "rgba(255, 255, 255, 0.75)",
   warn: "#C81E1E", // 경고 빨강 (v3 EX.warn 과 같은 값). 경고 아이콘 칸·경고 Callout 카드·표의 경고 행 엑스
   warnLine: "#E5484D", // 경고 카드 위쪽 얇은 강조선
   warnTint: "#FBE9E9", // 경고 행 엑스 바탕
@@ -66,24 +70,37 @@ export const V4 = {
   // 배치
   padX: 120,
   innerW: 1920 - 2 * 120, // 1680
-  chipTop: 96,
-  chipH: 52,
-  chipText: 26,
+  chipTop: 96, // 표지 brand 글 위치 (시연 fixture 만)
+  chipH: 52, // Callout 칩
+  chipText: 26, // Callout 칩 글
+  // 머리글 (V4Header): y 92 에 강조색 글자 라벨(32 Bold, 줄높이 44), 간격 16, 제목(y 152, 크기는 textBudget.ts v4TitleStep: 한 줄 92/112, 두 줄 80/96 -> 72/88 -> 64/78)
+  headerTop: 92,
+  headerLabel: 32,
+  headerLabelLineH: 44,
+  headerGap: 16,
   labelText: 24, // 번호 라벨(STEP 01, CHECK 01, 꼬리표)·작은 칩. 라벨 최소
   minLabel: 24, // 라벨 최소 글자 크기 (칩·STEP·CHECK·번호)
   minBody: 28, // 본문 최소 글자 크기 (CLAUDE.md, 1080p 기준)
-  titleGap: 28,
-  titleSize: 76,
-  titleLineH: 92,
   contentTop: 380,
   contentBottom: 880, // 아래는 자막 자리 (자막 1줄 띠 윗변 968, lift 최대일 때 914)
   radius: 34,
+  panelInset: 8, // 흰 판 하나 안의 강조 칸·줄과 판 가장자리 사이 (BigNumbers·TableV4·LabelRows)
   gap: 28,
 };
 export const CONTENT_H = V4.contentBottom - V4.contentTop; // 500
 
-export const redGradient = cardGradient(V4_ACCENTS.lg_red);
-export const redBgGradient = bgGradient(V4_ACCENTS.lg_red);
+// 두 색을 섞은 단색 (#RRGGBB). t = fg 의 비율 (0~1). 넓은 면은 그라데이션 대신 이런 단색을 쓴다.
+export const mixHex = (fg: string, bg: string, t: number): string => {
+  const ch = (hex: string, k: number) => parseInt(hex.slice(1 + 2 * k, 3 + 2 * k), 16);
+  return `#${[0, 1, 2].map((k) => Math.round(ch(fg, k) * t + ch(bg, k) * (1 - t)).toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+};
+// 아이콘 원·칸 바탕 (FanoutV4·Timeline·Compare): 밝은 강조색(end)을 흰색에 ICON_BG_MIX 만큼 섞은 단색 (tint 보다 조금 더 색이 보인다).
+// 그 위 아이콘 선(accent.main)은 다섯 테마 모두 3:1 이상 (그래픽 기준, check-v4-adapter 21번).
+export const ICON_BG_MIX = 0.2;
+export const iconBgOf = (a: V4Accent) => mixHex(a.end, V4.white, ICON_BG_MIX);
+// 막대 그래프의 강조되지 않은 막대 (BarChart): 밝은 강조색(end)을 흰색에 BAR_SOFT_MIX 만큼 섞은 옅은 단색 (강조 줄의 강조색 띠 + 흰 막대보다 덜 눈에 띄게).
+export const BAR_SOFT_MIX = 0.4;
+export const barSoftOf = (a: V4Accent) => mixHex(a.end, V4.white, BAR_SOFT_MIX);
 
 // 굵기: 숫자 Light, 제목·본문 Medium, 강조 Bold
 export const W = { light: 300, regular: 400, medium: 500, bold: 700 };

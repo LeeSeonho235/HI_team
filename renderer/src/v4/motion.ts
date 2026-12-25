@@ -16,6 +16,21 @@ export const MOTION = {
   appearFrames: 20, // 등장 곡선 길이 (v3 ENTER.frames)
   reveal: { frames: 12, placeholder: 0.4 }, // 자리표시 -> 글 나타나기 프레임, 자리표시 카드 불투명도
   lineDraw: 18, // 선 한 구간이 그려지는 프레임
+  // 줄 형태 강조 띠 (LabelRows·TableV4·BarChart·DonutChart 목록·BigNumbers, bandAt): 첫 강조는 제자리에서 왼쪽부터 펼쳐지고,
+  // 그 뒤에는 앞 줄에서 다음 줄로 미끄러진다 (끝에서 천천히 멈춤, easeOutCubic). 이동 프레임은 거리에 따라 slideMin~slideMax.
+  // 칸 묶음이 다른 곳(BigNumbers 왼쪽 큰 칸 <-> 오른쪽 줄)으로 갈 때는 가로질러 날아가지 않고, 앞 띠는 제자리에서 오른쪽으로 접히며 사라지고
+  // 새 띠는 제자리에서 왼쪽부터 펼쳐진다 (cross 프레임, 동시에).
+  band: { wipe: 9, slideMin: 10, slideMax: 14, farPx: 360, cross: 11 },
+  // 카드 형태 강조 (V4Card): 떠오르기(lift px) + 살짝 커지기(scale, 한쪽으로 커지는 폭은 maxGrowPx 이하라 옆 카드와 겹치지 않는다)
+  // 강조색은 카드 안에서 왼쪽부터 채워지고(fill 프레임), 다른 카드로 넘어가면 왼쪽부터 빠진다 (fillAt). 색을 섞어 흐리게 하지 않는다.
+  card: { lift: 6, scale: 0.02, maxGrowPx: 10, fill: 11 },
+  // 체크 표: 그 줄이 나타날 때 체크·엑스를 왼쪽 칸부터 차례로 그린다 (한 칸 frames, 칸 사이 stagger, 한 줄 전체 rowMax 이내)
+  checkDraw: { frames: 8, stagger: 4, rowMax: 20 },
+  // 아이콘: 항목 글이 나타날 때 from 배에서 1배로 (easeOutCubic)
+  iconIn: { frames: 12, from: 0.9 },
+  // 표지 궤도 위 작은 원: 시계 반대 방향으로 degPerSec (장면 내내). linearDeg 까지는 일정하게, 그 뒤로는 천천히 maxDeg 에 다가간다
+  // (긴 표지에서도 제목·자막 쪽으로 가지 않게, Cover.tsx)
+  orbit: { degPerSec: 2.5, linearDeg: 50, maxDeg: 70 },
 } as const;
 
 type CueLike = { t: number; target: string };
@@ -72,4 +87,129 @@ export const donutCenter = (frame: number, cues: readonly CueLike[], starts: rea
     from = Math.max(at, starts[i]);
   }
   return { idx, from };
+};
+
+// ---- 줄 형태 강조 띠 ----
+export type BandRect = { x: number; y: number; w: number; h: number };
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+// 첫 강조는 제자리에서 왼쪽부터 펼쳐진다 (투명도로 겹치지 않아 글자가 늘 흰 바탕 위 본문색이거나 강조색 위 흰색)
+// 이동 프레임: 가까우면 slideMin, farPx 이상 떨어지면 slideMax (가운데 점 거리 + 크기 차이)
+export const bandSlideFrames = (from: BandRect, to: BandRect) => {
+  const { slideMin, slideMax, farPx } = MOTION.band;
+  const d = Math.hypot(from.x + from.w / 2 - (to.x + to.w / 2), from.y + from.h / 2 - (to.y + to.h / 2)) + Math.abs(from.w - to.w) / 2 + Math.abs(from.h - to.h) / 2;
+  return Math.round(slideMin + (slideMax - slideMin) * clamp01(d / farPx));
+};
+// 프레임의 띠 조각들. cues 는 validCues 로 거른 것 (시각 순서), rectOf(i) = 항목 i 칸의 자리, groupOf(i) = 칸 묶음 (없으면 모두 한 묶음).
+// 띠가 움직이기 시작하는 프레임 = 그 큐의 프레임 (cueState 의 강조 시작과 같다). 첫 큐 전이면 빈 배열 (띠 없음).
+// 같은 묶음 안: 지금 자리에서 새 자리로 미끄러진다 (이동 중에 다음 큐가 오면 그 자리에서 이어서, 건너뛰기·뒤로 가기 같은 식, 같은 항목이면 머문다).
+// 다른 묶음으로: 지금 띠는 제자리에서 오른쪽으로 접히며 사라지고(left 가 오른쪽 끝으로), 새 칸의 띠는 제자리에서 왼쪽부터 펼쳐진다.
+// 마지막 원소가 지금 강조된 칸의 띠, 그 앞은 접히는 중인 띠.
+type BandPiece = { kind: "in" | "out" | "slide"; from: BandRect | null; to: BandRect; start: number; frames: number };
+const pieceAt = (pc: BandPiece, frame: number): BandRect => {
+  const p = easeOutCubic(progress01(frame, pc.start, pc.frames));
+  const { to, from } = pc;
+  if (pc.kind === "out") return { x: to.x + to.w * p, y: to.y, w: to.w * (1 - p), h: to.h }; // 오른쪽으로 접히며 사라짐
+  if (pc.kind === "in" || !from) return { x: to.x, y: to.y, w: to.w * p, h: to.h }; // 왼쪽부터 펼쳐짐
+  return { x: lerp(from.x, to.x, p), y: lerp(from.y, to.y, p), w: lerp(from.w, to.w, p), h: lerp(from.h, to.h, p) };
+};
+export const bandsAt = (
+  frame: number,
+  cues: readonly CueLike[],
+  n: number,
+  rectOf: (i: number) => BandRect,
+  groupOf: (i: number) => number = () => 0,
+): BandRect[] => {
+  let main: BandPiece | null = null;
+  let group = 0;
+  let outs: BandPiece[] = [];
+  for (const c of cues) {
+    const at = c.t * V4_FPS;
+    if (at > frame) break;
+    const i = Number(c.target.slice(1)) - 1;
+    if (!(i >= 0 && i < n)) continue;
+    const to = rectOf(i);
+    const g = groupOf(i);
+    if (!main) {
+      main = { kind: "in", from: null, to, start: at, frames: MOTION.band.wipe };
+    } else if (g === group) {
+      const from = pieceAt(main, at);
+      main = { kind: "slide", from, to, start: at, frames: bandSlideFrames(from, to) };
+    } else {
+      outs = outs.filter((o) => at < o.start + o.frames);
+      outs.push({ kind: "out", from: null, to: pieceAt(main, at), start: at, frames: MOTION.band.cross });
+      main = { kind: "in", from: null, to, start: at, frames: MOTION.band.cross };
+    }
+    group = g;
+  }
+  if (!main) return [];
+  return [...outs.filter((o) => frame < o.start + o.frames).map((o) => pieceAt(o, frame)), pieceAt(main, frame)];
+};
+// 칸 묶음이 하나일 때의 띠 (지금 강조된 칸의 띠 하나). 첫 큐 전이면 null.
+export const bandAt = (frame: number, cues: readonly CueLike[], n: number, rectOf: (i: number) => BandRect): BandRect | null => {
+  const all = bandsAt(frame, cues, n, rectOf);
+  return all.length ? all[all.length - 1] : null;
+};
+
+// ---- 카드 강조 채우기 ----
+// 카드 i 에서 강조색이 덮은 가로 구간 [l, r] (0~1, 카드 폭 비율). 그 카드의 큐 프레임에 왼쪽부터 채워지기 시작하고(0~1 -> r),
+// 다른 카드의 큐가 오면 같은 프레임에 왼쪽부터 빠진다(l -> r). 채우는 중·빠지는 중에 다시 오면 지금 구간에서 이어서. 첫 큐 전·큐 없음 = 모두 빈 칸.
+export type FillSpan = { l: number; r: number };
+type FillEv = { from: FillSpan; to: FillSpan; start: number };
+const EMPTY: FillSpan = { l: 0, r: 0 };
+const fillEvAt = (ev: FillEv | null, frame: number): FillSpan => {
+  if (!ev) return EMPTY;
+  const p = easeOutCubic(progress01(frame, ev.start, MOTION.card.fill));
+  const l = lerp(ev.from.l, ev.to.l, p);
+  const r = lerp(ev.from.r, ev.to.r, p);
+  return r - l <= 1e-4 ? EMPTY : { l, r };
+};
+export const fillAt = (frame: number, cues: readonly CueLike[], n: number): FillSpan[] => {
+  const ev: (FillEv | null)[] = Array.from({ length: n }, () => null);
+  let cur = -1;
+  for (const c of cues) {
+    const at = c.t * V4_FPS;
+    if (at > frame) break;
+    const i = Number(c.target.slice(1)) - 1;
+    if (!(i >= 0 && i < n) || i === cur) continue;
+    if (cur >= 0) {
+      const s = fillEvAt(ev[cur], at);
+      ev[cur] = { from: s, to: { l: s.r, r: s.r }, start: at };
+    }
+    ev[i] = { from: fillEvAt(ev[i], at), to: { l: 0, r: 1 }, start: at };
+    cur = i;
+  }
+  return ev.map((e) => fillEvAt(e, frame));
+};
+
+// ---- 카드 강조 크기 ----
+// 강조도 h(0~1) 일 때 카드 배율. 한쪽으로 커지는 폭 (w x (s - 1) / 2)은 maxGrowPx 이하 (넓은 카드는 덜 커진다).
+export const cardScale = (h: number, w: number, hgt = 0) => {
+  const { scale, maxGrowPx } = MOTION.card;
+  const side = Math.max(w, hgt, 1);
+  return 1 + h * Math.min(scale, (2 * maxGrowPx) / side);
+};
+
+// ---- 체크 표 그리기 ----
+// 줄이 나타나는 프레임 rowStart 에서 j 번째 칸(왼쪽부터)이 그려진 정도 0~1. 칸이 많으면 간격을 줄여 한 줄 전체가 rowMax 안에 끝난다.
+export const checkDrawAt = (frame: number, rowStart: number, j: number, cols: number) => {
+  const { frames, stagger, rowMax } = MOTION.checkDraw;
+  const gap = cols > 1 ? Math.min(stagger, Math.floor((rowMax - frames) / (cols - 1))) : 0;
+  return easeOutCubic(progress01(frame, rowStart + j * gap, frames));
+};
+
+// ---- 아이콘 나타나기 ----
+export const iconInScale = (frame: number, start: number) => {
+  const { frames, from } = MOTION.iconIn;
+  return from + (1 - from) * easeOutCubic(progress01(frame, start, frames));
+};
+
+// ---- 표지 궤도 위 작은 원 ----
+// 프레임에서 돌아간 각도(도, 0 이상). 처음 linearDeg 까지는 degPerSec, 그 뒤로는 같은 속도에서 시작해 maxDeg 에 천천히 다가간다 (넘지 않는다).
+export const orbitSweep = (frame: number) => {
+  const { degPerSec, linearDeg, maxDeg } = MOTION.orbit;
+  const t = Math.max(0, frame) / V4_FPS;
+  const t0 = linearDeg / degPerSec;
+  if (t <= t0) return degPerSec * t;
+  const room = maxDeg - linearDeg;
+  return linearDeg + room * (1 - Math.exp((-degPerSec * (t - t0)) / room));
 };

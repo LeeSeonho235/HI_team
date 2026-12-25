@@ -1,11 +1,48 @@
-import { interpolate, interpolateColors, useCurrentFrame } from "remotion";
-import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Body, V4Header, WarnMark, isWarnAt, itemEnter, nn, textOn, useCueState, useAppear, type V4Props } from "./common";
-import { lineReach, revealAt } from "./motion";
+import { interpolate, useCurrentFrame } from "remotion";
+import { ENTER_BASE, TEXT, V4Card, V4Frame, V4Body, V4Header, WarnMark, isWarnAt, itemEnter, nn, useCardFill, useCueState, useAppear, type V4Props } from "./common";
+import type { FillSpan } from "./motion";
+import { iconInScale, lineReach, revealAt } from "./motion";
 import { V4Icon, type V4IconName } from "./icons";
-import { CONTENT_H, V4, W, cardGradient, resolveV4Accent } from "./tokens";
+import { CONTENT_H, V4, W, iconBgOf, resolveV4Accent, type V4Accent } from "./tokens";
 import { V4_STEPS, v4TimelineStep } from "../explainer/textBudget";
 
 const DEFAULT_ICONS: V4IconName[] = ["upload", "edit", "play", "refresh"];
+
+// 단계 원: 흰 원 + 연회색 테두리 + 강조색 번호. 그 단계 카드와 같은 구간(fill)만큼 원(테두리 포함)이 왼쪽부터 강조색으로 채워지고, 채워진 곳만 흰 번호.
+const StepDot = ({ size, label, fill, accent }: { size: number; label: string; fill: FillSpan; accent: V4Accent }) => (
+  <div
+    style={{
+      position: "relative",
+      width: size,
+      height: size,
+      borderRadius: size / 2,
+      backgroundColor: V4.white,
+      border: `2.5px solid ${V4.line}`,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+    }}
+  >
+    <span style={{ fontSize: 28, fontWeight: W.bold, color: accent.main }}>{label}</span>
+    {fill.r - fill.l > 0.001 ? (
+      <div
+        aria-hidden
+        style={{
+          position: "absolute",
+          inset: -2.5,
+          borderRadius: "50%",
+          backgroundColor: accent.main,
+          clipPath: `inset(0 ${((1 - fill.r) * 100).toFixed(3)}% 0 ${(fill.l * 100).toFixed(3)}%)`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <span style={{ fontSize: 28, fontWeight: W.bold, color: V4.white }}>{label}</span>
+      </div>
+    ) : null}
+  </div>
+);
 
 // 단계 흐름 타임라인:
 // - timelineVariant="horizontal" (기본): 위쪽 진행선 + 가로 단계 카드
@@ -15,6 +52,7 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
   const accent = resolveV4Accent(v4Theme);
   const n = steps.length;
   const state = useCueState(n, cues, durationInSeconds);
+  const fills = useCardFill(n, cues, durationInSeconds); // 단계 카드·단계 원: 강조색이 왼쪽부터 채워지고 빠진다 (채워진 곳만 흰 글자, motion.ts fillAt)
   const starts = useAppear(n, cues, durationInSeconds); // 항목 글이 나타나는 프레임 (말하는 시각, motion.ts)
   // 제목 글자 크기: 넘치면 한 단계씩 줄인다 (textBudget.ts). 줄일 필요가 없으면 가로형은 지금처럼 단계마다 설명 유무로 38/40
   const fit = v4TimelineStep(steps.map((s) => s.title), steps.map((s) => s.desc), timelineVariant);
@@ -52,32 +90,14 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
                 width: 4,
                 height: lineH * lineP,
                 borderRadius: 2,
-                backgroundColor: accent.main, // 단색 (4px 막대라 그라데이션이 필요 없다)
-                opacity: 0.5,
+                backgroundColor: accent.end, // 밝은 강조색 단색 (4px 막대라 그라데이션이 필요 없다)
               }}
             />
             {steps.map((_, i) => {
-              const h = state.highlight[i] ?? 0;
               const e = itemEnter(frame, i, "scale");
               return (
                 <div key={i} style={{ height: rowH, display: "flex", alignItems: "center", justifyContent: "center", position: "relative", zIndex: 2, ...e }}>
-                  <div
-                    style={{
-                      position: "relative",
-                      width: 66,
-                      height: 66,
-                      borderRadius: 33,
-                      backgroundColor: V4.white,
-                      border: `2.5px solid ${h > 0.5 ? accent.main : V4.line}`,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      overflow: "hidden",
-                    }}
-                  >
-                    {h > 0 ? <div style={{ position: "absolute", inset: 0, backgroundImage: cardGradient(accent), opacity: h }} /> : null}
-                    <span style={{ position: "relative", fontSize: 28, fontWeight: W.bold, color: textOn(h, accent.main) }}>{nn(i)}</span>
-                  </div>
+                  <StepDot size={66} label={nn(i)} fill={fills[i]} accent={accent} />
                 </div>
               );
             })}
@@ -91,31 +111,29 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
               const nudgeX = h * 10;
               const combinedT = nudgeX > 0 ? `${e.transform ? `${e.transform} ` : ""}translate3d(${nudgeX.toFixed(1)}px, 0, 0)` : e.transform;
               const iconName = st.icon ?? DEFAULT_ICONS[i % DEFAULT_ICONS.length];
-              const iconBg = interpolateColors(h, [0, 1], [accent.tint, "rgba(255, 255, 255, 0.20)"]);
-              const iconColor = textOn(h, accent.main);
+              const iconBg = (on: boolean) => (on ? "rgba(255, 255, 255, 0.20)" : iconBgOf(accent));
+              const iconT = `scale(${iconInScale(frame, starts[i]).toFixed(4)})`; // 아이콘은 그 단계가 나타날 때 0.9 -> 1배 (motion.ts)
               const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
               return (
-                <V4Card key={i} h={h} lift={false} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: cardW, height: rowH, opacity: e.opacity, transform: combinedT }}>
-                  <div style={{ height: "100%", padding: "0 48px", boxSizing: "border-box", display: "flex", alignItems: "center", gap: 36 }}>
-                    <div style={{ fontSize: V4.labelText, fontWeight: W.bold, letterSpacing: "0.05em", color: textOn(h, accent.main, "rgba(255, 255, 255, 0.85)"), width: 124, flexShrink: 0 }}>
-                      {st.step}
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: fit.size, lineHeight: `${fit.lineH}px`, fontWeight: W.bold, color: textOn(h), ...TEXT }}>{st.title}</div>
-                      {st.desc ? (
-                        <div style={{ marginTop: 4, fontSize: 28, lineHeight: "38px", fontWeight: W.medium, color: textOn(h, V4.sub, "rgba(255, 255, 255, 0.88)"), ...TEXT }}>
-                          {st.desc}
-                        </div>
-                      ) : null}
-                    </div>
-                    {warn ? (
-                      <WarnMark size={58} radius={18} icon={28} />
-                    ) : (
-                      <div style={{ width: 58, height: 58, borderRadius: 18, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                        <V4Icon name={iconName} size={28} color={iconColor} />
+                <V4Card key={i} h={h} lift={false} accent={accent} fill={fills[i]} reveal={revealAt(frame, starts[i])} style={{ width: cardW, height: rowH, opacity: e.opacity, transform: combinedT }}>
+                  {(on) => (
+                    <div style={{ height: "100%", padding: "0 48px", boxSizing: "border-box", display: "flex", alignItems: "center", gap: 36 }}>
+                      <div style={{ fontSize: V4.labelText, fontWeight: W.bold, letterSpacing: "0.05em", color: on ? V4.onAccentSub : accent.main, width: 124, flexShrink: 0 }}>{st.step}</div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: fit.size, lineHeight: `${fit.lineH}px`, fontWeight: W.bold, color: on ? V4.white : V4.text, ...TEXT }}>{st.title}</div>
+                        {st.desc ? (
+                          <div style={{ marginTop: 4, fontSize: 28, lineHeight: "38px", fontWeight: W.medium, color: on ? V4.onAccentSub : V4.sub, ...TEXT }}>{st.desc}</div>
+                        ) : null}
                       </div>
-                    )}
-                  </div>
+                      {warn ? (
+                        <WarnMark size={58} radius={18} icon={28} />
+                      ) : (
+                        <div style={{ width: 58, height: 58, borderRadius: 18, backgroundColor: iconBg(on), display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, transform: iconT }}>
+                          <V4Icon name={iconName} size={28} color={on ? V4.white : accent.main} />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </V4Card>
               );
             })}
@@ -150,32 +168,14 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
               width: lineW * lineP,
               height: 4,
               borderRadius: 2,
-              backgroundColor: accent.main,
-              opacity: 0.45,
+              backgroundColor: accent.end, // 밝은 강조색 단색
             }}
           />
           {steps.map((_, i) => {
-            const h = state.highlight[i] ?? 0;
             const e = itemEnter(frame, i, "scale");
             return (
               <div key={i} style={{ width: cardW, display: "flex", justifyContent: "center", position: "relative", zIndex: 2, ...e }}>
-                <div
-                  style={{
-                    position: "relative",
-                    width: 68,
-                    height: 68,
-                    borderRadius: 34,
-                    backgroundColor: V4.white,
-                    border: `2.5px solid ${h > 0.5 ? accent.main : V4.line}`,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    overflow: "hidden",
-                  }}
-                >
-                  {h > 0 ? <div style={{ position: "absolute", inset: 0, backgroundImage: cardGradient(accent), opacity: h }} /> : null}
-                  <span style={{ position: "relative", fontSize: 28, fontWeight: W.bold, color: textOn(h, accent.main) }}>{nn(i)}</span>
-                </div>
+                <StepDot size={68} label={nn(i)} fill={fills[i]} accent={accent} />
               </div>
             );
           })}
@@ -187,27 +187,29 @@ export const Timeline = ({ title, chip, steps = [], timelineVariant = "horizonta
             const h = state.highlight[i] ?? 0;
             const e = itemEnter(frame, i, "up");
             const iconName = st.icon ?? DEFAULT_ICONS[i % DEFAULT_ICONS.length];
-            const iconBg = interpolateColors(h, [0, 1], [accent.tint, "rgba(255, 255, 255, 0.20)"]);
-            const iconColor = textOn(h, accent.main);
-              const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
+            const iconBg = (on: boolean) => (on ? "rgba(255, 255, 255, 0.20)" : iconBgOf(accent));
+            const iconT = `scale(${iconInScale(frame, starts[i]).toFixed(4)})`; // 아이콘은 그 단계가 나타날 때 0.9 -> 1배 (motion.ts)
+            const warn = isWarnAt(tones, i); // 서버 tones: warn 이면 아이콘 칸이 경고 표시
             return (
-              <V4Card key={i} h={h} accent={accent} reveal={revealAt(frame, starts[i])} style={{ width: cardW, height: cardH, ...e }}>
-                <div style={{ height: "100%", padding: "32px 34px 36px", boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 28 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                    <div style={{ fontSize: V4.labelText, fontWeight: W.bold, letterSpacing: "0.04em", color: textOn(h, accent.main, "rgba(255, 255, 255, 0.85)") }}>{st.step}</div>
-                    {warn ? (
-                      <WarnMark size={52} radius={16} icon={26} />
-                    ) : (
-                      <div style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: iconBg, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                        <V4Icon name={iconName} size={26} color={iconColor} />
-                      </div>
-                    )}
+              <V4Card key={i} h={h} accent={accent} fill={fills[i]} reveal={revealAt(frame, starts[i])} style={{ width: cardW, height: cardH, ...e }}>
+                {(on) => (
+                  <div style={{ height: "100%", padding: "32px 34px 36px", boxSizing: "border-box", display: "flex", flexDirection: "column", gap: 28 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <div style={{ fontSize: V4.labelText, fontWeight: W.bold, letterSpacing: "0.04em", color: on ? V4.onAccentSub : accent.main }}>{st.step}</div>
+                      {warn ? (
+                        <WarnMark size={52} radius={16} icon={26} />
+                      ) : (
+                        <div style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: iconBg(on), display: "flex", alignItems: "center", justifyContent: "center", transform: iconT }}>
+                          <V4Icon name={iconName} size={26} color={on ? V4.white : accent.main} />
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <div style={{ fontSize: hTitle(st.desc).size, lineHeight: `${hTitle(st.desc).lineH}px`, fontWeight: W.bold, color: on ? V4.white : V4.text, ...TEXT }}>{st.title}</div>
+                      {st.desc ? <div style={{ marginTop: 14, fontSize: 28, lineHeight: "40px", fontWeight: W.medium, color: on ? V4.onAccentSub : V4.sub, ...TEXT }}>{st.desc}</div> : null}
+                    </div>
                   </div>
-                  <div>
-                    <div style={{ fontSize: hTitle(st.desc).size, lineHeight: `${hTitle(st.desc).lineH}px`, fontWeight: W.bold, color: textOn(h), ...TEXT }}>{st.title}</div>
-                    {st.desc ? <div style={{ marginTop: 14, fontSize: 28, lineHeight: "40px", fontWeight: W.medium, color: textOn(h, V4.sub, "rgba(255, 255, 255, 0.9)"), ...TEXT }}>{st.desc}</div> : null}
-                  </div>
-                </div>
+                )}
               </V4Card>
             );
           })}

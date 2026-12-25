@@ -25,14 +25,19 @@ export const V4Icon = ({
   size = 28,
   color = "currentColor",
   strokeWidth = 2,
+  draw,
   style,
 }: {
   name: V4IconName;
   size?: number;
   color?: string;
   strokeWidth?: number;
+  draw?: number; // check·x·minus 만: 0~1 그려진 정도 (선이 시작점부터 그려진다, motion.ts checkDrawAt). 없으면 다 그려진 모습
   style?: CSSProperties;
 }) => {
+  // 선 하나가 d(0~1)만큼 그려진 모습: pathLength 1 기준 점선 한 마디. 0 이면 숨기고(둥근 끝 점이 남지 않게), 1 이면 점선 없이
+  const seg = (d: number | undefined) =>
+    d === undefined || d >= 1 ? {} : d <= 0 ? { opacity: 0 } : { pathLength: 1, strokeDasharray: "1 1", strokeDashoffset: Number((1 - d).toFixed(4)) };
   const common = {
     width: size,
     height: size,
@@ -88,20 +93,22 @@ export const V4Icon = ({
     case "check":
       return (
         <svg {...common}>
-          <polyline points="20 6 9 17 4 12" />
+          {/* 짧은 획(왼쪽)부터 긴 획 쪽으로 그려지게 점 순서를 왼쪽부터 (모양은 같다) */}
+          <polyline points="4 12 9 17 20 6" {...seg(draw)} />
         </svg>
       );
     case "x":
       return (
         <svg {...common}>
-          <line x1="18" y1="6" x2="6" y2="18" />
-          <line x1="6" y1="6" x2="18" y2="18" />
+          {/* 왼쪽 위 -> 오른쪽 아래 획을 먼저, 그다음 오른쪽 위 -> 왼쪽 아래 (draw 의 앞 절반·뒤 절반) */}
+          <line x1="6" y1="6" x2="18" y2="18" {...seg(draw === undefined ? undefined : Math.min(1, draw * 2))} />
+          <line x1="18" y1="6" x2="6" y2="18" {...seg(draw === undefined ? undefined : Math.max(0, draw * 2 - 1))} />
         </svg>
       );
     case "minus":
       return (
         <svg {...common}>
-          <line x1="5" y1="12" x2="19" y2="12" />
+          <line x1="5" y1="12" x2="19" y2="12" {...seg(draw)} />
         </svg>
       );
     case "arrow-right":
