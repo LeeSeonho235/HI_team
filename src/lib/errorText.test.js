@@ -14,7 +14,7 @@ const CODES = [
   'scenes_input_invalid', 'scene_failed', 'outline_not_approved', 'pptx_failed', 'concat_failed', 'lecture_param_invalid',
   'llm_error', 'invalid_json', 'result_missing', 'result_unreadable', 'status_unreadable', 'input_missing', 'input_mismatch',
   'stale_selection', 'unsupported_change', 'script_file_invalid', 'subtitle_not_burned', 'glossary_empty', 'bad_glossary',
-  'bad_placement', 'image_not_found', 'screen_invalid', 'assist_edit_invalid',
+  'bad_placement', 'image_not_found', 'screen_invalid', 'assist_edit_invalid', 'bad_viewers', 'viewers_too_many',
 ]
 
 test('서버·화면 오류 코드는 모두 한국어 문장으로 보인다', () => {

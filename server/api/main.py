@@ -1376,7 +1376,8 @@ def create_app(
         return store.lecture_version(d, n, *([doc_flow.LECTURE_DIR] if store.flow(d) == FLOW_DOC else []))
 
     learning.add_routes(app, store=store, who=who, precheck=precheck, lock=approve_lock,
-                        quiz_llm=quiz_llm if settings.quiz_ai_enabled() else None, version_of=lecture_version)
+                        quiz_llm=quiz_llm if settings.quiz_ai_enabled() else None, version_of=lecture_version,
+                        gate_on=gate is not None)
 
     # ------------------------------------------------------------ 사용량·비용 대시보드 (api/usage_report.py, 로그인이 켜진 서버는 관리자만)
     usage_report.add_routes(app, settings=settings, usage=usage, store=store, who=who, gate_on=gate is not None, clock=usage.clock, precheck=precheck)

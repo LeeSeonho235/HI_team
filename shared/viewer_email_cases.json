@@ -1,0 +1,266 @@
+{
+  "_doc": "시청자 명단의 이메일 규칙 (docs/visibility/README.md \"시청자 명단\"). normalize: [입력, 정리한 값 | null(틀림)] — 서버 server/api/learning.py normalize_email (tests/test_learning_viewers.py) 와 화면 src/lib/learning.js normalizeEmail (learning.test.js) 이 같이 읽는다. parse: 붙여 넣은 글 나누기 (화면 parseViewerText 만). invalid 는 붙여 넣은 글 그대로",
+  "normalize": [
+    [
+      "bob@example.com",
+      "bob@example.com"
+    ],
+    [
+      "  Bob@Example.COM\t",
+      "bob@example.com"
+    ],
+    [
+      "A@EXAMPLE.COM\n",
+      "a@example.com"
+    ],
+    [
+      "first.last+tag@sub.example.co.kr",
+      "first.last+tag@sub.example.co.kr"
+    ],
+    [
+      "under_score%x-y@example.com",
+      "under_score%x-y@example.com"
+    ],
+    [
+      "a@xn--bj0bj06e.com",
+      "a@xn--bj0bj06e.com"
+    ],
+    [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com"
+    ],
+    [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+      null
+    ],
+    [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    ],
+    [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.",
+      null
+    ],
+    [
+      "",
+      null
+    ],
+    [
+      "   ",
+      null
+    ],
+    [
+      "a@b",
+      null
+    ],
+    [
+      "a@@example.com",
+      null
+    ],
+    [
+      "a@b@example.com",
+      null
+    ],
+    [
+      "@example.com",
+      null
+    ],
+    [
+      "a@",
+      null
+    ],
+    [
+      "a",
+      null
+    ],
+    [
+      ".a@example.com",
+      null
+    ],
+    [
+      "a.@example.com",
+      null
+    ],
+    [
+      "a..b@example.com",
+      null
+    ],
+    [
+      "a b@example.com",
+      null
+    ],
+    [
+      "a@example.com.",
+      null
+    ],
+    [
+      "a@example..com",
+      null
+    ],
+    [
+      "a@-example.com",
+      null
+    ],
+    [
+      "a@example-.com",
+      null
+    ],
+    [
+      "a@exa_mple.com",
+      null
+    ],
+    [
+      "mailto:a@example.com",
+      null
+    ],
+    [
+      "<a@example.com>",
+      null
+    ],
+    [
+      "가@나.com",
+      null
+    ],
+    [
+      "홍길동@example.com",
+      null
+    ],
+    [
+      "K@example.com",
+      null
+    ],
+    [
+      "bob@example.com​",
+      null
+    ],
+    [
+      " bob@example.com",
+      null
+    ],
+    [
+      "﻿bob@example.com",
+      null
+    ]
+  ],
+  "parse": [
+    {
+      "text": "a@example.com\nb@example.com\r\nc@example.com",
+      "emails": [
+        "a@example.com",
+        "b@example.com",
+        "c@example.com"
+      ],
+      "invalid": []
+    },
+    {
+      "text": "a@example.com, b@example.com; c@example.com",
+      "emails": [
+        "a@example.com",
+        "b@example.com",
+        "c@example.com"
+      ],
+      "invalid": []
+    },
+    {
+      "text": "a@example.com b@example.com\tc@example.com",
+      "emails": [
+        "a@example.com",
+        "b@example.com",
+        "c@example.com"
+      ],
+      "invalid": []
+    },
+    {
+      "text": "홍길동 <Hong@Example.com>; 김철수 <kim@example.com>",
+      "emails": [
+        "hong@example.com",
+        "kim@example.com"
+      ],
+      "invalid": []
+    },
+    {
+      "text": "\"Hong, Gildong\" <hong@example.com>, \"Kim\" <kim@example.com>",
+      "emails": [
+        "hong@example.com",
+        "kim@example.com"
+      ],
+      "invalid": []
+    },
+    {
+      "text": "홍길동 hong@example.com",
+      "emails": [
+        "hong@example.com"
+      ],
+      "invalid": []
+    },
+    {
+      "text": "mailto:a@example.com\n(b@example.com)\nc@example.com.",
+      "emails": [
+        "a@example.com",
+        "b@example.com",
+        "c@example.com"
+      ],
+      "invalid": []
+    },
+    {
+      "text": "A@example.com\na@example.com\n  a@EXAMPLE.com  ",
+      "emails": [
+        "a@example.com"
+      ],
+      "invalid": []
+    },
+    {
+      "text": " bob@example.com﻿\n",
+      "emails": [
+        "bob@example.com"
+      ],
+      "invalid": []
+    },
+    {
+      "text": "홍길동\nabc\nhong@example.com\nabc",
+      "emails": [
+        "hong@example.com"
+      ],
+      "invalid": [
+        "홍길동",
+        "abc"
+      ]
+    },
+    {
+      "text": "a@b, 가@나.com, ok@example.com",
+      "emails": [
+        "ok@example.com"
+      ],
+      "invalid": [
+        "a@b",
+        "가@나.com"
+      ]
+    },
+    {
+      "text": "홍길동 <not-an-email>",
+      "emails": [],
+      "invalid": [
+        "not-an-email"
+      ]
+    },
+    {
+      "text": "Hong, Gildong <hong@example.com>",
+      "emails": [
+        "hong@example.com"
+      ],
+      "invalid": [
+        "Hong"
+      ]
+    },
+    {
+      "text": "",
+      "emails": [],
+      "invalid": []
+    },
+    {
+      "text": "  \n , ; \n",
+      "emails": [],
+      "invalid": []
+    }
+  ]
+}

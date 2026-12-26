@@ -28,7 +28,11 @@ async function request(path, options) {
     // JSON이 아닌 응답은 아래에서 상태 코드로만 판단한다
   }
   if (res.status === 401 && body && (body.error === 'login_required' || body.error === 'invalid_token')) notifyUnauthorized()
-  if (!res.ok) throw new ApiError(responseErrorCode(body, res.status), res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
+  if (!res.ok) {
+    const err = new ApiError(responseErrorCode(body, res.status), res.status, body && Array.isArray(body.exceeded) ? body.exceeded : undefined)
+    if (body && Array.isArray(body.invalid)) err.invalid = body.invalid // bad_viewers: 서버가 받지 않은 이메일 (보낸 글 그대로)
+    throw err
+  }
   return body
 }
 
@@ -116,11 +120,25 @@ export const renameJob = (jobId, name) => request(`/api/jobs/${encodeURIComponen
 // 수강 (server/api/learning.py): 설정 {required, quiz} 은 만든 사람·관리자만, 기록·답은 볼 수 있는 사람 누구나, 현황은 만든 사람·관리자만
 const jsonPost = (path, body) => request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 const lecturePath = (jobId, n) => `/api/jobs/${encodeURIComponent(jobId)}/lectures/${encodeURIComponent(n)}`
-export const getLearn = (jobId, n) => request(`${lecturePath(jobId, n)}/learn`)
-export const setLearning = (jobId, body) => jsonPost(`/api/jobs/${encodeURIComponent(jobId)}/learning`, body)
-export const reportWatch = (jobId, n, position) => jsonPost(`${lecturePath(jobId, n)}/watch`, { position })
+// 가짜 모드(VITE_SCENE_EDIT_FAKE=1)의 시청자 명단 미리 보기 작업(src/main.jsx #viewer-list-demo …)만 가짜 응답 (lib/learningFake.js). 다른 작업은 그대로
+const learnFake = (jobId) => import.meta.env.VITE_SCENE_EDIT_FAKE === '1' && String(jobId).startsWith('demo-viewers')
+const fakeLearning = (fn) => import('./lib/learningFake.js').then(fn).catch(rethrow)
+export const getLearn = (jobId, n) => (learnFake(jobId) ? fakeLearning((f) => f.getLearn(jobId, n)) : request(`${lecturePath(jobId, n)}/learn`))
+export const setLearning = (jobId, body) => (learnFake(jobId) ? fakeLearning((f) => f.setLearning(jobId, body))
+  : jsonPost(`/api/jobs/${encodeURIComponent(jobId)}/learning`, body))
+export const reportWatch = (jobId, n, position) => (learnFake(jobId) ? fakeLearning((f) => f.reportWatch(jobId, n, position))
+  : jsonPost(`${lecturePath(jobId, n)}/watch`, { position }))
 export const answerQuiz = (jobId, n, id, choice) => jsonPost(`${lecturePath(jobId, n)}/quiz/answer`, { id, choice })
-export const getLearningReport = (jobId) => request(`/api/jobs/${encodeURIComponent(jobId)}/learning/report`)
+// 수강 현황. 로그인이 켜진 서버는 시청자 명단 viewers 도 온다 (명단을 받는 주소는 이것뿐이다)
+export const getLearningReport = (jobId) => (learnFake(jobId) ? fakeLearning((f) => f.getReport(jobId))
+  : request(`/api/jobs/${encodeURIComponent(jobId)}/learning/report`))
+// 시청자 명단 바꾸기 (로그인이 켜진 서버, 만든 사람·관리자만). 이메일은 본문으로만 보낸다 (주소에 넣으면 접속 기록에 남는다)
+// 넣기 → {viewers, added, existing}, 빼기 → {viewers, removed}. 틀린 이메일은 bad_viewers (err.invalid), 200명을 넘으면 viewers_too_many
+const viewersPath = (jobId) => `/api/jobs/${encodeURIComponent(jobId)}/learning/viewers`
+export const addViewers = (jobId, emails) => (learnFake(jobId) ? fakeLearning((f) => f.changeViewers(jobId, { add: emails }))
+  : jsonPost(viewersPath(jobId), { add: emails }))
+export const removeViewer = (jobId, email) => (learnFake(jobId) ? fakeLearning((f) => f.changeViewers(jobId, { remove: email }))
+  : jsonPost(viewersPath(jobId), { remove: email }))
 // 사용량·비용 (server/api/usage_report.py): month 는 'YYYY-MM' (없으면 이번 달). 로그인이 켜진 서버는 관리자만
 export const getUsage = (month) => request(`/api/usage${month ? `?month=${encodeURIComponent(month)}` : ''}`)
 // 달 예산 저장 (원, 0 = 제한 없음). 응답은 이번 달 getUsage 와 같다. 권한도 같다

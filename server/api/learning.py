@@ -10,6 +10,9 @@
   본 곳까지(max_sec), 답, 마지막 시각, 끝낸 시각. 본 곳은 마지막 보고 뒤 흐른 시간 x 2.5배(2배속 재생 여유) + 5초까지만 늘어난다
   (진행바를 끝으로 옮긴 보고를 그대로 믿지 않는다).
 - 수강 현황: GET /api/jobs/{id}/learning/report 는 편집 권한이 있는 사람만 (전체 공개한 작업이라도 다른 사람은 못 본다).
+- 시청자 명단 (로그인이 켜진 서버만, docs/visibility/README.md "시청자 명단"): <작업>/learning/viewers.json 의 이메일 목록 (최대 200).
+  확인용일 뿐 볼 수 있는지와 상관없다. 수강 현황 응답의 viewers 로만 나가고 (명단만 주는 GET 은 없다: 전체 공개 작업은 GET 이 모두 통과한다),
+  바꾸기는 POST /api/jobs/{id}/learning/viewers {"add": [...]} | {"remove": "..."} (편집 권한). 이메일은 로그에 남기지 않는다.
 """
 
 from __future__ import annotations
@@ -49,6 +52,15 @@ SUMMARY_RE = re.compile(r"요약|정리|마무리")
 MARKER_RE = re.compile(r"\{\{[^}]*\}\}")
 PROMPT = Path(__file__).resolve().parents[1] / "prompts" / "quiz.md"
 SCRIPT_DIRS = {"deck": "3_script", "doc": "video/2_script"}
+VIEWERS_FILE = "viewers.json"
+VIEWERS_MAX = 200
+VIEWERS_BODY_MAX_BYTES = 64 * 1024
+EMAIL_MAX = 254
+EMAIL_LOCAL_MAX = 64
+INVALID_SHOWN = 20  # 틀린 이메일을 오류 응답에 돌려주는 개수
+# 화면(src/lib/learning.js normalizeEmail)과 같은 규칙. 예시는 shared/viewer_email_cases.json (두 쪽 테스트가 같이 읽는다)
+EMAIL_LOCAL_RE = re.compile(r"[a-z0-9_%+-]+(?:\.[a-z0-9_%+-]+)*")
+EMAIL_DOMAIN_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
@@ -369,19 +381,99 @@ def report(store: JobStore, job_dir: Path, lecture_count: int) -> dict:
     return {"lectures": out}
 
 
+# ---------------------------------------------------------------- 시청자 명단 (로그인이 켜진 서버, 편집 권한)
+
+
+def viewers_path(job_dir: Path) -> Path:
+    return job_dir / DIR / VIEWERS_FILE
+
+
+def normalize_email(raw: object) -> str | None:
+    """앞뒤 공백(ASCII 공백만: 화면의 trim 과 다르게 지우는 글자가 없게)을 지우고 소문자로.
+    형식이 틀리면 None (ASCII 만, 254자 이하, 앞부분 64자 이하, 도메인에 점 하나 이상)."""
+    if not isinstance(raw, str):
+        return None
+    e = raw.strip(" \t\r\n\f\v")
+    if not e.isascii():
+        return None
+    e = e.lower()
+    local, at, domain = e.partition("@")
+    if not at or len(e) > EMAIL_MAX or not 1 <= len(local) <= EMAIL_LOCAL_MAX:
+        return None
+    return e if EMAIL_LOCAL_RE.fullmatch(local) and EMAIL_DOMAIN_RE.fullmatch(domain) else None
+
+
+def load_viewers(job_dir: Path) -> list[str]:
+    """저장된 명단 (정렬, 중복 없음). 파일이 없거나 망가졌으면 빈 명단, 틀린 값은 버린다."""
+    raw = (read_json(viewers_path(job_dir)) or {}).get("emails")
+    if not isinstance(raw, list):
+        return []
+    return sorted({e for e in map(normalize_email, raw) if e})[:VIEWERS_MAX]
+
+
+def parse_viewers_body(raw: bytes) -> dict:
+    """POST 본문 {"add": [이메일...]} 또는 {"remove": 이메일}. 틀리면 bad_viewers (형식이 틀린 이메일은 invalid 에 보낸 글 그대로)."""
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ApiError("bad_viewers") from None
+    if not isinstance(body, dict) or len(body) != 1:
+        raise ApiError("bad_viewers")
+    key, value = next(iter(body.items()))
+    if key == "add":
+        if not isinstance(value, list) or not value or not all(isinstance(v, str) for v in value):
+            raise ApiError("bad_viewers")
+        emails = [normalize_email(v) for v in value]
+        bad = [v[:EMAIL_MAX] for v, e in zip(value, emails, strict=True) if e is None]
+        if bad:
+            raise ApiError("bad_viewers", {"invalid": bad[:INVALID_SHOWN]})
+        return {"add": list(dict.fromkeys(emails))}
+    email = normalize_email(value) if key == "remove" else None
+    if email is None:
+        raise ApiError("bad_viewers")
+    return {"remove": email}
+
+
+def _write_viewers(job_dir: Path, emails: list[str]) -> None:
+    path = viewers_path(job_dir)
+    path.parent.mkdir(exist_ok=True)
+    write_json_atomic(path, {"emails": emails, "updated_at": now_iso()})
+
+
+def change_viewers(job_dir: Path, op: dict) -> dict:
+    """명단에 넣기·빼기. 합쳐서 VIEWERS_MAX 를 넘으면 아무것도 넣지 않고 viewers_too_many. 빼도 수강 기록(watch_N.json)은 그대로."""
+    with _lock(job_dir):
+        cur = load_viewers(job_dir)
+        if "add" in op:
+            have = set(cur)
+            new = [e for e in op["add"] if e not in have]
+            if len(cur) + len(new) > VIEWERS_MAX:
+                raise ApiError("viewers_too_many", {"max": VIEWERS_MAX, "current": len(cur)})
+            merged = sorted(have | set(new))
+            if new:
+                _write_viewers(job_dir, merged)
+            return {"viewers": merged, "added": len(new), "existing": len(op["add"]) - len(new)}
+        removed = op["remove"] in cur
+        rest = [e for e in cur if e != op["remove"]]
+        if removed:
+            _write_viewers(job_dir, rest)
+        return {"viewers": rest, "removed": removed}
+
+
 # ---------------------------------------------------------------- 경로
 
 
 def add_routes(app: FastAPI, *, store: JobStore, who: Callable[[Request], auth.Principal | None],
                precheck: Callable[..., None], lock: threading.Lock, quiz_llm: Callable[[], object] | None,
-               version_of: Callable[[Path, int], str | None]) -> None:  # fmt: skip
-    """main.create_app 이 부른다. quiz_llm 이 None 이면 퀴즈는 늘 규칙 문제 (호출 0회)."""
+               version_of: Callable[[Path, int], str | None], gate_on: bool = False) -> None:  # fmt: skip
+    """main.create_app 이 부른다. quiz_llm 이 None 이면 퀴즈는 늘 규칙 문제 (호출 0회).
+    gate_on: 로그인이 켜진 서버. 꺼져 있으면 시청자 명단 주소를 만들지 않고 수강 현황 응답도 예전과 같다."""
 
-    async def read_body(request: Request) -> bytes:
+    async def read_body(request: Request, limit: int = BODY_MAX_BYTES) -> bytes:
         raw = bytearray()
         async for part in request.stream():
             raw += part
-            if len(raw) > BODY_MAX_BYTES:
+            if len(raw) > limit:
                 raise ApiError("approve_body_too_large")
         return bytes(raw)
 
@@ -465,11 +557,37 @@ def add_routes(app: FastAPI, *, store: JobStore, who: Callable[[Request], auth.P
 
     @app.get("/api/jobs/{job_id}/learning/report")
     def get_report(request: Request, job_id: str):
-        """수강 현황: 강의마다 사용자별 진행률·문제 점수·끝낸 시각. 편집 권한(소유자·관리자)만."""
+        """수강 현황: 강의마다 사용자별 진행률·문제 점수·끝낸 시각. 편집 권한(소유자·관리자)만. 로그인이 켜진 서버는 시청자 명단(viewers)도."""
         d = store.job_dir(job_id)
         meta = store.meta(d)
         if not editable(request, meta):
             raise ApiError("job_not_found")
         lectures = read_json(subtitles.lectures_dir(d, _is_doc(store, d)) / "lectures.json") or {}
         count = len(lectures.get("lectures") or []) if isinstance(lectures.get("lectures"), list) else 0
-        return {FIELD: settings_of(meta), **report(store, d, count)}
+        out = {FIELD: settings_of(meta), **report(store, d, count)}
+        if gate_on:
+            out["viewers"] = load_viewers(d)
+        return out
+
+    if not gate_on:
+        return  # 로그인이 꺼진 서버: 이메일로 사람을 가릴 수 없다 (기록은 모두 "local"). 명단 주소는 없는 주소와 같다
+
+    @app.post("/api/jobs/{job_id}/learning/viewers")
+    async def post_viewers(request: Request, job_id: str):
+        """시청자 명단 바꾸기 {"add": [이메일...]} | {"remove": 이메일} → {"viewers", ...}. 편집 권한(문지기가 GET 이 아닌 요청을 소유자·관리자만 통과시킨다).
+        이메일은 본문에만 받는다 (주소에 넣으면 접속 기록에 남는다)."""
+        precheck(request, forms=("application/json",), busy=False, edit=True)
+        d = store.job_dir(job_id)
+        op = parse_viewers_body(await read_body(request, VIEWERS_BODY_MAX_BYTES))
+
+        def work() -> dict:
+            meta = store.meta(d)
+            if not editable(request, meta):
+                raise ApiError("job_not_found")
+            if meta.get("kind") == "example":
+                raise ApiError("bad_viewers")
+            res = change_viewers(d, op)
+            log.info("job %s viewers %s (%d)", job_id, "added" if "add" in op else "removed", len(res["viewers"]))  # 숫자만 (이메일은 남기지 않는다)
+            return res
+
+        return await run_in_threadpool(work)
